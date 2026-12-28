@@ -5,7 +5,9 @@
 use super::action::sanitize;
 use super::app::{Run, WRITE_NOW};
 use super::envelope::{Flow, Role};
+use super::fill::{Answer, Fill};
 use super::parse::Step;
+use super::template::Row;
 use crate::board::read_small;
 use crate::store::{create_file, euid, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
@@ -56,6 +58,27 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str
             Some(json!({"question": q.text, "answer": a}))
         })
         .collect();
+    Some(record((flow, out, request), answers, wrote, dir, repo, window))
+}
+
+/// The entry of the text the answers `f` make of their template, for a pane as [`entry`]'s.
+pub fn filled(f: &Fill, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str) -> Value {
+    let ask = |r: &Row| {
+        if r.question.is_empty() {
+            r.name.clone()
+        } else {
+            r.question.clone()
+        }
+    };
+    let one = |(r, a): (&Row, &Answer)| json!({"question": ask(r), "answer": a.text});
+    let answers = f.rows().iter().zip(&f.answers).map(one).collect();
+    let request = format!("fill in the template {}", f.id().title());
+    record(("template", None, &request), answers, wrote, dir, repo, window)
+}
+
+/// An entry's fields. `from` is its flow, a write's type, and the request.
+fn record(from: (&str, Option<&str>, &str), answers: Vec<Value>, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str) -> Value {
+    let (flow, out, request) = from;
     let (label, text, steps) = match wrote {
         Wrote::Text(label, text) => (label, text.to_string(), Value::Null),
         Wrote::Steps(label, items) => {
@@ -73,7 +96,7 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str
             (label, items.iter().map(lines).collect::<Vec<_>>().join("\n\n"), steps)
         }
     };
-    Some(json!({
+    json!({
         "schema_version": 1,
         "dir": dir,
         "repo": repo,
@@ -85,14 +108,14 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str
         "label": label,
         "text": text,
         "steps": steps,
-    }))
+    })
 }
 
 /// Keeps `e` in `dir` as a new entry, then prunes to the count `keep`, the option as tmux gave it.
-/// `None`, a read tmux cut, prunes nothing, as a bad count does. The error says which of the two
-/// failed. It takes no lock: a name holds its panel's pid, so two panels never write one, and two
+/// `None`, a read tmux cut, prunes nothing, as a bad count does. An entry kept whose prune failed is
+/// `Ok` with the reason, and the error is for an entry not kept. It takes no lock: a name holds its panel's pid, so two panels never write one, and two
 /// prunes at once pick the same names.
-pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<(), String> {
+pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<Option<String>, String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let ms = now.map_err(|_| "not kept in the history: the clock is before 1970")?.as_millis() as u64;
     e["at_ms"] = ms.into();
@@ -113,7 +136,7 @@ pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<(), String> 
         .ok_or_else(|| format!("tmux cut the read of {KEEP_OPTION}"))
         .and_then(|k| keep_count(KEEP_OPTION, "entries", k, KEEP))
         .and_then(|n| prune(dir, n, &name));
-    pruned.map_err(|why| format!("no old history entry was removed: {why}"))
+    Ok(pruned.err().map(|why| format!("no old history entry was removed: {why}")))
 }
 
 /// When the entry named `name` was written, in ms, and whether it is pinned: `<ms>-<pid>.json` or

@@ -467,6 +467,12 @@ for h in "window-pane-changed $place" "window-resized resize-pane -t #{pane_id} 
         "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},${h#* },}}'"
 done
 
+# A pane that closes wakes each open panel, which asks whether it was its own (push::watch_pane).
+for h in window-unlinked pane-exited after-kill-pane session-closed; do
+    tmux set-hook -g "${h}[12]" \
+        "run-shell -C '#{S:#{W:#{P:#{?#{@cockpit_for},wait-for -S cockpit-for-#{pane_id} ;,}}}}'"
+done
+
 # The board is wider than $PW: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one

@@ -336,6 +336,8 @@ impl Run {
     }
 }
 
+const CLOSED: &str = "this pane has closed: nothing can be sent, x copies an answer";
+
 /// What a frame showed that a tap must not answer unread: the view, the question that is
 /// open by its number, the form's shape, the empty answers it was told of, and the help.
 type Seen = (
@@ -387,6 +389,8 @@ pub struct App {
     /// Opened again by the wrapper after an action: keys typed during the
     /// handover were meant for a screen not yet drawn.
     pub reopened: bool,
+    /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
+    pub closed: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
@@ -475,7 +479,7 @@ pub struct App {
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
     /// back to it.
     pub fill: Option<Fill>,
-    /// The entry of a text just written, until [`App::keep_written`] writes it.
+    /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
     /// pane again before each call, off the UI thread. A fixture's is false.
@@ -546,6 +550,7 @@ impl App {
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
+            closed: false,
             unhid: None,
             quit: false,
             last_step: None,
@@ -672,6 +677,9 @@ impl App {
     /// The refused text goes out after all: cockpit-panel reads the pane again first. A send from
     /// the steps keeps them, as any step's send does.
     fn send_anyway(&mut self, verb: &'static str, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.refused_out("anyway", back);
     }
@@ -1272,6 +1280,17 @@ impl App {
         self.exit();
     }
 
+    /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
+    /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
+    pub fn pane_closed(&mut self) {
+        let empty = matches!(self.view, View::Home { .. } | View::Compose) && super::action::work(self).is_none();
+        if empty && self.req.is_none() {
+            return self.exit();
+        }
+        self.closed = true;
+        self.say(Level::Warn, CLOSED);
+    }
+
     fn exit(&mut self) {
         if let Some(mut r) = self.req.take() {
             r.cancel();
@@ -1291,6 +1310,9 @@ impl App {
     }
 
     fn confirm(&mut self, text: String, send: bool, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         let warn = self.warnings(&text, send);
         self.view = View::Confirm {
             text,
@@ -1301,8 +1323,21 @@ impl App {
         };
     }
 
+    /// True once the panel's pane is gone: the send's view `back` stays and says why, as a send ends the
+    /// panel, and an answer in it with it.
+    fn stays_closed(&mut self, back: &View) -> bool {
+        if self.closed {
+            self.view = back.clone();
+            self.say(Level::Warn, CLOSED);
+        }
+        self.closed
+    }
+
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
@@ -1706,6 +1741,11 @@ impl App {
             }
             let (label, text) = (format!("from the template {}", f.id().name), f.text());
             let stale = f.stale(self.templates.as_deref());
+            if self.history.is_some() && f.kept.as_ref() != Some(&text) {
+                f.kept = Some(text.clone());
+                let (repo, window) = (self.cap.repo.common(), &self.cap.name);
+                self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
+            }
             self.view = View::Result { label, text, scroll: 0 };
             if let Some(why) = stale {
                 self.say(Level::Warn, why);
@@ -2473,7 +2513,17 @@ impl App {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
             Err(why) => Err(format!("not kept in the history: {why}")),
         };
-        let Err(why) = kept else { return false };
+        let why = match kept {
+            Ok(None) => return false,
+            Ok(Some(why)) => why,
+            Err(why) => {
+                // the next Enter on the same answers tries again
+                if let Some(f) = &mut self.fill {
+                    f.kept = None;
+                }
+                why
+            }
+        };
         self.say_too(Level::Warn, why);
         true
     }
@@ -2975,7 +3025,7 @@ impl App {
                     back,
                 };
             }
-            // a filled text is in no history, so a cut one would lose the answers
+            // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
             KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
                 let n = text.chars().count();
                 self.say(
@@ -2985,7 +3035,8 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
-                // answers typed into a template are in no history: the draft made of them is unsent text
+                // the history may not have the answers typed into a template, as its write can fail and old
+                // entries go: the draft made of them is unsent text
                 let typed = self.fill.take().is_some_and(|f| f.touched);
                 (self.past, self.shelf) = (None, None);
                 (self.draft, self.cur) = (String::new(), 0);
