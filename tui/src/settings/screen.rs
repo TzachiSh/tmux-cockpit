@@ -84,7 +84,7 @@ const TREE: [Group; 10] = [
             ),
             group(
                 super::FILES.0,
-                "The files cockpit reads, and whether each is there. Never what is in them.",
+                "Cockpit's folders, and the files it reads: whether each is there, never what is in them.",
             ),
             group(super::FIXED.0, "Limits that no setting moves."),
         ],
