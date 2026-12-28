@@ -21,7 +21,8 @@ happening.
 - **`◔NN%` on a tab** once the window's agent has filled 80% of its context
   (`@panestate_ctx`, written by `scripts/agent-context` as Claude Code's
   `statusLine`). It goes on top of the label, and the tab budget takes every
-  gauge's cells off the room the tabs share. A compact tab shows the bare `◔`.
+  gauge's cells off the room the tabs share. A compact tab shows the bare `◔`. With a panel in
+  front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
   corner:**

@@ -55,6 +55,9 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 `@cockpit_agent_cmd` (the command tmux named the pane by then, or at the last prompt, #3009),
 `@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
 `cockpit-tui panes` finds it, #2746),
+`@cockpit_started` (the process a restart or an account switch started in the pane, set in the
+respawn's own call: while it is the pane's process, tmux refuses every write of a hook, of the status
+line or of the account mod whose claude does not run under it, #3070),
 `@cockpit_restarted` (the process `cockpit-tui resume restart` started in the pane, which the
 next `SessionStart` reads for its start note and unsets, #2671; until then a name still means the pane's
 session, #3064),
@@ -89,7 +92,7 @@ describes.
 | `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps. `low` has none, `medium` 0.15 USD and 90 s, `high` and up 0.50 USD and 300 s. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work it just took away because the pane is gone: `%N=<buffer>` when the text is now in that tmux buffer, `%N` when there was no text. The panel's note names the buffers and counts the panes, since a gone pane has no label. A word that is neither is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log, as does one whose `label` exits 3, the agent list unread |
+| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work it just took away because the pane is gone: `%N=<buffer>` when the text is now in that tmux buffer, `%N` when there was no text. The panel's note names the buffers and counts the panes, since a gone pane has no label. A word that is neither is ignored. A text that tmux did not take stays in its file for the next open, and the log says so |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 

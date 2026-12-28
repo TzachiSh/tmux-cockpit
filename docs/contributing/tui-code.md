@@ -495,7 +495,7 @@ hooks write. auto writes no state: it reads that the pane is done or error (`aut
 makes the Stop's start of account-auto (`auto_start`), which tests the pane again in the restart's
 own call, so a turn begun since keeps its claude. retry is auto behind `data::SPENT_MINE` too, so it runs only on a pane auto mode left as spent. When TMUX_PANE
 is the pane it asks the launch gate first.
-It exits 0 when tmux took the call, 4 when a nested claude asked and nothing was
+It exits 0 when tmux took the call, 4 when a nested claude asked, or one a restart replaced (#3070), and nothing was
 written, which agent-state says nowhere, and 1 when the gate could not read a process or tmux
 refused the call or gave no answer within
 `TMUX_WAIT`, with why on stderr, which agent-state says through hook_fault. A sweep

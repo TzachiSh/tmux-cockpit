@@ -178,7 +178,9 @@ pub enum Look {
 /// #3062: watches the pane `pane` of the panel in the pane `own`, for the panel's life. It tells the panel
 /// when that pane is gone, which only a listing read whole says, and keeps the panel's sign on it:
 /// each look reads the sign too and writes one that is not the last [`Look::Sign`], so a write that tmux
-/// did not take, or that the hook wrote over with an older one, is made again. cockpit.tmux wakes the channel of
+/// did not take, or that the hook wrote over with an older one, is made again. It reads the pane's label and
+/// its context gauge too and copies each change to the panel's pane, whose tab shows them while the panel is
+/// in front (#3084). cockpit.tmux wakes the channel of
 /// each open panel as any pane closes. Two wakes between two waits leave none, so it looks every [`LOOK`]
 /// too, beside the wait: a waiter killed at a time limit stays in the server.
 pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
@@ -201,13 +203,30 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
         }
     });
     std::thread::spawn(move || {
-        let mut sign = "";
+        let (mut sign, mut copied) = ("", None);
+        // the label and the gauge of this one pane, not of each pane in the listing
+        let mine = |f: &str| format!("#{{?#{{==:#{{pane_id}},{pane}}},{f},}}");
+        let fields = [
+            "#{pane_id}",
+            "#{@cockpit_panel}",
+            &mine("#{?#{E:@cockpit_ctx_on},#{E:@cockpit_ctx_pct},}"),
+            &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_label_under}}"),
+        ]
+        .join("\u{1f}");
         loop {
-            let rows = crate::data::slot_listing("the panel's pane", "#{pane_id}\u{1f}#{@cockpit_panel}", '\u{1f}');
+            let rows = crate::data::slot_listing("the panel's pane", &fields, '\u{1f}');
             let done = rows.is_ok_and(|rows| {
-                let on = rows.iter().find_map(|r| r.strip_prefix(&pane)?.strip_prefix('\u{1f}'));
-                CLOSED.store(on.is_none(), Ordering::SeqCst);
-                on.is_none_or(|on| on == sign || write_sign(&own, &pane, sign))
+                let row = rows
+                    .iter()
+                    .find_map(|r| r.strip_prefix(&pane)?.strip_prefix('\u{1f}')?.split_once('\u{1f}'));
+                CLOSED.store(row.is_none(), Ordering::SeqCst);
+                row.is_none_or(|(on, shown)| {
+                    let signed = on == sign || write_sign(&own, &pane, sign);
+                    if copied.as_deref() != Some(shown) && write_shown(&own, shown) {
+                        copied = Some(shown.to_string());
+                    }
+                    signed && copied.as_deref() == Some(shown)
+                })
             });
             if CLOSED.load(Ordering::SeqCst) {
                 // wakes the loop's read, as in `wait_loop`
@@ -235,6 +254,18 @@ fn write_sign(own: &str, pane: &str, sign: &str) -> bool {
     for _ in 0..2 {
         args.extend([";", "if-shell", "-F", "-t", own, &here, &set]);
     }
+    crate::data::tmux_write_said(&args).is_ok()
+}
+
+/// #3084: `shown`, the gauge and the label [`watch_pane`] read of the panel's pane, on the panel's own
+/// pane `own`, then the session's gauge cells, which the tabs' room takes off: true when tmux took them.
+fn write_shown(own: &str, shown: &str) -> bool {
+    let (ctx, label) = shown.split_once('\u{1f}').unwrap_or((shown, ""));
+    let label = crate::branch::semi_esc(label.to_string());
+    let sets = [("@cockpit_for_name", Some(label.as_str())), ("@cockpit_for_ctx", Some(ctx))];
+    let cells = crate::panestate::cells(own);
+    let mut args = crate::data::twice_q(own, &sets);
+    args.extend([";", "if-shell", "-F", "1", &cells[" ; ".len()..]]);
     crate::data::tmux_write_said(&args).is_ok()
 }
 

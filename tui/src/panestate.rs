@@ -67,11 +67,14 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%O%,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?%O%,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?%O%,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
 /// An agent in the window holds an unread review: the tab's diamond.
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
-/// The agents waiting and failed in the session, and in every session.
-const SNB: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}";
-const SNE: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},error},#{?%O%,x,},}}}}";
+/// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
 const NE: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},error},#{?%O%,x,},}}}}}";
+/// The ids of the sessions that hold a waiting agent and a failed one, a space after each: a bar tells
+/// from them whether another session does. No session has a value of its own, as a window can be in
+/// several, and a pane as a target reaches only one of them (#3097).
+const NB_IN: &str = "#{S:#{?#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}},#{session_id} ,}}";
+const NE_IN: &str = "#{S:#{?#{W:#{P:#{?#{==:#{@panestate},error},#{?%O%,x,},}}},#{session_id} ,}}";
 /// The panes with a pending review, and the background subagents running, in every session.
 const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,},}}}}}";
 const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
@@ -79,7 +82,7 @@ const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
 /// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
 const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
 /// The gauge cells the bar's tab budget takes off.
-pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
+pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{E:@cockpit_ctx_pct}x,}}}";
 
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
@@ -91,10 +94,10 @@ fn formats() -> [(&'static str, String); 8] {
     [
         ("state", a(STATE)),
         ("review", a(REVIEW)),
-        ("snb", a(SNB)),
-        ("sne", a(SNE)),
         ("nb", a(NB)),
         ("ne", a(NE)),
+        ("nb_in", a(NB_IN)),
+        ("ne_in", a(NE_IN)),
         ("fleet", fleet),
         ("cells", CELLS.to_string()),
     ]
@@ -169,7 +172,7 @@ fn quoted(s: &str) -> String {
 pub fn tail(pane: &str) -> String {
     let mut b = format!(" ; {}", defs());
     b += &win_sums(pane);
-    b += &sess_sums(pane);
+    b += &cells(pane);
     b += &fleet_sums(pane);
     b += " ; run-shell -C '#{@cockpit_board_wake}'";
     quoted(&b)
@@ -180,18 +183,19 @@ fn win_sums(t: &str) -> String {
     put(t, "-w", "@cockpit_win_state", "state", false) + &put(t, "-w", "@cockpit_win_review", "review", false)
 }
 
-/// The session's sums on target `t`: its waiting and failed counts, and its gauge cells, compared
-/// as numbers, so a session with no gauge is never written.
-fn sess_sums(t: &str) -> String {
-    put(t, "-", "@cockpit_sess_nb", "snb", false)
-        + &put(t, "-", "@cockpit_sess_ne", "sne", false)
-        + &put(t, "-", "@cockpit_ctx_all", "cells", true)
+/// The session's gauge cells on target `t`, compared as numbers, so a session with no gauge is never
+/// written. The panel sums them too when its copy of its pane's gauge
+/// changes (crate::push, #3084).
+pub(crate) fn cells(t: &str) -> String {
+    put(t, "-", "@cockpit_ctx_all", "cells", true)
 }
 
 /// The fleet's sums, global options, with `t` as the target their formats expand on.
 fn fleet_sums(t: &str) -> String {
     put(t, "-g", "@cockpit_fleet_nb", "nb", false)
         + &put(t, "-g", "@cockpit_fleet_ne", "ne", false)
+        + &put(t, "-g", "@cockpit_fleet_nb_in", "nb_in", false)
+        + &put(t, "-g", "@cockpit_fleet_ne_in", "ne_in", false)
         + &put(t, "-g", "@cockpit_fleet", "fleet", false)
 }
 
@@ -1211,7 +1215,11 @@ fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
     let test = format!("#{{pane_id}}\u{1f}#{{?{when},1,0}}");
     let (o, on, _) = crate::data::options_and_reads("auto request", &AUTO_OPTS, Some(pane), &[test.as_str()]).map_err(|f| f.why)?;
     if let Some(cmd) = auto_cmd(&o).filter(|_| crate::data::pane_answer(pane, &on[0]).as_deref() == Some("1")) {
-        auto_start(cmd, pane, false)?;
+        let started = auto_start(cmd, pane, false);
+        if crate::data::replaced() {
+            return Ok(Sent::Nested);
+        }
+        started?;
     }
     Ok(Sent::Written)
 }
@@ -1220,7 +1228,7 @@ fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
 const DONE_WHEN: &str = "#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}";
 
 /// #2806: a pane whose turn is over, done or error, as a tmux format: turn-start's lift, auto's
-/// test ([`auto_when`]) and auto mode's restart ([`crate::data::when_no_draft`]) read it.
+/// test ([`auto_when`]) and a hand restart ([`crate::data::when_no_draft`]) read it.
 pub(crate) const TURN_OVER: &str = "#{m/r:^(done|error)$,#{@panestate}}";
 
 /// The delete of `name`, the buffer a review queued for `pane` waits in, when the format `when`
@@ -1242,9 +1250,12 @@ fn running(pane: &str, mark: Option<Mark>) -> String {
 
 /// How the claude nearest above a request on `pane` was started, when the request comes from the
 /// pane's own process (TMUX_PANE is the pane), as agent-state asks it. None for a call on another
-/// pane, which has no gate.
+/// pane, which has no gate. The request's writes then speak for that claude ([`crate::data::speaks_for`]).
 fn own_launch(pane: &str) -> Option<Launch> {
-    std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane).then(crate::data::launch)
+    std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane).then(|| {
+        crate::data::speaks_for(pane);
+        crate::data::launch()
+    })
 }
 
 /// Whether a request may write: the launch gate ([`acts`], #1992) on what [`own_launch`] found.
@@ -1257,7 +1268,8 @@ fn gated(launch: Option<Launch>) -> Result<bool, String> {
 pub enum Sent {
     /// tmux took its call. A guard that refused the transition inside it is no failure.
     Written,
-    /// The launch gate found a nested claude, so nothing was written.
+    /// The launch gate found a nested claude, or tmux refused a replaced one's write
+    /// ([`crate::data::replaced`], #3070), so nothing was written.
     Nested,
 }
 
@@ -1283,8 +1295,17 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
         }
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let left = !rs.is_empty();
     rs.push(r);
-    send_with(pane, &[], rs, now, None)?.map_or(Ok(Sent::Written), Err)
+    let sent = send_with(pane, &[], rs, now, None);
+    // the name went with the claude left behind, and a panel may be in front (#3064)
+    if left {
+        crate::name::window_looks(pane);
+    }
+    if crate::data::replaced() {
+        return Ok(Sent::Nested);
+    }
+    sent?.map_or(Ok(Sent::Written), Err)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
@@ -1627,7 +1648,7 @@ pub enum Swept {
     Nothing,
 }
 
-/// The sweep: first the [`heal`], then the formats' write, every window's sums, every session's and the
+/// The sweep: first the [`heal`], then the formats' write, every window's sums, every session's gauge cells and the
 /// fleet's, in batches under [`BATCH_MAX`], each one `if-shell -F 1` call. tmux's hooks run it for what moves
 /// or ends panes with no transition (cockpit.tmux), and the load runs it with no seq. With a seq of
 /// digits it waits [`SWEEP_PAUSE`] first and walks only if no newer event bumped
@@ -1655,7 +1676,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     let mut clauses = vec![format!(" ; {}", defs())];
     clauses.extend(windows.iter().map(|&w| win_sums(w)));
     match tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
-        Ok(s) => clauses.extend(s.split_whitespace().map(|s| sess_sums(&format!("'{s}'")))),
+        Ok(s) => clauses.extend(s.split_whitespace().map(|s| cells(&format!("'{s}'")))),
         Err(e) => refused.push(format!("tmux refused a call: list-sessions: {e}")),
     }
     clauses.push(fleet_sums(last));
