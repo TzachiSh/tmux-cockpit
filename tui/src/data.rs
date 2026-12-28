@@ -126,6 +126,21 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
     Ok(options_and_reads("option read", names, None, &[]).map_err(|f| f.why)?.0)
 }
 
+/// Every global tmux option that is set, by name, with its value: [`global_options`]'s read with no names.
+pub(crate) fn every_global() -> Result<Vec<(String, String)>, String> {
+    let format = format!("{}{READ_END}", option_record("#{option_name}"));
+    let parse = |out: &str| {
+        let line = |l: &str| unended(l)?.split_once('\u{1f}').map(|(n, v)| (n.to_string(), v.to_string()));
+        let all: Option<Vec<_>> = out.strip_suffix('\n').unwrap_or(out).split('\n').map(line).collect();
+        all.ok_or_else(|| Parsed::Cut(cut_words("option read")))
+    };
+    let read = reread(&["show-options", "-g", "-F", &format], "option read", None, parse);
+    read.map(|(all, _)| all).map_err(|e| match e {
+        Reread::Tmux(e) => format!("tmux gave no settings: {e}"),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
+}
+
 /// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
 /// `reads`, all in one tmux call (#2119, #2112): when there are names, one `show-options -g -F`
 /// with no name argument and the [`option_record`] of `#{option_name}`, so every global option's
@@ -1504,7 +1519,7 @@ fn ahead(w: Window, age: u64) -> bool {
 
 /// #1602: a warning line's option as the board reads it: unset is `default`, anything else a
 /// whole number from 0 to 100.
-fn warn_line(v: &str, default: u8) -> Result<u8, String> {
+pub(crate) fn warn_line(v: &str, default: u8) -> Result<u8, String> {
     match v.trim() {
         "" => Ok(default),
         n => Some(n)

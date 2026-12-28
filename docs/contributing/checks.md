@@ -258,7 +258,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | each claude has a name | `a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays` | tests/run.sh |
-| each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are` | tests/run.sh |
+| each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word` | tests/run.sh |
 | each claude has a name, by the tool | `the name tool runs cockpit-msg name for its own claude, and a refusal names why` | mods/cockpit-events/tests/name.test.ts |
 | a window shows its agent's name | `a window has its agent's name, one named by hand keeps its own, and so does the user's own format` | tests/run.sh |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
@@ -272,5 +272,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
+| settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
+| settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |

@@ -40,6 +40,24 @@ fn each_token_shape_is_hidden() {
     for (input, want) in cases {
         assert_eq!(redact(input), (want.to_string(), 1), "{input}");
     }
+    // a flag before a text hides more of it and never less (#3119)
+    let pairs = [
+        ("Bearer abcdefgh", "Bearer [hidden]"),
+        ("secret=\"my long phrase\"", "secret=\"[hidden]\""),
+        ("token: hunter22", "token: [hidden]"),
+        ("password = 'two words' x", "password = '[hidden]' x"),
+        ("-H x-api-key:abcdefgh", "-H x-api-key:[hidden]"),
+        ("\"db_password\": \"abcdefgh\"", "\"db_password\": \"[hidden]\""),
+    ];
+    for (text, alone) in cases.into_iter().chain(pairs) {
+        assert_eq!(hid(text), alone);
+        let (head, tail) = alone.split_once("[hidden]").unwrap();
+        let secret = &text[head.len()..text.len() - tail.len()];
+        for flag in ["--token", "--db-password", "--api-key  ", "--password\n", "--password x --token"] {
+            let out = hid(&format!("run {flag} {text}"));
+            assert!(secret.split(' ').all(|w| !out.contains(w)), "{flag} {text}: {out}");
+        }
+    }
 }
 
 #[test]
@@ -50,6 +68,9 @@ fn a_named_secret_keeps_its_name() {
     );
     assert_eq!(hid("API-KEY = s3cr3t!"), "API-KEY = [hidden]");
     assert_eq!(hid("héllo ✓ token=ñandú42 ok"), "héllo ✓ token=[hidden] ok");
+    assert_eq!(hid("x --db-password hunter2 -v"), "x --db-password [hidden] -v");
+    let plain = "the password field, --token --verbose, --password\nnext, --grep=token main..dev";
+    assert_eq!(hid(plain), plain);
 }
 
 #[test]

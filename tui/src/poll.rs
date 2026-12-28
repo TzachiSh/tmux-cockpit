@@ -347,6 +347,15 @@ pub fn poll_main(args: &[String]) -> i32 {
     128 + sig
 }
 
+/// @cockpit_bg_poll's rule: the seconds between two ticks, None for off. Outer None for any other value, an
+/// unset one too, which [`read_interval`] reads as 10.
+pub(crate) fn every(v: &str) -> Option<Option<u64>> {
+    match v {
+        "off" => Some(None),
+        v => v.parse::<u64>().ok().filter(|&s| s > 0 && all_digits(v)).map(Some),
+    }
+}
+
 /// What an [`INTERVAL`] read gives: the seconds to the next tick, None for off (@cockpit_bg_poll:
 /// 10 when unset, 0, no number or one past u64), and whether the timed
 /// layout save is due by [`due`], which only `timer` runs.
@@ -355,11 +364,10 @@ pub(crate) fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
     let mut f = read.splitn(4, '\x1f');
     let (now, poll, ival) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
     let rec = f.next().unwrap_or("");
-    let every = match poll {
-        "off" => None,
-        p => Some(p.parse::<u64>().ok().filter(|&s| s > 0 && all_digits(p)).unwrap_or(10)),
-    };
-    (every, timer && due(now, ival, rec.strip_suffix('\x1f').unwrap_or(rec)))
+    (
+        every(poll).unwrap_or(Some(10)),
+        timer && due(now, ival, rec.strip_suffix('\x1f').unwrap_or(rec)),
+    )
 }
 
 /// Whether the timed layout save is due: @cockpit_layout_interval `ival`, by
