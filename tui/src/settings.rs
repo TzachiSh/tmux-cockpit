@@ -483,11 +483,15 @@ fn there(path: &Path) -> String {
     format!("{said}, {}", safe(&path.to_string_lossy()))
 }
 
-/// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
-/// name and password of an address.
+/// A value as it is shown: the user's text on one line, with no control character and [`no_secret`].
 fn safe(v: &str) -> String {
-    // the redaction needs the raw text: a key after a newline starts a word there
-    let text = crate::pick::clean(&crate::panel::redact::redact_clean(v).0);
+    crate::pick::clean(&no_secret(v))
+}
+
+/// The user's text with no secret the panel would leave out, and no name and password of an address. It takes the
+/// raw text, as a key after a line break starts a word there.
+fn no_secret(v: &str) -> String {
+    let text = crate::panel::redact::redact_clean(v).0;
     let mut parts = text.split("://");
     let mut out = parts.next().unwrap_or_default().to_string();
     for p in parts {

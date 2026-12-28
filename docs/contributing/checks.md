@@ -90,6 +90,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
+| 5 | Redaction on the road of a repair's preview: a secret in the user's own hooks and status line, after a line break, in quotes, by its key and by the flag before it | `a_secret_in_a_shown_change_is_hidden` | tui/src/settings/claude.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |

@@ -191,6 +191,8 @@ struct Screen {
     /// Cockpit's entries in Claude Code, and what gives them while `install.sh` is asked.
     parts: Vec<Part>,
     look: Option<Receiver<Vec<Part>>>,
+    /// Looks at one Claude folder after a repair: its row, whether claude is asked, and the answer to come.
+    again: Vec<(Part, bool, Receiver<Vec<Part>>)>,
     /// What a check said while `install.sh` was asked, and the row it left the light on: it is said again with
     /// the answer, unless the user went on by then.
     asked: Option<(String, Place)>,
@@ -274,6 +276,7 @@ impl Screen {
             saw,
             parts: vec![],
             look: None,
+            again: vec![],
             asked: None,
             tablet,
             view: View::List,
@@ -564,6 +567,7 @@ impl Screen {
             return;
         }
         self.look = Some(claude::look().1);
+        self.again.clear();
         self.tell();
     }
 
@@ -590,6 +594,7 @@ impl Screen {
 
     /// Takes what `install.sh` said of cockpit's entries, once it did.
     fn take_look(&mut self) {
+        self.take_again();
         let Some(look) = &self.look else { return };
         match look.try_recv() {
             Err(TryRecvError::Empty) => return,
@@ -612,20 +617,47 @@ impl Screen {
         }
     }
 
-    /// Asks `install.sh` again about the folder of `of`.
-    fn look_again(&mut self, of: &Part) {
+    /// Takes the answers of [`Self::look_again`] that are there.
+    fn take_again(&mut self) {
+        let mut new = vec![];
+        self.again.retain(|(of, _, look)| match look.try_recv() {
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+            Ok(parts) => {
+                new.push((of.clone(), parts));
+                false
+            }
+        });
+        if new.is_empty() {
+            return;
+        }
         let place = self.place(self.pick.sel);
-        for p in of.folder.look() {
-            if let Some(row) = self.parts.iter_mut().find(|old| old.name == p.name) {
-                *row = p;
+        for (of, parts) in new {
+            for row in self.parts.iter_mut().filter(|p| p.beside(&of)) {
+                match parts.iter().find(|p| p.name == row.name) {
+                    Some(p) => *row = p.clone(),
+                    None => row.has_hooks(),
+                }
             }
         }
+        self.list();
+        self.go_back(&place);
+    }
+
+    /// Has `install.sh` look again at the folder of `of`, while the screen goes on. Claude is asked only when the
+    /// mod is what `fix` is about.
+    fn look_again(&mut self, of: &Part, fix: claude::Fix) {
         // what was asked before the change may be of the file before it
         if self.look.is_some() {
             self.look = Some(claude::look().1);
         }
-        self.list();
-        self.go_back(&place);
+        let mut ask = matches!(fix, claude::Fix::Mod | claude::Fix::ModOff);
+        self.again.retain(|(old, asks, _)| {
+            let beside = old.beside(of);
+            ask |= beside && *asks;
+            !beside
+        });
+        self.again.push((of.clone(), ask, of.folder.look_again(ask)));
     }
 
     /// Shows what a repair would change.
@@ -636,10 +668,10 @@ impl Screen {
                 self.show(View::Repair(Box::new(p)));
                 return;
             }
-            Ok(p) => Some(Ok(p.said())),
+            Ok(p) => Some(Ok(p.said)),
             Err(why) => Some(Err(why)),
         };
-        self.look_again(part);
+        self.look_again(part, fix);
     }
 
     /// Makes the repair that is shown.
@@ -648,8 +680,15 @@ impl Screen {
             return;
         };
         self.show(View::List);
-        self.said = Some(p.make());
-        self.look_again(&p.part);
+        let made = p.make();
+        if made.is_ok() {
+            let place = self.place(self.pick.sel);
+            self.parts.iter_mut().filter(|old| old.name == p.part.name).for_each(Part::looking);
+            self.list();
+            self.go_back(&place);
+        }
+        self.said = Some(made);
+        self.look_again(&p.part, p.fix);
     }
 
     /// The light stays on the button that was pressed, on whatever row it is now.
@@ -1600,7 +1639,7 @@ pub(super) fn main() -> i32 {
             crate::backend::flush_input();
             continue;
         }
-        let look = s.look.is_some().then_some(LOOK_MS);
+        let look = (s.look.is_some() || !s.again.is_empty()).then_some(LOOK_MS);
         if let Some(wait) = s.wait.looks_for(ms()).into_iter().chain(look).min() {
             let unread = crate::backend::wake_unread();
             match event::poll(std::time::Duration::from_millis(wait)) {
