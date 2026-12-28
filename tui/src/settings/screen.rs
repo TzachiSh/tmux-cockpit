@@ -104,24 +104,18 @@ impl Node {
     }
 }
 
-/// What a button does.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// What a button does, with all that its press needs: no press looks for a setting that may not be there.
 enum Act {
     /// Opens or closes a group.
-    Turn,
-    Change,
-    /// Shows a row that nothing changes, whole.
-    Whole,
-    Reset,
+    Turn(&'static Group, usize),
+    Show(View),
+    /// Shows the command typed for the setting, before it is saved.
+    GoOn(&'static Setting, String),
+    Make(Do),
+    /// Lists what a reset of all changes.
     ResetAll,
     /// Closes the screen.
     Close,
-    /// Saves the word that is chosen, or the text of the box.
-    Save,
-    /// Saves the command that was shown.
-    Sure,
-    /// Resets each value that the list named.
-    AllOfThem,
     Back,
 }
 
@@ -308,12 +302,12 @@ impl Screen {
                         };
                         all.push(Button {
                             opens,
-                            ..button(Act::Change, "Change", how.into())
+                            ..button(Act::Show(self.change(e, s)), "Change", how.into())
                         });
                         all.extend(self.reset(e));
                     }
                     _ => all.push(button(
-                        Act::Whole,
+                        Act::Show(View::Whole),
                         "Show whole",
                         "Shows all of its text. Nothing here changes it.".into(),
                     )),
@@ -323,42 +317,50 @@ impl Screen {
             (View::List, None, _) => {
                 if let Some(Node::Group(g, d)) = self.chosen() {
                     all.push(match self.open[d] == Some(g.name) {
-                        true => button(Act::Turn, "Close group", format!("Closes {}.", g.name)),
-                        false => button(Act::Turn, "Open", format!("Shows what is in {}.", g.name)),
+                        true => button(Act::Turn(g, d), "Close group", format!("Closes {}.", g.name)),
+                        false => button(Act::Turn(g, d), "Open", format!("Shows what is in {}.", g.name)),
                     });
                 }
                 self.reset_all(&mut all);
             }
             (View::Whole, ..) => all.push(button(Act::Back, "Back", String::new())),
-            (View::Both, Some(e), _) => {
+            (View::Both, Some(e), Some(s)) => {
                 all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
                 all.extend(self.reset(e).map(|b| Button {
                     name: "Use the one from tmux.conf",
                     ..b
                 }));
-                all.push(button(Act::Change, "Change", "Another value, saved here.".into()));
+                all.push(button(Act::Show(self.change(e, s)), "Change", "Another value, saved here.".into()));
             }
             (View::Words(at), _, Some(s)) => {
-                let word = s.allowed.words().get(*at).map_or("", |(w, _)| w);
-                all.push(button(Act::Save, "Use it", format!("Saves {word}. It counts {when}.")));
+                all.extend(s.allowed.words().get(*at).map(|(word, _)| {
+                    let line = format!("Saves {word}. It counts {when}.");
+                    button(Act::Make(Do::Set(s.option, word.to_string())), "Use it", line)
+                }));
                 all.push(cancel());
             }
-            (View::Box(..), _, Some(s)) if s.change == Change::AfterShowing => {
-                all.push(button(Act::Save, "Go on", "Shows the whole command before it is saved.".into()));
+            (View::Box(text, _), _, Some(s)) if s.change == Change::AfterShowing => {
+                all.push(button(
+                    Act::GoOn(s, text.clone()),
+                    "Go on",
+                    "Shows the whole command before it is saved.".into(),
+                ));
                 all.push(cancel());
             }
-            (View::Box(..), ..) => {
-                all.push(button(Act::Save, "Save", format!("Saves it. It counts {when}.")));
+            (View::Box(text, _), _, Some(s)) => {
+                let make = Act::Make(Do::Set(s.option, text.clone()));
+                all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
                 all.push(cancel());
             }
             (View::Command(_), ..) if !self.read => {
                 all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
             }
-            (View::Command(_), ..) => all.extend(self.sure(&when)),
+            (View::Command(text), _, Some(s)) => all.extend(self.sure(s, text)),
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
-                all.push(button(Act::AllOfThem, "Reset them", format!("Changes {n} setting{s} at once.")));
+                let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
+                all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
                 all.push(cancel());
             }
             _ => all.push(cancel()),
@@ -370,32 +372,45 @@ impl Screen {
     }
 
     /// The buttons of a command that was read to its end.
-    fn sure(&self, when: &str) -> [Button<Act>; 2] {
-        let save = match &self.view {
-            View::Command(text) if text.is_empty() => button(Act::Sure, "Unset it", format!("It counts {when}.")),
-            _ => button(
-                Act::Sure,
-                "Save this command",
-                format!("Cockpit runs it as it is. It counts {when}."),
-            ),
+    fn sure(&self, s: &'static Setting, text: &str) -> [Button<Act>; 2] {
+        let when = self.counts(s);
+        let (name, line) = match text {
+            "" => ("Unset it", format!("It counts {when}.")),
+            _ => ("Save this command", format!("Cockpit runs it as it is. It counts {when}.")),
         };
         [
-            save,
+            button(Act::Make(Do::Set(s.option, text.into())), name, line),
             button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()),
         ]
     }
 
+    /// Where Change leads.
+    fn change(&self, e: &Entry, s: &Setting) -> View {
+        let words = s.allowed.words();
+        if e.hides.is_some() && matches!(self.view, View::List) {
+            View::Both
+        } else if words.is_empty() {
+            let text = e.raw.clone().unwrap_or_default();
+            let end = text.len();
+            View::Box(text, end)
+        } else {
+            View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
+        }
+    }
+
     fn reset(&self, e: &Entry) -> Option<Button<Act>> {
+        let s = e.setting?;
         let line = match &e.back {
             Some((then, "default")) => format!("Back to {then}, the default."),
             Some((then, from)) => format!("Back to {then}, from {from}."),
-            None if e.changed => {
-                let s = e.setting?;
-                format!("Saves {}, the default. tmux.conf still says {}.", s.shown(s.default), e.now)
-            }
+            None if e.changed => format!("Saves {}, the default. tmux.conf still says {}.", s.shown(s.default), e.now),
             None => return None,
         };
-        Some(button(Act::Reset, "Reset", line))
+        let make = match e.back {
+            Some(_) => Do::Reset(vec![s.option.into()]),
+            None => Do::Set(s.option, s.default.into()),
+        };
+        Some(button(Act::Make(make), "Reset", line))
     }
 
     fn reset_all(&self, to: &mut Vec<Button<Act>>) {
@@ -410,61 +425,28 @@ impl Screen {
 
     /// Whether the screen closes.
     fn act(&mut self, act: Act) -> bool {
-        match (act, self.chosen()) {
-            (Act::Close, _) => return true,
-            (Act::Back, _) => self.back(),
-            (Act::ResetAll, _) => self.list_all(),
-            (Act::Turn, Some(Node::Group(g, depth))) => self.turn(g, depth),
-            _ => {}
-        }
-        let Some(e) = self.entry() else { return false };
-        let s = e.setting;
-        match (act, s) {
-            (Act::Whole, _) => self.show(View::Whole, 0),
-            (Act::Change, Some(s)) => {
-                let words = s.allowed.words();
-                let view = if e.hides.is_some() && matches!(self.view, View::List) {
-                    View::Both
-                } else if words.is_empty() {
-                    let text = e.raw.clone().unwrap_or_default();
-                    let end = text.len();
-                    View::Box(text, end)
-                } else {
-                    View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
-                };
-                self.show(view, 0);
-            }
-            (Act::Reset, Some(s)) => {
-                self.todo = Some(match e.back {
-                    Some(_) => Do::Reset(vec![s.option.into()]),
-                    None => Do::Set(s.option, s.default.into()),
-                });
-            }
-            (Act::Save | Act::Sure, Some(s)) => match &self.view {
-                View::Words(at) => {
-                    self.todo = s.allowed.words().get(*at).map(|(w, _)| Do::Set(s.option, w.to_string()));
+        match act {
+            Act::Close => return true,
+            Act::Back => self.back(),
+            Act::Turn(g, depth) => self.turn(g, depth),
+            Act::Show(view) => self.show(view, 0),
+            Act::ResetAll => self.list_all(),
+            Act::Make(change) => self.todo = Some(change),
+            Act::GoOn(s, text) => match saved::not_taken(s.option, &text) {
+                Some(why) => {
+                    self.said = Some(Err(why));
+                    self.tries += 1;
                 }
-                View::Box(text, _) if s.change == Change::AfterShowing => match saved::not_taken(s.option, text) {
-                    Some(why) => {
-                        self.said = Some(Err(why));
-                        self.tries += 1;
-                    }
-                    None => {
-                        let text = text.clone();
-                        self.show(View::Command(text), 0);
-                    }
-                },
-                View::Box(text, _) | View::Command(text) => self.todo = Some(Do::Set(s.option, text.clone())),
-                _ => {}
+                None => self.show(View::Command(text), 0),
             },
-            (Act::AllOfThem, _) => {
-                if let View::All(list) = &self.view {
-                    self.todo = Some(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
-                }
-            }
-            _ => {}
         }
         false
+    }
+
+    /// Presses the lit button.
+    fn press(&mut self) -> bool {
+        let lit = self.buttons().into_iter().nth(self.lit);
+        lit.is_some_and(|b| self.act(b.act))
     }
 
     fn list_all(&mut self) {
@@ -861,10 +843,12 @@ impl Screen {
         };
         let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
         let (mut lines, mut at) = draw(&self.buttons(), self.lit);
-        if matches!(self.view, View::Command(_)) && !self.read {
+        if let View::Command(text) = &self.view
+            && !self.read
+            && let Some(s) = self.entry().and_then(|e| e.setting)
+        {
             // Save takes no row of the text when it comes
-            let e = self.entry().and_then(|e| e.setting);
-            let more = draw(&self.sure(&e.map(|s| self.counts(s)).unwrap_or_default()), 0).0.len();
+            let more = draw(&self.sure(s, text), 0).0.len();
             let over = more.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
             at.iter_mut().for_each(|(r, _)| r.y += over as u16);
@@ -1076,15 +1060,14 @@ impl Screen {
             return self.pick.key(k, area) == Outcome::Cancel;
         }
         self.said = None;
-        let buttons = self.buttons();
         if !(matches!(k.code, KeyCode::Left | KeyCode::Right) && self.has_arrows())
-            && let Some(lit) = buttons::moved(k.code, self.lit, buttons.len().max(1))
+            && let Some(lit) = buttons::moved(k.code, self.lit, self.buttons().len().max(1))
         {
             self.lit = lit;
             return false;
         }
         if k.code == KeyCode::Enter {
-            return buttons.get(self.lit).is_some_and(|b| self.act(b.act));
+            return self.press();
         }
         if matches!(self.view, View::List) {
             let before = self.place(self.pick.sel);
@@ -1106,6 +1089,8 @@ impl Screen {
             (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
             (View::Box(text, cur), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
                 edit(text, cur, k, ctrl, false);
+                // an Enter after it is meant for the text
+                self.lit = 0;
             }
             (_, c) => {
                 if let Some(top) = crate::chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
@@ -1137,12 +1122,13 @@ impl Screen {
             let hit = |r: &Rect| r.contains((m.column, m.row).into());
             if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
                 let was = std::mem::replace(&mut self.lit, i);
-                if was != i && self.buttons().get(i).is_some_and(|b| b.act == Act::AllOfThem) {
+                let makes = self.buttons().get(i).is_some_and(|b| matches!(b.act, Act::Make(_)));
+                if was != i && makes && matches!(self.view, View::All(_)) {
                     // what it does is read first
                     self.wait.guard_taps(now);
                     return false;
                 }
-                return self.buttons().get(i).is_some_and(|b| self.act(b.act));
+                return self.press();
             }
             let text_at = self.text_at(area, self.feet(th, area).0.len());
             let lines = self.about(th, usize::from(area.width).saturating_sub(2)).len();
@@ -1194,6 +1180,7 @@ impl Screen {
         if let View::Box(to, cur) = &mut self.view {
             self.said = None;
             put(to, cur, &pasted(text, false));
+            self.lit = 0;
         }
     }
 }

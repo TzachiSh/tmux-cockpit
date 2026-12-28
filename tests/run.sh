@@ -5625,15 +5625,21 @@ is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tm
 sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35%*'
 ss_start
 is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv @cockpit_warn_5h)"
+HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket_path},#{pid},0')" \
+    "$COCKPIT_TUI_BIN" settings set @cockpit_warn_7d 25 >/dev/null 2>&1
 "$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
 sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 106*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
+sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sso send-keys C-u cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
