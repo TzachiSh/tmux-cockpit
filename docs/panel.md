@@ -344,10 +344,11 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or
 `Enter` on a template shows all its questions on one screen, each with a box. No
 model is called.
 
-- The folder's box holds the folder this pane works in. When the pane may run on
-  another machine, or tmux gives no folder, the box is empty and says why.
+- A place named `folder`, `project` or `branch` fills itself with what this window has,
+  and you can type over it. What the window does not have leaves the box empty. An empty
+  folder says why: the pane may run on another machine, or tmux gives no folder.
 - Every other box holds the template's default. The line under a box says where its
-  answer comes from: `this pane's folder`, `the template's default` or `typed`. A
+  answer comes from: `from this window`, `the template's default` or `typed`. A
   default can be a path or a name of the project the template was made in.
 - `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
   first `Enter` goes to it and names it, and the next one leaves it empty.

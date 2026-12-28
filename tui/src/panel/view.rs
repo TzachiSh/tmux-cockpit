@@ -961,7 +961,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
             b.head.push(plain(""));
-            let folder = app.pane_folder().map(str::to_string);
+            let (window, no_folder) = (app.here(), app.pane_folder().err());
             for (i, (r, a)) in f.rows().iter().zip(&f.answers).enumerate() {
                 let here = i == f.sel;
                 let mut rows = many(&r.question, w, "", label);
@@ -972,7 +972,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 } else {
                     rows.extend(many(&a.text, w, "", value));
                 }
-                rows.push(styled(th.g.trunc(&format!("{}: {}", r.name, f.source(i, &folder)), w), meta));
+                rows.push(styled(
+                    th.g.trunc(&format!("{}: {}", r.name, f.source(i, &window, no_folder.as_deref())), w),
+                    meta,
+                ));
                 rows.push(plain(""));
                 let t = push_tile(&mut b, rows);
                 b.taps.push((t, Tap::Select(i)));

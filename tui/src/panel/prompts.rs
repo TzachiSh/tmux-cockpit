@@ -46,16 +46,20 @@ pub struct Ctx {
     pub bare_refs: bool,
 }
 
+/// `tmux-cockpit/prompts` in the config folder of [`crate::store::xdg_dir`], where the user's own prompts are.
+pub(crate) fn dir_in(config_home: Option<&str>, home: Option<&str>) -> Option<std::path::PathBuf> {
+    Some(crate::store::xdg_dir(config_home, home, ".config")?.join("tmux-cockpit/prompts"))
+}
+
 /// `name` is the file stem: write, write.examples, write.explore, explain, explain.explore,
 /// template or fix. An override
 /// that exists but cannot be read falls back to `shipped`, and the note says why. With no
 /// config folder ([`crate::store::xdg_dir`]) there is no override (#1597).
 pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
     let var = |k| std::env::var(k).ok();
-    let Some(config) = crate::store::xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config") else {
+    let Some(p) = dir_in(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join(format!("{name}.txt"))) else {
         return (shipped.trim_end_matches('\n').to_string(), None);
     };
-    let p = config.join(format!("tmux-cockpit/prompts/{name}.txt"));
     let (text, note) = match std::fs::read_to_string(&p) {
         Ok(t) => (t, None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (shipped.to_string(), None),

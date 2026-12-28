@@ -40,14 +40,34 @@ pub struct Fill {
     pub kept: Option<String>,
 }
 
+/// What the window has for a place named `folder`, `project` or `branch`. Empty when not known.
+#[derive(Clone, Debug, Default)]
+pub struct Here {
+    pub folder: String,
+    pub project: String,
+    pub branch: String,
+}
+
+impl Here {
+    /// Its value for the place that stands for `own` ([`Form::own`]).
+    fn get(&self, own: &str) -> &str {
+        match own {
+            "folder" => &self.folder,
+            "project" => &self.project,
+            "branch" => &self.branch,
+            _ => "",
+        }
+    }
+}
+
 impl Fill {
-    /// The template `id`, whose file holds `file`, on `folder`, the pane's. Without one that box
-    /// is empty: the template's own is another project's.
-    pub fn new(id: &Id, file: String, folder: Option<&str>) -> Result<Self, String> {
+    /// The template `id`, whose file holds `file`, in the window `here`. What it does not know
+    /// leaves its box empty: the template's own is another project's.
+    pub fn new(id: &Id, file: String, here: &Here) -> Result<Self, String> {
         let form = Form::edit(id, file.clone())?;
-        let first = |r: &Row| match form.is_folder(r) {
-            true => sanitize(folder.unwrap_or_default()).replace('\n', " "),
-            false => r.default.clone(),
+        let first = |r: &Row| match form.own(r) {
+            Some(own) => sanitize(here.get(own)).replace('\n', " "),
+            None => r.default.clone(),
         };
         let answers = form.rows.iter().map(first).map(Answer::new).collect();
         Ok(Self {
@@ -75,12 +95,12 @@ impl Fill {
     }
 
     /// Where the answer `i` comes from, for the person to see which are another project's.
-    /// `folder` is the pane's, or why there is none.
-    pub fn source(&self, i: usize, folder: &Result<String, String>) -> String {
+    /// `no_folder` is why the pane has none.
+    pub fn source(&self, i: usize, here: &Here, no_folder: Option<&str>) -> String {
         let (r, a) = (&self.rows()[i], &self.answers[i].text);
-        match folder {
-            Ok(f) if self.form.is_folder(r) && a == f => "this pane's folder".into(),
-            Err(why) if self.form.is_folder(r) && a.is_empty() => why.clone(),
+        match (self.form.own(r), no_folder) {
+            (Some(own), _) if !a.is_empty() && a == here.get(own) => "from this window".into(),
+            (Some("folder"), Some(why)) if a.is_empty() => why.into(),
             _ if a.is_empty() => "empty".into(),
             _ if *a == r.default => "the template's default".into(),
             _ => "typed".into(),
@@ -179,7 +199,7 @@ impl Fill {
     pub fn restore(v: Value) -> Result<Self, String> {
         let mut o = Obj::of(v)?;
         let [id, file] = tuple(o.take("template")?)?;
-        let mut f = Self::new(&Id::restore(id)?, text(file)?, None)?;
+        let mut f = Self::new(&Id::restore(id)?, text(file)?, &Here::default())?;
         let answers = o.list("answers")?;
         (f.sel, f.touched) = (o.num("sel")?, o.flag("touched")?);
         o.done()?;

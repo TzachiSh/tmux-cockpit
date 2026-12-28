@@ -4,12 +4,12 @@ use super::action::{Hidden, sanitize, state_body, under, under_box, work};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
-use super::fill::Fill;
+use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::past::Past;
-use super::project::Project;
+use super::project::{self, Project};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, for_values, route};
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// The limit of the template form's `p` (#2922).
-const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
 /// A `p` that comes sooner than this after one pressed during that call is the same key held down:
 /// a terminal repeats a key and does not say when it is let go.
 const HELD: Duration = Duration::from_secs(1);
@@ -1914,8 +1914,7 @@ impl App {
         let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
             return;
         };
-        let folder = self.pane_folder();
-        let made = t.seen.clone().and_then(|file| Fill::new(&t.id, file, folder.ok()));
+        let made = t.seen.clone().and_then(|file| Fill::new(&t.id, file, &self.here()));
         match made {
             Ok(mut f) => {
                 f.tablet = self.tablet;
@@ -1923,6 +1922,15 @@ impl App {
                 (self.fill, self.view) = (Some(f), View::Fill);
             }
             Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+        }
+    }
+
+    /// What this window has for the places that fill themselves.
+    pub fn here(&self) -> Here {
+        Here {
+            folder: self.pane_folder().unwrap_or_default().into(),
+            project: self.project().map(|p| project::name(&p)).unwrap_or_default(),
+            branch: self.cap.repo.branch().unwrap_or_default().into(),
         }
     }
 
