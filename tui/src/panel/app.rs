@@ -689,7 +689,7 @@ impl App {
                 } else {
                     ""
                 };
-                self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
+                self.say(Level::Warn, format!("the kept work was dropped: {e}{kept}"));
                 drop_state(state);
             }
         }

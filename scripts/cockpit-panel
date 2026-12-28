@@ -170,7 +170,7 @@ d=''
 # default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
-unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
+unsent_k=0 unsent_why=("the work kept for this pane could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a

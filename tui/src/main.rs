@@ -69,8 +69,8 @@ fn panel(args: &[String]) {
         // counted, not named: a gone pane has no label, and its id tells a person nothing (#1407)
         match gone.split(' ').filter(|p| cockpit_tui::board::is_pane_id(p)).count() {
             0 => {}
-            1 => a.say(app::Level::Info, "dropped a hidden panel whose pane is gone"),
-            n => a.say(app::Level::Info, format!("dropped {n} hidden panels whose panes are gone")),
+            1 => a.say(app::Level::Info, "dropped the work kept for a pane that is gone"),
+            n => a.say(app::Level::Info, format!("dropped the work kept for {n} panes that are gone")),
         }
     }
     if let Some((f, "hidden")) = resume {

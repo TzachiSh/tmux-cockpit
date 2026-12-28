@@ -288,7 +288,7 @@ opens on it, with the line that was being typed, and says how to drop it: `Esc` 
 the list shows. It is [kept as a draft is](#what-a-closed-panel-keeps), for a day.
 `^S` still asks before it replaces another template, and an edit's own file when that
 changed meanwhile. When
-another panel is already hidden on the pane, a tmux buffer gets it as text you can
+work is already kept for the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 
 ### Filling in a template
@@ -427,7 +427,7 @@ is.
   call read, from the repo (as an exploring write's does): `f` asks a follow-up in the same
   thread (the code and every turn are sent again. Nothing is kept between
   panels), and a `<prompt>` the answer ends with can be inserted into or sent
-  to the pane's agent. A pane keeps one hidden panel, so when it has one already,
+  to the pane's agent. A pane keeps the work of one panel, so when it has some already,
   what the ask holds goes to a tmux buffer as it closes.
 - **`c`, a draft for the agent** (#365 child 5, flow A). The answer's `c` opens
   Compose with the answer's `<prompt>`, or else, per the owner's D8, a template:
@@ -1199,7 +1199,7 @@ sends `prefix + f`.
 ## What a closed panel keeps
 
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
-pane brings it back. The files and the notes call it the hidden panel.
+pane brings it back, for a day.
 
 - **Kept with the work:** the draft and its cursor, the output type, the model, the explore toggle
   (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
@@ -1235,15 +1235,15 @@ pane brings it back. The files and the notes call it the hidden panel.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
-- **One state per pane.** `prefix f` on another pane opens a fresh panel and the hidden one stays.
+- **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
   `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
   keys, and with none the note says `the panel key` (#1112).
 - **Stale state is dropped, with a note.** A file older than 24 h
-  (`action::HIDE_AGE`) is refused (`the hidden panel was dropped: it is older
+  (`action::HIDE_AGE`) is refused (`the kept work was dropped: it is older
   than 24 h`), and the wrapper also deletes any older than a day. A hidden
   panel whose pane is gone is deleted the next time the panel opens on any
-  pane of that server, which says `dropped a hidden panel whose pane is gone`
+  pane of that server, which says `dropped the work kept for a pane that is gone`
   or counts them. A corrupt file is refused whole, with the reason in the same note. What it
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **Too much to keep** (over 1 MiB): the text goes to a tmux buffer.
