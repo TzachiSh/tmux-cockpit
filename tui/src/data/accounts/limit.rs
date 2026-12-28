@@ -4,7 +4,7 @@
 //! limit is known here alone. An account's name holds no dot, so no reading has that name. Nothing
 //! removes the file: it closes nothing once its second has passed or its folder has another login,
 //! and the next limit writes it again.
-use super::Login;
+use super::{Login, Whose, whose};
 use std::path::{Path, PathBuf};
 
 /// How long a limit whose answer named no time closes the account: an hour. One that still holds
@@ -28,7 +28,7 @@ pub fn span(word: &str) -> u64 {
 /// `name` closed for `secs` from `now`, for as long as its folder holds `login`, written as the store
 /// writes a file, in the private `accounts/` under `root`, the state folder's `tmux-cockpit/`. `org`
 /// is the organization the answer named, the one of the token it came for: a limit of another
-/// organization than the login's is another account's, and is refused. So is a login with no
+/// organization than the login's is another account's ([`whose`]), and is refused. So is a login with no
 /// organization, which a later one cannot be told from.
 pub(crate) fn write(root: &Path, name: &str, now: u64, secs: u64, login: Option<Login>, org: Option<&str>) -> Result<(), String> {
     let Some(Login { email, org: Some(own) }) = login else {
@@ -36,7 +36,7 @@ pub(crate) fn write(root: &Path, name: &str, now: u64, secs: u64, login: Option<
             "{name}'s folder names no login with an organization, so its limit is not kept"
         ));
     };
-    if org.is_some_and(|o| o != own) {
+    if whose(Some(&own), org) == Whose::Other {
         return Err(format!(
             "{name}'s token belongs to another organization than the login in its folder, so its limit closes nothing"
         ));

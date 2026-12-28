@@ -11,7 +11,8 @@
 // while this claude is in front (#2969), held at the end of a main turn the model answered when
 // it has got none since the session started (#2331), on <account> after a request went out on a
 // token, refused <account> <why> when it refused one, and closed <account> <seconds|unknown> <org|-> when
-// the token was answered with its plan's limit (#3089). A bill that names no account gets no
+// the token was answered with its plan's limit (#3089). token <account> <org|-> asks whose the token
+// is, off an answer on it, and writes on or refused itself (#3088). A bill that names no account gets no
 // mark: agent-state refuses that name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
@@ -37,11 +38,14 @@ const RUN_MS = 1500
 const NESTED = 3
 // Its exit when another program is in front in the pane (#2969).
 const BEHIND = 5
+// Its exit, and why on stdout, for a token of another account (#3088).
+const WRONG = 6
 // The option each mark of account-mod writes.
 const OPTION = {
   mod: '@cockpit_bill_mod',
   said: '@cockpit_bill_said',
   closed: "a file beside the account's reading",
+  token: '@cockpit_bill_said',
 }
 // A header of this name's start is on a 429 of the plan's limit, and on no short throttle's
 // (code.claude.com/docs/en/errors).
@@ -84,6 +88,10 @@ const mine = new Map() // pane -> the CLAUDE_PID the last loaded write named
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 // The panes agent-state answered as a nested claude's (#2797): no more marks, and nothing said.
 const nested = new Set()
+// A token file and its account's login (readToken's mark) -> why the token is another account's
+// (#3088), for a store that cannot keep it.
+const wrong = new Map()
+const asking = new Map() // `<pane> <mark> <org>` -> the token ask that runs now, shared (foreign)
 
 // pathOf: a URL's path, '' for no URL.
 function pathOf(url) {
@@ -118,10 +126,11 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // still going at RUN_MS may have written it. Exit 3 is a nested claude's, which writes nothing on
 // the pane it inherited (#2797): the pane goes in nested, and this call and every later one for
 // it run nothing, say nothing and give null. Every other failure says it was not written. True
-// when this call wrote the word.
+// when this call wrote the word. token's exit 6 gives { wrong }, its why (foreign). how.of is what
+// else the word holds for, so a change of it runs the word again.
 async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
-  const word = words.join(' ')
+  const word = [...words, ...(how.of === undefined ? [] : [how.of])].join(' ')
   if (nested.has(pane)) return null
   if (told.get(at) === word) return false
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
@@ -161,6 +170,7 @@ async function tell($, pane, option, words, how = {}) {
       // #2969: another program is in front in this shell, so the pane's mark is not this claude's to
       // write. It is tried again once the hooks name this claude (lost).
       if (r.exitCode === BEHIND) return null
+      if (r.exitCode === WRONG) return { wrong: r.stdout.split('\n')[0] }
       if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
     } catch {
@@ -291,24 +301,29 @@ async function refuse($, pane, name, why, done = 'Nothing was sent') {
 // UNCHECKED and why: a board that is missing or older than the plugin (exit 3, and agent-state's
 // line naming make tui), another exit, a run that rejects or is still running at RUN_MS, or an exit
 // 0 or 1 without one line of the verb's.
-async function kept($, file) {
+// With `name`, `login` is the board's word for the login in that account's folder (#3088).
+async function kept($, file, name) {
   let r
   try {
-    r = await $.process.run([$.plugin.root + STATE, 'token-kept', file], { timeoutMs: RUN_MS })
+    r = await $.process.run([$.plugin.root + STATE, 'token-kept', file, ...(name ? [name] : [])], { timeoutMs: RUN_MS })
   } catch {
     return { why: `${UNCHECKED}: ${KEPT_REJECTED}` }
   }
   const line = r.stdout.replace(/\n$/, '')
   const one = line !== '' && !line.includes('\n')
-  if (r.exitCode === 0 && one && line.startsWith('file|')) return { sig: line }
+  if (r.exitCode === 0 && one && line.startsWith('file|')) {
+    const [sig, login = '-'] = line.split(' ')
+    return { sig, login }
+  }
   if (r.exitCode === 1 && one) return { why: line }
   const said = r.stderr.split('\n')[0] || `agent-state token-kept exited ${r.exitCode}`
   return { why: `${UNCHECKED}: ${said}` }
 }
 
 // readToken: the token in `file`, checked by kept before and after the read, or why it is refused.
-async function readToken($, file) {
-  const before = await kept($, file)
+// `key` is the file's, and `mark` holds its account's login too: whose the token is depends on both.
+async function readToken($, name, file) {
+  const before = await kept($, file, name)
   if (before.why !== undefined) return before
   let text
   try {
@@ -320,7 +335,8 @@ async function readToken($, file) {
   if (after.sig !== before.sig) return { why: 'the file changed while it was read' }
   const token = text.trim()
   if (!TOKEN.test(token)) return { why: 'it does not hold a setup-token' }
-  return { token, key: `${file}|${before.sig}` }
+  const key = `${file}|${before.sig}`
+  return { token, key, mark: `${key}|${before.login}` }
 }
 
 // plan: the headers a model request goes out with on `name`'s token, or why it is refused.
@@ -330,17 +346,18 @@ async function plan($, name, file, e) {
     return { why: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set' }
   if (!firstParty(e.url))
     return { why: `a model request to ${hostOf(e.url)} is not to ${FIRST_PARTY}` }
-  const t = await readToken($, file)
+  const t = await readToken($, name, file)
   if (t.why !== undefined) return t
   const marks = (await $.store.get(MARKS_KEY)) ?? {}
-  if (typeof marks[t.key] === 'string') return { why: marks[t.key] }
+  const bad = marks[t.key] ?? wrong.get(t.mark) ?? marks[t.mark]
+  if (typeof bad === 'string') return { why: bad }
   const headers = {}
   for (const [k, v] of Object.entries(e.init?.headers ?? {})) {
     const n = k.toLowerCase()
     if (n !== 'authorization' && n !== 'x-api-key') headers[k] = v
   }
   headers.authorization = `Bearer ${t.token}`
-  return { headers, key: t.key }
+  return { headers, key: t.key, mark: t.mark }
 }
 
 // answered: why a switched response refuses the token, and what that means for the next prompt, or
@@ -357,6 +374,44 @@ async function answered($, r, p) {
     return { why: lost, done: 'It was sent once, and the next prompt goes out on it again' }
   }
   return { why, done: 'It was sent once, and nothing more goes on it' }
+}
+
+// orgOf: the organization an answer names, or - for none, or for a value that is no id.
+function orgOf(r) {
+  const org = r.value.headers?.[ORG] ?? ''
+  return /^[0-9a-z][0-9a-z-]{0,63}$/i.test(org) ? org : '-'
+}
+
+// foreign: whether `name`'s token is another account's, by the organization its answer names
+// (#3088), or undefined when nothing was asked. The cockpit compares it with the account's login,
+// and logs whether it could: once for each organization, token file and login, so a new login in the
+// folder asks again. Answers that come together share one ask. The ask writes the pane's mark too, on
+// or refused, so an answer waits for one call; the next request's refusal writes refused again, for a
+// write that tmux did not take. A token that is another account's is refused from the
+// next request on, as after a 401, until the file or the login changes. This answer goes on to
+// Claude Code, as it is paid for.
+async function foreign($, pane, name, r, p) {
+  if (r.deny !== undefined) return undefined
+  const org = orgOf(r)
+  if (org === '-' && r.value.status !== 200) return undefined
+  const at = `${pane} ${p.mark} ${org}`
+  let ask = asking.get(at)
+  if (ask === undefined) {
+    if (told.get(`${pane} token`) === `token ${name} ${org} ${p.mark}`) return undefined
+    ask = tell($, pane, 'token', ['token', name, org], { of: p.mark }).finally(() => asking.delete(at))
+    asking.set(at, ask)
+  }
+  const said = await ask
+  if (said === true) told.set(`${pane} said`, `on ${name}`)
+  if (!said?.wrong) return false
+  wrong.set(p.mark, said.wrong)
+  try {
+    const marks = (await $.store.get(MARKS_KEY)) ?? {}
+    await $.store.set(MARKS_KEY, { ...marks, [p.mark]: said.wrong })
+  } catch {
+    // wrong holds it while this claude runs, and the next claude's first answer finds it again
+  }
+  return true
 }
 
 // load: the loaded write, started and not awaited, one at a time for a pane.
@@ -413,8 +468,10 @@ async function engine($, e, next) {
   const r = await next({ ...e, init: { ...e.init, headers: p.headers } })
   const a = await answered($, r, p)
   if (a !== undefined) return refuse($, pane, name, a.why, a.done)
+  const other = await foreign($, pane, name, r, p)
+  if (other) return r
   await limited($, pane, name, r)
-  if (r.deny === undefined) await tell($, pane, 'said', ['on', name])
+  if (r.deny === undefined && other === undefined) await tell($, pane, 'said', ['on', name])
   return r
 }
 
@@ -430,10 +487,9 @@ async function limited($, pane, name, r) {
   const headers = r.value.headers ?? {}
   if (!Object.keys(headers).some(h => h.startsWith(LIMIT))) return
   const after = headers['retry-after'] ?? ''
-  const org = headers[ORG] ?? ''
   told.delete(`${pane} closed`) // a limit met again closes the account again
   const secs = /^[0-9]{1,9}$/.test(after) ? after : 'unknown'
-  await tell($, pane, 'closed', ['closed', name, secs, /^[0-9a-f][0-9a-f-]{0,63}$/i.test(org) ? org : '-'])
+  await tell($, pane, 'closed', ['closed', name, secs, orgOf(r)])
 }
 
 export const account = on => {
