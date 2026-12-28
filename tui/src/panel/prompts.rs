@@ -13,6 +13,7 @@ pub const WRITE_EXPLORE: &str = include_str!("../../prompts/write.explore.txt");
 /// folder (#1647, #1649), so an Explain that reads nothing sends the Explain prompt alone.
 pub const EXPLAIN_EXPLORE: &str = include_str!("../../prompts/explain.explore.txt");
 pub const ASK_CODE: &str = include_str!("../../prompts/ask-code.txt");
+pub const TEMPLATE: &str = include_str!("../../prompts/template.txt");
 
 /// The write and Explain file stems [`load`] reads, under the config's prompts
 /// folder: their loaders below read these names, and [`WRITE_FILES`] and
@@ -45,8 +46,8 @@ pub struct Ctx {
     pub bare_refs: bool,
 }
 
-/// `name` is the file stem: write, write.examples, write.explore, explain, explain.explore or
-/// fix. An override
+/// `name` is the file stem: write, write.examples, write.explore, explain, explain.explore,
+/// template or fix. An override
 /// that exists but cannot be read falls back to `shipped`, and the note says why. With no
 /// config folder ([`crate::store::xdg_dir`]) there is no override (#1597).
 pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
@@ -143,6 +144,12 @@ pub fn explain_explore_noted() -> (String, Option<String>, String) {
 
 pub fn fix_noted() -> (String, Option<String>) {
     let (t, note) = load("fix", FIX);
+    (render(&t, None), note)
+}
+
+/// The template form's `p` (#2922); `template.txt` under the config dir overrides it.
+pub fn template_noted() -> (String, Option<String>) {
+    let (t, note) = load("template", TEMPLATE);
     (render(&t, None), note)
 }
 
