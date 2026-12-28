@@ -2579,7 +2579,7 @@ fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &s
 /// a tile draws it. `no reading` for an account with none, and `reset since its reading` for one
 /// whose every window has reset since. A file that cannot be read, or whose text is not a
 /// reading, says so with the text.
-pub fn account_lines(accounts: &[(&str, &str)], said: impl Fn(&str) -> crate::data::accounts::Said) -> Vec<String> {
+fn account_lines(accounts: &[(&str, &str)], said: impl Fn(&str) -> crate::data::accounts::Said) -> Vec<String> {
     use crate::data::accounts::Said;
     let w = accounts.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0);
     let dw = accounts.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);

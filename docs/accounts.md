@@ -205,6 +205,11 @@ set -g @cockpit_pool "main 2 3"
 It takes the first account in that order that is not the pane's own and is not closed, as
 `cockpit-tui accounts` lists it.
 
+When the conversation goes on under the new account and that account belongs to another organization,
+Anthropic can [refuse it with a
+403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403).
+Then switch back to the first account, or send `/clear` for a new conversation.
+
 When the pane's claude has the account mod loaded
 ([Switch through the account mod](#switch-through-the-account-mod)), the switch restarts nothing.
 It bills the pane to that account, and the mod sends the pane's next model requests on the
