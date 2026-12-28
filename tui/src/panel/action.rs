@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 4, #278).
+//! hidden panel (version 5, #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 4";
+const HIDE_HEAD: &str = "cockpit-panel-state 5";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -333,8 +333,7 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
-    // the form that adds a place to them leads back to them
-    if let (View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Form, Some(r)) = (view, &a.reuse) {
+    if let (View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. }, Some(r)) = (view, &a.reuse) {
         j["reuse"] = r.state(view_out(&r.back)?)?;
     }
     // a draft kept from under the boxes opens on Compose, which has no answers
@@ -403,7 +402,10 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let from = from.filter(|v| !matches!(v, View::Busy | View::Error { .. }));
     let typed = from.filter(|v| matches!(v, View::Input { text, .. } if !text.trim().is_empty()));
     let form = app.form.as_ref().filter(|f| from == Some(&View::Form) && f.unsaved());
-    let changes = matches!(from, Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. }));
+    let changes = matches!(
+        from,
+        Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. })
+    );
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
     let fill = app.fill.as_ref().filter(|f| f.touched);
     let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
@@ -486,13 +488,8 @@ impl Work<'_> {
         } else {
             ("^U in Compose", "^U in Compose")
         };
-        let up = if self.app.reuse.is_some() {
-            "Esc to its changes"
-        } else {
-            "Esc to the list"
-        };
         let parts = [
-            (self.form.is_some(), "template", up, up),
+            (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
             (self.reuse.is_some(), "reusable text", "Esc until its text", "Esc until its text"),
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
@@ -647,6 +644,8 @@ fn view_out(v: &View) -> Option<Value> {
         View::Change => json!({"v": "change"}),
         // its file is read again by the next Save
         View::Name | View::Taken { .. } => json!({"v": "name"}),
+        // nothing is typed there
+        View::Words { .. } => json!({"v": "reuse", "sel": 0}),
         // the lists are read again from their folders
         View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
@@ -1030,7 +1029,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 4 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file of version 5 for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1038,7 +1037,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 4 state file".into());
+        return Err("not a version 5 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
@@ -1103,7 +1102,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         _ => None,
     };
     let reuse = match (&view, o.0.remove("reuse")) {
-        (View::Reuse { .. } | View::Change | View::Name | View::Form, Some(v)) => {
+        (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
             let n = r.plan().map_or(0, |p| (p.edits.len() + p.left.len()).max(1));
             if matches!(&view, View::Reuse { sel, .. } if *sel >= n) {

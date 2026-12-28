@@ -6,7 +6,7 @@ use cockpit_tui::panel::action::{hide_body, read_hidden, work};
 use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -421,20 +421,34 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     assert!(copy.contains("In <<folder>> run <<check_command_2>>, token <<secret>>."), "{copy}");
     press(&mut b, &[KeyCode::Esc]);
     assert_eq!(new(&b), kept, "the name goes back to the changes");
-    // a name that no file can have stays in its box, and takes nothing with it on the way to the form
+    // a name that no file can have stays in its box
     press(&mut b, &[KeyCode::Enter]);
     write(&mut b, " v1.2 דף");
-    press(&mut b, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
-    assert!(b.view == View::Form && b.note.as_ref().unwrap().text.contains("left out"));
+    // words picked by hand become a place, which no closed panel and no reply of Claude's takes away
+    press(&mut b, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::End]);
+    b.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+    press(&mut b, &[KeyCode::Enter]);
+    write(&mut b, "rule");
     let mut b = again(&b);
-    assert!(b.view == View::Form && b.form.as_ref().unwrap().name.is_empty());
-    press(&mut b, &[KeyCode::Esc, KeyCode::Esc]);
+    assert_eq!((&b.view, b.boxes().unwrap().text(2)), (&View::Change, "not push"));
+    press(&mut b, &[KeyCode::Enter]);
+    let kept = kept.replace("not push", "<rule>");
+    let body = hide_body(&b, 1_800_000_000).unwrap();
+    let mut b = again(&b);
     assert_eq!((new(&b), b.reuse.as_ref().unwrap().name.text(0)), (kept.clone(), "a page v1.2 דף"));
+    let mine = "\"mine\":[[[";
+    assert!(body.contains(mine));
+    std::fs::write(&state, body.replace(mine, "\"mine\":[[[0,9999],[")).unwrap();
+    assert!(read_hidden(&state, "%3", 1_800_000_000).is_err(), "a place past the text");
     // a second try with no changes keeps those that were paid for
     std::fs::write(rig.dir.join("out"), "<edits></edits>").unwrap();
     press(&mut b, &[KeyCode::BackTab, KeyCode::Enter]);
     call(&mut b);
     assert_eq!(new(&b), kept);
+    std::fs::write(rig.dir.join("out"), &good).unwrap();
+    press(&mut b, &[KeyCode::Enter]);
+    call(&mut b);
+    assert_eq!(new(&b), "In <folder> run <check command>, token <secret>. Do <rule>.");
     press(&mut b, &[KeyCode::Esc]);
     assert!(b.again().is_some(), "a paid answer is not dropped unasked");
     press(&mut b, &[KeyCode::Esc]);

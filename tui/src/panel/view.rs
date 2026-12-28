@@ -6,6 +6,7 @@ use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::{Field, Form};
+use super::words::{Cell, Picks};
 use crate::buttons;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
@@ -166,6 +167,8 @@ struct Body {
     more: bool,
     /// Line ranges a tap selects or picks, in tablet mode.
     taps: Vec<((usize, usize), Tap)>,
+    /// The same for a part of one line, by its columns.
+    cells: Vec<Cell>,
     /// Confirm's yes and no, drawn big above the tap buttons in tablet mode.
     big: Vec<(String, Tap)>,
 }
@@ -679,6 +682,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         count: false,
         more: false,
         taps: vec![],
+        cells: vec![],
         big: vec![],
     };
     // a tall tile's text sits inside its box
@@ -1070,7 +1074,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("^E", scope),
                 ("^K", pin),
                 ("^X", "delete"),
-                ("^T", "template"),
                 ("F1", "keys"),
                 ("esc", "home"),
             ]);
@@ -1119,6 +1122,31 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
+        }
+        View::Words { from, to, .. } => {
+            let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
+                return b;
+            };
+            let p = Picks::new(plan, g.place);
+            b.head.push(plain(""));
+            b.head.extend(many("Which words change from use to use?", w, "", label));
+            b.head.push(plain(""));
+            let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
+            let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
+            // both ends of a pick are on screen when there is room, the end the keys are on in any case
+            let row = |i: &usize| cells.get(*i).map_or(0, |c| c.0);
+            b.sel = Some((row(from).min(row(to)), row(from).max(row(to)) + 1));
+            b.cursor = Some(row(to));
+            (b.lines, b.count) = (lines, true);
+            b.cells.clone_from(&cells);
+            *app.cells.borrow_mut() = cells;
+            b.footer = row_hints(
+                "",
+                &[
+                    (&format!("{}{}", g.key_sides, g.key_updown), "a word"),
+                    ("Shift+arrows", "more words"),
+                ],
+            );
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1536,6 +1564,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
         View::Change => return Some(format!("Make it reusable {rule} one change")),
         View::Name => return Some(format!("Make it reusable {rule} name it")),
+        View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
         View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
@@ -1652,6 +1681,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", &left),
             quit,
         ],
+        View::Words { .. } => vec![
+            s(&format!("{lr} {}", g.key_updown), "the next word, or the row above or below"),
+            s("Shift+arrows", "take more words, or fewer"),
+            s("PgUp PgDn", "move a page"),
+            row[2].clone(),
+            help,
+            s("esc", "back, with nothing picked"),
+            s("^C", "close the panel; the changes are kept"),
+        ],
         View::Taken { .. } => vec![
             row[0].clone(),
             row[1].clone(),
@@ -1724,7 +1762,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^E", "see all projects, or this project alone"),
             s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
-            s("^T", "make a template of it"),
             s("F1", "this help"),
             s("esc", "back to home"),
             s("^C", "close the panel"),
@@ -1923,6 +1960,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
+        b.cells.iter_mut().for_each(|c| c.0 += n);
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
@@ -2054,6 +2092,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             });
         }
         (total, room) = (0, at.height as usize);
+    }
+    for (i, (row, from, to)) in b.cells.into_iter().enumerate() {
+        if (top..last).contains(&row) {
+            hits.push(Hit {
+                at: Rect::new(inner.x + from as u16, inner.y + (head + row - top) as u16, (to - from) as u16, 1),
+                tap: Tap::Select(i),
+            });
+        }
     }
     for ((s, e), tap) in b.taps {
         let (s, e) = (s.max(top), e.min(last));

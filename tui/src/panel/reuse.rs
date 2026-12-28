@@ -18,6 +18,9 @@ const PLACES_MAX: usize = 5;
 /// The most [`HIDDEN`]s of a text: a template marks each place with a character of its own.
 const HIDDEN_MAX: usize = 90;
 
+/// The reply of a plan nobody asked Claude for.
+const NO_EDITS: &str = "<edits></edits>";
+
 /// The most text that is sent.
 pub const SENT_MAX: usize = 64 * 1024;
 
@@ -42,10 +45,39 @@ pub struct Edit {
     pub why: String,
     /// Off, the old words stay.
     pub on: bool,
+    /// A person picked its words (#3164), so no reply of Claude's takes it away.
+    pub mine: bool,
     /// Where the old words are, more than once only for a place.
     at: Vec<Range<usize>>,
     /// The words it names, without the blanks around them: where a person's own new words go.
     words: Range<usize>,
+}
+
+impl Edit {
+    /// Where its words begin in the text.
+    pub fn start(&self) -> usize {
+        self.words.start
+    }
+
+    pub fn is_place(&self) -> bool {
+        self.kind != Kind::Wording
+    }
+
+    /// The place of a person's own words, which are at `at` in `text`.
+    fn picked(text: &str, at: Vec<Range<usize>>, name: String, question: String, first: String) -> Self {
+        Self {
+            kind: Kind::Place,
+            old: text[at[0].clone()].into(),
+            new: name,
+            question,
+            first,
+            why: String::new(),
+            on: true,
+            mine: true,
+            words: at[0].clone(),
+            at,
+        }
+    }
 }
 
 /// A piece of the text: as it was, or what an edit put there.
@@ -132,8 +164,9 @@ fn gap(text: &str, r: &Range<usize>) -> Range<usize> {
 }
 
 impl Plan {
-    /// The edits of the reply `out` on `text`, which is [`shown`]. `Err` says why there are none.
-    pub fn new(text: String, here: &Here, out: &str) -> Result<Self, &'static str> {
+    /// The edits of the reply `out` on `text`, which is [`shown`], beside the person's own, `mine`. `Err`
+    /// says why there are none.
+    pub fn new(text: String, here: &Here, out: &str, mine: Vec<Edit>) -> Result<Self, &'static str> {
         let Some(all) = parse::changes(out) else {
             return Err("Claude's answer was cut off or cannot be read, so nothing was changed");
         };
@@ -156,10 +189,12 @@ impl Plan {
                 first: String::new(),
                 why: "a secret is never saved".into(),
                 on: true,
+                mine: false,
                 words: h.clone(),
                 at: vec![h],
             });
         }
+        p.edits.extend(mine);
         for c in all {
             match p.check(&c, here) {
                 Ok(e) => p.edits.push(e),
@@ -170,8 +205,48 @@ impl Plan {
             return Err("the changes do not fit your text, so nothing was changed");
         }
         // as the screen lists them: the places, then the wording, each as the text has them
-        p.edits.sort_by_key(|e| (e.kind == Kind::Wording, e.at[0].start));
+        p.sort();
         Ok(p)
+    }
+
+    fn sort(&mut self) {
+        self.edits.sort_by_key(|e| (e.kind == Kind::Wording, e.at[0].start));
+    }
+
+    /// Where the words at `r` become a place when a person picks them: there, and wherever else they
+    /// stand and no edit has them.
+    pub fn picks(&self, r: &Range<usize>) -> Vec<Range<usize>> {
+        let mut at = found(&self.text, &self.text[r.clone()]);
+        if !at.contains(r) {
+            at = vec![r.clone()];
+        }
+        let taken = |a: &Range<usize>| self.edits.iter().flat_map(|e| &e.at).any(|o| meet(a, o));
+        at.retain(|a| !taken(a));
+        at
+    }
+
+    /// Makes the words at `r` a place, and gives which edit that is.
+    fn pick(&mut self, r: &Range<usize>, here: &Here) -> Result<usize, String> {
+        let at = self.picks(r);
+        if !at.contains(r) {
+            return Err("some of these words are in a change that was taken back: put it back in, or pick others".into());
+        }
+        if self.edits.iter().filter(|e| e.is_place()).count() >= SLOTS.count() {
+            return Err(format!("a template has at most {} places", SLOTS.count()));
+        }
+        let words = &self.text[r.clone()];
+        let own = here.all().into_iter().find(|(_, v)| !v.is_empty() && *v == words);
+        let e = match own {
+            Some((k, _)) => Edit::picked(&self.text, at, self.free(k), format!("Which {k}?"), String::new()),
+            None => {
+                let first = words.split_whitespace().collect::<Vec<_>>().join(" ");
+                Edit::picked(&self.text, at, self.free("value"), "Which one?".into(), first)
+            }
+        };
+        self.edits.push(e);
+        self.sort();
+        let there = |e: &Edit| e.at.contains(r);
+        Ok(self.edits.iter().position(there).unwrap_or(0))
     }
 
     /// Whether the text is the same again with the old words of every edit.
@@ -222,7 +297,7 @@ impl Plan {
             return Err("it goes on past the end of a sentence or a line");
         } else if place_name(&c.new).is_err() {
             return Err("its name cannot be used");
-        } else if self.edits.iter().filter(|e| e.kind == Kind::Place).count() >= PLACES_MAX {
+        } else if self.edits.iter().filter(|e| e.kind == Kind::Place && !e.mine).count() >= PLACES_MAX {
             return Err("there are five places already");
         }
         // the panel fills these, so the value decides about the name and not Claude
@@ -245,6 +320,7 @@ impl Plan {
             first: String::new(),
             why: c.why.replace('\n', " "),
             on: true,
+            mine: false,
             at,
             words,
         })
@@ -318,6 +394,21 @@ impl Plan {
         out
     }
 
+    /// [`Plan::parts`] with the edits that are on, and where in the text each begins.
+    pub fn pieces(&self) -> Vec<(usize, Part<'_>)> {
+        let mut from = 0;
+        let one = |p: Part<'_>| match p {
+            Part::Kept(t) => t.len(),
+            Part::New(e) => e.at[0].len(),
+        };
+        let mut all = vec![];
+        for p in self.parts(|e| e.on) {
+            all.push((from, p));
+            from += one(p);
+        }
+        all
+    }
+
     /// The text with `f` for each edit that is `on`.
     fn build(&self, on: impl Fn(&Edit) -> bool, f: impl Fn(&Edit) -> String) -> String {
         let one = |p: Part| match p {
@@ -364,7 +455,7 @@ impl Plan {
 
     /// Whether Claude has a change in it. The places of secrets are the panel's own.
     fn found(&self) -> bool {
-        self.edits.iter().any(|e| e.kind != Kind::Hidden)
+        self.edits.iter().any(|e| e.kind != Kind::Hidden && !e.mine)
     }
 
     /// Takes the edit `i` back or puts it in again. `Err` says why not.
@@ -385,6 +476,15 @@ pub fn spaced(name: &str) -> String {
     name.replace('_', " ")
 }
 
+/// A change that is open in its boxes.
+#[derive(Clone)]
+pub struct Open {
+    pub at: usize,
+    pub boxes: Boxes,
+    /// Its words were just picked: it goes again when it is not kept.
+    pub fresh: bool,
+}
+
 /// "Reuse it" from the button to the saved template.
 #[derive(Clone)]
 pub struct Reuse {
@@ -397,10 +497,10 @@ pub struct Reuse {
     pub kept: bool,
     /// The call is out.
     pub asking: bool,
-    /// Claude's reply, and what it became.
-    pub done: Option<(String, Plan)>,
-    /// The change that is open, and its boxes.
-    pub one: Option<(usize, Boxes)>,
+    /// Claude's reply, none when only a person made changes, and what it became.
+    pub done: Option<(Option<String>, Plan)>,
+    /// The change that is open.
+    pub one: Option<Open>,
     /// The template's name, what it is for and, in words, whom.
     pub name: Boxes,
     pub owner: Owner,
@@ -449,11 +549,40 @@ impl Reuse {
     /// Takes the reply. After an `Err` the changes of an earlier reply are still there, also when this
     /// one has none.
     pub fn take(&mut self, out: String) -> Result<(), &'static str> {
-        let plan = Plan::new(self.text.clone(), &self.here, &out)?;
+        let mine = self.plan().map(|p| p.edits.iter().filter(|e| e.mine).cloned().collect());
+        let plan = Plan::new(self.text.clone(), &self.here, &out, mine.unwrap_or_default())?;
         if !plan.found() && self.plan().is_some_and(Plan::found) {
             return Err("Claude found nothing that fits this time, so the changes you had are still here");
         }
-        self.done = Some((out, plan));
+        self.done = Some((Some(out), plan));
+        Ok(())
+    }
+
+    /// Starts with no change and no call, for places made by hand.
+    pub fn by_hand(mut self) -> Result<Self, &'static str> {
+        self.asking = false;
+        self.done = Some((None, Plan::new(self.text.clone(), &self.here, NO_EDITS, vec![])?));
+        Ok(self)
+    }
+
+    /// Claude was asked, so there is something that was paid for.
+    pub fn asked(&self) -> bool {
+        self.done.as_ref().is_some_and(|(reply, _)| reply.is_some())
+    }
+
+    /// Makes the words at `r` a place and opens it.
+    pub fn pick(&mut self, r: &Range<usize>) -> Result<(), String> {
+        let Some((_, plan)) = &mut self.done else { return Ok(()) };
+        let at = plan.pick(r, &self.here)?;
+        let e = &plan.edits[at];
+        // the panel fills one of its own names; any other is the person's to give
+        let name = if e.first.is_empty() { spaced(&e.new) } else { String::new() };
+        let boxes = Boxes::new(&[
+            ("Place", "a name, such as page", &name),
+            ("Question", "", &e.question),
+            ("Starts with", "empty", &e.first),
+        ]);
+        self.one = Some(Open { at, boxes, fresh: true });
         Ok(())
     }
 
@@ -474,26 +603,32 @@ impl Reuse {
                 ("Starts with", "empty", &e.first),
             ]),
         };
-        self.one = Some((i, boxes));
+        self.one = Some(Open {
+            at: i,
+            boxes,
+            fresh: false,
+        });
         true
     }
 
     /// The change that is open.
     pub fn edit(&self) -> Option<&Edit> {
-        self.plan()?.edits.get(self.one.as_ref()?.0)
+        self.plan()?.edits.get(self.one.as_ref()?.at)
     }
 
     /// Closes the open change and puts it in the text as its boxes have it, or with `keep` false takes it
     /// back. After an `Err` it is still open.
     pub fn close(&mut self, keep: bool) -> Result<(), String> {
-        let (Some((i, b)), Some((_, plan))) = (&self.one, &mut self.done) else {
+        let (Some(Open { at, boxes: b, fresh }), Some((_, plan))) = (&self.one, &mut self.done) else {
             return Ok(());
         };
-        if keep && b.touched() {
-            plan.correct(*i, b.text(0), b.text(1), b.text(2))?;
+        if keep && (b.touched() || *fresh) {
+            plan.correct(*at, b.text(0), b.text(1), b.text(2))?;
         }
-        if plan.edits[*i].on != keep {
-            plan.flip(*i)?;
+        if *fresh && !keep {
+            plan.edits.remove(*at);
+        } else if plan.edits[*at].on != keep {
+            plan.flip(*at)?;
         }
         self.one = None;
         Ok(())
@@ -518,7 +653,7 @@ impl Reuse {
     /// It for a person to read, with what is typed in a change that is open.
     pub fn plain(&self) -> String {
         let form = self.form().map(|f| f.plain()).unwrap_or_default();
-        let open = self.one.iter().filter(|(_, b)| b.touched()).flat_map(|(_, b)| &b.all);
+        let open = self.one.iter().filter(|o| o.boxes.touched()).flat_map(|o| &o.boxes.all);
         let open: String = open.map(|l| format!("\nnot kept yet, {}: {}", l.label, l.text)).collect();
         let refused = match self.name.text(0) {
             name if !name.is_empty() && self.named().is_err() => format!("\nnot kept yet, Name: {name}"),
@@ -527,14 +662,15 @@ impl Reuse {
         form + &open + &refused
     }
 
-    /// Claude has changes in it, or the panel a place for a secret.
+    /// There are changes in it, or the panel's place for a secret.
     pub fn changes(&self) -> bool {
         self.plan().is_some_and(|p| !p.edits.is_empty())
     }
 
     /// Leaving it would lose something: changes that were paid for, or what was typed on any of its screens.
     pub fn unsaved(&self) -> bool {
-        self.changes() || self.name.touched() || self.one.as_ref().is_some_and(|(_, b)| b.touched())
+        let made = |p: &Plan| p.edits.iter().any(|e| self.asked() || e.mine);
+        self.plan().is_some_and(made) || self.name.touched() || self.one.as_ref().is_some_and(|o| o.boxes.touched())
     }
 
     /// For a hidden panel's state, with `back` as its writer gives it. [`Reuse::restore`] reads it.
@@ -542,12 +678,43 @@ impl Reuse {
         let (reply, plan) = self.done.as_ref()?;
         let edit = |e: &Edit| json!([e.on, e.new, e.question, e.first]);
         let edits: Vec<_> = plan.edits.iter().map(edit).collect();
-        let one = self.one.as_ref().map(|(i, b)| json!([i, b.state()]));
+        let one = self.one.as_ref().map(|o| json!([o.at, o.boxes.state(), o.fresh]));
+        let ends = |e: &Edit| e.at.iter().map(|r| [r.start, r.end]).collect::<Vec<_>>();
+        let mine: Vec<_> = plan.edits.iter().filter(|e| e.mine).map(ends).collect();
         let Here { folder, project, branch } = &self.here;
         Some(json!({
             "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "kept": self.kept, "reply": reply,
-            "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
+            "mine": mine, "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
         }))
+    }
+
+    /// A person's own place read back from where its words are, `before` being the ones before it.
+    fn mine(&self, v: Value, before: &[Edit]) -> Result<Edit, String> {
+        let Value::Array(all) = v else {
+            return Err("a place with no words".into());
+        };
+        let mut at = vec![];
+        for v in all {
+            let [a, b] = tuple(v)?;
+            at.push(num(a)?..num(b)?);
+        }
+        let hidden = self.text.match_indices(HIDDEN).map(|(i, h)| i..i + h.len());
+        let taken: Vec<_> = hidden.chain(before.iter().flat_map(|e| e.at.clone())).collect();
+        let words = at.first().and_then(|r| self.text.get(r.clone())).filter(|w| !w.trim().is_empty());
+        let fits = |i: usize| {
+            let r = &at[i];
+            self.text.get(r.clone()) == words && !taken.iter().any(|t| meet(r, t)) && (i == 0 || at[i - 1].end <= r.start)
+        };
+        if words.is_none() || !(0..at.len()).all(fits) {
+            return Err("a place whose words are not in the text".into());
+        }
+        Ok(Edit::picked(
+            &self.text,
+            at,
+            format!("mine_{}", before.len()),
+            String::new(),
+            String::new(),
+        ))
     }
 
     /// The reply is checked again as when it came, so no odd state gets an edit past the checks.
@@ -564,7 +731,16 @@ impl Reuse {
         }
         let mut r = Self::new(&text, here, back, o.flag("kept")?);
         r.asking = false;
-        r.take(o.text("reply")?)?;
+        let mut mine = vec![];
+        for v in o.list("mine")? {
+            mine.push(r.mine(v, &mine)?);
+        }
+        let reply = match o.take("reply")? {
+            Value::Null => None,
+            v => Some(text_of(v)?),
+        };
+        let plan = Plan::new(r.text.clone(), &r.here, reply.as_deref().unwrap_or(NO_EDITS), mine)?;
+        r.done = Some((reply, plan));
         let edits = o.list("edits")?;
         let mut plan = r.plan().cloned().ok_or("changes with no reply")?;
         if edits.len() != plan.edits.len() {
@@ -585,11 +761,14 @@ impl Reuse {
         }
         r.done = r.done.map(|(reply, _)| (reply, plan));
         if let v @ Value::Array(_) = o.take("one")? {
-            let [i, boxes] = tuple(v)?;
+            let [i, boxes, fresh] = tuple(v)?;
             if !r.open(num(i)?) {
                 return Err("a change that is not there".into());
             }
-            r.one.as_mut().map_or(Ok(()), |(_, b)| b.restore(boxes))?;
+            let fresh = fresh.as_bool().ok_or("a bad mark on a change")?;
+            let one = r.one.as_mut().ok_or("a change that is not there")?;
+            one.boxes.restore(boxes)?;
+            one.fresh = fresh && r.done.as_ref().is_some_and(|(_, p)| p.edits[one.at].mine);
         }
         r.name.restore(o.take("name")?)?;
         r.owner = Owner::restore(o.take("for")?)?;
@@ -628,7 +807,7 @@ mod tests {
             edit("place", "push. Do not", "z"),
         ];
         let out = format!("<edits>\n{}\n</edits>", all.join("\n"));
-        let mut p = Plan::new(shown(text), &here, &out).unwrap();
+        let mut p = Plan::new(shown(text), &here, &out, vec![]).unwrap();
         let new =
             "In <<folder>> run <<other branch>>. The key is token=<<secret>>\n\nקוד: ב-<<folder>>, on pay-v2. Do not push. Do not push.";
         assert_eq!(p.marked(["<<", ">>"]), new);
@@ -654,6 +833,6 @@ mod tests {
         assert_eq!(p.marked(["<<", ">>"]), new);
         p.edits.iter_mut().for_each(|e| e.on = false);
         assert_eq!(p.marked(["<<", ">>"]), shown(text));
-        assert!(Plan::new(shown(text), &here, out.strip_suffix("</edits>").unwrap()).is_err());
+        assert!(Plan::new(shown(text), &here, out.strip_suffix("</edits>").unwrap(), vec![]).is_err());
     }
 }
