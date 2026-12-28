@@ -4214,25 +4214,25 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
-/// sandbox, its flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
-/// ([`bill_why`](crate::resume::bill_why)) and flags a save cannot pass again
+/// sandbox, the account mod's bill ([`bill_why`](crate::resume::bill_why)), its flags
+/// ([`resume_flags`](crate::layout::resume_flags)) and flags a save cannot pass again
 /// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
 /// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
 fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
     let found = crate::data::accounts::read().map_err(Refusal::Unreadable)?;
     let read =
         crate::data::restart_read(pane, &found.accounts).ok_or_else(|| Refusal::Unreadable(format!("{pane} is gone or runs no agent")))?;
+    if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
+        return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
+    }
+    if !read.bill.is_empty() {
+        return Err(Refusal::Billed(crate::resume::bill_why(&read.bill)));
+    }
     let layout = read
         .layout
         .as_ref()
         .ok_or_else(|| Refusal::Unreadable("tmux's row of it is not one a layout save reads".into()))?;
-    if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
-        return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
-    }
     let resumed = crate::layout::resume_flags(layout).map_err(Refusal::Flags)?;
-    if !read.bill.is_empty() {
-        return Err(Refusal::Billed(crate::resume::bill_why(&read.bill)));
-    }
     crate::layout::restore::check_flags(&Ok(resumed.args)).map_err(Refusal::Flags)?;
     Ok((read.pane, resumed.changes))
 }
