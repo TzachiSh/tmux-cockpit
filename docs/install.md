@@ -378,7 +378,8 @@ does: no option turns either off.
 `install.sh --check` reads the same folders, and reads them when that config
 dir is not there too. After the rows of that dir it gives a `hooks/<name>`, a
 `statusline/<name>` and a `mod/<name>` row for each, read the same way, with
-`CLAUDE_CONFIG_DIR=<folder>` before the command of each fix, the folder quoted. With a board `--check` cannot use, one
+`CLAUDE_CONFIG_DIR=<folder>` before the command of each fix, the folder quoted, so each line can be
+pasted in any folder. With a board `--check` cannot use, one
 `hooks/accounts` row skips and says why. The list has `TUI_BOUND`, as the
 board's `--version` and `hook --abi` and the doctor's `layout every` have. A
 list with no answer within the bound says no answer came from the account
@@ -394,13 +395,20 @@ you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 To put one part right and nothing else, add `--only=hooks`, `--only=statusline` or `--only=mod`
 (#3168). Such a run makes no link and downloads nothing, and exits 1 when it could not do its
 part, as with a `tmux-cockpit` marketplace that is not this checkout. `--only=mod` also turns on
-a mod that is off. Its `--dry-run` ends with a line `seen <sum>`, the sum of the `settings.json`
-it read. A run with `--seen=<sum>` writes only while the file is still that one.
+a mod that is off, and its `--dry-run` says so. A `--dry-run` with something to do ends with a line
+`seen <sum>`, the sum of the `settings.json` it read. A run with `--seen=<sum>` writes only while
+the file is still that one.
 `install.sh --check --entries` is for a program: the `hooks`, `statusline` and `mod` rows of the
 one config folder, each a line of five fields split by tabs, which are the level, the row, what it
 found, the fix, and what a repair takes: `hooks`, `statusline`, `wrap`
-(`--only=statusline --wrap-statusline`), `mod`, or nothing when no run of `install.sh` can put it
-right. It exits 0 whatever the rows say.
+(`--only=statusline --wrap-statusline`), `mod`, `mod-off` (`--only=mod` for a mod that you turned
+off), `wait` (a mod that is looked at once there are hooks), or nothing when no run of `install.sh`
+can put it right. It exits 0 whatever the rows say. With `--only=hooks` or `--only=statusline` it
+does not ask claude, and the mod has a row only while it waits. `--dry-run --only=<part> --entries`
+gives the two values a run would change, before and after, each as a line of JSON in place of the
+diff. They are not hidden, and the screen hides the secrets in them before it compares them.
+The settings screen shows these rows for the main folder and each account's in its group "Claude
+Code", and its buttons make these runs.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
