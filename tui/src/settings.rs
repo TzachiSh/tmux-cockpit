@@ -307,6 +307,9 @@ impl Display for When {
 pub enum Kind {
     /// An environment variable, as tmux passes it on, and what holds when it is unset.
     Environment(&'static str),
+    /// Cockpit's own folder in the one that this variable names, or in this one of the home folder, and which
+    /// variable decides.
+    Folder(&'static str, &'static str),
     /// A file or folder, by its existence alone: nothing in it is read, as one can hold a token.
     File(fn(&Env) -> Option<PathBuf>),
     /// Files that tmux names itself, by this format of its own.
@@ -361,7 +364,7 @@ impl Env {
     }
 }
 
-/// What only the paths of [`Kind::File`] need.
+/// What only the paths of [`Kind::File`] and [`Kind::Folder`] need.
 const PLACES: [&str; 3] = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"];
 
 /// Claude Code's own settings.
@@ -408,7 +411,7 @@ fn mib(bytes: u64) -> String {
 
 /// Each row that is only shown, a kind's together.
 #[rustfmt::skip]
-pub const SHOWN: [Shown; 36] = [
+pub const SHOWN: [Shown; 38] = [
     env("COCKPIT_CLAUDE", "claude on PATH", "The claude to run."),
     env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
     env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
@@ -425,6 +428,8 @@ pub const SHOWN: [Shown; 36] = [
     env("REVDIFF_EXCLUDE", "none", "Files that revdiff leaves out of a review."),
     env("CLAUDE_CONFIG_DIR", "~/.claude", "The folder of Claude Code's config and login."),
 
+    Shown { kind: Kind::Folder("XDG_STATE_HOME", ".local/state"), name: "State folder", about: "Where cockpit keeps its log, the saved layouts and what else it writes by itself. XDG_STATE_HOME moves it." },
+    Shown { kind: Kind::Folder("XDG_CONFIG_HOME", ".config"), name: "Settings folder", about: "Where cockpit keeps what you set: the settings of this screen, the ask rules, the panel's prompts and templates, and the account tokens. XDG_CONFIG_HOME moves it." },
     Shown { kind: Kind::Loaded("config_files"), name: "tmux config", about: "The files tmux looks for at its start, there or not." },
     file("Ask rules", rules, "The rules that answer some of Claude's questions, once you accepted them."),
     file("Panel prompts", prompts, "Your own prompts, in place of cockpit's."),
@@ -484,6 +489,20 @@ fn there(path: &Path) -> String {
     format!("{said}, {}", safe(&path.to_string_lossy()))
 }
 
+/// Cockpit's folder by the one XDG rule, and which variable decides it.
+fn folder(env: &Env, var: &str, fallback: &str) -> (String, String) {
+    let (named, home) = (env.var(var), env.var("HOME"));
+    let Some(base) = crate::store::xdg_dir(named, home, fallback) else {
+        return ("none".into(), format!("neither {var} nor HOME is a full path"));
+    };
+    let by = match named {
+        Some(v) if v.starts_with('/') => format!("from {var}"),
+        Some(_) => format!("from HOME, as {var} is no full path"),
+        None => format!("from HOME, as {var} is unset"),
+    };
+    (safe(&base.join("tmux-cockpit").to_string_lossy()), by)
+}
+
 /// A value as it is shown: the user's text on one line, with no control character and [`no_secret`].
 fn safe(v: &str) -> String {
     crate::pick::clean(&no_secret(v))
@@ -511,7 +530,7 @@ fn asked() -> Vec<&'static str> {
     let of = |s: &Shown| match s.kind {
         Kind::Environment(_) => Some(s.name),
         Kind::Loaded(format) => Some(format),
-        Kind::File(_) | Kind::Fixed(_) => None,
+        Kind::Folder(..) | Kind::File(_) | Kind::Fixed(_) => None,
     };
     SHOWN.iter().filter_map(of).chain(PLACES).collect()
 }
@@ -597,17 +616,26 @@ fn shown(passed: &[String]) -> Vec<Entry> {
     let env = Env(asked().into_iter().zip(passed.iter().cloned()).collect());
     let mut passed = passed.iter().map(|v| safe(v));
     let of = |s: &Shown| {
-        let (group, changed, now, default) = match s.kind {
+        let (group, changed, now, was) = match s.kind {
             Kind::Environment(unset) => match passed.next().unwrap_or_default() {
-                v if v.is_empty() => (ENVIRONMENT, false, "unset or empty".to_string(), unset),
-                v => (ENVIRONMENT, true, v, unset),
+                v if v.is_empty() => (ENVIRONMENT, false, "unset or empty".to_string(), unset.to_string()),
+                v => (ENVIRONMENT, true, v, format!("unset, it is {unset}")),
             },
             Kind::Loaded(_) => {
                 let v = passed.next().filter(|v| !v.is_empty());
-                (FILES, false, v.unwrap_or_else(|| "none".into()), "")
+                (FILES, false, v.unwrap_or_else(|| "none".into()), String::new())
             }
-            Kind::File(path) => (FILES, false, path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)), ""),
-            Kind::Fixed(value) => (FIXED, false, value(), ""),
+            Kind::Folder(var, fallback) => {
+                let (at, by) = folder(&env, var, fallback);
+                (FILES, false, at, by)
+            }
+            Kind::File(path) => (
+                FILES,
+                false,
+                path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)),
+                String::new(),
+            ),
+            Kind::Fixed(value) => (FIXED, false, value(), String::new()),
         };
         Entry {
             group,
@@ -615,11 +643,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             option: "",
             now,
             changed,
-            was: match (default, changed) {
-                ("", _) => String::new(),
-                (unset, true) => format!("unset, it is {unset}"),
-                (unset, false) => unset.into(),
-            },
+            was,
             about: s.about,
             rule: String::new(),
             setting: None,
