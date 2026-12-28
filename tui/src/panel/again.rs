@@ -92,7 +92,7 @@ impl Again {
 
 #[cfg(test)]
 mod tests {
-    use crate::panel::app::{App, Do, Tap, Tile, View};
+    use crate::panel::app::{App, Do, Tap, View};
     use crate::panel::capture::Capture;
     use crate::panel::fill::Here;
     use crate::panel::reuse::Reuse;
@@ -157,8 +157,9 @@ mod tests {
             }
             "delete" => {
                 std::fs::write(d.join("1000000000001-7.json"), "").unwrap();
-                let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
-                a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
+                a.view = View::Compose;
+                a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Earlier).unwrap();
+                a.key(KeyEvent::from(KeyCode::Enter));
                 ctrl('x')
             }
             "leave" => {
@@ -183,7 +184,7 @@ mod tests {
     fn went_on(name: &str, a: &App, d: &Path) -> bool {
         match name {
             "draft" => a.view == View::Compose,
-            "discard" => a.view == View::Home { sel: 0 },
+            "discard" => a.view == View::Compose,
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
             // a paste goes into the name, so the file saved may have another one
@@ -210,7 +211,7 @@ mod tests {
                 a.shrunk(false);
             }),
             ("another view", |a, _| {
-                let v = std::mem::replace(&mut a.view, View::Home { sel: 0 });
+                let v = std::mem::replace(&mut a.view, View::Compose);
                 a.key(KeyEvent::from(KeyCode::Null));
                 a.view = v;
             }),

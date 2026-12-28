@@ -30,6 +30,8 @@ pub struct Button<A> {
     pub paid: bool,
     /// It opens a list, which a mark after its name says.
     pub opens: bool,
+    /// A row of the list under the buttons, where there is room for it. These come last.
+    pub row: bool,
 }
 
 /// Two halves of a double tap come within this long.
@@ -170,6 +172,9 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
 /// room they are filled and one row high. Then the empty rows go first, then the line is cut, then
 /// the buttons away from the lit one: the lit one and a row of its line stay from two rows on. A paid
 /// button's line comes before the other buttons, and a line that ends with the cost keeps it.
+///
+/// Those that are rows are a list under the line when all of it fits as boxes, and buttons like the others
+/// when it does not, so the lit one is on the screen at every size.
 pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
     let Some(on) = all.get(lit) else { return (vec![], vec![]) };
     let name = |b: &Button<A>| {
@@ -183,13 +188,27 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     let line = |b: &Button<A>| many(&b.line, w, "", Style::new().fg(th.meta));
     // the longest line, so that no button moves or changes its form with the light
     let long = all.iter().map(|b| line(b).len()).max().unwrap_or(0);
+    let fits = |n: usize, free: usize| {
+        let (wide, gap) = columns(&names[..n], 6, 3, w);
+        let boxed = names[..n].iter().all(|n| n.width() + 6 <= w) && 3 * n.div_ceil(wide.len()) + long + 2 <= free;
+        boxed.then_some((wide, gap))
+    };
     let free = room.saturating_sub(text.min(TEXT));
-
-    let (wide, gap) = columns(&names, 6, 3, w);
-    let boxed = names.iter().all(|n| n.width() + 6 <= w) && 3 * all.len().div_ceil(wide.len()) + long + 2 <= free;
-    let (wide, gap) = if boxed { (wide, gap) } else { columns(&names, 4, 2, w) };
+    let own = all.iter().take_while(|b| !b.row).count();
+    // the list has an empty row and its heading over it
+    let under = if own < all.len() { all.len() - own + 2 } else { 0 };
+    let listed = (under > 0).then(|| fits(own, free.saturating_sub(under))).flatten();
+    let list = listed.is_some();
+    let (n, room, free) = if list {
+        (own, room - under, free - under)
+    } else {
+        (all.len(), room, free)
+    };
+    let boxes = listed.or_else(|| fits(n, free));
+    let boxed = boxes.is_some();
+    let (wide, gap) = boxes.unwrap_or_else(|| columns(&names, 4, 2, w));
     let cols = wide.len();
-    let bands = all.len().div_ceil(cols);
+    let bands = n.div_ceil(cols);
     let high = if boxed { 3 } else { 1 };
     // one empty row before the line, one before the buttons, then those between filled ones
     let spare = free.saturating_sub(bands * high + long);
@@ -205,7 +224,7 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     } else {
         bands.min(most.saturating_sub(words).max(1))
     };
-    let first = (lit / cols + 1).saturating_sub(shown);
+    let first = (lit.min(n - 1) / cols + 1).saturating_sub(shown);
 
     let (mut rows, mut at): (Vec<Line<'static>>, Vec<(Rect, usize)>) = (vec![], vec![]);
     if spare > 1 {
@@ -217,7 +236,7 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
         }
         let y = rows.len();
         rows.resize(y + high, Line::default());
-        for (c, i) in (band * cols..all.len().min((band + 1) * cols)).enumerate() {
+        for (c, i) in (band * cols..n.min((band + 1) * cols)).enumerate() {
             let x = rows[y].width() + if c > 0 { gap } else { 0 };
             rows[y..]
                 .iter_mut()
@@ -246,7 +265,28 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
             *l = Line::styled(th.g.trunc(&t, w), l.spans[0].style);
         }
     }
+    let end = rows.len() + long;
     rows.extend(said);
+    if list {
+        rows.resize(end + 1, Line::default());
+        rows.push(Line::styled("Or start from", Style::new().fg(th.label)));
+        let name = names[own..].iter().map(|n| n.width()).max().unwrap_or(0);
+        for (i, b) in all.iter().enumerate().skip(own) {
+            let (mark, st, note) = if i == lit {
+                (th.g.lit, th.lit(), th.lit())
+            } else {
+                (" ", Style::new().fg(th.value), Style::new().fg(th.meta))
+            };
+            let head = format!("{mark} {:<name$}   ", names[i]);
+            let left = w.saturating_sub(head.width());
+            // of a note with no room only its count is left
+            let count = |s: &str| s.split(' ').next().filter(|n| n.parse::<usize>().is_ok()).unwrap_or("").to_string();
+            let now = if b.now.width() > left { count(&b.now) } else { b.now.clone() };
+            let now = th.g.trunc(&format!("{now:<left$}"), left);
+            at.push((Rect::new(0, rows.len() as u16, w as u16, 1), i));
+            rows.push(Line::from(vec![Span::styled(head, st), Span::styled(now, note)]));
+        }
+    }
     (rows, at)
 }
 

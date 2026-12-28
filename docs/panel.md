@@ -17,11 +17,12 @@ read, and what it reads is neither redacted nor trusted: read the result before
 you send it. The panel itself writes its system prompt to a cache
 file and the answer to a private temp file for the paste.
 
-- **Compose**: type rough words, and `Enter` writes a prompt, command, steps,
+- **Compose** is the text box the panel opens on: type rough words, and `Enter` writes a prompt, command, steps,
   text or hint from them. `^J` or `Alt+Enter` makes a new line. The line under the buttons
   says before that what goes out, to which model, and that it is one paid call, in fewer
   words where the window has little room. The title says what you write: a prompt on a Claude
-  pane, a shell command on a shell. `Tab` goes to "More", which has the rest:
+  pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
+  `Tab` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
   - "Write something else" lists the other kinds by name. The one you pick
     holds until its text comes back.
@@ -42,7 +43,14 @@ file and the answer to a private temp file for the paste.
   `⌫`, `^W` and `^U` delete before it.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
-  before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. One you hold after that presses nothing.
+  before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
+  writes only once 0.75 s went by without one, so one you hold presses nothing.
+- Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
+  `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
+  buttons beside the others.
+  - "Templates" lists your [saved prompts with places](#templates) and says how many there are.
+  - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
+  - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
@@ -87,9 +95,9 @@ file and the answer to a private temp file for the paste.
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
-  Home, the draft, the answer. On Home it closes the panel.
+  the box, the draft, the answer. In the box the panel opened on it closes the panel and keeps your words.
 - To do something else, go to another pane or window: the panel stays open, and a
-  call goes on. To close it, `^C` or `Esc` at Home. What you typed and did not
+  call goes on. To close it, `^C` or `Esc` in the box. What you typed and did not
   send, and an answer you talked about, [come back](#what-a-closed-panel-keeps) at the next
   `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
@@ -195,7 +203,7 @@ agent, and a [template you filled in](#filling-in-a-template). It is kept once i
 is on screen, also when you only read it and close the panel. The text of a template is kept when
 a button uses it. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits after the mode tile. This project's entries come first, newest first,
+**"Earlier prompts" under the box** lists them. This project's entries come first, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
 `this project`. A project is a repo with all its worktrees. Where the pane or the
 entry has none, or git did not answer in time, it is the folder.
@@ -263,7 +271,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
 | `out` | the kind a write was asked for: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
-| `request` | what you typed, the question of the Explain tile you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
+| `request` | what you typed, the Explain question you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
 | `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
@@ -282,7 +290,7 @@ A project is what it is in the [History](#the-history-of-written-prompts). When 
 because git has not answered yet, failed or was too slow, or the pane may run on another machine,
 a template can't be saved for it alone, and the panel says why.
 
-**The Templates tile on Home** lists the templates of the project the pane is in, then
+**"Templates" under the box** lists the templates of the project the pane is in, then
 those for every project, each part by name. A row starts with its mark, `project` or
 `global`, and has what the template is for and its number of places. Letters filter by
 a template's name and any text of it, not by its mark. When the project is not known, only the global
@@ -476,7 +484,7 @@ keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-The Home tile `Tablet mode` / `PC mode`, or "Big buttons for touch" in Compose's More, flips it until the panel closes. In PC
+"Big buttons for touch" in Compose's More flips it until the panel closes. In PC
 mode a plain drag selects the panel's text, as in any pane.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
@@ -1060,7 +1068,7 @@ Explain draws it (#935, "Explain shows it" below).
 
 Explain shows it (`panel::look`):
 
-- **When.** The collect starts when the Explain tile opens the question list, on
+- **When.** The collect starts when "Ask about this screen" opens the question list, on
   a thread of its own, so the user's pick hides its time. Only a pane whose
   folder is this machine's gets one, by the rule the write's repo block uses: a
   pane running ssh gets no list. The Explain call waits for it (#1633), at
@@ -1124,14 +1132,14 @@ every view keeps its heading, 2 or more body rows, its note and every button
 uncut beside them. A Confirm that carries line warnings, and a view
 with a long note, keep 1 body row there and scroll it. Under 12 rows, Result (heading, line warning, two rows of
 buttons) and Confirm (the big pair) at 28 columns fall short; 40x12, a phone in
-portrait, is at the floor. The Home tile refuses to flip into tablet mode
-under 28x12 (a warn note says so), since the card would leave Home's only way
-out, `esc`, closing the panel. Back to pc is always allowed. A panel that
+portrait, is at the floor. "Big buttons for touch" refuses to flip into tablet mode
+under 28x12 (a warn note says so), since the card would leave only `esc`,
+which closes the panel. Back to pc is always allowed. A panel that
 starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
-card like any other start, and `esc` closes it from Home. Below the floor the
+card like any other start, and `esc` closes it from the box. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
-they do on the view under the card (Compose keeps its draft, only Home closes).
+they do on the view under the card (Compose closes and keeps its draft).
 No question can be read there, so none is asked or answered: on an Answer and a
 changed template the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
@@ -1160,14 +1168,14 @@ One paid call.
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
   the help key stay, but with buttons on screen the hints of `Enter` and the arrows
-  stay before the help key, under 40 columns. `esc` names where it goes: `home`, `draft`,
+  stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^J` and `⇥` included,
-  and each `esc` row says where it leads, so the way back to Home reads off the
+  and each `esc` row says where it leads, so the way back to the box reads off the
   chain. In the Compose box and the one-line boxes `?` is text, so `F1` opens it
   there (and everywhere else). Any key closes it; `↑↓` `j` `k` `PgUp` `PgDn`
   scroll it when it does not fit.
-- **Home, Question and Steps keep the selection on screen.** A long question
+- **Question and Steps keep the selection on screen.** A long question
   scrolls with its options, so the options never fall off the bottom. Its
   `N-M of T` shows what is cut, and `PgUp` reads the question from its start.
   When that moved the selection off the screen or cut it off, the first `Enter` only shows it
@@ -1182,8 +1190,7 @@ One paid call.
 ## The panel in tablet mode
 
 One state machine and one set of views, shown two ways. `pc` is the default off
-Termux. `tablet` is the default on it. The Home tile `Tablet mode` (`PC mode`
-in tablet mode) flips it until the panel closes. A step resume opens a new
+Termux. `tablet` is the default on it. "Big buttons for touch" in Compose's More flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
 Why two modes and not one layout: a touch screen needs tall tiles and taps, and
@@ -1226,13 +1233,11 @@ In tablet mode:
   a paid call), so a tap on a card the user cannot read must not lose anything.
   The `esc` key still goes back, but for an Answer and a changed template, where
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
-- **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
+- **Tiles are boxed, 3 rows tall,** on Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
-  80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
+  a fixed height.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: write, spelling, insert as
-  typed, kind, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
+  `[ verb ]` button on the bottom rows (Compose: new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **The button row** of a result stays at the bottom, over those buttons. A tap does
   what a button says. A paid one that is not lit takes two taps: the first lights it,
@@ -1240,7 +1245,7 @@ In tablet mode:
 - **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
   body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
   still takes an explicit yes. An armed Answer gets a big `discard it`
-  (`esc`) and `keep it` (`n`) at the top, and its `[ home ]` button becomes
+  (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
   `[ keep it ]` in place. Its note says "tap discard it, or esc again".
 - **A double tap never confirms.** Two defences, as in type-panel, whose tap
   guard was there for the same reason:
@@ -1248,7 +1253,7 @@ In tablet mode:
     button, and what confirms is drawn at the top, so the second tap of a
     double tap lands on no confirming cell. A property test checks every size
     from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
-    insert, Answer home, Compose insert as typed).
+    insert, Answer discard).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
     closed) is dropped. Keys are never dropped.
@@ -1334,7 +1339,7 @@ pane brings it back, for a day.
   for its key. A result the panel wrote and a list of steps are not kept here: they are in the
   [History](#the-history-of-written-prompts). The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
-- **What is kept (#2900).** Esc at Home, q, ^C, the panel
+- **What is kept (#2900).** Esc in the box, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
   (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
@@ -1352,8 +1357,8 @@ pane brings it back, for a day.
   `changed template kept` and `Esc until the list drops it`, for those to a text `reusable text kept` and
   `Esc until its text drops it`, for a template with answers typed `filled template kept` and
   `Esc to the list drops it`, for an answer `conversation kept` and
-  `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
-  and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
+  `Esc until the box drops it`, and for both a draft and an answer `draft and conversation kept`
+  and `^U drops the draft, Esc until the box drops the conversation`. An older draft that is not
   the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
@@ -1399,7 +1404,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 6 of the panel's state file: a `cockpit-panel-state 6` line,
+It is version 7 of the panel's state file: a `cockpit-panel-state 7` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more

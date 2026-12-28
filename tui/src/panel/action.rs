@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 6";
+const HIDE_HEAD: &str = "cockpit-panel-state 7";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -545,7 +545,7 @@ impl Work<'_> {
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
             (!self.draft.is_empty(), "draft", alone, beside),
-            (self.talk.is_some(), "conversation", "Esc until Home", "Esc until Home"),
+            (self.talk.is_some(), "conversation", "Esc until the box", "Esc until the box"),
         ];
         let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();
         let names: Vec<_> = held.iter().map(|p| p.1).collect();
@@ -701,7 +701,6 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Kinds { .. } => {
             return None;
         }
-        View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Fill => json!({"v": "fill"}),
         View::Reuse { sel, .. } => json!({"v": "reuse", "sel": sel}),
         View::Change => json!({"v": "change"}),
@@ -710,7 +709,7 @@ fn view_out(v: &View) -> Option<Value> {
         // nothing is typed there
         View::Words { .. } => json!({"v": "reuse", "sel": 0}),
         // the lists are read again from their folders
-        View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
+        View::History | View::Templates | View::Entry { .. } => json!({"v": "compose"}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
@@ -960,7 +959,6 @@ fn opts_in(v: Value) -> Result<Vec<Opt>, String> {
 fn view_in(v: Value, nested: bool) -> Result<View, String> {
     let mut o = Obj::of(v)?;
     let v = match o.text("v")?.as_str() {
-        "home" => View::Home { sel: o.num("sel")? },
         "compose" => View::Compose,
         "fill" => View::Fill,
         "change" => View::Change,

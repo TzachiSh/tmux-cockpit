@@ -113,7 +113,7 @@ fn panel(args: &[String]) {
     }
 }
 
-/// #2900: a panel leaving with no action (Esc at Home, q, ^C, a hangup) keeps its unsent draft for
+/// #2900: a panel leaving with no action (Esc in the box, q, ^C, a hangup) keeps its unsent draft for
 /// cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
     let Some(work) = action::work(a) else {

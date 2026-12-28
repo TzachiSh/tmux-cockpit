@@ -165,8 +165,8 @@ pub struct Kept {
     pub entry: Result<Entry, String>,
 }
 
-/// Every entry in `dir`, in no order. No folder yet is no entries.
-pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
+/// The name and the time of every entry in `dir`, in no order. No folder yet is no entries.
+fn names(dir: &Path) -> Result<Vec<(String, u64)>, String> {
     if !present_dir(dir, euid())? {
         return Ok(vec![]);
     }
@@ -177,10 +177,23 @@ pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
             continue;
         };
         let Some(ms) = named(&name) else { continue };
-        let entry = read_small(&dir.join(&name), ENTRY_MAX).and_then(|b| parse(&b));
-        all.push(Kept { name, ms, entry });
+        all.push((name, ms));
     }
     Ok(all)
+}
+
+/// How many entries [`list`] has, with none of them read.
+pub fn count(dir: &Path) -> Result<usize, String> {
+    names(dir).map(|all| all.len())
+}
+
+/// Every entry in `dir`, in no order.
+pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
+    let read = |(name, ms): (String, u64)| {
+        let entry = read_small(&dir.join(&name), ENTRY_MAX).and_then(|b| parse(&b));
+        Kept { name, ms, entry }
+    };
+    Ok(names(dir)?.into_iter().map(read).collect())
 }
 
 /// Deletes the one entry named `name`. One that is not there is an error: another panel deleted it.

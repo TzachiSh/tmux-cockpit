@@ -294,7 +294,7 @@ pub fn draw_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::app::{App, Tile, View};
+    use crate::panel::app::{App, Do, View};
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -308,10 +308,10 @@ mod tests {
         let (new, old) = (d.join("1000000000002-7.json"), d.join("1000000000001-7.json"));
         [&new, &old].iter().for_each(|f| std::fs::write(f, "").unwrap());
         let mut a = App::new("%0", Capture::default());
-        (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Home { sel: 0 }, Some((80, 24)));
+        (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Compose, Some((80, 24)));
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
-        a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
+        a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Earlier).unwrap();
+        a.key(KeyEvent::from(KeyCode::Enter));
         let there = || (new.exists(), old.exists());
         let mut seen = vec![];
         let no = [KeyCode::F(1), KeyCode::Down].map(KeyEvent::from);

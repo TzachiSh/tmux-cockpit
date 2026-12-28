@@ -392,7 +392,7 @@ shows why as an error note and marks nothing. The loop ends when the binary exit
 action, or with one taken anywhere but Steps. The binary reads the file back strictly: no
 symlink, a regular file of at most 1 MiB (checked before the open, which is non-blocking, and
 again on the open file), version 1, at most 64 steps, every line in its place, and the pane must
-be the one it was opened on, or it opens on Home with an error note. The command written back is
+be the one it was opened on, or it opens on the box with an error note. The command written back is
 the captured one, so the wrapper's pane guard still compares against what the steps were written
 for. The binary still executes nothing: every paste and Enter is the wrapper's.
 
@@ -444,7 +444,7 @@ that is refused with no box says so as the panel closes. ^C closes the panel, an
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
-Typed text is kept when the panel leaves with no action (#2900), on Esc at Home, q, ^C, a HUP
+Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, q, ^C, a HUP
 or TERM, or a terminal that hangs up. That is a draft no write or fix has had back, a one-line
 box's text, a changed template (#2970), and a
 conversation that has an answer (#2979) or a question of Claude's (#3010). The binary writes it
