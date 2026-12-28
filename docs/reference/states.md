@@ -1355,6 +1355,9 @@ The payload's `session_title` is there "when one is set, for example with `--nam
 name cockpit gave, or for a title the user gave a sum of it and one of the pane's name then. The hook reads it:
 
 - No `session_title`, or the one cockpit gave this session: cockpit gives the pane's name, when it is another one.
+  When another live session on the machine has the name, Claude Code makes a "`name-word-word` variant" of it (its
+  changelog, 2.1.232), as with one `Builder` in each of two projects. `Builder-quiet-otter` still counts as the
+  `Builder` cockpit gave. So a `/rename` that only adds two words in small letters that way does not name the pane.
 - A new title is one the user just gave, and names the pane as Name this pane does: it is the user's, and no
   agent replaces it. Its words are joined, each from a capital letter, so `login bug` names the pane `LoginBug`.
   The title itself stays as the user wrote it. One that can't be a name, by its letters or its length, or
@@ -1362,7 +1365,10 @@ name cockpit gave, or for a title the user gave a sum of it and one of the pane'
 - A title of the user's that the pane met before stays, until the user gives the pane a name in tmux. So the later
   of the two typed names wins. When both came between two prompts, the one from `/rename` does.
 - At a resume and a fork a new title is an old one. A fork's stays and names no pane. A resumed session's names the
-  pane, unless it has a name the user gave or one that a restart or a layout restore kept. Then both stay.
+  pane, unless it has a name the user gave or one that a restart or a layout restore kept. Then both stay. A pane with
+  no name gets the title at each resume. One that cockpit gave comes back as the agent's name, which its end took off.
+- At a prompt or a `/clear` with nothing kept of the session, as after an update of cockpit, a name the user gave
+  the pane stays, and so does the title.
 - A `/clear` and a fork give the session a new id, under which the hook writes the option again, also when the
   payload of the `/clear` has no title.
 - A payload that was cut before its end, or a title that is no string, does not tell. Nothing is printed.

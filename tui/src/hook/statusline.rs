@@ -4,7 +4,7 @@
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
 use crate::data::{ROLE, tmux_write};
-use crate::name::{TITLED, same, titled_as};
+use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use serde_json::Value;
 
@@ -19,8 +19,8 @@ pub struct Seen {
     rl: String,
     /// The session's name, on one line of up to 120 characters, empty with none.
     title: String,
-    /// What [`TITLED`] holds when that name is the one cockpit gave this session (#3151).
-    ours: String,
+    /// The session's id, by which [`TITLED`] says whose that name is (#3151).
+    sid: String,
     model: String,
 }
 
@@ -53,7 +53,7 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
     Some(Seen {
         pct: fill(at(&v, "context_window")?)?,
         rl: allowance(at(&v, "rate_limits")?, now),
-        ours: titled_as(at(&v, "session_id")?.as_str().unwrap_or_default(), &name),
+        sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
         model: if model.is_empty() { "claude".into() } else { model },
     })
@@ -143,11 +143,8 @@ impl Seen {
         let (titled, held) = held.split_once(US).unwrap_or_default();
         let (role, title) = held.split_once(US).unwrap_or_default();
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
-        let new = if self.ours == titled || same(&self.title) == same(role) {
-            ""
-        } else {
-            &self.title
-        };
+        let ours = whose(&self.title, kept(titled, &self.sid)) == Whose::Cockpits;
+        let new = if ours || same(&self.title) == same(role) { "" } else { &self.title };
         if whole == "1" && title != new {
             let name = crate::branch::semi_esc(new.to_string());
             match name.is_empty() {

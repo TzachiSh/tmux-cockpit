@@ -231,14 +231,18 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
 /// #3151: what the hook does about the session's title inside Claude Code, so that it and the pane's name are
 /// one. A `/clear` and a fork give the session a new id, under which what cockpit kept of the title goes on.
 ///
-/// - No title, or the one cockpit gave: the session gets the pane's name. Claude Code takes none at a
+/// [`whose`](crate::name::whose) says whose a title is.
+///
+/// - No title, or cockpit's: the session gets the pane's name. Claude Code takes none at a
 ///   `/clear`, whose next prompt gives it. A name cockpit made waits for the title Claude Code generates,
 ///   which ends with a name, as the pane's description comes from it (#3112).
-/// - A title the user gave and cockpit has met: it stays until the user names the pane in tmux.
-/// - A new title is one the user just gave, and names the pane. At a resume and a fork it is an old one: it
-///   names only a pane with no name of the user's and none that a restart or a restore kept.
+/// - One the user gave and cockpit has met: it stays until the user names the pane in tmux.
+/// - A new one of the user's names the pane. At a fork it is an old one, and so it is at a resume, where
+///   it leaves a name of the user's and one that a restart or a restore kept. One that is not known, in a
+///   session that ran before, leaves a name of the user's too, as that can be the later one.
+/// - At a resume, a pane with no name gets the title, whosever it is: the end of the claude took it off.
 pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name::Retitle> {
-    use crate::name::{Retitle, joined, met, same};
+    use crate::name::{Retitle, Whose, joined, kept, met, same, whose};
     let (source, title) = match &ev.body {
         Body::SessionStart(e) => (e.source.filter(|s| *s != "compact")?, &e.title),
         Body::UserPromptSubmit(e) => ("", &e.title),
@@ -250,35 +254,35 @@ pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name
     } else {
         sid
     };
-    let kept = had.titled.strip_prefix(from).and_then(|k| k.strip_prefix(' ')).unwrap_or_default();
+    let kept = kept(&had.titled, from);
     let named = named(seen, had);
     let name = if named == Named::No { "" } else { &had.role };
     let users = matches!(named, Named::User(_));
     let give = || Retitle::give(sid, name).filter(|_| source != "clear");
     let go_on = || (from != sid && !kept.is_empty()).then(|| Retitle::keep(sid, kept.into()));
-    match title {
+    let title = match title {
         // a /clear may say no title of a session that still has one
-        Title::Unread => go_on(),
-        Title::No if named == Named::Cockpits && had.title.is_empty() => go_on(),
-        Title::No => give().or_else(go_on),
-        Title::Is(t) if kept == t => give().filter(|_| name != t).or_else(go_on),
-        Title::Is(t) if met(t, "").split(' ').next() == kept.split(' ').next() => {
-            give().filter(|_| users && kept != met(t, name)).or_else(go_on)
-        }
-        Title::Is(t) => {
-            let alike = same(&joined(t)) == same(name);
-            let take = match source {
-                "fork" => false,
-                "resume" => !users && !alike && (name.is_empty() || had.role_by != KEPT),
-                _ => !(users && alike),
-            };
-            Some(if take {
-                Retitle::take(sid, t, name)
-            } else {
-                Retitle::keep(sid, met(t, name))
-            })
-        }
-    }
+        Title::Unread => return go_on(),
+        Title::No if named == Named::Cockpits && had.title.is_empty() => return go_on(),
+        Title::No => return give().or_else(go_on),
+        Title::Is(t) => t,
+    };
+    let bare = source == "resume" && name.is_empty();
+    let alike = same(&joined(title)) == same(name);
+    let take = match whose(title, kept) {
+        Whose::Cockpits if bare => return Some(Retitle::back(sid, kept)),
+        Whose::Cockpits => return give().filter(|_| name != kept).or_else(go_on),
+        Whose::Met if !bare => return give().filter(|_| users && kept != met(title, name)).or_else(go_on),
+        _ if source == "fork" => false,
+        _ if source == "resume" => bare || !(users || alike || had.role_by == KEPT),
+        Whose::Unknown if source != "startup" => !users,
+        _ => !(users && alike),
+    };
+    Some(if take {
+        Retitle::take(sid, title, name)
+    } else {
+        Retitle::keep(sid, met(title, name))
+    })
 }
 
 /// #3064: the pane's description once [`calls`] are made for `seen`, by its rule
