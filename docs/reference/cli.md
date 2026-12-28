@@ -370,7 +370,8 @@ the text, with control characters written as escapes.
 **Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
 written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
 view needs to come back: a `cockpit-panel-state 1` head, the pane, the captured command, the
-label, the step the action was for, the verb, then one
+label, the step the action was for, the verb, a `run` line with the conversation that wrote the
+steps as one line of JSON, or `null` when there is none, then one
 `step <done 0|1>\t<lang>\t<note>\t<cmd>` line per step (`\\`, `\n`, `\r`, `\t` escaped).
 After running the action the wrapper moves it aside and runs the binary again in the same popup:
 
@@ -384,7 +385,7 @@ cockpit-tui panel %N --resume <state> --last ok|failed:<why>
 state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
 shows why as an error note and marks nothing. The loop ends when the binary exits with no
 action, or with one taken anywhere but Steps. The binary reads the file back strictly: no
-symlink, a regular file of at most 64 KiB (checked before the open, which is non-blocking, and
+symlink, a regular file of at most 1 MiB (checked before the open, which is non-blocking, and
 again on the open file), version 1, at most 64 steps, every line in its place, and the pane must
 be the one it was opened on, or it opens on Home with an error note. The command written back is
 the captured one, so the wrapper's pane guard still compares against what the steps were written

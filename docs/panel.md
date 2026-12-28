@@ -1329,13 +1329,15 @@ finds it. When it cannot, the text goes to a tmux buffer.
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Four more
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `form`, the template form, when the view is one; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
-boxes or the text they made; and `compose_back`, the answer a draft was made from.
-Version 1, the steps resume, is unchanged and still read by
-`--last ok|failed:<why>`. Each
+boxes or the text they made; `compose_back`, the answer a draft was made from; and
+`before`, while a further round on a written text has no new text yet: the text, or
+the box of "Change it" with its words, and the conversation as it was.
+Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
+that wrote the steps too, and its size limit is the same. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
