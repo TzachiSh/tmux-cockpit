@@ -67,7 +67,7 @@ pub const BOUND: Duration = Duration::from_secs(4);
 const CONCEDE_FOR: u64 = 3600;
 
 /// The cap when `@cockpit_rewake_cap` is unset or no count ([`cap`]).
-const CAP: u64 = 10;
+pub(crate) const CAP: u64 = 10;
 
 /// The plugin, with no state of its own.
 pub struct ReviewGate;

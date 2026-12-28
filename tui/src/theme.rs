@@ -26,23 +26,22 @@ pub struct Theme {
     pub g: Glyphs,
 }
 
-/// field -> (@thm option, dark default, light default): the plugin's palette,
-/// shared with the status line (scripts/lib/statusbar.conf). The light set is
-/// `<option>_light`. Must-read text is fg or dim, and dim holds 4.5:1 on bg;
-/// faint (3:1) is for frames, rules and separators, never for text.
-const ROLES: [(&str, &str, &str); 12] = [
-    ("@thm_dim", "#9097a3", "#5c626c"),     // label
-    ("@thm_fg", "#e6e4df", "#1b1e24"),      // value
-    ("@thm_fg", "#e6e4df", "#1b1e24"),      // quote
-    ("@thm_dim", "#9097a3", "#5c626c"),     // meta
-    ("@thm_accent", "#6cb6ff", "#0a5fc2"),  // accent
-    ("@thm_needs", "#ff5f6d", "#c4122f"),   // needs
-    ("@thm_error", "#ff9e3d", "#9a4c00"),   // error
-    ("@thm_running", "#e6c84f", "#806200"), // running
-    ("@thm_done", "#5fd38d", "#1d7439"),    // done
-    ("@thm_review", "#5fd3d3", "#00737a"),  // sky
-    ("@thm_faint", "#717885", "#7c828c"),   // faint
-    ("@thm_sel", "#3a4252", "#c8d1df"),     // sel
+/// The @thm option of each field: the plugin's palette, shared with the status line. The light set is
+/// `<option>_light`, and [`crate::settings`] has both defaults. Must-read text is fg or dim, and dim
+/// holds 4.5:1 on bg; faint (3:1) is for frames, rules and separators, never for text.
+const ROLES: [&str; 12] = [
+    "@thm_dim",     // label
+    "@thm_fg",      // value
+    "@thm_fg",      // quote
+    "@thm_dim",     // meta
+    "@thm_accent",  // accent
+    "@thm_needs",   // needs
+    "@thm_error",   // error
+    "@thm_running", // running
+    "@thm_done",    // done
+    "@thm_review",  // sky
+    "@thm_faint",   // faint
+    "@thm_sel",     // sel
 ];
 
 /// `theme light` and `theme dark` force a set. Under `detect` (or no line) the
@@ -93,14 +92,13 @@ impl Theme {
             });
         let light = light_set(&opts);
         let mut c = [Color::Reset; 12];
-        for (i, (opt, dark, lite)) in ROLES.iter().enumerate() {
-            let (name, fallback) = if light {
-                (format!("{opt}_light"), lite)
-            } else {
-                (opt.to_string(), dark)
-            };
+        for (i, opt) in ROLES.iter().enumerate() {
+            let name = if light { format!("{opt}_light") } else { opt.to_string() };
             let set = opts.lines().find_map(|l| l.strip_prefix(&name)?.strip_prefix(' '));
-            c[i] = set.and_then(hex).or_else(|| hex(fallback)).unwrap_or(Color::Reset);
+            c[i] = set
+                .and_then(hex)
+                .or_else(|| hex(crate::settings::default(&name)))
+                .unwrap_or(Color::Reset);
         }
         Self {
             g: Glyphs::from_env(),
@@ -130,8 +128,8 @@ impl Theme {
     /// never moves with the user's palette.
     pub fn fixed() -> Self {
         let mut c = [Color::Reset; 12];
-        for (i, (_, fallback, _)) in ROLES.iter().enumerate() {
-            c[i] = hex(fallback).unwrap_or(Color::Reset);
+        for (i, opt) in ROLES.iter().enumerate() {
+            c[i] = hex(crate::settings::default(opt)).unwrap_or(Color::Reset);
         }
         Self::from_roles(c)
     }
