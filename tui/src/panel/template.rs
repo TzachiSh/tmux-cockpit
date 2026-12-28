@@ -530,7 +530,7 @@ impl Form {
     /// text decides: a value it does not hold as a whole word is no value.
     pub fn propose(&mut self, found: Vec<parse::Value>) -> Act {
         let was = self.rows.len();
-        let (mut secret, mut absent, mut unnamed, mut over, mut covers, mut inside) = (0, 0, 0, 0, 0, 0);
+        let (mut secret, mut absent, mut unnamed, mut over, mut covers, mut taken) = (0, 0, 0, 0, 0, 0);
         for v in found {
             let (value, question) = (sanitize(&v.text), sanitize(&v.question).replace('\n', " "));
             if self.rows.iter().any(|r| r.value == value) {
@@ -565,7 +565,7 @@ impl Form {
                     continue;
                 }
                 self.rows.pop();
-                if own { &mut covers } else { &mut inside }
+                if own { &mut covers } else { &mut taken }
             };
             *left_out += 1;
         }
@@ -578,7 +578,7 @@ impl Form {
             (absent, "not in the text as a whole word"),
             (unnamed, "with no name or question of its own"),
             (covers, "over every place of a value in the list"),
-            (inside, "only inside a longer value in the list"),
+            (taken, "with every place taken by another value in the list"),
             (over, "over the limit"),
         ];
         let why: Vec<String> = why.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();

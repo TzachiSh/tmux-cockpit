@@ -307,7 +307,7 @@ picked with `^N` in Compose.
   are. Nothing is saved before `^S`.
 - The panel cuts the places from the entry's own text. A value that the text does not hold as a
   whole word, one with a secret, one whose name is not allowed or is taken, one that would take
-  every place of a value in your list, and one that stands only inside a longer value there are left
+  every place of a value in your list, and one with every place taken by another value there are left
   out, and a line says how many.
 - `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
   down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
