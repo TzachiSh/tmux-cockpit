@@ -137,7 +137,7 @@ pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Resume {
     /// The session's transcript: in `cwd`'s own project folder, or in one other and no more.
-    Found,
+    Found(PathBuf),
     /// No project folder of the account holds it.
     Missing,
     /// The folder [`slug_in`] names for `cwd` does not hold it and more than one other does.
@@ -162,17 +162,45 @@ pub(crate) enum Resume {
 /// that it found no conversation.
 pub(crate) fn resume_finds(cfg: &Path, sid: &str, cwd: &str) -> Resume {
     let projects = projects_of(cfg);
-    if slug_in(&projects, sid, cwd).is_some_and(|p| p.is_file()) {
-        return Resume::Found;
+    if let Some(p) = slug_in(&projects, sid, cwd).filter(|p| p.is_file()) {
+        return Resume::Found(p);
     }
     if !plain(sid) {
         return Resume::Missing;
     }
-    match holders(&projects, sid).take(2).count() {
-        0 => Resume::Missing,
-        1 => Resume::Found,
+    let mut found = holders(&projects, sid);
+    match (found.next(), found.next()) {
+        (None, _) => Resume::Missing,
+        (Some(p), None) => Resume::Found(p),
         _ => Resume::Several,
     }
+}
+
+/// #2902: whether an account's folder `cfg` holds no transcript of session `sid`, in any project.
+/// `Err` when a folder there cannot be read, as [`resume_finds`] says [`Resume::Missing`] then too.
+pub(crate) fn never_written(cfg: &Path, sid: &str) -> std::io::Result<bool> {
+    let gone = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory);
+    let dirs = match std::fs::read_dir(projects_of(cfg)) {
+        Err(e) if gone(&e) => return Ok(true),
+        dirs => dirs?,
+    };
+    for d in dirs {
+        match std::fs::metadata(d?.path().join(format!("{sid}.jsonl"))) {
+            Ok(_) => return Ok(false),
+            Err(e) if gone(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
+/// #2902: whether `a` and `b` are one file by two paths, as when two accounts share a `projects`
+/// folder. Two copies are not, whatever they hold: a resume adds to one of them, and the way back
+/// would then find the other older.
+pub(crate) fn one_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let (a, b) = (std::fs::metadata(a)?, std::fs::metadata(b)?);
+    Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
 }
 
 /// Each `<dir>/*/<sid>.jsonl` that is a file, as the shell's glob lists them: sorted, dot

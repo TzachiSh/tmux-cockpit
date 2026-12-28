@@ -1228,7 +1228,7 @@ fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
 const DONE_WHEN: &str = "#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}";
 
 /// #2806: a pane whose turn is over, done or error, as a tmux format: turn-start's lift, auto's
-/// test ([`auto_when`]) and auto mode's restart ([`crate::data::when_no_draft`]) read it.
+/// test ([`auto_when`]) and a hand restart ([`crate::data::when_no_draft`]) read it.
 pub(crate) const TURN_OVER: &str = "#{m/r:^(done|error)$,#{@panestate}}";
 
 /// The delete of `name`, the buffer a review queued for `pane` waits in, when the format `when`

@@ -1306,16 +1306,33 @@ pub enum Asker {
 }
 
 /// #2673: what a person said yes to before a restart, each apart, as the board asked it or
-/// `accounts switch`'s `--yes` (all), `--yes=text` or `--yes=background` gives it: `text`, the
+/// `accounts switch`'s `--yes` (all) or `--yes=<word>` gives it: `text`, the
 /// loss of unsent or queued text, and `background`, a background command claude would
-/// lose track of (#2671). `dropped`, `resume restart`'s `--yes=dropped`, is what the resume
+/// lose track of (#2671). `dropped` is what a resume
 /// starts the claude without that changes its session: a flag, bypassPermissions, or a login or
-/// provider variable (#2671). A yes covers only what it names.
+/// provider variable (#2671). `conversation`, `accounts switch`'s `--yes=conversation`, is a restart
+/// that cannot resume the pane's conversation (#2902). A yes covers only what it names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Yes {
     pub text: bool,
     pub background: bool,
     pub dropped: bool,
+    pub conversation: bool,
+}
+
+impl Yes {
+    /// The words it holds, a space between two, as `$COCKPIT_ACTION.yes` carries them and each
+    /// `--yes=<word>` names one. `None` for none.
+    pub fn words(self) -> Option<String> {
+        let words = [
+            (self.conversation, "conversation"),
+            (self.dropped, "dropped"),
+            (self.text, "text"),
+            (self.background, "background"),
+        ];
+        let said: Vec<&str> = words.iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
+        (!said.is_empty()).then(|| said.join(" "))
+    }
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -1642,7 +1659,7 @@ impl Pane {
     /// work, from its state alone: none for the hooks' `done`, [`Doubt::Error`] for their
     /// `error`, and [`Doubt::NoState`] for no state from the hooks or one only the transcript
     /// gave. The one place the doubt is decided; [`Pane::busy`] asks it.
-    fn doubt(&self) -> Option<Doubt> {
+    pub(crate) fn doubt(&self) -> Option<Doubt> {
         match self.state {
             State::Done if !self.state_from_transcript => None,
             State::Error if !self.state_from_transcript => Some(Doubt::Error),
@@ -4532,7 +4549,7 @@ fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pan
     Some((p, row))
 }
 
-/// #2671: what `cockpit-tui resume restart` reads of a pane, all off one read of its FIELDS row
+/// #2671: what `cockpit-tui resume restart` and `accounts switch` (#2902) read of a pane, all off one read of its FIELDS row
 /// ([`agent_row`]), so each part is of the same claude.
 pub(crate) struct Restarting {
     /// its agent, as [`agent_at`] reads it: the one idle rule's input ([`Pane::busy`])
@@ -4545,6 +4562,8 @@ pub(crate) struct Restarting {
     /// the account [`account_of`] names for it, as [`agent_at`] does, for the last look's
     /// [`Seen::Account`]
     pub(crate) on: Option<String>,
+    /// its login account, as [`agent_at`] gives it ([`login_of`])
+    pub(crate) login: Option<String>,
 }
 
 /// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
@@ -4556,6 +4575,7 @@ pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) 
         layout: layout_pane(&f, &mut None),
         bill: unsentinel(f[Field::Bill.i()]),
         on: account_of(&f, listed),
+        login: login_of(&f, listed),
         pane: p,
     })
 }

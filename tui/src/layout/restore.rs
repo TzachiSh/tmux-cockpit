@@ -412,13 +412,13 @@ fn settings_mode(settings: &str) -> Result<(), String> {
     }
 }
 
-/// Why `claude --resume <id>` started in `folder` under the account `cfg` would find no
-/// session, in the words a restore and a restart refuse with
+/// The transcript `claude --resume <id>` started in `folder` under the account `cfg` finds, or why
+/// it would find no session, in the words a restore and a restart refuse with
 /// ([`crate::data::transcript::resume_finds`]).
-pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str) -> Result<(), String> {
+pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str) -> Result<PathBuf, String> {
     use crate::data::transcript::Resume;
     match crate::data::transcript::resume_finds(cfg, id, folder) {
-        Resume::Found => Ok(()),
+        Resume::Found(p) => Ok(p),
         Resume::Missing => Err(format!("no transcript of {} for {folder}", short(id))),
         Resume::Several => Err(format!(
             "more than one project folder holds a transcript of {}, and cockpit cannot tell which one claude --resume takes",
