@@ -2489,7 +2489,7 @@ fn place_of(p: &Pane) -> (String, String) {
 /// it goes, then the folder, then the project. The name stays to the last, and is cut in its middle,
 /// so that two names that differ only at the end stay apart. A pane with no name starts with
 /// its project. With no description, the title of [`Pane::full_label`] stands there, unless it
-/// says only the folder or the project again, or that there is none.
+/// says only the name, the folder or the project again, or that there is none.
 ///
 /// #460: a viewer pane bound to a background job has `→ <job>` right after its name and no
 /// description, so a bind to the wrong job is plain to see.
@@ -2504,7 +2504,7 @@ fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> String {
     let name = join(&[&p.role, &job]);
     let (project, folder) = place_of(p);
     let title = p.full_label().title;
-    let known = !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
+    let known = title == p.role || !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
     let desc = if job.is_empty() && !known { title } else { String::new() };
     let whole = if folder.is_empty() {
         project.clone()

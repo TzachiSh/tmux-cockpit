@@ -1640,9 +1640,10 @@ impl Label {
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409): the one place a pane's
-/// name and its title are joined. The name goes first and never stands in for the title.
+/// name and its title are joined. The name goes first and never stands in for the title. A shell's
+/// title is its window's name, which may be the pane's own (#3064): that is said once.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
-    if role.is_empty() {
+    if role.is_empty() || role == title {
         title.to_string()
     } else {
         format!("{role} {dot} {title}")

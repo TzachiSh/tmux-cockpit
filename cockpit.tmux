@@ -188,6 +188,25 @@ if [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     esac
 fi
 
+# --- the windows' names (#3064) -----------------------------------------------
+# tmux names a window after its active pane's own name, by automatic-rename-format alone: one
+# named by hand has automatic-rename off, so tmux leaves it. Cockpit's format is known by the
+# option it reads, whatever that option holds. tmux's stock one is read in the call that puts the
+# old one back, as it may differ between tmux versions. Any other is the user's and stays.
+wn=$(tmux show-options -gv automatic-rename-format 2>/dev/null)
+stock=""                      # an old one that was not read is not put back, so nothing is touched
+[ -z "$wn" ] || stock=$(tmux set-option -gu automatic-rename-format ';' show-options -gv automatic-rename-format ';' \
+    set-option -g automatic-rename-format "$(cockpit_key_arg "$wn")" 2>/dev/null)
+ours='#{E:@cockpit_window_name}'
+if [ "$(tmux show-option -gqv @cockpit_statusbar)" = off ]; then
+    case "$wn" in *@cockpit_window_name*) tmux set-option -gu automatic-rename-format ;; esac
+elif [ -n "$stock" ]; then
+    case "$wn" in "$stock"|*@cockpit_window_name*)
+        tmux set-option -g @cockpit_rename_stock "$(cockpit_key_arg "$stock")" ';' \
+            set-option -g automatic-rename-format "$ours" ;;
+    esac
+fi
+
 # --- keys ---------------------------------------------------------------------
 # A key the plugin lets go of gets its stock binding back, or is unbound if stock
 # has none (#258). Stock is read from a throwaway server started with no config on
