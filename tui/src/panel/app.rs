@@ -523,8 +523,9 @@ pub struct App {
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
     seen: Option<Seen>,
     seen_at: u64,
-    /// When the last Enter or tap came of a panel that one closed ([`App::leaves_in`]).
-    shut: Option<u64>,
+    /// Since when the panel waits for a time with no Enter ([`App::quiet_in`]): from the frame that
+    /// first drew this screen, or the last Enter that came too soon. `None` once it is over.
+    since: Option<u64>,
     /// The run as it was before "Write it as a prompt", which a call with no answer goes back to.
     pub first: Option<Run>,
     /// The guard for the first view: longer after a resume.
@@ -636,7 +637,7 @@ impl App {
             termux: false,
             seen: None,
             seen_at: 0,
-            shut: None,
+            since: None,
             first: None,
             first_guard: TAP_GUARD_MS,
             guard: TAP_GUARD_MS,
@@ -1001,18 +1002,14 @@ impl App {
     /// takes no Enter that comes too soon. One held down keeps coming, so each starts the wait again.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        if let Some(at) = &mut self.shut {
-            if enter {
-                *at = now;
-            }
-            return;
-        }
         let rows = matches!(
             self.view,
             View::Result { .. } | View::Steps { .. } | View::More { .. } | View::Confirm { .. }
         );
-        if rows && enter && buttons::quiet_in(self.seen_at, now) > 0 {
-            self.seen_at = now;
+        if self.quit || rows && enter && self.since.is_some() {
+            if enter {
+                self.since = Some(now);
+            }
             return;
         }
         self.key(k);
@@ -1024,17 +1021,30 @@ impl App {
     /// After an Enter or a tap at `now` that may have closed the panel.
     fn shuts(&mut self, now: u64) {
         if self.quit {
-            self.shut = Some(now);
+            self.since = Some(now);
             if self.action.is_some() {
                 self.say(Level::Info, "the text goes to the pane once Enter is let go");
             }
         }
     }
 
-    /// How long a panel that is closing still stays: until an Enter is a new press, when one closed
-    /// it. The action is done only after that, so a panel killed before it keeps its text.
-    pub fn leaves_in(&self, now: u64) -> Option<u64> {
-        self.quit.then(|| self.shut.map_or(0, |at| buttons::quiet_in(at, now)))
+    /// How long the loop still looks for keys before an Enter is a new press. `None`: it is one.
+    pub fn quiet_in(&self, now: u64) -> Option<u64> {
+        self.since.map(|at| buttons::quiet_in(at, now))
+    }
+
+    /// The loop looked at `now` and found no key. Only this ends the wait: an Enter that came too
+    /// soon may be read late, by a panel that was stopped or on a slow disk.
+    pub fn no_key(&mut self, now: u64) {
+        if self.quiet_in(now) == Some(0) {
+            self.since = None;
+        }
+    }
+
+    /// Whether a panel that is closing ends now. After an Enter it stays until the wait is over, and
+    /// its action is done only then, so a panel killed before that keeps its text.
+    pub fn leaves(&self) -> bool {
+        self.quit && self.since.is_none()
     }
 
     /// Called after each frame is drawn: a view that differs from the last
@@ -1047,7 +1057,7 @@ impl App {
         let seen = Some((std::mem::discriminant(&self.view), asked, form, gaps, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
-            (self.seen, self.seen_at) = (seen, now);
+            (self.seen, self.seen_at, self.since) = (seen, now, Some(now));
         }
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
@@ -1417,7 +1427,7 @@ impl App {
         if let Some(mut r) = self.req.take() {
             r.cancel();
         }
-        self.quit = true;
+        (self.quit, self.since) = (true, None);
     }
 
     /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked

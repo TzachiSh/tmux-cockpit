@@ -1927,7 +1927,7 @@ pub fn run(app: &mut App) {
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         app.unhid_held();
-        if app.leaves_in(ms()) == Some(0) {
+        if app.leaves() {
             break;
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
@@ -1937,13 +1937,15 @@ pub fn run(app: &mut App) {
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
         });
+        // before the disk is written, which may be slow: the screen can be read from here on
+        let shown = ms();
         let unkept = app.keep_written();
         if drawn.is_err() {
             break;
         }
         app.shrunk(tiny);
         app.size = Some(size);
-        app.frame(ms());
+        app.frame(shown);
         // the floor message shows no body: fitting to it would lose the scroll
         if !tiny {
             app.fit(page.0, page.1);
@@ -1960,11 +1962,15 @@ pub fn run(app: &mut App) {
         }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let wait = app.leaves_in(ms()).or(app.ticks().then_some(100));
+        let tick = app.ticks().then_some(100);
+        let wait = app.quiet_in(ms()).into_iter().chain(tick).min();
         let ev = if let Some(wait) = wait {
             match event::poll(Duration::from_millis(wait)) {
                 Ok(true) => event::read().map(Some),
-                Ok(false) => Ok(None),
+                Ok(false) => {
+                    app.no_key(ms());
+                    Ok(None)
+                }
                 Err(e) => Err(e),
             }
         } else {

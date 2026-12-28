@@ -3678,10 +3678,19 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-s
     until_cap "$PN" "$PNB" '*Put in pane*'
 }
-pn_enter() {                  # <keys before it>  Enter in PNB, past the 0.75 s a new screen takes none
+pn_enter() {                  # <keys before it>  Enter in PNB, pressed again if the screen stays as it is
+    local i j was
     [ $# -eq 0 ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$@"
-    sleep 0.85
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+    for i in 1 2 3 4 5 6 7 8; do
+        # a new screen takes no Enter for 0.75 s, by the panel's clock
+        sleep 0.85
+        was=$(pn_cap)
+        "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+        for j in 1 2 3 4 5; do
+            sleep 0.1
+            [ "$(pn_cap)" = "$was" ] || return 0
+        done
+    done
 }
 pn_count() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$1" | grep -cxF "$2"; }
 pn_cap() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB" 2>/dev/null; }
