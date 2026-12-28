@@ -3678,9 +3678,9 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-s
     until_cap "$PN" "$PNB" '*Put in pane*'
 }
-pn_enter() {                  # <keys before it>  Enter in PNB, past the half second a new screen takes none
+pn_enter() {                  # <keys before it>  Enter in PNB, past the 0.75 s a new screen takes none
     [ $# -eq 0 ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$@"
-    sleep 0.6
+    sleep 0.85
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
 }
 pn_count() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$1" | grep -cxF "$2"; }
@@ -3698,10 +3698,17 @@ until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'
 is "Copy copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
     "$("$TMUX_REAL" -L "$PN" show-buffer 2>/dev/null)"
 pn_enter
+# more of them, as from a double press or a held key, go to whichever pane is in front by then
+front=$PNB
+for _ in 1 2 3; do
+    sleep 0.2
+    "$TMUX_REAL" -L "$PN" list-panes -a -F '#{pane_id}' | grep -qx "$PNB" || front=$PNA
+    "$TMUX_REAL" -L "$PN" send-keys -t "$front" Enter
+done
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*'
 # cat echoes a pasted line once and prints it again only after Enter.
-is "Put in pane puts the answer into the target pane without Enter" "1" \
+is "Put in pane puts the answer into the target pane without Enter, though Enter comes again" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "Put in pane" "$(pn_cap)"

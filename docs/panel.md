@@ -44,9 +44,11 @@ file and the answer to a private temp file for the paste.
   `Shift+Tab` the one before, and `Enter` does the lit one. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
   Enter there, and "Send now" does, after a confirm. More holds Copy, "Write it
-  again", a new call, and "Edit it here", which puts the text in Compose. In its
-  first half second a result, More or a confirm takes no `Enter`, so one pressed
-  while you waited, or held down, does nothing. The paste is bracketed only when the program
+  again", a new call, and "Edit it here", which puts the text in Compose. A
+  result, More and a confirm take an `Enter` only after 0.75 seconds without one,
+  so one pressed while you waited, or held down, does nothing. A panel that `Enter`
+  or a tap closes stays that long too, so a second `Enter` never lands in the pane.
+  The paste is bracketed only when the program
   asked for that, so a multi-line insert into a program that may run each
   line (python3, sh, psql) asks first too. A multi-line send takes `y`,
   not Enter. `n`, `q` or `esc` cancels it.

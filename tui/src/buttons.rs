@@ -8,8 +8,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-/// So long a new screen takes no Enter: one pressed on the screen before never acts or spends here.
-const HOLD_MS: u64 = 500;
+/// An Enter is a new press only after this long without one. A held key first repeats after 660 ms
+/// under X11's default, and tmux tells a repeat from a press by nothing else.
+const QUIET_MS: u64 = 750;
+
+/// The last words of a paid button's line.
+pub const COST: &str = "One paid call.";
 
 pub struct Button<A> {
     pub act: A,
@@ -19,9 +23,11 @@ pub struct Button<A> {
     pub paid: bool,
 }
 
-/// Whether `code` is an Enter that comes too soon on a screen first drawn at `since`.
-pub fn too_soon(code: KeyCode, since: u64, now: u64) -> bool {
-    code == KeyCode::Enter && now.saturating_sub(since) < HOLD_MS
+/// How long until an Enter is a new press, `since` being the last one or the frame that first drew
+/// the screen. A screen takes no Enter before that, and a panel that an Enter closed stays so long,
+/// or the next one would land in the pane, behind the text.
+pub fn quiet_in(since: u64, now: u64) -> u64 {
+    QUIET_MS.saturating_sub(now.saturating_sub(since))
 }
 
 /// The lit one of `n` after a Tab or a Shift+Tab, or `None` for any other key.
@@ -34,7 +40,8 @@ pub fn moved(code: KeyCode, lit: usize, n: usize) -> Option<usize> {
 }
 
 /// The row wrapped to `w` and its line, in at most `most` rows, with where each button is. Short of
-/// rows the line is cut first, then the buttons away from the lit one.
+/// rows the line is cut first, then the buttons away from the lit one. A paid button's line comes
+/// before the other buttons, and keeps its last words, the cost.
 pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, most: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
     let (mut rows, mut at): (Vec<Line<'static>>, Vec<(Rect, usize)>) = (vec![Line::default()], vec![]);
     let mut lit_row = 0;
@@ -62,13 +69,18 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, most: usize)
             lit_row = y;
         }
     }
-    let first = (lit_row + 1).saturating_sub(most);
-    rows = rows.into_iter().skip(first).take(most).collect();
+    let mut said = all.get(lit).map_or(vec![], |b| many(&b.line, w, "", Style::new().fg(th.meta)));
+    let paid = all.get(lit).is_some_and(|b| b.paid);
+    let most_rows = if paid { most.saturating_sub(said.len()).max(1) } else { most };
+    let first = (lit_row + 1).saturating_sub(most_rows);
+    rows = rows.into_iter().skip(first).take(most_rows).collect();
     at.retain(|(r, _)| (first..first + rows.len()).contains(&(r.y as usize)));
     at.iter_mut().for_each(|(r, _)| r.y -= first as u16);
-    let mut said = all.get(lit).map_or(vec![], |b| many(&b.line, w, "", Style::new().fg(th.meta)));
     let room = most - rows.len();
-    if said.len() > room {
+    if paid && said.len() > room && room > 1 {
+        said.truncate(room - 1);
+        said.push(Line::styled(format!("{} {COST}", th.g.ellipsis), Style::new().fg(th.meta)));
+    } else if said.len() > room {
         said.truncate(room);
         if let Some(l) = said.last_mut() {
             l.spans.push(Span::raw(th.g.ellipsis));

@@ -523,6 +523,10 @@ pub struct App {
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
     seen: Option<Seen>,
     seen_at: u64,
+    /// When the last Enter or tap came of a panel that one closed ([`App::leaves_in`]).
+    shut: Option<u64>,
+    /// The run as it was before "Write it as a prompt", which a call with no answer goes back to.
+    pub first: Option<Run>,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
     guard: u64,
@@ -632,6 +636,8 @@ impl App {
             termux: false,
             seen: None,
             seen_at: 0,
+            shut: None,
+            first: None,
             first_guard: TAP_GUARD_MS,
             guard: TAP_GUARD_MS,
             changes: None,
@@ -866,7 +872,7 @@ impl App {
             _ => None,
         };
         let mode = if self.tablet {
-            (Tile::Mode, "PC mode", "x copies, shift and drag selects")
+            (Tile::Mode, "PC mode", "keys and buttons, shift and drag selects")
         } else {
             (Tile::Mode, "Tablet mode", "big tiles, tap buttons, the mouse")
         };
@@ -918,6 +924,13 @@ impl App {
     /// Dropped within [`TAP_GUARD_MS`] of a new view: the cell under the finger
     /// may now hold the confirming button. `now` is the loop's clock, like `tick`.
     pub fn tap(&mut self, t: Tap, now: u64) {
+        if !self.quit {
+            self.tapped(t, now);
+            self.shuts(now);
+        }
+    }
+
+    fn tapped(&mut self, t: Tap, now: u64) {
         // under the floor too: the card shows nothing a tap could be meant for
         if now.saturating_sub(self.seen_at) < self.guard || self.tiny {
             return;
@@ -987,15 +1000,41 @@ impl App {
     /// A key at `now`, the loop's clock. A screen with buttons, and the confirm one of them opens,
     /// takes no Enter that comes too soon. One held down keeps coming, so each starts the wait again.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
+        let enter = k.code == KeyCode::Enter;
+        if let Some(at) = &mut self.shut {
+            if enter {
+                *at = now;
+            }
+            return;
+        }
         let rows = matches!(
             self.view,
             View::Result { .. } | View::Steps { .. } | View::More { .. } | View::Confirm { .. }
         );
-        if rows && buttons::too_soon(k.code, self.seen_at, now) {
+        if rows && enter && buttons::quiet_in(self.seen_at, now) > 0 {
             self.seen_at = now;
-        } else {
-            self.key(k);
+            return;
         }
+        self.key(k);
+        if enter {
+            self.shuts(now);
+        }
+    }
+
+    /// After an Enter or a tap at `now` that may have closed the panel.
+    fn shuts(&mut self, now: u64) {
+        if self.quit {
+            self.shut = Some(now);
+            if self.action.is_some() {
+                self.say(Level::Info, "the text goes to the pane once Enter is let go");
+            }
+        }
+    }
+
+    /// How long a panel that is closing still stays: until an Enter is a new press, when one closed
+    /// it. The action is done only after that, so a panel killed before it keeps its text.
+    pub fn leaves_in(&self, now: u64) -> Option<u64> {
+        self.quit.then(|| self.shut.map_or(0, |at| buttons::quiet_in(at, now)))
     }
 
     /// Called after each frame is drawn: a view that differs from the last
@@ -1234,6 +1273,7 @@ impl App {
                 KeyCode::Esc => {
                     self.drop_pending();
                     self.view = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
+                    self.run = self.first.take().or(self.run.take());
                 }
                 _ => {}
             },
@@ -1278,7 +1318,7 @@ impl App {
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
         self.again = None;
-        if self.tiny {
+        if self.tiny || self.quit {
             return;
         }
         let dropped = match &mut self.view {
@@ -1380,11 +1420,18 @@ impl App {
         self.quit = true;
     }
 
-    /// A paste is only bracketed when the program asked for it, so a multi-line
-    /// insert into anything else can run line one: that goes through a confirm.
-    /// An open menu takes typed text as its answer, so that confirms too.
+    /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked
+    /// for it, so a multi-line one into anything else can run line one, and an open menu takes typed
+    /// text as its answer.
+    fn asks_first(&self, text: &str) -> Option<&'static str> {
+        if self.session == Some(Session::WaitingChoice) {
+            return Some("Claude waits on a menu, which would take the text as its answer");
+        }
+        self.line_warning(text).map(|_| "the pane may run each line at once")
+    }
+
     fn insert(&mut self, text: String, back: View) {
-        if self.line_warning(&text).is_some() || self.session == Some(Session::WaitingChoice) {
+        if self.asks_first(&text).is_some() {
             self.confirm(text, false, back);
         } else {
             self.act("paste", text, back);
@@ -2145,19 +2192,31 @@ impl App {
         self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
     }
 
-    /// What a write or a fix sends and costs, for the button that starts it.
+    /// What the run's call sends and costs, for the button that starts it.
     fn costs(&self, model: &str) -> String {
-        if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Fix { .. })) {
-            return format!("Sends your words to {model}. One paid call.");
+        let Some(flow) = self.run.as_ref().map(|r| &r.flow) else {
+            return String::new();
+        };
+        let mut sent = vec!["your words".to_string()];
+        if flow.sends_screen() {
+            let (lines, hidden) = (self.screen_lines(), self.screen_hidden);
+            sent.push(format!("this pane's screen ({lines} lines, {hidden} secrets hidden)"));
         }
-        let (lines, hidden) = (self.screen_lines(), self.screen_hidden);
-        let git = if self.cap.repo.common().is_some() {
-            ", and the git state"
+        if flow.sends_repo() && self.cap.repo.try_get().is_some_and(|r| !r.is_empty()) {
+            sent.push("the git state".into());
+        }
+        let last = sent.pop().unwrap_or_default();
+        let what = if sent.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", sent.join(", "))
+        };
+        let reads = if self.explores(flow) {
+            " It may read the project's files."
         } else {
             ""
         };
-        let reads = if self.explore { " It may read the project's files." } else { "" };
-        format!("Sends your words, this pane's screen ({lines} lines, {hidden} secrets hidden){git} to {model}.{reads} One paid call.")
+        format!("Sends {what} to {model}.{reads} {}", buttons::COST)
     }
 
     fn button(&self, act: Do, view: &View) -> Button<Do> {
@@ -2170,8 +2229,8 @@ impl App {
                     ("the pane", "Nothing runs until you press Enter there.")
                 };
                 let ends = if steps { "comes back here" } else { "closes this panel" };
-                let line = match self.line_warning(&acted(view)) {
-                    Some(_) => "Asks first, as the pane may run each line at once.".into(),
+                let line = match self.asks_first(&acted(view)) {
+                    Some(why) => format!("Asks first, as {why}."),
                     None => format!("Puts the text in {place} and {ends}. {then}"),
                 };
                 ("Put in pane", line)
@@ -2268,6 +2327,7 @@ impl App {
             Do::Send => self.confirm(text, true, self.view.clone()),
             Do::Copy => self.copy_out(&text),
             Do::Prompt => {
+                let first = self.run.clone();
                 // the answers given to Claude's questions go along, so it asks none of them again
                 if let Some(r) = self.run.as_mut() {
                     if let Flow::Write { out, .. } = &mut r.flow {
@@ -2277,7 +2337,8 @@ impl App {
                     (r.model, r.why) = (model, why);
                 }
                 (self.out, self.compose_back) = (OutType::Prompt, None);
-                self.busy(View::Compose);
+                self.busy(self.view.clone());
+                self.first = first;
             }
             Do::Again => self.busy(self.view.clone()),
             Do::Edit => self.edit_here(text),
@@ -2937,6 +2998,7 @@ impl App {
         self.drop_pending();
         self.say(Level::Info, "cancelled");
         self.view = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
+        self.run = self.first.take().or(self.run.take());
     }
 
     /// The user turn the failed or cancelled call was carrying.
@@ -2979,6 +3041,7 @@ impl App {
                 return;
             }
         };
+        self.first = None;
         let Some(r) = self.run.as_mut() else { return };
         // what the call carried, for a write that asks with no questions left
         let carried = Carried {

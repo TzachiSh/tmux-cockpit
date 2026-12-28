@@ -385,7 +385,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         View::Question { .. } => app.run.is_some(),
         _ => false,
     });
-    let run = app.run.clone().map(|mut r| {
+    let run = app.first.clone().or(app.run.clone()).map(|mut r| {
         super::app::drop_pending_in(&mut r, app.busy_back.as_ref());
         r
     });

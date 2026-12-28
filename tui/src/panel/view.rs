@@ -1342,7 +1342,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     };
     let row = [
         s("Tab Shift+Tab", "the next button, the one before"),
-        s("Enter", "do what the lit button says, not in the first half second"),
+        s("Enter", "do what the lit button says, not in the first 0.75 seconds"),
     ];
     let ud = format!("{} j k", g.key_updown);
     let (ret, bksp) = (g.key_enter, g.key_bksp);
@@ -1623,8 +1623,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut b = body(app, th, w, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |up: usize, low: usize| {
-        let most = all.saturating_sub(up + low) / 2;
         let btns = app.buttons(&app.view);
+        let room = all.saturating_sub(up + low);
+        // the words on what a paid button sends come before the text, of which a row stays
+        let paid = btns.get(app.lit).is_some_and(|b| b.paid);
+        let half = room / 2;
+        let most = if paid { half.max(room.saturating_sub(1).min(7)) } else { half };
         if btns.is_empty() {
             return (vec![], vec![]);
         }
@@ -1906,8 +1910,10 @@ pub fn run(app: &mut App) {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
-        app.launch(&call);
-        app.poll();
+        if !app.quit {
+            app.launch(&call);
+            app.poll();
+        }
         if sign != app.sign() {
             sign = app.sign();
             if let Some(w) = &app.watch {
@@ -1921,7 +1927,7 @@ pub fn run(app: &mut App) {
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         app.unhid_held();
-        if app.quit {
+        if app.leaves_in(ms()) == Some(0) {
             break;
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
@@ -1954,8 +1960,9 @@ pub fn run(app: &mut App) {
         }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let ev = if app.ticks() {
-            match event::poll(Duration::from_millis(100)) {
+        let wait = app.leaves_in(ms()).or(app.ticks().then_some(100));
+        let ev = if let Some(wait) = wait {
+            match event::poll(Duration::from_millis(wait)) {
                 Ok(true) => event::read().map(Some),
                 Ok(false) => Ok(None),
                 Err(e) => Err(e),
@@ -1966,7 +1973,7 @@ pub fn run(app: &mut App) {
         match ev {
             Ok(Some(Event::Key(k))) => app.key_at(k, ms()),
             Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
+            Ok(Some(Event::Mouse(m))) if app.tablet && !app.quit => mouse(app, &page.2, m, ms()),
             Ok(_) => {}
             Err(e) if transient(&e) => {}
             Err(_) => break,

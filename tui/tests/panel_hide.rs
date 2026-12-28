@@ -162,14 +162,14 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     assert!(matches!(a.view, View::Steps { .. }) && a.picked(), "{:?}", a.view);
     assert_eq!(a.out, OutType::Prompt, "the next text is a prompt again");
     a.frame(1000);
-    for held in [1499, 1998] {
+    for held in [1749, 2498] {
         a.key_at(KeyEvent::from(KeyCode::Enter), held);
         assert!(
             matches!(a.view, View::Steps { .. }),
             "an Enter pressed while waiting, or held, spends nothing"
         );
     }
-    a.key_at(KeyEvent::from(KeyCode::Enter), 2498);
+    a.key_at(KeyEvent::from(KeyCode::Enter), 3248);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
