@@ -50,8 +50,6 @@ pub enum Flow {
 }
 
 impl Flow {
-    /// A question and its answers, the thread kept for follow-ups: Explain, and
-    /// the viewer's ask. Write and Fix make text to paste instead.
     /// Its call holds the pane's screen: all but an ask, which is about a file.
     pub fn sends_screen(&self) -> bool {
         !matches!(self, Flow::Ask(_))
@@ -62,6 +60,8 @@ impl Flow {
         matches!(self, Flow::Write { .. })
     }
 
+    /// A question and its answers, the thread kept for follow-ups: Explain, and
+    /// the viewer's ask. Write and Fix make text to paste instead.
     pub fn is_qa(&self) -> bool {
         matches!(self, Flow::Explain | Flow::Ask(_))
     }

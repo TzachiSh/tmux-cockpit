@@ -4,7 +4,7 @@ mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, work, write_text};
-use cockpit_tui::panel::app::{App, Do, Tile, View};
+use cockpit_tui::panel::app::{App, Do, InputKind, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::template::{Form, Id, Owner};
@@ -507,19 +507,19 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     for (held, with) in [
         ("explain", vec![]),
         ("follow-up", vec![shown]),
-        ("correction", vec![]),
+        ("change", vec![]),
         ("answer", vec!["fix the deploy", "Which host?", "host nine", "Which port?"]),
-        ("answer after a correction", vec!["fix it for all", "Which host?"]),
+        ("answer after a change", vec!["fix it for all", "Which host?"]),
     ] {
         for out in ["out", "failed", "refused", "cancelled"] {
             // <edit> is a refusal of a write, and an Explain's plain answer
-            if out == "refused" && !matches!(held, "correction" | "answer" | "answer after a correction") {
+            if out == "refused" && !matches!(held, "change" | "answer" | "answer after a change") {
                 continue;
             }
             let at = format!("{held}, its call {out}");
             let mut a = match held {
                 "answer" => replied("fix the deploy", asks),
-                "correction" | "answer after a correction" => replied("fix the deploy", made),
+                "change" | "answer after a change" => replied("fix the deploy", made),
                 _ => app("bash"),
             };
             match held {
@@ -528,9 +528,10 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut a, KeyCode::Enter);
                     typ(&mut a, "o");
                 }
-                "correction" => typ(&mut a, "a"),
-                "answer after a correction" => {
-                    typ(&mut a, "afix it for all");
+                "change" => act(&mut a, Do::Change),
+                "answer after a change" => {
+                    act(&mut a, Do::Change);
+                    typ(&mut a, "fix it for all");
                     key(&mut a, KeyCode::Enter);
                     a.reply(Ok("<question>Which host?</question>".into()));
                     typ(&mut a, "o");
@@ -580,6 +581,40 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let turns = &b.run.as_ref().unwrap().turns;
             let sent = turns.iter().filter(|t| t.text.contains("my own words")).count();
             assert_eq!(sent, 1, "{at}: and goes out once");
+        }
+    }
+    // a round on a written text that asks first: each way out of its question leads to where the
+    // round began, the box with its words or the text, and none to the draft
+    for round in [Do::Change, Do::Again] {
+        for (way, hidden) in [(KeyCode::Esc, false), (KeyCode::Backspace, false), (KeyCode::Esc, true)] {
+            let at = format!("{round:?}, {way:?}, hidden {hidden}");
+            let mut a = replied("fix the deploy", "<question>Which host?</question><option>a</option>");
+            key(&mut a, KeyCode::Char('1'));
+            a.reply(Ok(made.into()));
+            let (text, run) = (a.view.clone(), a.run.clone());
+            act(&mut a, round);
+            if round == Do::Change {
+                typ(&mut a, "my own words");
+                key(&mut a, KeyCode::Enter);
+            }
+            a.reply(Ok("<question>Which branch?</question>".into()));
+            assert!(matches!(a.view, View::Question { .. }), "{at}: {:?}", a.view);
+            if hidden {
+                let d = dir("round");
+                put(&d, &hide_body(&a, NOW).unwrap());
+                a = app("bash");
+                a.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+            }
+            key(&mut a, way);
+            if round == Do::Change {
+                assert!(
+                    matches!(&a.view, View::Input { kind: InputKind::Change, text, .. } if text == "my own words"),
+                    "{at}: {:?}",
+                    a.view
+                );
+                key(&mut a, KeyCode::Esc);
+            }
+            assert_eq!((&a.view, &a.run), (&text, &run), "{at}: the text and its conversation as they were");
         }
     }
 }
