@@ -17,6 +17,7 @@ use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use crate::buttons::{self, Button};
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -183,6 +184,8 @@ pub enum Tile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tap {
     Key(KeyEvent),
+    /// A button of the row, by its place.
+    Button(usize),
     Pick(usize),
     Select(usize),
 }
@@ -253,6 +256,11 @@ pub enum View {
         lines: Vec<String>,
         verb: &'static str,
         shell: bool,
+        back: Box<View>,
+    },
+    /// More on a result (#3117): [`App::more`] for the view it came from.
+    More {
+        sel: usize,
         back: Box<View>,
     },
     /// The kept prompts (#2921), in [`App::past`].
@@ -382,7 +390,20 @@ impl Run {
     }
 }
 
-const CLOSED: &str = "this pane has closed: nothing can be sent, x copies an answer";
+/// What a button on a result does (#3117).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    Put,
+    Send,
+    Copy,
+    /// The words of a kind picked on a Claude pane, written again as a prompt.
+    Prompt,
+    Again,
+    Edit,
+    More,
+}
+
+const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
 
 /// What a frame showed that a tap must not answer unread: the view, the question that is
 /// open by its number, the form's shape, the empty answers it was told of, and the help.
@@ -399,6 +420,8 @@ pub struct App {
     pub cap: Capture,
     pub session: Option<Session>,
     pub view: View,
+    /// The lit button of the view's row.
+    pub lit: usize,
     pub draft: String,
     /// The draft's cursor, as [`View::Input`]'s `cur`.
     pub cur: usize,
@@ -469,7 +492,7 @@ pub struct App {
     /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
-    /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
+    /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
     /// nothing the person typed. A template's text with typed answers is not kept here.
     filled: String,
     /// What the next key answers, read through [`App::again`]. Only [`App::ask_first`] sets it.
@@ -556,6 +579,7 @@ impl App {
             out: usual(&cap),
             cap,
             view: View::Home { sel: 0 },
+            lit: 0,
             draft: String::new(),
             cur: 0,
             model: 0,
@@ -900,6 +924,12 @@ impl App {
         }
         let i = match t {
             Tap::Key(k) => return self.key(k),
+            Tap::Button(i) => {
+                if self.help.is_some() || self.lights(i, self.lit, &self.buttons(&self.view), now) {
+                    return;
+                }
+                return self.key(KeyEvent::from(KeyCode::Enter));
+            }
             Tap::Pick(i) | Tap::Select(i) => i,
         };
         if self.help.is_some() {
@@ -908,8 +938,13 @@ impl App {
         if self.again.take().is_some_and(|q| q.about.spends(KeyEvent::from(KeyCode::Null))) {
             return;
         }
+        let was = match &self.view {
+            View::More { sel, back } => Some((*sel, self.more(back))),
+            _ => None,
+        };
+        let reads = was.is_some_and(|(sel, all)| self.lights(i, sel, &all, now));
         match &mut self.view {
-            View::Home { sel } | View::ExplainAsk { sel } => *sel = i,
+            View::Home { sel } | View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
             View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
             View::History => match self.past.as_mut() {
@@ -930,8 +965,36 @@ impl App {
             },
             _ => return,
         }
-        if matches!(t, Tap::Pick(_)) {
+        if matches!(t, Tap::Pick(_)) && !reads {
             self.key(KeyEvent::from(KeyCode::Enter));
+        }
+    }
+
+    /// A tap on button `i` of `all` while `lit` is lit. A paid one is only lit by it, true, and the
+    /// second half of a double tap does not press it.
+    fn lights(&mut self, i: usize, lit: usize, all: &[Button<Do>], now: u64) -> bool {
+        if i == lit {
+            return false;
+        }
+        (self.lit, self.again) = (i, None);
+        let paid = all.get(i).is_some_and(|b| b.paid);
+        if paid {
+            (self.seen_at, self.guard) = (now, TAP_GUARD_MS);
+        }
+        paid
+    }
+
+    /// A key at `now`, the loop's clock. A screen with buttons, and the confirm one of them opens,
+    /// takes no Enter that comes too soon. One held down keeps coming, so each starts the wait again.
+    pub fn key_at(&mut self, k: KeyEvent, now: u64) {
+        let rows = matches!(
+            self.view,
+            View::Result { .. } | View::Steps { .. } | View::More { .. } | View::Confirm { .. }
+        );
+        if rows && buttons::too_soon(k.code, self.seen_at, now) {
+            self.seen_at = now;
+        } else {
+            self.key(k);
         }
     }
 
@@ -1022,8 +1085,11 @@ impl App {
     /// A note belongs to the view it was said on: a move to another view
     /// drops it, unless the move itself said something.
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
-        if std::mem::discriminant(&self.view) != was && self.said == said {
-            self.note = None;
+        if std::mem::discriminant(&self.view) != was {
+            self.lit = 0;
+            if self.said == said {
+                self.note = None;
+            }
         }
     }
 
@@ -1130,6 +1196,7 @@ impl App {
             View::Home { sel } => self.home_key(k, *sel),
             View::Compose => self.compose_key(k, ctrl),
             View::Kinds { sel } => self.kinds_key(k, *sel),
+            View::More { .. } => self.more_key(k),
             View::Basket { sel } => self.basket_key(k, *sel),
             View::History => self.history_key(k, ctrl),
             View::Templates => self.shelf_key(k, ctrl),
@@ -1290,7 +1357,7 @@ impl App {
             View::Form => self.form_sign,
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
-            View::Result { .. } | View::Answer { .. } | View::Steps { .. } => "done",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } => "done",
             _ => "open",
         }
     }
@@ -1883,32 +1950,37 @@ impl App {
         }
     }
 
-    /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, insert and send each
+    /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, put and send each
     /// lose a draft typed into Compose and never sent, so the first press only says so and the
     /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
     /// the history, or a panel that was hidden or refused. A text written from the draft itself
     /// loses nothing: that draft was asked.
     fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
-        let KeyCode::Char(c) = c else { return false };
-        let sends = matches!(c, 'i' | 's');
-        let drops = match &self.view {
-            View::Result { .. } => c == 'c' || sends,
-            View::Steps { items, sel, .. } => sends && items.get(*sel).is_some_and(|s| !s.cmd.is_empty()),
-            View::Answer { .. } => (c == 'c' && self.answer_drafts()) || (sends && self.run.as_ref().is_some_and(|r| r.ready.is_some())),
-            _ => false,
+        let (drops, name) = match (&self.view, c) {
+            (View::Result { .. } | View::Steps { .. } | View::More { .. }, KeyCode::Enter) => {
+                let no_cmd = |v: &View| matches!(v, View::Steps { items, sel, .. } if items.get(*sel).is_none_or(|s| s.cmd.is_empty()));
+                let act = self.act_lit();
+                let sends = matches!(act, Some(Do::Put | Do::Send)) && !no_cmd(super::action::under(&self.view));
+                (sends || act == Some(Do::Edit), "Enter".to_string())
+            }
+            (View::Answer { .. }, KeyCode::Char(c)) => {
+                let sends = matches!(c, 'i' | 's') && self.run.as_ref().is_some_and(|r| r.ready.is_some());
+                (sends || (c == 'c' && self.answer_drafts()), c.to_string())
+            }
+            _ => return false,
         };
         if !drops || warned || !self.unsent_draft() || self.draft == self.filled {
             return false;
         }
         self.ask_first(
             About::Draft(c),
-            format!("the unsent draft in Compose would be lost: {c} again goes on"),
+            format!("the unsent draft in Compose would be lost: {name} again goes on"),
         );
         true
     }
 
     /// The selected entry in the view it was first shown in. A run left at Home by a cancelled
-    /// call goes: `r` would ask it again, and an insert would count its refs as sent. Its request
+    /// call goes: Write it again would ask it, and an insert would count its refs as sent. Its request
     /// is still Compose's draft.
     fn open_entry(&mut self) {
         let Some(k) = self.past.as_ref().and_then(Past::selected) else {
@@ -2064,7 +2136,7 @@ impl App {
     }
 
     /// A text on a Claude pane that is no prompt because its kind was picked from the list
-    /// (#3108): the title says so, and `p` writes the same words as a prompt.
+    /// (#3108): the title says so, and the main button writes the same words as a prompt.
     pub fn picked(&self) -> bool {
         let out = self.run.as_ref().and_then(|r| match r.flow {
             Flow::Write { out, .. } => Some(out),
@@ -2073,10 +2145,166 @@ impl App {
         self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
     }
 
-    fn prompt_instead(&mut self) {
-        self.leave();
-        self.out = OutType::Prompt;
-        self.write();
+    /// What a write or a fix sends and costs, for the button that starts it.
+    fn costs(&self, model: &str) -> String {
+        if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Fix { .. })) {
+            return format!("Sends your words to {model}. One paid call.");
+        }
+        let (lines, hidden) = (self.screen_lines(), self.screen_hidden);
+        let git = if self.cap.repo.common().is_some() {
+            ", and the git state"
+        } else {
+            ""
+        };
+        let reads = if self.explore { " It may read the project's files." } else { "" };
+        format!("Sends your words, this pane's screen ({lines} lines, {hidden} secrets hidden){git} to {model}.{reads} One paid call.")
+    }
+
+    fn button(&self, act: Do, view: &View) -> Button<Do> {
+        let steps = matches!(view, View::Steps { .. });
+        let (name, line) = match act {
+            Do::Put => {
+                let (place, then) = if self.on_claude() {
+                    ("Claude's box", "You press Enter there to send it.")
+                } else {
+                    ("the pane", "Nothing runs until you press Enter there.")
+                };
+                let ends = if steps { "comes back here" } else { "closes this panel" };
+                let line = match self.line_warning(&acted(view)) {
+                    Some(_) => "Asks first, as the pane may run each line at once.".into(),
+                    None => format!("Puts the text in {place} and {ends}. {then}"),
+                };
+                ("Put in pane", line)
+            }
+            Do::Send => (
+                "Send now",
+                "Puts the text in the pane and presses Enter. Shows it and asks first.".into(),
+            ),
+            Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
+            Do::Prompt => ("Write it as a prompt", self.costs(&self.write_route().model)),
+            Do::Again => {
+                let model = self.run.as_ref().map_or("", |r| r.model.as_str());
+                ("Write it again", self.costs(model))
+            }
+            Do::Edit => (
+                "Edit it here",
+                "Puts the text in the writing box, for you to change. No paid call.".into(),
+            ),
+            Do::More => {
+                let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
+                ("More", format!("{}.", names.join(", ")))
+            }
+        };
+        let paid = matches!(act, Do::Prompt | Do::Again);
+        Button { act, name, line, paid }
+    }
+
+    /// The buttons under `view`, the main one first, none on a view without a row.
+    pub fn buttons(&self, view: &View) -> Vec<Button<Do>> {
+        let row: &[Do] = match view {
+            View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
+            View::Result { .. } | View::Steps { .. } => &[Do::Put, Do::Send, Do::More],
+            _ => &[],
+        };
+        row.iter().map(|act| self.button(*act, view)).collect()
+    }
+
+    /// What More on `view` holds. Send now is last: a confirm draws its yes where the first ones
+    /// are, under the second half of a double tap.
+    pub fn more(&self, view: &View) -> Vec<Button<Do>> {
+        let picked = self.picked();
+        let all = [
+            (!picked).then_some(Do::Copy),
+            matches!(view, View::Result { .. }).then_some(Do::Edit),
+            self.run.is_some().then_some(Do::Again),
+            picked.then_some(Do::Send),
+        ];
+        all.into_iter().flatten().map(|act| self.button(act, view)).collect()
+    }
+
+    /// What Enter does now, on a row or in More.
+    fn act_lit(&self) -> Option<Do> {
+        let (all, at) = match &self.view {
+            View::More { sel, back } => (self.more(back), *sel),
+            v => (self.buttons(v), self.lit),
+        };
+        all.get(at).map(|b| b.act)
+    }
+
+    fn row_key(&mut self, code: KeyCode, here: View) {
+        self.view = here;
+        if let Some(lit) = buttons::moved(code, self.lit, self.buttons(&self.view).len()) {
+            self.lit = lit;
+        } else if let Some(act) = self.act_lit() {
+            self.act_on(act, self.view.clone());
+        }
+    }
+
+    fn more_key(&mut self, k: KeyEvent) {
+        let act = self.act_lit();
+        let View::More { sel, back } = &mut self.view else { return };
+        if k.code == KeyCode::Enter
+            && let Some(act) = act
+        {
+            let back = (**back).clone();
+            return self.act_on(act, back);
+        }
+        if k.code == KeyCode::Esc {
+            return self.view = (**back).clone();
+        }
+        let (at, back) = (*sel, back.clone());
+        let sel = listed(k.code, at, self.more(&back).len());
+        self.view = View::More { sel, back };
+    }
+
+    /// Does `act` on the text or the step of `here`, a result or its steps.
+    fn act_on(&mut self, act: Do, here: View) {
+        let text = acted(&here);
+        let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
+        self.view = here;
+        match act {
+            Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
+            Do::Put => self.insert(text, self.view.clone()),
+            Do::Send => self.confirm(text, true, self.view.clone()),
+            Do::Copy => self.copy_out(&text),
+            Do::Prompt => {
+                self.leave();
+                self.out = OutType::Prompt;
+                self.write();
+            }
+            Do::Again => self.busy(self.view.clone()),
+            Do::Edit => self.edit_here(text),
+            Do::More => {
+                self.view = View::More {
+                    sel: 0,
+                    back: Box::new(self.view.clone()),
+                }
+            }
+        }
+    }
+
+    /// The text on screen as a draft in Compose.
+    fn edit_here(&mut self, text: String) {
+        // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
+        let n = text.chars().count();
+        if self.fill.is_some() && n > MAX_DRAFT {
+            return self.say(
+                Level::Warn,
+                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}; esc goes back to its answers"),
+            );
+        }
+        // the history may not have the answers typed into a template, as its write can fail and old
+        // entries go: the draft made of them is unsent text
+        let typed = self.fill.take().is_some_and(|f| f.touched);
+        (self.past, self.shelf) = (None, None);
+        (self.draft, self.cur) = (String::new(), 0);
+        let n = put(&mut self.draft, &mut self.cur, &text);
+        if !typed {
+            self.filled = self.draft.clone();
+        }
+        self.cap_note(n);
+        self.run = None;
+        self.view = View::Compose;
     }
 
     /// Only the arrows, Tab and Enter act: a list a slip of Tab opened changes nothing by itself.
@@ -2088,9 +2316,7 @@ impl App {
                 self.out = all[sel].out;
                 return self.view = View::Compose;
             }
-            KeyCode::Up | KeyCode::BackTab => (sel + all.len() - 1) % all.len(),
-            KeyCode::Down | KeyCode::Tab => (sel + 1) % all.len(),
-            _ => sel,
+            c => listed(c, sel, all.len()),
         };
         self.view = View::Kinds { sel };
     }
@@ -2766,7 +2992,10 @@ impl App {
         };
         let explain = r.flow.is_qa();
         if let Some(t) = cut {
-            self.say(Level::Warn, format!("the reply looks cut off (no </{t}>): check it, or r retries"));
+            self.say(
+                Level::Warn,
+                format!("the reply looks cut off (no </{t}>): check it, or write it again under More"),
+            );
         }
         // with no questions left a batch is its first question, the one that matters most
         let reply = match reply {
@@ -3171,28 +3400,7 @@ impl App {
             return self.view = View::Result { label, text, scroll };
         }
         match k.code {
-            KeyCode::Char('i') => {
-                let back = View::Result {
-                    label,
-                    text: text.clone(),
-                    scroll,
-                };
-                self.insert(text, back);
-            }
-            KeyCode::Char('s') => {
-                let back = View::Result {
-                    label,
-                    text: text.clone(),
-                    scroll,
-                };
-                self.confirm(text, true, back);
-            }
-            KeyCode::Char('x') => {
-                self.copy_out(&text);
-                self.view = View::Result { label, text, scroll };
-            }
-            KeyCode::Char('p') if self.picked() => self.prompt_instead(),
-            KeyCode::Char('r') => self.retry_from(View::Result { label, text, scroll }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => self.row_key(k.code, View::Result { label, text, scroll }),
             KeyCode::Char('a') if self.correctable(&text) => {
                 let back = Box::new(View::Result { label, text, scroll });
                 self.view = View::Input {
@@ -3201,29 +3409,6 @@ impl App {
                     cur: 0,
                     back,
                 };
-            }
-            // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
-            KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
-                let n = text.chars().count();
-                self.say(
-                    Level::Warn,
-                    format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}; esc goes back to its answers"),
-                );
-                self.view = View::Result { label, text, scroll };
-            }
-            KeyCode::Char('c') => {
-                // the history may not have the answers typed into a template, as its write can fail and old
-                // entries go: the draft made of them is unsent text
-                let typed = self.fill.take().is_some_and(|f| f.touched);
-                (self.past, self.shelf) = (None, None);
-                (self.draft, self.cur) = (String::new(), 0);
-                let n = put(&mut self.draft, &mut self.cur, &text);
-                if !typed {
-                    self.filled = self.draft.clone();
-                }
-                self.cap_note(n);
-                self.run = None;
-                self.view = View::Compose;
             }
             KeyCode::Esc => self.leave(),
             _ => self.view = View::Result { label, text, scroll },
@@ -3260,14 +3445,6 @@ impl App {
         self.busy(from);
     }
 
-    fn retry_from(&mut self, here: View) {
-        if self.run.is_some() {
-            self.busy(here);
-        } else {
-            self.view = here;
-        }
-    }
-
     /// What the confirm says before an insert (`send` false) or a send.
     pub fn warnings(&self, text: &str, send: bool) -> Vec<String> {
         let mut w: Vec<String> = match self.session {
@@ -3281,25 +3458,11 @@ impl App {
 
     fn steps_key(&mut self, k: KeyEvent, label: String, items: Vec<Step>, mut sel: usize, done: Vec<bool>) {
         let last = items.len().saturating_sub(1);
-        let cmd = items.get(sel).map(|s| s.cmd.clone()).unwrap_or_default();
         match k.code {
             KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(last),
             KeyCode::Char(c @ '1'..='9') if (c as usize - '1' as usize) < items.len() => sel = c as usize - '1' as usize,
-            KeyCode::Char('x') => {
-                let s = items.get(sel).map_or("", |s| if s.cmd.is_empty() { &s.note } else { &s.cmd });
-                self.copy_out(s);
-            }
-            KeyCode::Char('i' | 's') if cmd.is_empty() => self.say(Level::Info, "this step is done outside the terminal"),
-            KeyCode::Char(c @ ('i' | 's')) => {
-                let here = View::Steps { label, items, sel, done };
-                if c == 'i' {
-                    return self.insert(cmd, here);
-                }
-                return self.confirm(cmd, true, here);
-            }
-            KeyCode::Char('p') if self.picked() => return self.prompt_instead(),
-            KeyCode::Char('r') => return self.retry_from(View::Steps { label, items, sel, done }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => return self.row_key(k.code, View::Steps { label, items, sel, done }),
             KeyCode::Esc => return self.leave(),
             _ => {}
         }
@@ -3383,6 +3546,28 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+/// The row a list goes to on Tab and the arrows, round at its ends.
+fn listed(code: KeyCode, sel: usize, n: usize) -> usize {
+    match code {
+        KeyCode::Up | KeyCode::BackTab => (sel + n - 1) % n,
+        KeyCode::Down | KeyCode::Tab => (sel + 1) % n,
+        _ => sel,
+    }
+}
+
+/// The text a button on `view` acts on: the result, or the selected step's command, else its note.
+fn acted(view: &View) -> String {
+    match view {
+        View::Result { text, .. } => text.clone(),
+        View::Steps { items, sel, .. } => items
+            .get(*sel)
+            .map(|s| if s.cmd.is_empty() { &s.note } else { &s.cmd })
+            .cloned()
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
