@@ -12,6 +12,7 @@ use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
 mod carry;
+mod claude;
 mod saved;
 mod screen;
 
@@ -205,7 +206,7 @@ pub static ALL: [Setting; 72] = [
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
     row(MOUSE, "Mouse", "Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it.", ON_OFF, "on", When::Now).of(TMUX),
-    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. The full screen key hides it in one session, and changes nothing here.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
+    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
     row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
 
     row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
@@ -482,11 +483,15 @@ fn there(path: &Path) -> String {
     format!("{said}, {}", safe(&path.to_string_lossy()))
 }
 
-/// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
-/// name and password of an address.
+/// A value as it is shown: the user's text on one line, with no control character and [`no_secret`].
 fn safe(v: &str) -> String {
-    // the redaction needs the raw text: a key after a newline starts a word there
-    let text = crate::pick::clean(&crate::panel::redact::redact_clean(v).0);
+    crate::pick::clean(&no_secret(v))
+}
+
+/// The user's text with no secret the panel would leave out, and no name and password of an address. It takes the
+/// raw text, as a key after a line break starts a word there.
+fn no_secret(v: &str) -> String {
+    let text = crate::panel::redact::redact_clean(v).0;
     let mut parts = text.split("://");
     let mut out = parts.next().unwrap_or_default().to_string();
     for p in parts {
