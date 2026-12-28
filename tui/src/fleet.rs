@@ -234,8 +234,8 @@ fn pane_usage() -> i32 {
     2
 }
 
-/// `cockpit-tui pane <name>` (#1408): the one pane whose own `@cockpit_role` is `<name>`, its
-/// id alone on one line. Exit 1 and nothing on stdout when no pane holds the name or tmux gives
+/// `cockpit-tui pane <name>` (#1408): the one pane that `<name>` or `<project>/<name>` means to the
+/// pane this runs in ([`crate::name::holders`], #3110), its id alone on one line. Exit 1 and nothing on stdout when no pane holds the name or tmux gives
 /// no list; exit 3 when more than one does, each named on stderr and none printed, so a
 /// script never takes the first; exit 2 for no name, an empty one, two, or one holding a
 /// newline or a `\x1f`, which a pane's answer cannot carry whole.
@@ -245,7 +245,12 @@ pub fn pane_main(args: &[String]) -> i32 {
         return pane_usage();
     }
     let ids: Vec<String> = match crate::data::pane_names() {
-        Ok(names) => names.into_iter().filter(|(_, n)| n == name).map(|(id, _)| id).collect(),
+        Ok(panes) => {
+            let me = std::env::var("TMUX_PANE").unwrap_or_default();
+            let mine = panes.iter().find(|p| p.id == me).and_then(|p| p.project.as_deref());
+            let held = crate::name::holders(&panes, mine, name);
+            held.into_iter().map(|p| p.id.clone()).collect()
+        }
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: {why}"));
             return 1;

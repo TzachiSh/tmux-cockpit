@@ -3,6 +3,7 @@
 //! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
+use crate::name::Holder;
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -181,7 +182,8 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
         }
         Cmd::Who => who(w, out)?,
         Cmd::To(to) => {
-            let said = writeln!(out, "{}", receiver(&listed_panes(w)?, &to)?).and_then(|()| out.flush());
+            let (sid, name) = receiver(&listed_panes(w)?, w.var("TMUX_PANE").as_deref(), &to)?;
+            let said = writeln!(out, "{sid}\n{name}").and_then(|()| out.flush());
             said.map_err(|e| format!("cannot print the session: {e}"))?;
         }
     }
@@ -204,38 +206,57 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
 /// One line of who (#3064): `<name>\t<description>\t<project>\t<folder>\t<session>`. The name or
 /// the session is the address. [`crate::pick::clean`] makes a tab in a field a space and drops a newline
 /// and any other character [`crate::pick::breaks_line`] names, so no field can start another field or
-/// another line. A folder that is not on disk has no project.
+/// another line. The project is the one the name is unique in, empty when it is not known.
 fn who_line(sid: &str, p: &PaneDir) -> String {
     let clean = crate::pick::clean;
-    let project = match crate::data::workdir::holds(&p.dir) {
-        true => crate::data::fleet::project_at(&p.dir),
-        false => String::new(),
-    };
+    let project = p.project.as_deref().map(crate::panel::project::name).unwrap_or_default();
     let desc = crate::name::described(&p.desc).unwrap_or_default();
-    format!("{}\t{desc}\t{project}\t{}\t{sid}\n", spoken(p).unwrap_or(""), clean(&p.dir))
+    format!(
+        "{}\t{desc}\t{project}\t{}\t{sid}\n",
+        spoken(p, p.project()).unwrap_or_default(),
+        clean(&p.dir)
+    )
 }
 
-/// The name of `p` where a message says it, by the check a summary has: a user can set any text by
-/// hand. None for a pane with no name and for one that fails.
-fn spoken(p: &PaneDir) -> Option<&str> {
-    Some(p.name.as_str()).filter(|n| !n.is_empty() && n.len() <= SUMMARY_MAX && unfit(n).is_none())
+impl crate::name::Holder for PaneDir {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn project(&self) -> Option<&str> {
+        self.project.as_deref()
+    }
+}
+
+/// The name of `p` where a message says it to a pane of the project `mine`, as `project/Name` when `p` is
+/// in another one (#3110), by the check a summary has: a user can set any text by hand, and a folder can
+/// have any name. None for a pane with no name and for one that fails.
+fn spoken(p: &PaneDir, mine: Option<&str>) -> Option<String> {
+    let name = match p.far() {
+        Some(far) if p.project() != mine => far,
+        _ => p.name.clone(),
+    };
+    Some(name).filter(|n| !n.is_empty() && n.len() <= SUMMARY_MAX && unfit(n).is_none())
+}
+
+/// The project of the pane `id` of `panes`.
+fn project_of<'a>(panes: &'a [PaneDir], id: Option<&str>) -> Option<&'a str> {
+    panes.iter().find(|p| Some(p.id.as_str()) == id)?.project()
 }
 
 /// The session `to` names (#3064): one of the [`receivers`]' ids, which wins over a name of that form, else
-/// the session of the one pane with that name, compared as two names are ([`crate::name::same`]).
+/// the session of the one pane that name means to the sender's pane `from` ([`crate::name::holders`]), and how a
+/// message names it there ([`spoken`]), its id when it has no such name.
 /// `Err` is the line that says why not, with the names that can receive. A name whose claude has
 /// ended is refused, as the session a new one there runs can be another. Its id is not: a message to
 /// it is listed when the session is resumed ([`start_note`]).
-fn receiver(panes: &[PaneDir], to: &str) -> Result<String, String> {
+fn receiver(panes: &[PaneDir], from: Option<&str>, to: &str) -> Result<(String, String), String> {
     if receivers(panes).any(|(s, _)| s == to) {
-        return Ok(to.into());
+        return Ok((to.into(), to.into()));
     }
-    let want = crate::name::same(to);
-    let held: Vec<&PaneDir> = panes
-        .iter()
-        .filter(|p| !want.is_empty() && crate::name::same(&p.name) == want)
-        .collect();
-    let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(|(s, _)| s);
+    let mine = project_of(panes, from);
+    let held = crate::name::holders(panes, mine, to);
+    let each = |(s, p): (String, &PaneDir)| p.far().filter(|f| unfit(f).is_none()).map_or(s.clone(), |f| format!("{f} ({s})"));
+    let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(each);
     let why = match held[..] {
         [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
         [p] => match sid_hex(&p.session) {
@@ -251,15 +272,21 @@ fn receiver(panes: &[PaneDir], to: &str) -> Result<String, String> {
             Some(s) if receivers(panes).filter(|(o, _)| *o == s).count() > 1 => {
                 format!("two panes run the session of that name, {s}, so a message could wake the other one")
             }
-            Some(s) => return Ok(s),
+            Some(s) => {
+                let name = spoken(p, mine).unwrap_or_else(|| s.clone());
+                return Ok((s, name));
+            }
         },
         _ => format!(
-            "{} panes have that name: give a session id, {}",
+            "{} panes have that name: give the project's name with it, or the session id: {}",
             held.len(),
-            ids().collect::<Vec<_>>().join(" or ")
+            ids().collect::<Vec<_>>().join(", ")
         ),
     };
-    let names: Vec<&str> = receivers(panes).filter(|(_, p)| !p.ended).filter_map(|(_, p)| spoken(p)).collect();
+    let names: Vec<String> = receivers(panes)
+        .filter(|(_, p)| !p.ended)
+        .filter_map(|(_, p)| spoken(p, mine))
+        .collect();
     Err(match names[..] {
         [] => format!("{why}. No pane that can receive has a name"),
         _ => format!("{why}. The names that can receive: {}", names.join(", ")),
@@ -348,9 +375,13 @@ pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<Path
 /// them, so a send that could not print its fetch line stores nothing (#1583, #1751).
 fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
     let panes = listed_panes(w)?;
-    let to = &receiver(&panes, to)?;
     let pane = w.var("TMUX_PANE");
-    let name = panes.iter().find(|p| Some(&p.id) == pane.as_ref()).and_then(spoken);
+    let (sid, named) = receiver(&panes, pane.as_deref(), to)?;
+    let far = named != sid && crate::name::same(&named) != crate::name::same(to);
+    let to = &sid;
+    // as the receiver must write it to answer: its own project can hold the same name
+    let theirs = receivers(&panes).find(|(s, _)| s == to).and_then(|(_, p)| p.project());
+    let name = panes.iter().find(|p| Some(&p.id) == pane.as_ref()).and_then(|p| spoken(p, theirs));
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
     let body = read_given(body, "body", u64::MAX)?;
     let word = launcher_word(w, launcher)?;
@@ -368,7 +399,12 @@ fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body:
         &id,
         [txt.as_bytes(), body.as_slice(), envelope(&id, me, to, &ts).as_bytes()],
     )?;
-    let lines = sent_lines(&id, &line, &word, to, me, name);
+    let lines = sent_lines(&id, &line, &word, to, me, name.as_deref());
+    if far {
+        w.note(&format!(
+            "cockpit-tui: msg: sent to {named}, as no pane of this project has that name"
+        ));
+    }
     Ok((id, lines))
 }
 
@@ -868,7 +904,8 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
 /// counted, and the list that shows them, by its launcher `word`. A sender is named by the label of the
 /// first pane of `panes` that publishes it (#2683), and by its session id when none does or its label
 /// is unread, as [`one_line`] keeps a field. A label is a field another session can write, as a
-/// window's title, so each name goes in double quotes with any backtick or double quote dropped.
+/// window's title, so each name goes in double quotes with any backtick or double quote dropped. The
+/// project of a sender in another one follows its label (#3110).
 fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
     let mut from: Vec<(&str, usize)> = Vec::new();
     for r in rows {
@@ -879,9 +916,14 @@ fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
     }
     // a stable sort: the oldest first among senders of as many
     from.sort_by_key(|e| std::cmp::Reverse(e.1));
+    let mine = receivers(panes).find(|(s, _)| s == me).and_then(|(_, p)| p.project());
     let name = |f: &str| {
-        let label = receivers(panes).find(|(s, _)| s == f).and_then(|(_, p)| p.label.clone());
-        let n = one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")));
+        let pane = receivers(panes).find(|(s, _)| s == f).map(|(_, p)| p);
+        let label = pane.and_then(|p| p.label.clone());
+        let mut n = one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")));
+        if let Some(project) = pane.and_then(|p| p.project()).filter(|p| Some(*p) != mine) {
+            n.push_str(&format!(" of {}", one_line(&crate::panel::project::name(project))));
+        }
         format!("\"{}\"", n.replace(['`', '"'], ""))
     };
     let named: Vec<String> = from
