@@ -88,7 +88,8 @@ async function run($, e, program) {
   // the session, then its name as this session must write it: another project's says the project (#3110)
   const [, to, name] = /^([0-9a-f]{32})\n([^\n]+)\n$/.exec(found.stdout) ?? []
   if (found.exitCode !== 0 || to === undefined) {
-    const why = found.stderr.split('\n')[0] || 'it printed no session id'
+    const why = found.stderr.split('\n')[0] ||
+      'its answer is not one this mod knows. If cockpit was updated, the user must run /reload-plugins'
     return { deny: `Not sent: cockpit-msg exited ${found.exitCode}: ${why}. ${NOT_STORED}` }
   }
   // The receiver's count, as its own hook judges it (wakes.js). Advisory: the receiver's hook is

@@ -377,10 +377,12 @@ fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body:
     let panes = listed_panes(w)?;
     let pane = w.var("TMUX_PANE");
     let (sid, named) = receiver(&panes, pane.as_deref(), to)?;
-    let far = named != sid && crate::name::same(&named) != crate::name::same(to);
+    let there = receivers(&panes).find(|(s, _)| *s == sid).map(|(_, p)| p);
+    // a bare name that reached another project's pane
+    let far = named != sid && there.is_some_and(|p| p.name() != named) && crate::name::same(&named) != crate::name::same(to);
     let to = &sid;
     // as the receiver must write it to answer: its own project can hold the same name
-    let theirs = receivers(&panes).find(|(s, _)| s == to).and_then(|(_, p)| p.project());
+    let theirs = there.and_then(Holder::project);
     let name = panes.iter().find(|p| Some(&p.id) == pane.as_ref()).and_then(|p| spoken(p, theirs));
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
     let body = read_given(body, "body", u64::MAX)?;

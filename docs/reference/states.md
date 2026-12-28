@@ -1258,10 +1258,11 @@ a turn's end in the `cockpit-tui accounts auto` it starts.
 ## Names and projects
 
 A pane's name is unique in its project (#3110), so two projects can each have an `Orchestrator`. A
-second one in the same project gets a number. The rule is `holders` in `tui/src/name.rs`, for a message,
-for `cockpit-tui pane` and for a new name.
+second one in the same project gets a number. In `tui/src/name.rs`, `holders` is the rule for a
+message and for `cockpit-tui pane`, and `beside` with `one_project` the one for a new name.
 
-A pane's project is that of the folder its program was started in, `#{pane_current_path}`: the repo's
+A pane's project is that of its program's folder, `#{pane_current_path}`: the one a Claude was started in, and
+for a shell the one its last `cd` went to. It is the repo's
 shared git folder, so all worktrees of a repo are one project, or outside a repo the folder itself
 (`project_at` in `tui/src/data/fleet.rs`, no git started). Its name is its last folder, the repo's or the
 folder's own. The board shows the project of the folder a Claude works in now, which follows each `cd`, so the
