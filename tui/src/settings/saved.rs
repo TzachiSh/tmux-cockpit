@@ -161,7 +161,11 @@ pub fn load() -> Result<String, String> {
     };
     let left = (!left.is_empty()).then(|| format!("left out of {}: {}", at.name, left.join(" · ")));
     // the values were whole all the same, as a write renames a new file over the old one
-    let hint: Vec<String> = left.into_iter().chain(at.held.err()).collect();
+    let xdg = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|x| !x.is_empty() && !x.starts_with('/'));
+    let xdg = xdg.map(|x| format!("XDG_CONFIG_HOME is no full path, {:?}, so cockpit uses ~/.config", safe(&x)));
+    let hint: Vec<String> = left.into_iter().chain(at.held.err()).chain(xdg).collect();
     Ok(if hint.is_empty() { String::new() } else { hint.join(" · ") + "\n" })
 }
 

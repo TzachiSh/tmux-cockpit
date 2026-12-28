@@ -78,7 +78,7 @@ lhint() { dmsg "$1"; load_hint=${1//#/##}; }   # <text>
 # tmux.conf and each reader still asks tmux alone. The mark is there when an earlier load set some: with
 # the file gone, they go back. The binary checks each value, and its line says what does not count.
 fix_hint=''
-if [ -e "${XDG_CONFIG_HOME:-${HOME:-}/.config}/tmux-cockpit/settings.json" ] ||
+if cockpit_saved_file; [ -e "$REPLY" ] || [ -n "$cockpit_xdg_wrong" ] ||
     [ -n "$(tmux show-options -gqv @cockpit_saved)" ]; then
     fix_hint=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" settings load 2>&1) ||
         fix_hint="your saved settings were not loaded: ${fix_hint:-no answer from $COCKPIT_TUI_BIN}"

@@ -403,17 +403,24 @@ pub enum Do {
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
 
-/// What a frame showed that a tap or an Enter must not answer unread: the view, Claude's question
-/// and the panel's own by their numbers, the form's shape, the empty answers it was told of, and
-/// the help.
-pub type Seen = (
-    std::mem::Discriminant<View>,
-    Option<usize>,
-    Option<usize>,
-    Option<super::template::Shape>,
-    usize,
-    bool,
-);
+/// What a frame showed that a tap or an Enter must not answer unread. Two frames that differ here
+/// are two screens, and the selection moving is not in it.
+#[derive(PartialEq)]
+pub struct Seen {
+    view: std::mem::Discriminant<View>,
+    /// Claude's question, by its number, and whether it is scrolled away from its options.
+    question: Option<(usize, bool)>,
+    /// The panel's own question, by its number.
+    asked: Option<usize>,
+    form: Option<super::template::Shape>,
+    /// The empty answers of a template it was told of.
+    gaps: usize,
+    help: bool,
+    /// The card of a window that is too small is drawn in the body's place.
+    tiny: bool,
+    /// Home's tile flips it.
+    tablet: bool,
+}
 
 pub struct App {
     pub pane: String,
@@ -997,15 +1004,30 @@ impl App {
         if enter && !self.wait.takes_enter(now) || self.quit {
             return;
         }
+        let into = self
+            .types()
+            .filter(|_| matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT));
         self.key(k);
         if enter {
             self.shuts(now);
-        } else {
+        } else if into.is_some() && into == self.types() {
             self.typed();
         }
     }
 
-    /// A key other than Enter, or a paste, was taken.
+    /// The box on screen that takes text, by its view and the form's field.
+    fn types(&self) -> Option<(std::mem::Discriminant<View>, Option<super::template::Field>)> {
+        let field = self.form.as_ref().and_then(|f| f.typing.as_ref()).map(|t| t.0);
+        let boxed = match self.view {
+            View::Compose | View::Input { .. } | View::Fill => true,
+            View::Form => field.is_some(),
+            _ => false,
+        };
+        let covered = self.tiny || self.help.is_some() || self.again.is_some();
+        (boxed && !covered).then(|| (std::mem::discriminant(&self.view), field))
+    }
+
+    /// Text went into the box on screen: its Enter is meant for it.
     fn typed(&mut self) {
         self.wait.typed(self.shown());
     }
@@ -1027,18 +1049,27 @@ impl App {
     }
 
     fn shown(&self) -> Seen {
-        let run = self.run.as_ref().filter(|_| matches!(self.view, View::Question { .. }));
-        // a double tap never answers the question its first tap asked
-        let asked = self.again().map(|_| self.asks);
-        let form = self.form.as_ref().map(Form::shape);
-        let gaps = self.fill.as_ref().map_or(0, Fill::gaps);
-        let view = std::mem::discriminant(&self.view);
-        (view, run.map(|r| r.qstack.len()), asked, form, gaps, self.help.is_some())
+        let scrolled = match self.view {
+            View::Question { scroll, .. } => Some(scroll.is_some()),
+            _ => None,
+        };
+        let picks = [self.past.as_ref().map(|p| &p.pick), self.shelf.as_ref().map(|s| &s.pick)];
+        Seen {
+            view: std::mem::discriminant(&self.view),
+            question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
+            // a double tap never answers the question its first tap asked
+            asked: self.again().map(|_| self.asks),
+            form: self.form.as_ref().map(Form::shape),
+            gaps: self.fill.as_ref().map_or(0, Fill::gaps),
+            help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
+            tiny: self.tiny,
+            tablet: self.tablet,
+        }
     }
 
     /// Called after each frame is drawn: a view that differs from the last
-    /// frame's starts the tap guard, and the wait for an Enter unless a key led to it. The
-    /// selection moving is not a new view.
+    /// frame's starts the tap guard, and the wait for an Enter unless text typed into
+    /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
         // the list is the body's first rows: a frame at the top with it drawn has shown it

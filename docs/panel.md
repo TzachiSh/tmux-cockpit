@@ -47,7 +47,8 @@ file and the answer to a private temp file for the paste.
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
-  Any other key ends that wait, so typing is never held back. A panel that `Enter`
+  That holds for a screen a letter or a digit opened too. Text typed into a box ends
+  the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
   The paste is bracketed only when the program
   asked for that, so a multi-line insert into a program that may run each

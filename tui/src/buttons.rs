@@ -30,18 +30,18 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// that came too soon after the screen was drawn: it was pressed for the screen before. `S` is what a
 /// screen shows that an Enter must not answer unread. A loop
 /// - calls [`Wait::frame`] with the time straight after each draw, before anything slow,
-/// - polls for [`Wait::looks_for`], and calls [`Wait::no_input`] when the poll found nothing,
+/// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
+///   [`Wait::no_input`] when the poll found nothing,
 /// - asks [`Wait::takes_enter`] before an Enter and [`Wait::takes_tap`] before a tap, and
-/// - calls [`Wait::typed`] after any other key and after a paste.
+/// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
 pub struct Wait<S> {
     /// What the last frame showed.
     seen: Option<S>,
     /// Since when there was no Enter: from the frame that first drew this screen, or the last Enter
-    /// that came too soon. `None` once the wait is over, or another key came: one that is held down
-    /// stops then.
+    /// that came too soon. `None` once the wait is over, or text went into the box on screen.
     since: Option<u64>,
-    /// What a key other than Enter led to: that screen takes an Enter at once.
-    led_to: Option<S>,
+    /// The screen after text went into its box: a frame that shows it starts no wait.
+    typed_in: Option<S>,
     /// When the tap guard ends. `None` once it is over.
     taps_at: Option<u64>,
 }
@@ -51,7 +51,7 @@ impl<S> Default for Wait<S> {
         Self {
             seen: None,
             since: None,
-            led_to: None,
+            typed_in: None,
             taps_at: None,
         }
     }
@@ -63,10 +63,10 @@ impl<S: PartialEq> Wait<S> {
         let shown = Some(shown);
         if shown != self.seen {
             let guard = if self.seen.is_none() { first } else { TAP_GUARD_MS };
-            self.since = (shown != self.led_to).then_some(now);
+            self.since = (shown != self.typed_in).then_some(now);
             (self.seen, self.taps_at) = (shown, Some(now + guard));
         }
-        self.led_to = None;
+        self.typed_in = None;
     }
 
     /// Whether an Enter at `now` is a new press. One held down keeps coming, so each that is not
@@ -80,9 +80,9 @@ impl<S: PartialEq> Wait<S> {
         self.taps_at.is_none()
     }
 
-    /// A key other than Enter, or a paste, was taken and led to `shown`.
+    /// Text went into the box on screen, which now shows `shown`: its Enter is meant for it.
     pub fn typed(&mut self, shown: S) {
-        (self.since, self.led_to) = (None, Some(shown));
+        (self.since, self.typed_in) = (None, Some(shown));
     }
 
     /// No Enter is a new press for a while from `now` on.
@@ -113,15 +113,11 @@ impl<S: PartialEq> Wait<S> {
     }
 
     /// The loop looked at `now` and found no input. Only this ends a wait by time: what came too soon
-    /// may be read late, by a loop that was stopped or on a slow disk. `unread` drops input that the
-    /// loop was not told of and says whether there was any: that may be an Enter, so the wait starts
-    /// again.
-    pub fn no_input(&mut self, now: u64, unread: impl FnOnce() -> bool) {
-        if self.looks_for(now) != Some(0) {
-            return;
-        }
-        if unread() {
-            self.since = Some(now);
+    /// may be read late, by a loop that was stopped or on a slow disk. `unread`: there is some all the
+    /// same, which may be an Enter or a tap, so both waits start again.
+    pub fn no_input(&mut self, now: u64, unread: bool) {
+        if unread {
+            (self.since, self.taps_at) = (Some(now), Some(now + TAP_GUARD_MS));
         }
         self.since = self.since.filter(|&at| quiet_in(at, now) > 0);
         self.taps_at = self.taps_at.filter(|&at| at > now);
