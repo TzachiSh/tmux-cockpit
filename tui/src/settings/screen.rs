@@ -1,11 +1,13 @@
 //! `cockpit-tui settings screen` (#3130): every setting in a tree of groups to search, with its value, its
-//! default and where the value comes from. It only shows, so Enter only opens a group.
-use super::{Entry, Found};
-use crate::buttons::{self, Button};
-use crate::panel::view::many;
+//! default and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133).
+use super::saved::{self, Undo};
+use super::{Change, Entry, Found, Setting};
+use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::panel::app::{edit, pasted, put};
+use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
 use crate::theme::Theme;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -102,21 +104,85 @@ impl Node {
     }
 }
 
+/// What a button does, with all that its press needs: no press looks for a setting that may not be there.
+enum Act {
+    /// Opens or closes a group.
+    Turn(&'static Group, usize),
+    Show(View),
+    /// Shows the command typed for the setting, before it is saved.
+    GoOn(&'static Setting, String),
+    Make(Do),
+    /// Lists what a reset of all changes.
+    ResetAll,
+    /// Closes the screen.
+    Close,
+    Back,
+}
+
+/// What is open.
+enum View {
+    List,
+    /// A row's text alone.
+    Whole,
+    /// The value of tmux.conf that the saved one hides, beside it.
+    Both,
+    /// The words of a setting, and the chosen one.
+    Words(usize),
+    /// A box, and its cursor.
+    Box(String, usize),
+    /// A command, before it is saved.
+    Command(String),
+    /// What a reset of all changes.
+    All(Vec<Undo>),
+}
+
+/// A change that the loop makes once the screen says so.
+enum Do {
+    Set(&'static str, String),
+    Reset(Vec<String>),
+}
+
+fn cancel() -> Button<Act> {
+    button(Act::Back, "Cancel", "Nothing changes.".into())
+}
+
+/// The list with its search, its text and the footer keep this many rows before buttons are boxes.
+const LIST_ROOM: usize = 20;
+
 struct Screen {
     /// The search line and the scrolling. Its rows are those of `nodes`.
     pick: Pick,
     nodes: Vec<Node>,
     /// The open group of each level.
     open: [Option<&'static str>; 2],
-    /// The chosen row and the first one on the screen from before a search.
-    kept: (usize, usize),
+    /// The chosen row from before a search.
+    kept: Place,
     /// A group was opened just now, so what is in it has to come on the screen.
     opened: bool,
     all: Vec<Entry>,
     wrong: Vec<Found>,
     /// Places to tap in place of keys.
     tablet: bool,
+    view: View,
+    lit: usize,
+    /// The first line of a text that is longer than its room.
+    top: usize,
+    /// Whether the last line of the command was on screen: before that it cannot be saved.
+    read: bool,
+    /// What the last change did, or why it did not, until the next key.
+    said: Option<Result<String, String>>,
+    todo: Option<Do>,
+    /// How many changes were tried, so that each one is a new screen for [`Wait`].
+    tries: usize,
+    wait: Wait<Seen>,
 }
+
+/// A row by the group it stands in and its own name, as its number changes with the values.
+type Place = (&'static str, String);
+
+/// What a second Enter or tap must not answer unread: the view, whether its command was read to the end, the
+/// changes tried and the help.
+type Seen = (std::mem::Discriminant<View>, bool, usize, bool);
 
 /// A variable that is set is no change of a setting, and its source says that it is set.
 fn changed(e: &Entry) -> bool {
@@ -135,6 +201,16 @@ fn cell(th: &Theme, text: &str, w: usize) -> String {
     text + &" ".repeat(gap)
 }
 
+fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
+    Button {
+        act,
+        name,
+        line,
+        paid: false,
+        opens: false,
+    }
+}
+
 impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, tablet: bool) -> Self {
         let opts = Opts {
@@ -149,14 +225,266 @@ impl Screen {
             pick,
             nodes: vec![],
             open: [None; 2],
-            kept: (0, 0),
+            kept: ("", String::new()),
             opened: false,
             all,
             wrong,
             tablet,
+            view: View::List,
+            lit: 0,
+            top: 0,
+            read: false,
+            said: None,
+            todo: None,
+            tries: 0,
+            wait: Wait::default(),
         };
         s.list();
         s
+    }
+
+    fn shown(&self) -> Seen {
+        (std::mem::discriminant(&self.view), self.read, self.tries, self.pick.help.is_some())
+    }
+
+    /// The setting that is chosen.
+    fn entry(&self) -> Option<&Entry> {
+        match self.chosen()? {
+            Node::Setting(i, _) => self.all.get(i),
+            _ => None,
+        }
+    }
+
+    fn show(&mut self, view: View, lit: usize) {
+        (self.view, self.lit, self.top, self.read) = (view, lit, 0, false);
+    }
+
+    /// To the list, or from a command to the box with its text.
+    fn back(&mut self) {
+        let to = match &self.view {
+            View::Command(text) => View::Box(text.clone(), text.len()),
+            _ => View::List,
+        };
+        self.show(to, 0);
+    }
+
+    /// Whether `←` and `→` belong to the view: they walk the tree, open a setting's whole text and close it, or
+    /// move the cursor of the box. In any other view they move between the buttons, as Tab does everywhere.
+    fn has_arrows(&self) -> bool {
+        matches!(self.view, View::List | View::Whole | View::Box(..))
+    }
+
+    /// When a change of `s` made here counts. The screen runs the load itself.
+    fn counts(&self, s: &Setting) -> String {
+        let poll = self
+            .all
+            .iter()
+            .find(|e| e.option == saved::POLL)
+            .and_then(|e| e.raw.as_deref())
+            .unwrap_or("");
+        saved::counts(s, Some("at once"), poll)
+    }
+
+    fn buttons(&self) -> Vec<Button<Act>> {
+        let e = self.entry();
+        let s = e.and_then(|e| e.setting);
+        let when = s.map(|s| self.counts(s)).unwrap_or_default();
+        let mut all = vec![];
+        match (&self.view, e, s) {
+            (View::List, Some(e), s) => {
+                match s {
+                    Some(s) if s.change != Change::Never => {
+                        let opens = !s.allowed.words().is_empty();
+                        let how = if opens {
+                            "Shows the values to pick from."
+                        } else {
+                            "Opens a box to type the value in."
+                        };
+                        all.push(Button {
+                            opens,
+                            ..button(Act::Show(self.change(e, s)), "Change", how.into())
+                        });
+                        all.extend(self.reset(e));
+                    }
+                    _ => all.push(button(
+                        Act::Show(View::Whole),
+                        "Show whole",
+                        "Shows all of its text. Nothing here changes it.".into(),
+                    )),
+                }
+                self.reset_all(&mut all);
+            }
+            (View::List, None, _) => {
+                if let Some(Node::Group(g, d)) = self.chosen() {
+                    all.push(match self.open[d] == Some(g.name) {
+                        true => button(Act::Turn(g, d), "Close group", format!("Closes {}.", g.name)),
+                        false => button(Act::Turn(g, d), "Open", format!("Shows what is in {}.", g.name)),
+                    });
+                }
+                self.reset_all(&mut all);
+            }
+            (View::Whole, ..) => all.push(button(Act::Back, "Back", String::new())),
+            (View::Both, Some(e), Some(s)) => {
+                all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
+                all.extend(self.reset(e).map(|b| Button {
+                    name: "Use the one from tmux.conf",
+                    ..b
+                }));
+                all.push(button(Act::Show(self.change(e, s)), "Change", "Another value, saved here.".into()));
+            }
+            (View::Words(at), _, Some(s)) => {
+                all.extend(s.allowed.words().get(*at).map(|(word, _)| {
+                    let line = format!("Saves {word}. It counts {when}.");
+                    button(Act::Make(Do::Set(s.option, word.to_string())), "Use it", line)
+                }));
+                all.push(cancel());
+            }
+            (View::Box(text, _), _, Some(s)) if s.change == Change::AfterShowing => {
+                all.push(button(
+                    Act::GoOn(s, text.clone()),
+                    "Go on",
+                    "Shows the whole command before it is saved.".into(),
+                ));
+                all.push(cancel());
+            }
+            (View::Box(text, _), _, Some(s)) => {
+                let make = Act::Make(Do::Set(s.option, text.clone()));
+                all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
+                all.push(cancel());
+            }
+            (View::Command(_), ..) if !self.read => {
+                all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
+            }
+            (View::Command(text), _, Some(s)) => all.extend(self.sure(s, text)),
+            (View::All(list), ..) => {
+                let n = list.len();
+                let s = if n == 1 { "" } else { "s" };
+                let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
+                all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
+                all.push(cancel());
+            }
+            _ => all.push(cancel()),
+        }
+        if self.tablet && matches!(self.view, View::List) {
+            all.push(button(Act::Close, "Close", String::new()));
+        }
+        all
+    }
+
+    /// The buttons of a command that was read to its end.
+    fn sure(&self, s: &'static Setting, text: &str) -> [Button<Act>; 2] {
+        let when = self.counts(s);
+        let (name, line) = match text {
+            "" => ("Unset it", format!("It counts {when}.")),
+            _ => ("Save this command", format!("Cockpit runs it as it is. It counts {when}.")),
+        };
+        [
+            button(Act::Make(Do::Set(s.option, text.into())), name, line),
+            button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()),
+        ]
+    }
+
+    /// Where Change leads.
+    fn change(&self, e: &Entry, s: &Setting) -> View {
+        let words = s.allowed.words();
+        if e.hides.is_some() && matches!(self.view, View::List) {
+            View::Both
+        } else if words.is_empty() {
+            let text = e.raw.clone().unwrap_or_default();
+            let end = text.len();
+            View::Box(text, end)
+        } else {
+            View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
+        }
+    }
+
+    fn reset(&self, e: &Entry) -> Option<Button<Act>> {
+        let s = e.setting?;
+        let line = match &e.back {
+            Some((then, "default")) => format!("Back to {then}, the default."),
+            Some((then, from)) => format!("Back to {then}, from {from}."),
+            None if e.changed => format!("Saves {}, the default. tmux.conf still says {}.", s.shown(s.default), e.now),
+            None => return None,
+        };
+        let make = match e.back {
+            Some(_) => Do::Reset(vec![s.option.into()]),
+            None => Do::Set(s.option, s.default.into()),
+        };
+        Some(button(Act::Make(make), "Reset", line))
+    }
+
+    fn reset_all(&self, to: &mut Vec<Button<Act>>) {
+        if self.all.iter().any(|e| e.back.is_some()) {
+            to.push(button(
+                Act::ResetAll,
+                "Reset all",
+                "Lists what would change, and asks first.".into(),
+            ));
+        }
+    }
+
+    /// Whether the screen closes.
+    fn act(&mut self, act: Act) -> bool {
+        match act {
+            Act::Close => return true,
+            Act::Back => self.back(),
+            Act::Turn(g, depth) => self.turn(g, depth),
+            Act::Show(view) => self.show(view, 0),
+            Act::ResetAll => self.list_all(),
+            Act::Make(change) => self.todo = Some(change),
+            Act::GoOn(s, text) => match saved::not_taken(s.option, &text) {
+                Some(why) => {
+                    self.said = Some(Err(why));
+                    self.tries += 1;
+                }
+                None => self.show(View::Command(text), 0),
+            },
+        }
+        false
+    }
+
+    /// Presses the lit button.
+    fn press(&mut self) -> bool {
+        let lit = self.buttons().into_iter().nth(self.lit);
+        lit.is_some_and(|b| self.act(b.act))
+    }
+
+    fn list_all(&mut self) {
+        match saved::undo() {
+            Ok(list) => self.show(View::All(list), 1),
+            Err(why) => self.said = Some(Err(why)),
+        }
+    }
+
+    /// Makes the change that a button asked for, and reads every value again.
+    fn run(&mut self) {
+        let done = match self.todo.take() {
+            None => return,
+            // each button that leads here showed the whole value
+            Some(Do::Set(option, v)) => saved::set(option, &v, true).map_err(|no| match no {
+                saved::No::ShowFirst(why) | saved::No::Because(why) => why,
+            }),
+            Some(Do::Reset(options)) => saved::reset(&options),
+        };
+        self.tries += 1;
+        if done.is_ok() {
+            self.show(View::List, 0);
+        }
+        let done = done.map(|t| t.trim_end().to_string());
+        match read() {
+            Ok((all, wrong)) => {
+                let place = self.place(self.pick.sel);
+                (self.all, self.wrong) = (all, wrong);
+                self.list();
+                self.go_back(&place);
+                self.said = Some(done);
+            }
+            // the change was made or refused all the same
+            Err(why) => {
+                let first = done.unwrap_or_else(|no| no);
+                self.said = Some(Err(format!("{first} The list still shows the values from before: {why}.")));
+            }
+        }
     }
 
     fn wrong(&self, e: &Entry) -> Option<&Found> {
@@ -254,6 +582,36 @@ impl Screen {
         self.nodes.get(self.pick.sel).copied()
     }
 
+    /// The row of the group that row `at` is in.
+    fn parent(&self, at: usize) -> Option<usize> {
+        let depth = self.nodes.get(at)?.depth();
+        let around = |n: &Node| matches!(n, Node::Found(..)) || matches!(n, Node::Group(_, d) if *d < depth);
+        self.nodes[..at].iter().rposition(around)
+    }
+
+    fn place(&self, at: usize) -> Place {
+        let around = match self.parent(at).map(|p| self.nodes[p]) {
+            Some(Node::Group(g, _)) => g.name,
+            Some(Node::Found(_, name)) => name,
+            _ => "",
+        };
+        let own = match self.nodes.get(at) {
+            Some(Node::Group(g, _)) => g.name.into(),
+            Some(Node::Setting(i, _)) => self.all[*i].name.into(),
+            Some(Node::Stray(i, _)) => self.wrong[*i].option.clone(),
+            Some(Node::Found(..) | Node::Gap) | None => String::new(),
+        };
+        (around, own)
+    }
+
+    /// Chooses the row at `place`, or else the group it was in, or else the first row.
+    fn go_back(&mut self, place: &Place) {
+        let find = |is: &dyn Fn(&Place) -> bool| (0..self.nodes.len()).find(|&i| is(&self.place(i)));
+        let at = find(&|p| p == place).or_else(|| find(&|p| p.1 == place.0));
+        self.pick.sel = at.unwrap_or(0);
+        self.step_off(0);
+    }
+
     /// Opens a group or closes it. The light stays on it.
     fn turn(&mut self, g: &'static Group, depth: usize) {
         self.opened = self.open[depth] != Some(g.name);
@@ -274,16 +632,16 @@ impl Screen {
         }
     }
 
-    /// Whether the key closes the screen.
-    fn key(&mut self, k: KeyEvent, area: Rect) -> bool {
-        let was = (self.pick.sel, self.pick.top);
+    /// A key of the list. Whether it closes the screen.
+    fn list_key(&mut self, k: KeyEvent, area: Rect) -> bool {
+        let was = self.pick.sel;
         let searched = !self.pick.query.is_empty();
-        if !searched && self.pick.help.is_none() && !pick::too_small(area) {
+        if k.code == KeyCode::Right && matches!(self.chosen(), Some(Node::Setting(..) | Node::Stray(..))) {
+            self.show(View::Whole, 0);
+            return false;
+        }
+        if !searched {
             match (k.code, self.chosen()) {
-                (KeyCode::Enter, Some(Node::Group(g, d))) => {
-                    self.turn(g, d);
-                    return false;
-                }
                 (KeyCode::Right, Some(Node::Group(g, d))) => {
                     match self.open[d] == Some(g.name) {
                         true => self.pick.sel += 1,
@@ -295,9 +653,8 @@ impl Screen {
                     self.turn(g, d);
                     return false;
                 }
-                (KeyCode::Left, Some(n)) => {
-                    let parent = |p: &Node| matches!(p, Node::Group(_, d) if *d < n.depth());
-                    self.pick.sel = self.nodes[..was.0].iter().rposition(parent).unwrap_or(was.0);
+                (KeyCode::Left, Some(_)) => {
+                    self.pick.sel = self.parent(was).unwrap_or(was);
                     return false;
                 }
                 _ => {}
@@ -309,12 +666,15 @@ impl Screen {
         }
         if self.pick.query != before {
             if !searched {
-                self.kept = was;
+                self.kept = self.place(was);
             }
             self.list();
-            (self.pick.sel, self.pick.top) = if self.pick.query.is_empty() { self.kept } else { (0, 0) };
+            match self.pick.query.is_empty() {
+                true => self.go_back(&self.kept.clone()),
+                false => (self.pick.sel, self.pick.top) = (0, 0),
+            }
         }
-        self.step_off(was.0);
+        self.step_off(was);
         false
     }
 
@@ -345,8 +705,12 @@ impl Screen {
             format!(" ({})", was.join(", "))
         };
         out.extend(many(&format!("Now: {}{was}", e.now), w, "", value));
-        if !e.rule.is_empty() {
-            out.extend(many(&e.rule, w, "", meta));
+        if let Some(s) = e.setting {
+            let when = match s.change {
+                Change::Never => "Only shown: it goes in tmux.conf.".into(),
+                _ => format!("A change here counts {}.", self.counts(s)),
+            };
+            out.extend(many(&format!("Allowed: {}. {when}", s.allowed), w, "", meta));
         }
         if !e.option.is_empty() {
             out.extend(many(&format!("Option: {}", e.option), w, "", meta));
@@ -354,13 +718,23 @@ impl Screen {
         out
     }
 
-    /// Gives the lines below the list their room, and keeps the chosen row on the screen.
+    /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        let need = self.about(th, usize::from(area.width).saturating_sub(2)).len().max(BELOW) + gaps(area);
+        let w = usize::from(area.width).saturating_sub(2);
+        let feet = self.feet(th, area).0.len();
+        if matches!(self.view, View::Command(_)) {
+            let (n, room) = self.page_room(th, area);
+            if !self.read && room > 0 && self.top + room >= n {
+                self.read = true;
+                self.top = n.saturating_sub(room);
+            }
+        }
+        let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
         // the search and the footer have a row each
         let room = usize::from(area.height).saturating_sub(1 + gaps(area) + LIST_MIN);
         self.pick.below = need.min(room) as u16;
         self.pick.header = "\n".repeat(gaps(area) - 1);
+        self.pick.help_len = help(th).len();
         let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..))).count();
         let all = self.all.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
@@ -456,36 +830,135 @@ impl Screen {
         ])
     }
 
-    fn close(&self) -> [Button<()>; 1] {
-        [Button {
-            act: (),
-            name: "Close",
-            line: String::new(),
-            paid: false,
-            opens: false,
-        }]
+    /// The buttons and their line over the footer, and where each is.
+    fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
+        let (w, h) = (usize::from(area.width).saturating_sub(2), usize::from(area.height));
+        // boxes only in the rows that the text leaves
+        let free = match self.view {
+            View::List => h.saturating_sub(LIST_ROOM),
+            _ => {
+                let (info, main) = self.page(th, w);
+                h.saturating_sub(4 + info.len() + main.len() + usize::from(!main.is_empty()))
+            }
+        };
+        let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
+        let (mut lines, mut at) = draw(&self.buttons(), self.lit);
+        if let View::Command(text) = &self.view
+            && !self.read
+            && let Some(s) = self.entry().and_then(|e| e.setting)
+        {
+            // Save takes no row of the text when it comes
+            let more = draw(&self.sure(s, text), 0).0.len();
+            let over = more.saturating_sub(lines.len());
+            lines.splice(0..0, vec![Line::default(); over]);
+            at.iter_mut().for_each(|(r, _)| r.y += over as u16);
+        }
+        let y = area.bottom().saturating_sub(1 + lines.len() as u16);
+        at.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + area.x + 1, r.y + y));
+        (lines, at)
+    }
+
+    /// The place of the text under the list, over `feet` rows of buttons.
+    fn text_at(&self, area: Rect, feet: usize) -> Rect {
+        let below = pick::geo(area, &self.pick).below;
+        let over = gaps(area) as u16;
+        Rect {
+            y: below.y + over,
+            height: below.height.saturating_sub(over + feet as u16),
+            ..below
+        }
+    }
+
+    /// The text of an open view, and under it the lines that have to stay in sight.
+    fn page(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
+        let e = self.entry();
+        let mut info = match &self.view {
+            View::All(_) => vec![],
+            View::Command(text) if text.is_empty() => {
+                let now = e.map_or("", |e| &e.now);
+                many(
+                    &format!("Nothing is typed, so this takes the command out. Now: {now}"),
+                    w,
+                    "",
+                    value,
+                )
+            }
+            View::Command(text) => whole(text, w, value),
+            _ => self.about(th, w),
+        };
+        let mut main = vec![];
+        match &self.view {
+            View::Both => {
+                if let Some(e) = e
+                    && let (Some(conf), Some(s)) = (&e.hides, e.setting)
+                {
+                    main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
+                    let not = "not used while this screen has a value";
+                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.needs)));
+                    main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
+                }
+            }
+            View::Words(at) => {
+                let s = e.and_then(|e| e.setting);
+                for (i, (word, means)) in s.map(|s| s.allowed.words()).unwrap_or_default().iter().enumerate() {
+                    let now = e.is_some_and(|e| e.raw.as_deref() == Some(*word)).then_some("now");
+                    let default = s.is_some_and(|s| s.default == *word).then_some("the default");
+                    let notes: Vec<&str> = [*means].into_iter().filter(|m| !m.is_empty()).chain(now).chain(default).collect();
+                    let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
+                    let line = format!("{cur} {word:<9}{}", notes.join(", "));
+                    main.push(Line::styled(th.g.trunc(line.trim_end(), w), st));
+                }
+            }
+            View::Box(text, cur) => {
+                if e.is_some_and(|e| e.raw.is_none()) {
+                    info.extend(many("A part of the value now is hidden, so the box starts empty.", w, "", meta));
+                }
+                main.extend(typed(&th.g, text, *cur, w, value, cursor_style(th)).0);
+            }
+            View::All(list) => {
+                for u in list {
+                    let name = super::ALL
+                        .iter()
+                        .find(|s| s.option == u.option)
+                        .map_or(u.option.as_str(), |s| s.name);
+                    let from = if u.from == "default" { "the default" } else { "from tmux.conf" };
+                    let line = format!("{}: {} goes back to {}, {from}", pick::clean(name), u.saved, u.then);
+                    info.extend(many(&line, w, "", value));
+                }
+            }
+            View::List | View::Whole | View::Command(_) => {}
+        }
+        (info, main)
+    }
+
+    /// How many of the page's text lines there are, and the rows they have.
+    fn page_room(&self, th: &Theme, area: Rect) -> (usize, usize) {
+        let (info, main) = self.page(th, usize::from(area.width).saturating_sub(2));
+        // the title, a blank line under it, one over the buttons and the footer
+        let taken = 4 + self.feet(th, area).0.len() + main.len() + usize::from(!main.is_empty()) + self.said_lines(th, area).len();
+        (info.len(), usize::from(area.height).saturating_sub(taken))
+    }
+
+    fn said_lines(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
+        let w = usize::from(area.width).saturating_sub(2);
+        match &self.said {
+            None => vec![],
+            Some(Ok(t)) => many(t, w, "", Style::new().fg(th.done)),
+            Some(Err(t)) => many(t, w, "", Style::new().fg(th.needs)),
+        }
     }
 
     fn render(&self, f: &mut Frame, th: &Theme) {
         let area = f.area();
-        let mut hints = vec![("esc", "close"), (th.g.key_updown, "choose"), ("type", "search"), ("F1", "keys")];
-        if let Some(Node::Group(g, d)) = self.chosen() {
-            let open = self.open[d] == Some(g.name);
-            hints.insert(2, (th.g.key_enter, if open { "shut" } else { "open" }));
+        let owned = |ps: &[(&str, &str)]| ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let leave = if matches!(self.view, View::List) { "closes" } else { "goes back" };
+        let mut hints = vec![(th.g.key_tab, "moves on"), (th.g.key_enter, "does what is lit"), ("esc", leave)];
+        if matches!(self.view, View::List) {
+            hints.extend([("type", "search"), ("F1", "keys")]);
         }
-        let help = [
-            ("any key", "adds to the search"),
-            ("⌫  ^U", "delete a letter / clear the search"),
-            (th.g.key_updown, "one row"),
-            (th.g.key_enter, "open or close a group"),
-            (th.g.key_right, "open a group / go into it"),
-            (th.g.key_left, "close a group / go to the one around it"),
-            ("PgUp PgDn", "a page"),
-            ("Home End", "first / last"),
-            ("click, wheel", "choose a row, open or close a group / scroll"),
-            ("esc", "close"),
-        ];
-        let owned = |ps: &[(&str, &str)]| ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let hints = owned(if self.tablet { &[] } else { &hints });
         let node = |r: &Row| {
             std::str::from_utf8(&r.key)
                 .ok()
@@ -494,8 +967,8 @@ impl Screen {
         let row = |r: &Row, chosen: bool, w: usize| node(r).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
             title: Some("settings"),
-            hints: Some(if self.tablet { vec![] } else { owned(&hints) }),
-            help: Some(owned(&help)),
+            hints: Some(hints.clone()),
+            help: Some(owned(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
@@ -504,50 +977,189 @@ impl Screen {
             pick::render_with(f, area, &self.pick, th, &look);
             return;
         }
-        pick::render_with(f, area, &self.pick, th, &look);
-
-        let g = pick::geo(area, &self.pick);
-        let w = usize::from(g.below.width).saturating_sub(2);
-        let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
-        let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
-        let about = self.about(th, w);
-        let room = usize::from(g.below.height).saturating_sub(gaps(area));
-        lines.resize(gaps(area), Line::default());
-        if about.len() > room && room > 0 {
-            let cut = about.len() - (room - 1);
-            lines.extend(about.into_iter().take(room - 1));
-            lines.push(crate::chrome::more(th, cut));
-        } else {
-            lines.extend(about);
-        }
-        let below = Rect {
-            x: g.below.x + 1,
-            width: g.below.width.saturating_sub(2),
-            ..g.below
+        let w = usize::from(area.width).saturating_sub(2);
+        let pad = |r: Rect| Rect {
+            x: r.x + 1,
+            width: r.width.saturating_sub(2),
+            ..r
         };
-        f.render_widget(Paragraph::new(lines), below);
-        if self.tablet {
-            let (row, _) = buttons::draw(th, &self.close(), 0, w, 0, 1);
-            f.render_widget(Paragraph::new(row), foot(g.footer));
+        let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
+        let (feet, _) = self.feet(th, area);
+        let over = feet.len() + 1;
+        let feet_at = Rect {
+            y: area.bottom().saturating_sub(over as u16),
+            height: feet.len() as u16,
+            ..area
+        };
+        let said = self.said_lines(th, area);
+        let title = match self.view {
+            View::List => String::new(),
+            View::All(_) => "Reset all: what would change".into(),
+            _ => self.place(self.pick.sel).1,
+        };
+        f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
+        if matches!(self.view, View::List) {
+            pick::render_with(f, area, &self.pick, th, &look);
+            let g = pick::geo(area, &self.pick);
+            let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
+            let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
+            lines.resize(gaps(area), Line::default());
+            // what a change did stands in for the text, as both may not fit
+            let (text, more) = if said.is_empty() {
+                (self.about(th, w), th.g.key_right)
+            } else {
+                (said, "")
+            };
+            let room = usize::from(self.text_at(area, feet.len()).height);
+            let is_cut = text.len() > room;
+            lines.extend(cut(th, text, 0, room));
+            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
+                last.spans.push(Span::styled(format!(" {more}"), bold));
+            }
+            f.render_widget(Paragraph::new(lines), pad(g.below));
+        } else {
+            let (info, mut main) = self.page(th, w);
+            let (_, room) = self.page_room(th, area);
+            if let View::Box(text, cur) = &self.view {
+                // a text longer than its room is shown up to the cursor's line
+                let at = typed(&th.g, text, *cur, w, Style::new(), Style::new()).1;
+                let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
+                let first = (at + 1).saturating_sub(most);
+                main = main.into_iter().skip(first).take(most).collect();
+            }
+            let mut lines = vec![Line::default()];
+            lines.extend(cut(th, info, self.top, room));
+            if !main.is_empty() {
+                lines.push(Line::default());
+                lines.extend(main);
+            }
+            lines.extend(said);
+            let body = Rect {
+                y: area.y + 1,
+                height: area.height.saturating_sub(1 + over as u16),
+                ..area
+            };
+            f.render_widget(Paragraph::new(lines), pad(body));
+            let foot = Rect {
+                y: area.bottom() - 1,
+                height: 1,
+                ..area
+            };
+            f.render_widget(crate::chrome::footer(th, hints, usize::from(area.width), 3), foot);
         }
+        f.render_widget(Paragraph::new(feet), pad(feet_at));
+    }
+
+    /// Whether the key closes the screen.
+    fn key(&mut self, th: &Theme, k: KeyEvent, area: Rect) -> bool {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && k.code == KeyCode::Char('c') {
+            return true;
+        }
+        if pick::too_small(area) || self.pick.help.is_some() {
+            return self.pick.key(k, area) == Outcome::Cancel;
+        }
+        self.said = None;
+        if !(matches!(k.code, KeyCode::Left | KeyCode::Right) && self.has_arrows())
+            && let Some(lit) = buttons::moved(k.code, self.lit, self.buttons().len().max(1))
+        {
+            self.lit = lit;
+            return false;
+        }
+        if k.code == KeyCode::Enter {
+            return self.press();
+        }
+        if matches!(self.view, View::List) {
+            let before = self.place(self.pick.sel);
+            let closes = self.list_key(k, area);
+            // the lit button was meant for the row before
+            if self.place(self.pick.sel) != before {
+                self.lit = 0;
+            }
+            return closes;
+        }
+        if k.code == KeyCode::Esc || (k.code == KeyCode::Left && matches!(self.view, View::Whole)) {
+            self.back();
+            return false;
+        }
+        let (n, room) = self.page_room(th, area);
+        let words = self.entry().and_then(|e| e.setting).map_or(0, |s| s.allowed.words().len());
+        match (&mut self.view, k.code) {
+            (View::Words(at), KeyCode::Up) => *at = at.saturating_sub(1),
+            (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
+            (View::Box(text, cur), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
+                edit(text, cur, k, ctrl, false);
+                // an Enter after it is meant for the text
+                self.lit = 0;
+            }
+            (_, c) => {
+                if let Some(top) = crate::chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
+                    self.top = if n > room { top } else { 0 };
+                }
+            }
+        }
+        false
     }
 
     /// Whether the tap closes the screen.
-    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect) -> bool {
-        if self.tablet && matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) {
-            // no key has to be there: the help and the small card close with a tap too
-            if pick::too_small(area) {
-                return true;
+    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64) -> bool {
+        let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
+        // no key has to be there in tablet mode: the help and the small card close with a tap too
+        if pick::too_small(area) {
+            return tap && self.tablet;
+        }
+        if self.pick.help.is_some() {
+            if tap {
+                self.pick.help = None;
             }
-            if self.pick.help.take().is_some() {
+            return false;
+        }
+        if tap {
+            if !self.wait.takes_tap() {
                 return false;
             }
-            let at = foot(pick::geo(area, &self.pick).footer);
-            let (_, places) = buttons::draw(th, &self.close(), 0, usize::from(at.width), 0, 1);
-            if m.row == at.y && places.iter().any(|(r, _)| (at.x + r.x..at.x + r.x + r.width).contains(&m.column)) {
-                return true;
+            let said = self.said.take().is_some();
+            let hit = |r: &Rect| r.contains((m.column, m.row).into());
+            if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
+                let was = std::mem::replace(&mut self.lit, i);
+                let makes = self.buttons().get(i).is_some_and(|b| matches!(b.act, Act::Make(_)));
+                if was != i && makes && matches!(self.view, View::All(_)) {
+                    // what it does is read first
+                    self.wait.guard_taps(now);
+                    return false;
+                }
+                return self.press();
+            }
+            let text_at = self.text_at(area, self.feet(th, area).0.len());
+            let lines = self.about(th, usize::from(area.width).saturating_sub(2)).len();
+            if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
+                self.show(View::Whole, 0);
+                return false;
             }
         }
+        if matches!(self.view, View::List) {
+            self.list_mouse(m, area);
+        } else if tap {
+            // the words are the page's last lines over the buttons
+            let (_, main) = self.page(th, usize::from(area.width).saturating_sub(2));
+            let (n, room) = self.page_room(th, area);
+            let first = area.y + 2 + n.min(room) as u16 + 1;
+            if let View::Words(at) = &mut self.view
+                && (first..first + main.len() as u16).contains(&m.row)
+            {
+                *at = usize::from(m.row - first);
+            }
+        } else if let Some(c) = match m.kind {
+            MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
+            MouseEventKind::ScrollDown => Some(KeyCode::PageDown),
+            _ => None,
+        } {
+            self.key(th, KeyEvent::from(c), area);
+        }
+        false
+    }
+
+    fn list_mouse(&mut self, m: MouseEvent, area: Rect) {
         let was = self.pick.sel;
         let rows = pick::geo(area, &self.pick).list;
         self.pick.mouse(m, area);
@@ -556,58 +1168,154 @@ impl Screen {
         let on_row = self.pick.top + usize::from(m.row.saturating_sub(rows.y)) == self.pick.sel;
         match self.chosen() {
             Some(n) if n.only_read() && tapped => self.pick.sel = was,
-            Some(Node::Group(g, depth)) if tapped && on_row && self.pick.help.is_none() && !pick::too_small(area) => self.turn(g, depth),
+            Some(Node::Group(g, depth)) if tapped && on_row => self.turn(g, depth),
             _ => self.step_off(was),
         }
-        false
+        if self.pick.sel != was {
+            self.lit = 0;
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        if let View::Box(to, cur) = &mut self.view {
+            self.said = None;
+            put(to, cur, &pasted(text, false));
+            self.lit = 0;
+        }
     }
 }
 
-fn foot(r: Rect) -> Rect {
-    Rect {
-        x: r.x + 1,
-        width: r.width.saturating_sub(2),
-        ..r
+fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("any key", "adds to the search"),
+        ("⌫  ^U", "delete a letter / clear the search"),
+        (th.g.key_updown, "one row"),
+        ("PgUp PgDn", "a page"),
+        ("Home End", "first / last"),
+        (th.g.key_right, "open a group / go into it / read all on a setting"),
+        (th.g.key_left, "close a group / go to the one around it / back"),
+        ("tab", "the next button"),
+        ("enter", "does what the lit button says"),
+        ("click, wheel", "choose a row, open or close a group / scroll"),
+        ("esc", "back, or close"),
+    ]
+}
+
+/// A command as it runs, with a character that would not show as its code.
+fn whole(text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    many(&crate::layout::restore::escaped(text), w, "", st)
+}
+
+/// `text` from its line `top` on in `room` rows, the last one saying how much is left.
+fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Line<'static>> {
+    let left = text.len().saturating_sub(top);
+    if left <= room || room == 0 {
+        return text.into_iter().skip(top).take(room).collect();
     }
+    let mut out: Vec<Line<'static>> = text.into_iter().skip(top).take(room - 1).collect();
+    out.push(crate::chrome::more(th, left - (room - 1)));
+    out
+}
+
+fn read() -> Result<(Vec<Entry>, Vec<Found>), String> {
+    Ok((super::entries()?, super::wrong(&crate::data::every_global()?)))
 }
 
 pub(super) fn main() -> i32 {
     let mode = std::env::var("COCKPIT_PANEL_MODE").ok();
-    let read = || {
-        let tablet = crate::panel::tablet_mode(mode.as_deref(), crate::panel::is_termux())?;
-        Ok(Screen::new(super::entries()?, super::wrong(&crate::data::every_global()?), tablet))
-    };
-    let mut s = match read() {
+    let made = crate::panel::tablet_mode(mode.as_deref(), crate::panel::is_termux())
+        .and_then(|tablet| read().map(|(all, wrong)| Screen::new(all, wrong, tablet)));
+    let mut s = match made {
         Ok(s) => s,
-        Err::<_, String>(why) => {
+        Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: {why}"));
             return 1;
         }
     };
+    // a popup whose window is killed leaves a tty that reads EOF forever
+    crate::backend::exit_on_hangup(|| crate::backend::restore(crate::backend::Screen::Stdout, true));
     let th = Theme::load();
-    let mut term = match pick::open_screen("settings") {
+    if event::poll(std::time::Duration::ZERO).is_err() {
+        crate::out::err_line("cockpit-tui: settings: no usable terminal");
+        return 1;
+    }
+    let mut term = match crate::backend::init(true, true) {
         Ok(t) => t,
-        Err(code) => return code,
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: settings: {e}"));
+            return 1;
+        }
     };
+    let start = std::time::Instant::now();
+    let ms = || start.elapsed().as_millis() as u64;
+    // an Enter closed it: the next one would land in the pane under the popup
+    let mut leaving = false;
     let code = loop {
-        let area = pick::screen(&term);
+        let size = term.size().unwrap_or_default();
+        let area = Rect::new(0, 0, size.width, size.height);
+        if s.todo.is_some() {
+            s.said = Some(Ok(format!("Saving{}", th.g.ellipsis)));
+        }
         s.fit(&th, area);
         if term.draw(|f| s.render(f, &th)).is_err() {
             break 1;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
-                if s.key(k, area) {
-                    break 0;
+        s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
+        if leaving && s.wait.over() {
+            break 0;
+        }
+        if s.todo.is_some() {
+            s.run();
+            // a key typed meanwhile was meant for the screen before
+            crate::backend::flush_input();
+            continue;
+        }
+        if let Some(wait) = s.wait.looks_for(ms()) {
+            let unread = crate::backend::wake_unread();
+            match event::poll(std::time::Duration::from_millis(wait)) {
+                Ok(true) => {}
+                Ok(false) => {
+                    s.wait.no_input(ms(), unread);
+                    continue;
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break 1,
             }
-            Ok(Event::Mouse(m)) if s.mouse(&th, m, area) => break 0,
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+        }
+        let closes = match event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+                let enter = k.code == KeyCode::Enter;
+                if enter && !s.wait.takes_enter(ms()) || leaving {
+                    continue;
+                }
+                let closes = s.key(&th, k, area);
+                if enter && closes {
+                    s.wait.start(ms());
+                    leaving = true;
+                    continue;
+                }
+                if !enter && matches!(s.view, View::Box(..)) && matches!(k.code, KeyCode::Char(_)) {
+                    s.wait.typed(s.shown());
+                }
+                closes
+            }
+            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
+            Ok(Event::Paste(text)) if !leaving => {
+                s.paste(&text);
+                if matches!(s.view, View::Box(..)) {
+                    s.wait.typed(s.shown());
+                }
+                false
+            }
+            Ok(_) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => false,
             Err(_) => break 1,
+        };
+        if closes {
+            break 0;
         }
     };
     drop(term);
-    crate::backend::restore(crate::backend::Screen::Tty, false);
+    crate::backend::restore(crate::backend::Screen::Stdout, true);
     code
 }
