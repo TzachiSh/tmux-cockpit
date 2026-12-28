@@ -103,7 +103,7 @@ own light or dark set:
   own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: error is magenta, so it
   never shares yellow with running.
-- The board, the panel and the pickers run in popups, which cannot ask the
+- The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): light when its terminal reports a
   light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
