@@ -1215,7 +1215,11 @@ fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
     let test = format!("#{{pane_id}}\u{1f}#{{?{when},1,0}}");
     let (o, on, _) = crate::data::options_and_reads("auto request", &AUTO_OPTS, Some(pane), &[test.as_str()]).map_err(|f| f.why)?;
     if let Some(cmd) = auto_cmd(&o).filter(|_| crate::data::pane_answer(pane, &on[0]).as_deref() == Some("1")) {
-        auto_start(cmd, pane, false)?;
+        let started = auto_start(cmd, pane, false);
+        if crate::data::replaced() {
+            return Ok(Sent::Nested);
+        }
+        started?;
     }
     Ok(Sent::Written)
 }
@@ -1246,9 +1250,12 @@ fn running(pane: &str, mark: Option<Mark>) -> String {
 
 /// How the claude nearest above a request on `pane` was started, when the request comes from the
 /// pane's own process (TMUX_PANE is the pane), as agent-state asks it. None for a call on another
-/// pane, which has no gate.
+/// pane, which has no gate. The request's writes then speak for that claude ([`crate::data::speaks_for`]).
 fn own_launch(pane: &str) -> Option<Launch> {
-    std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane).then(crate::data::launch)
+    std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane).then(|| {
+        crate::data::speaks_for(pane);
+        crate::data::launch()
+    })
 }
 
 /// Whether a request may write: the launch gate ([`acts`], #1992) on what [`own_launch`] found.
@@ -1261,7 +1268,8 @@ fn gated(launch: Option<Launch>) -> Result<bool, String> {
 pub enum Sent {
     /// tmux took its call. A guard that refused the transition inside it is no failure.
     Written,
-    /// The launch gate found a nested claude, so nothing was written.
+    /// The launch gate found a nested claude, or tmux refused a replaced one's write
+    /// ([`crate::data::replaced`], #3070), so nothing was written.
     Nested,
 }
 
@@ -1293,6 +1301,9 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     // the name went with the claude left behind, and a panel may be in front (#3064)
     if left {
         crate::name::window_looks(pane);
+    }
+    if crate::data::replaced() {
+        return Ok(Sent::Nested);
     }
     sent?.map_or(Ok(Sent::Written), Err)
 }

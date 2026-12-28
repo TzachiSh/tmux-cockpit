@@ -130,6 +130,9 @@ impl Seen {
     /// that differs: the last field is a 1 only a whole read prints (#707).
     pub fn write(&self, pane: &str) -> Option<&str> {
         let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
+        if crate::data::replaced() {
+            return None; // the pane's account is the new claude's (#3070)
+        }
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
         let (rl, title) = held.split_once(US).unwrap_or((held, ""));

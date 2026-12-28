@@ -289,7 +289,8 @@ account-auto|account-auto-all)
 # says why and exits 2.
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
-# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
+# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3, and so do
+# those of a claude that a restart or a switch replaced (am_tmux, #3070). A missing
 # board or one tui_state refuses, an answer tui_stale reads as an older
 # board's, a board on another hook ABI (its exit 3, said with the fix as hook_run says it), and any
 # other exit of the gate, a walk that could not read a process among them, write nothing, say so
@@ -354,6 +355,29 @@ account-mod)
         printf 'agent-state account-mod: %s, so closed was not written\n' "$REPLY" >&2
         exit 2
     fi
+    # am_tmux ARG...: one tmux call of this word, its output in am_said, behind the test the gate
+    # printed: a tmux option's name that reads `refused` once a restart or a switch put another claude
+    # in the pane (#3070, data::tmux_owned). tmux then drops the call, and the word ends as a nested
+    # claude's does. A name tmux's format time limit cut is empty: the call goes again, and the third
+    # goes without the test. The gate prints none outside tmux.
+    am_tmux() {
+        local n rc
+        for n in 1 2; do
+            [ -n "$am_g" ] || break
+            am_said=$(tmux set-option -gu -t "$pane" "$am_g" \; "$@" 2>&1)
+            rc=$?
+            case $rc:$am_said in
+                0:*) return 0 ;;
+                *'invalid option: refused')
+                    printf 'agent-state account-mod: a restart put another claude in %s, so %s was not written\n' "$pane" "$am_word" >&2
+                    exit 3 ;;
+                *'ambiguous option: '*) ;;
+                *) return "$rc" ;;
+            esac
+        done
+        am_said=$(tmux "$@" 2>&1)
+    }
+    am_word=$3
     # loaded, and draft's 0 and 1 (#2673), name the claude they were written for.
     if [ "$am_val" = loaded ] || { [ "$3" = draft ] && [ "$am_val" != - ]; }; then
         # loaded names the pane too, as only the claude in front there may write it (#2969)
@@ -383,13 +407,13 @@ account-mod)
         am_want=$am_val
         if [ "$am_val" = - ]; then
             am_want=
-            am_got=$(tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt" \; \
-                display-message -p -t "$pane" "#{$am_opt}")
+            am_tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt" \; \
+                display-message -p -t "$pane" "#{$am_opt}"
         else
-            am_got=$(tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; \
-                set-option -pq -t "$pane" "$am_opt" "$am_val" \; display-message -p -t "$pane" "#{$am_opt}")
+            am_tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; \
+                set-option -pq -t "$pane" "$am_opt" "$am_val" \; display-message -p -t "$pane" "#{$am_opt}"
         fi
-        am_rc=$?
+        am_rc=$? am_got=$am_said
         if [ "$am_rc" != 0 ] || [ "$am_got" != "$am_want" ]; then
             printf 'agent-state account-mod: tmux exited %s and reads [%s] on %s, so draft %s was not written\n' \
                 "$am_rc" "$am_got" "$pane" "$4" >&2
@@ -404,7 +428,7 @@ account-mod)
         # that is gone and a set it lost, so the write is checked after, through tui_panes, the one
         # pane listing, which reads a cut listing again. The write comes first whatever the check
         # can do.
-        tmux set-option -pq -t "$pane" "$am_opt" held \; set-option -pq -t "$pane" "$am_opt" held \; \
+        am_tmux set-option -pq -t "$pane" "$am_opt" held \; set-option -pq -t "$pane" "$am_opt" held \; \
             set-option -pqu -t "$pane" @cockpit_bill \; set-option -pqu -t "$pane" @cockpit_bill \; \
             set-option -pqu -t "$pane" @cockpit_bill_file \; set-option -pqu -t "$pane" @cockpit_bill_file \; \
             set-option -pqu -t "$pane" @cockpit_bill_said \; set-option -pqu -t "$pane" @cockpit_bill_said
@@ -437,8 +461,10 @@ account-mod)
         printf "agent-state account-mod: %s's%s did not take held's write, so held did not land\n" "$pane" "$am_left" >&2
         exit 1
     fi
-    tmux set-option -p -t "$pane" "$am_opt" "$am_val"
-    exit
+    am_tmux set-option -p -t "$pane" "$am_opt" "$am_val"
+    am_rc=$?
+    [ -z "$am_said" ] || printf '%s\n' "$am_said" >&2
+    exit "$am_rc"
     ;;
 dir)
     # shellcheck source=lib/tui.sh
@@ -511,8 +537,8 @@ token-kept)
 # and retry, the draft mark's (#2806, #2673). A request writes no ask and sets no count of its own:
 # done clears the counts ahead of its guard, and off drops them with the marks. It writes no own
 # part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, when the
-# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude, which writes
-# nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
+# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude or
+# one that a restart or a switch replaced (#3070), which writes nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
 # hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
 # runs at the load.
 recount|sweep|request)
