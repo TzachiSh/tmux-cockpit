@@ -32,12 +32,13 @@ hand:
   saved, the older one comes back until the next `prefix R`.
 - A value that `cockpit-tui settings check` would call wrong, one over 1000 bytes, an empty one for a setting that
   has a default, a name that is no setting, and the two download settings are left out. The load names them, and the others count.
+- Two settings on one key are both set, and only one of them works. The load does not say so, but
+  `cockpit-tui settings check` names them.
 - Nothing in the file counts, and the load says why, when it is no JSON, has a newer schema, is a link, belongs to
   another user or can be written by others (`chmod 600`). The options stay as they are, and cockpit never
   overwrites it.
+- An `XDG_CONFIG_HOME` that is no full path does not count. `~/.config` is read, and the load says so.
 - With `cockpit-tui` missing, or silent for 2 seconds, `tmux.conf` counts and the load says so.
-
-### All options
 
 ## Every setting
 
@@ -76,8 +77,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
-| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and this list have a width of their own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. This list has a height of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
