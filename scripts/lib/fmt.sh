@@ -298,6 +298,11 @@ popup_open() {  # <client> <target> <width> <height> <title> [display-popup opti
   return 1
 }
 
+# The panel's floating pane (#3062), centred: its size and its place in the window, for the open
+# (cockpit-panel --open) and for the hook that sets both again when the window's size changes.
+# shellcheck disable=SC2034
+PANEL_SIZE='-x 94% -y 90%' PANEL_PLACE='-X 3% -Y 5%'
+
 # A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,
 # which would reorder what the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or
 # paragraph separator (U+2028, U+2029): what pick::breaks_line names. The list holds each as

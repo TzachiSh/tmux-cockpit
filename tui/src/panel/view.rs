@@ -1526,7 +1526,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
-    let w = area.width.saturating_sub(4) as usize;
+    // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
+    let w = area.width as usize;
     let all = (area.height as usize).saturating_sub(2);
     // the buttons go first: the big pair 3 rows tall only while the body keeps half the rows
     let pad = |b: &Body| {
@@ -1596,15 +1597,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         .label
         .as_ref()
         .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
-    let (title, ind) = titles(th, &name, ind, (area.width as usize).saturating_sub(2));
+    let (title, ind) = titles(th, &name, ind, w);
     let mut block = Block::new()
-        .borders(Borders::ALL)
+        .borders(Borders::TOP | Borders::BOTTOM)
         .border_set(th.g.round)
         .border_style(Style::new().fg(th.label))
         .title(Line::from(Span::styled(title, Style::new().fg(th.accent))));
     let mut copy = None;
     if !app.tablet {
-        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), (area.width as usize).saturating_sub(2), 2);
+        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
         copy = copy_hint(&foot, area).filter(|_| app.click);
         block = block.title_bottom(foot);
     }
@@ -1613,11 +1614,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
-    };
     let (tops, top_hits) = up;
     let high = Rect {
         height: (tops.len() as u16).min(inner.height),
@@ -1716,7 +1712,7 @@ fn copy_hint(foot: &Line, area: Rect) -> Option<Hit> {
         .position(|s| s[0].content == "x" && s[1].content == " copy ")?;
     let left: usize = foot.spans[..i].iter().map(Span::width).sum();
     Some(Hit {
-        at: Rect::new(area.x + 1 + left as u16, area.bottom() - 1, "x copy".len() as u16, 1),
+        at: Rect::new(area.x + left as u16, area.bottom() - 1, "x copy".len() as u16, 1),
         tap: Tap::Key(KeyEvent::from(KeyCode::Char('x'))),
     })
 }

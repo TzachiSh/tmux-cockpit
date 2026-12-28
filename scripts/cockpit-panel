@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # cockpit-panel — the shell half of the panel: it does the paste the binary prints.
-#   cockpit-panel -p <pane> -c <client>     the pane and client the key was pressed in
-#   cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>
-#                               the viewer's ? (#365): a question about lines a-b
+#   cockpit-panel --open -p <pane> -c <client> [--ask <file> <a> <b>]
+#                               opens it in a floating pane over the pane, or goes to the one that is
+#                               open for it (#3062): the panel key, the board and the viewer
+#   cockpit-panel -p <pane> -c <client> [--ask ...]     what that floating pane runs
+#   --ask                       the viewer's ? (#365): a question about lines a-b
 # ^Z in the panel hides it: the state is kept per pane and the next run on the
 # same pane brings it back (#278).
 # The action comes back through a file, never $(…): ratatui paints on stdout.
@@ -47,16 +49,16 @@ log() {
     printf '%s cockpit-panel: %s\n' "$ts" "$*" >> "$LOG"
 }
 
-PANE='' CLIENT='' ask=()
+PANE='' CLIENT='' ask=() open=''
 usage() {
-    printf 'usage: cockpit-panel -p <pane> [-c <client>] [--ask <file> <a> <b>]\n' >&2; exit 2
+    printf 'usage: cockpit-panel [--open] -p <pane> -c <client> [--ask <file> <a> <b>]\n' >&2; exit 2
 }
+[ "${1:-}" != --open ] || { open=1; shift; }
 [ "${1:-}" = -p ] || usage
 PANE=${2:-}; shift; [ $# -eq 0 ] || shift
 # The client the key was pressed in, whose status line takes the outcome (say_to, #2619).
-# Required unless the board's note takes the outcome instead.
 if [ "${1:-}" = -c ]; then CLIENT=${2:-}; shift; [ $# -eq 0 ] || shift; fi
-[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTES:-}" ] || usage
+[ -n "$CLIENT" ] || usage
 # --ask (#365): the first run opens on the question; the binary checks the lines again
 if [ "${1:-}" = --ask ]; then
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
@@ -68,33 +70,19 @@ if [ "${1:-}" = --ask ]; then
 elif [ "$#" -gt 0 ]; then
     usage
 fi
-# Opened from the board, the outcome is the board's note on its return rather
-# than a status-line message: a file in cockpit-board's folder COCKPIT_PANEL_NOTES, said or failed by
-# its kind (#2613). The last line said is the one kept.
-said() {                      # [-b <secs>] <ok|fail> <text>
+said() {                      # [-b <secs>] <text>
     local b=''
     [ "$1" != -b ] || { b=$2; shift 2; }
-    local how=$1 text=$2
-    if [ -n "${COCKPIT_PANEL_NOTES:-}" ]; then
-        local to=failed other=said
-        [ "$how" != ok ] || { to=said other=failed; }
-        # One line: a newline in, say, a pane's command would make the board refuse it.
-        text=$(printf '%s' "$text" | LC_ALL=C tr '\000-\037\177' ' ')
-        { : > "$COCKPIT_PANEL_NOTES/$other" && printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTES/$to"; } 2>/dev/null
-    else
-        # The pane's command, a path or a pane id, shown as written (#1096).
-        say_to ${b:+-b "$b"} "$CLIENT" "$text"
-    fi
+    # The pane's command, a path or a pane id, shown as written (#1096).
+    say_to ${b:+-b "$b"} "$CLIENT" "$1"
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
 tell() {
-    if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
-        log "readonly, not said: $1"
-    else said fail "$1"; fi
+    if [ -n "${COCKPIT_READONLY:-}" ]; then log "readonly, not said: $1"; else said "$1"; fi
 }
 
 # said, not tell: with no state folder there may be no log to tell it to
-[ -n "$STATE" ] || { said fail "cockpit: $NO_STATE_HOME"; exit 0; }
+[ -n "$STATE" ] || { said "cockpit: $NO_STATE_HOME"; exit 0; }
 # tui_refusal's line for a board that is missing, will not run, gives no --version within
 # TUI_BOUND or is below TUI_MIN, and for one not asked with no timeout on PATH (#2109, #2152,
 # #2154)
@@ -104,6 +92,37 @@ if ! tui_state; then
     exit 0
 fi
 is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exit 0; }
+
+# One if-shell, so two presses at once open one panel. The condition names each panel of the server,
+# and its end mark: a format that tmux cut (#3008) opens nothing. The board's client is on
+# another pane, so the client always goes to the panel.
+if [ -n "$open" ]; then
+    name=$(marked_read display-message -p -t "$PANE" '#{@cockpit_for} #{E:@cockpit_label}') || {
+        tell "cockpit: could not read the pane, so no panel opened; try again"; exit 0; }
+    # a panel on a panel would send its text into the first one
+    case $name in
+        ' '*) name=${name# } ;;
+        *) tell "cockpit: $PANE is itself a panel, so none opens for it"; exit 0 ;;
+    esac
+    run=$(popup_cmd "$DIR/scripts/cockpit-panel" -p "$PANE" -c "$CLIENT" ${ask[@]+"${ask[@]}"})
+    new=$(tmux if-shell -F -t "$PANE" \
+        "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_for},$PANE},x,}}}}#{?pane_id,.,},.}" \
+        "new-pane -A -P -F '#{pane_id}' -t $PANE $PANEL_SIZE $PANEL_PLACE -T ' panel ' \
+-c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=${COCKPIT_PANEL_MODE:-auto}") $(shq "$run") ; \
+set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
+    if is_pane "$new"; then
+        tmux set-option -p -t "$new" @cockpit_for_name "$name"
+    elif [ -n "$new" ]; then
+        tell "cockpit: tmux opened no panel: $new"; exit 0
+    else
+        new=$(marked_read list-panes -a -f "#{==:#{@cockpit_for},$PANE}" -F '#{pane_id}')
+        is_pane "$new" || { tell "cockpit: could not read tmux, so no panel opened; try again"; exit 0; }
+        [ "${#ask[@]}" -eq 0 ] || tell "cockpit: a panel is already open here; close it, then ask again"
+    fi
+    tmux switch-client -Z -c "$CLIENT" -t "$new" 2>/dev/null ||
+        log "the client $CLIENT did not go to the panel of $PANE"
+    exit 0
+fi
 
 # A hidden panel is one file per pane, keyed on the server's pid too: a new
 # server hands out %0 again, and other -L servers share this directory. One the
@@ -259,17 +278,17 @@ panel_rm() {
     fi
     if [ -n "$where" ] || [ -n "$copied_why" ]; then
         [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
-        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
+        if [ -n "$silent" ]; then
             log "not said, as tmux did not answer: $x"
         else
-            said -b "$FAULT_BOUND" fail "$x"
+            said -b "$FAULT_BOUND" "$x"
         fi
     elif [ -n "$dline" ]; then
         dline="$dline${panel_exit:+; $panel_exit}"
-        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
+        if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not said: $dline"
         else
-            said -b "$FAULT_BOUND" ok "$dline"
+            said -b "$FAULT_BOUND" "$dline"
         fi
     fi
     for x in "$d"/* "$d"/.[!.]*; do
@@ -332,7 +351,6 @@ act() {
         # Screenshots and probes: the whole panel runs, and the pane is never written.
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not sent: $verb $target"
-            [ -z "${COCKPIT_PANEL_NOTES:-}" ] || said fail "cockpit: COCKPIT_READONLY is set; nothing sent"
             last="failed:COCKPIT_READONLY is set; nothing sent"
             return 0
         fi
@@ -443,7 +461,7 @@ act() {
         log "the basket of $target changed since the send; kept"
     fi
     if [ "$verb" != send ]; then
-        said ok "cockpit: inserted $((n)) chars into $(label_ask "$target")"
+        said "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
     fi
     # Ink apps (Claude Code) can drop an Enter that lands in the same read as the
@@ -454,7 +472,7 @@ act() {
     done
     tmux send-keys -t "$target" Enter 2>/dev/null
     # the pane by its label, never its id (#1407)
-    said ok "cockpit: sent to $(label_ask "$target")"
+    said "cockpit: sent to $(label_ask "$target")"
     return 0
 }
 # Stripped again on the way: the binary already did, but this is what reaches the pane.
@@ -617,8 +635,7 @@ while :; do
         exit 0
     }
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
-    # No action line and a state file: ^Z hid the panel. From the board the note
-    # is the board's, and the board loop goes on as after esc.
+    # No action line and a state file: ^Z hid the panel.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then
         # never over a panel already hidden here (a binary that missed the env)
         if [ -e "$saved" ] || [ -L "$saved" ]; then
@@ -641,9 +658,9 @@ while :; do
             if compgen -G "$d/unsent.*" > /dev/null; then
                 panel_exit=${msg#cockpit: }
                 log "$msg"
-            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
+            elif [ -n "${COCKPIT_READONLY:-}" ]; then
                 log "readonly, not said: $msg"
-            else said ok "$msg"; fi
+            else said "$msg"; fi
         else
             log "could not keep the hidden panel of $PANE at [$saved]"
             tell "cockpit: could not keep the hidden panel; it is lost"
