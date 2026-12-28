@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 3, #278).
+//! hidden panel (version 4, #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 3";
+const HIDE_HEAD: &str = "cockpit-panel-state 4";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -1019,7 +1019,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 3 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file of version 4 for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1027,7 +1027,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 3 state file".into());
+        return Err("not a version 4 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());

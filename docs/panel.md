@@ -1357,7 +1357,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 3 of the panel's state file: a `cockpit-panel-state 3` line,
+It is version 4 of the panel's state file: a `cockpit-panel-state 4` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
