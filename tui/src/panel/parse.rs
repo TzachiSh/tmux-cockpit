@@ -269,11 +269,11 @@ pub fn changes(out: &str) -> Option<Vec<Change>> {
     (!found.is_empty() || all.trim().is_empty()).then_some(found)
 }
 
-/// The text of the tag `name` in `b`, empty when it is not there.
+/// The text of the tag `name` in `b`, cleaned as a typed one, empty when it is not there.
 fn field(b: &str, name: &str) -> String {
     let t = find_open(b, 0, name, "", false, false);
     t.and_then(|t| body(b, &t, name, false))
-        .map_or(String::new(), |(f, _)| unesc(f.trim()))
+        .map_or(String::new(), |(f, _)| super::action::sanitize(&unesc(f.trim())))
 }
 
 /// Explain: a question, or the answer with any `<prompt>` for the agent split out.

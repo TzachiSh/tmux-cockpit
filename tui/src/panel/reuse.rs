@@ -91,6 +91,15 @@ fn prefixed(before: &str) -> bool {
     start.len() < word.len() && !start.ends_with(is_word)
 }
 
+/// Whether `s` goes on after the end of a line or of a sentence. As a place it would take a rule of the
+/// text with it, such as "Do not push.", and the answer to its question would not bring that back.
+fn runs_on(s: &str) -> bool {
+    let ends = |w: &str| w.trim_end_matches([')', ']', '"', '\'', '`', '*']).ends_with(['.', '!', '?', '…']);
+    let mut words = s.split_whitespace().rev();
+    words.next();
+    s.trim().contains('\n') || words.any(ends)
+}
+
 fn meet(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -185,6 +194,8 @@ impl Plan {
             }
         } else if c.question.is_empty() {
             return Err("it has no question to ask");
+        } else if runs_on(&c.old) {
+            return Err("it goes on past the end of a sentence or a line");
         } else if place_name(&c.new).is_err() {
             return Err("its name cannot be used");
         } else if self.edits.iter().filter(|e| e.kind == Kind::Place).count() >= PLACES_MAX {
@@ -397,6 +408,7 @@ mod tests {
             edit("place", "not there", "y"),
             edit("wording", "[hidden]", "z"),
             edit("place", "pay-v2", "b").replace("Which?", ""),
+            edit("place", "push. Do not", "z"),
         ];
         let out = format!("<edits>\n{}\n</edits>", all.join("\n"));
         let mut p = Plan::new(shown(text), &here, &out).unwrap();
@@ -414,6 +426,7 @@ mod tests {
             ("not there", "its words are not in the text"),
             ("[hidden]", "it holds a secret or an odd character"),
             ("pay-v2", "it has no question to ask"),
+            ("push. Do not", "it goes on past the end of a sentence or a line"),
         ];
         assert_eq!(left, want);
         p.edits.iter_mut().for_each(|e| e.on = false);

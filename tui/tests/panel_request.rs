@@ -2,7 +2,7 @@
 //! `Call`, so nothing here touches the process environment.
 mod fake;
 
-use cockpit_tui::panel::action::{hide_body, read_hidden};
+use cockpit_tui::panel::action::{hide_body, read_hidden, work};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
@@ -386,12 +386,17 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     std::fs::write(&state, hide_body(&a, 1_800_000_000).unwrap()).unwrap();
     let own = std::os::unix::fs::PermissionsExt::from_mode(0o600);
     std::fs::set_permissions(&state, own).unwrap();
-    let mut b = App::new("%3", bash);
+    let mut b = App::new("%3", bash.clone());
     b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
     assert_eq!(new(&b), kept);
-    // a line typed for the name, then esc twice: first asked, then back on the text
+    // a line typed for the name, a panel that ends there too, then esc twice: back on the changes
     press(&mut b, &[KeyCode::Enter]);
     assert!(b.view == View::Form && b.form.as_ref().unwrap().typing.is_some());
+    std::fs::write(&state, hide_body(&b, 1_800_000_000).unwrap()).unwrap();
+    let mut b = App::new("%3", bash.clone());
+    b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
+    let copy = work(&b).unwrap().text();
+    assert!(copy.contains("In <<folder>> run <<check_command>>, token <<secret>>."), "{copy}");
     press(&mut b, &[KeyCode::Esc, KeyCode::Esc]);
     assert_eq!(new(&b), kept, "the form goes back to the changes");
     press(&mut b, &[KeyCode::Esc]);

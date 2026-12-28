@@ -539,6 +539,9 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
     }
 }
 
+/// The least room for the old words of a place beside its name, in columns.
+const OLD_ROOM: usize = 24;
+
 /// The text with its places, then what differs each time, the new wording and what was left out.
 fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usize) {
     let (g, meta, value) = (&th.g, Style::new().fg(th.meta), Style::new().fg(th.value));
@@ -553,7 +556,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let name = |e: &Edit| e.new.replace('_', " ");
     let places = plan.edits.iter().filter(|e| e.kind != Kind::Wording);
-    let wide = places.clone().map(|e| name(e).width()).max().unwrap_or(0).min(w / 3);
+    let wide = places.clone().map(|e| name(e).width()).max().unwrap_or(0);
     let split = places.count();
     for (i, e) in plan.edits.iter().enumerate() {
         if i == 0 && split > 0 {
@@ -573,6 +576,13 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
             true => (g.active, Style::new().fg(th.accent).add_modifier(Modifier::BOLD)),
             false => (" ", if e.on { value } else { meta }),
         };
+        let lead = |mut rows: Vec<Line<'static>>, head: &str| {
+            if let Some(l) = rows.first_mut() {
+                let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
+                *l = styled(format!("{head}{}", text.trim_start()), st);
+            }
+            rows
+        };
         let rows = if e.kind == Kind::Wording {
             let old = flat(&e.old);
             let now = match flat(&e.new) {
@@ -580,18 +590,22 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
-            let mut rows = many(&format!("\"{old}\" {now}"), w, "  ", st);
-            if let Some(l) = rows.first_mut() {
-                let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
-                *l = styled(format!("{mark} {}", text.trim_start()), st);
-            }
+            let mut rows = lead(many(&format!("\"{old}\" {now}"), w, "  ", st), &format!("{mark} "));
             rows.extend(many(&e.why, w, "     ", meta));
             rows
         } else {
             let was = if e.on { "was:" } else { "taken back, stays:" };
-            let named = g.trunc(&name(e), wide);
-            let pad = " ".repeat(wide.saturating_sub(named.width()));
-            vec![styled(g.trunc(&format!("{mark} {named}{pad}   {was} {}", flat(&e.old)), w), st)]
+            let named = name(e);
+            let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
+            // whole, as a rule of the text can be in them: beside the name, or under it with little room
+            let at = head.width();
+            if at + OLD_ROOM <= w {
+                lead(many(&flat(&e.old), w, &" ".repeat(at), st), &head)
+            } else {
+                let mut rows = lead(many(&named, w, "  ", st), &format!("{mark} "));
+                rows.extend(many(&format!("{was} {}", flat(&e.old)), w, "     ", st));
+                rows
+            }
         };
         let t = push_tile(b, rows);
         b.taps.push((t, Tap::Select(i)));

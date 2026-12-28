@@ -389,7 +389,8 @@ impl Form {
             "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
             "sel": self.sel,
             "typing": typing,
-            "changed": self.changed || self.made,
+            "changed": self.changed,
+            "made": self.made,
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
         })
     }
@@ -411,7 +412,7 @@ impl Form {
             typing: None,
             whole: None,
             changed: o.flag("changed")?,
-            made: false,
+            made: o.flag("made")?,
             from: match o.take("from")? {
                 Value::Null => None,
                 v => {
@@ -510,7 +511,7 @@ impl Form {
         }
         Self::restore(json!({
             "text": whole, "folder": folder, "name": id.name, "about": about, "for": id.owner.state(),
-            "rows": rows, "sel": 0, "typing": null, "changed": false, "from": [id.state(), file],
+            "rows": rows, "sel": 0, "typing": null, "changed": false, "made": false, "from": [id.state(), file],
         }))
     }
 
@@ -661,7 +662,11 @@ impl Form {
     /// Each secret in what would be saved, by its kind and where it is, never the secret.
     fn secrets(&self) -> Vec<String> {
         let mut said = vec![
-            ("the prompt".to_string(), self.filled(|r| r.default.clone())),
+            // x for an empty default, or the word after the place would read as a password's value
+            (
+                "the prompt".to_string(),
+                self.filled(|r| if r.default.is_empty() { "x".into() } else { r.default.clone() }),
+            ),
             ("the template's name".into(), self.name.clone()),
             ("the description".into(), self.about.clone()),
         ];

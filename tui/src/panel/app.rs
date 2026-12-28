@@ -2446,10 +2446,19 @@ impl App {
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
             Do::Reuse => {
-                let hidden = reuse::hidden(&acted(view));
-                let what = "this text, its folder, project and branch";
+                let hidden = match reuse::hidden(&acted(view)) {
+                    1 => "1 secret".into(),
+                    n => format!("{n} secrets"),
+                };
+                let here = self.written_in();
+                let own: Vec<_> = here.all().iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
+                let what = match own.as_slice() {
+                    [] => "this text".to_string(),
+                    [one] => format!("this text and its {one}"),
+                    [all @ .., last] => format!("this text, its {} and {last}", all.join(", ")),
+                };
                 let line = format!(
-                    "Sends {what} to {}, {hidden} secrets hidden. You check each change. One paid call.",
+                    "Sends {what} to {}, {hidden} hidden. You check each change. One paid call.",
                     self.reuse_model()
                 );
                 ("Reuse it", line)

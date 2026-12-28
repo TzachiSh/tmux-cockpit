@@ -327,7 +327,8 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
-    if let (View::Reuse { .. }, Some(r)) = (view, &a.reuse) {
+    // the form that names them leads back to them
+    if let (View::Reuse { .. } | View::Form, Some(r)) = (view, &a.reuse) {
         j["reuse"] = r.state(view_out(&r.back)?)?;
     }
     // a draft kept from under the boxes opens on Compose, which has no answers
@@ -472,8 +473,13 @@ impl Work<'_> {
         } else {
             ("^U in Compose", "^U in Compose")
         };
+        let up = if self.app.reuse.is_some() {
+            "Esc to its changes"
+        } else {
+            "Esc to the list"
+        };
         let parts = [
-            (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
+            (self.form.is_some(), "template", up, up),
             (self.reuse.is_some(), "reusable text", "Esc twice", "Esc twice"),
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
@@ -1077,15 +1083,18 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
         _ => None,
     };
-    let reuse = match &view {
-        View::Reuse { sel, .. } => {
-            let r = Reuse::restore(o.take("reuse")?, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
-            if r.plan().is_none_or(|p| *sel >= p.edits.len().max(1)) {
+    let reuse = match (&view, o.0.remove("reuse")) {
+        (View::Reuse { .. } | View::Form, Some(v)) => {
+            let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
+            let n = r.plan().map_or(0, |p| p.edits.len().max(1));
+            if matches!(&view, View::Reuse { sel, .. } if *sel >= n) {
                 return Err("a change that is not there".into());
             }
             Some(r)
         }
-        _ => None,
+        (View::Reuse { .. }, None) => return Err("a view of changes, with none".into()),
+        (_, None) => None,
+        _ => return Err("changes under another view".into()),
     };
     let fill = match o.0.remove("fill") {
         None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
