@@ -1156,8 +1156,8 @@ One paid call.
 - **Home, Question and Steps keep the selection on screen.** A long question
   scrolls with its options, so the options never fall off the bottom. Its
   `N-M of T` shows what is cut, and `PgUp` reads the question from its start.
-  When that moved the selection off the screen, the first `Enter` only shows it again, and the
-  next one answers it; `PgDn` back to the bottom, or a resize that fits the whole
+  When that moved the selection off the screen or cut it off, the first `Enter` only shows it
+  again, and the next one answers it; `PgDn` back to the bottom, or a resize that fits the whole
   question, drops the scroll. A
   question with no options shows no digit hint.
 - **Tiles** drop their description under 50 columns of text and cut it with an
@@ -1196,7 +1196,8 @@ In tablet mode:
   the box you type in or the lit button. A key goes back to what is picked, and a tap
   leaves the window where it is.
 - **What acts on the picked row needs it on the screen.** Every frame records whether it
-  had all of that row, or its first lines when it is longer than the window. When it had
+  had all of that row, or its first lines when it is longer than the window. Of a long pick
+  of words, the word picked last is enough. When it had
   not, `App::shows_picked` shows it and nothing more happens, for a key as for a button. The
   next press acts, after the same wait as on a new screen. A tap on a row that is cut off
   picks it and shows it whole, no more (`Tap::Show`). `App::on_picked` names the keys that do

@@ -1956,7 +1956,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show
     let there = last == top || first(last - top, follows) == top;
-    app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e)));
+    // of a pick of words that is longer than the window, the end the keys are on
+    let end = |s: usize, e: usize| e - s > last - top && follows.2.is_some_and(|c| (top..last).contains(&c));
+    app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e) || end(s, e)));
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
         let bare = format!(" {}-{last} of {total} ", top + 1);
