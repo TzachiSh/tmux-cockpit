@@ -3700,7 +3700,7 @@ pn_go 'exec cat' 'say hi' ||
     bad "the panel reaches its result view" "Put in pane" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB")"
 # #3012: Copy says "copied" only of a text tmux has, under set-clipboard's default
-pn_enter Tab Tab
+pn_enter Tab Tab Tab
 until_cap "$PN" "$PNB" '*Edit it here*'
 pn_enter
 until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'

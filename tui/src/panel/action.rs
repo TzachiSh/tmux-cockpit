@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel (version 2, #278).
-use super::app::{Action, App, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, assumed, boundary};
+use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -14,11 +14,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
-/// Far over any real reply: write.txt asks for a handful of steps.
-const STATE_MAX: u64 = 64 * 1024;
 const STATE_STEPS: usize = 64;
 const HIDE_HEAD: &str = "cockpit-panel-state 2";
-/// A hidden panel carries the draft, the reply and the conversation: an 8000
+/// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
 /// A hidden panel older than this is dropped, not brought back: its screen and
@@ -170,23 +168,24 @@ pub fn state_body(pane: &str, cmd: &str, r: &Resume) -> Option<String> {
         return None;
     }
     let mut b = format!(
-        "{STATE_HEAD}\npane {pane}\ncmd {}\nlabel {}\nsel {}\nverb {}\n",
+        "{STATE_HEAD}\npane {pane}\ncmd {}\nlabel {}\nsel {}\nverb {}\nrun {}\n",
         state_esc(cmd),
         state_esc(&r.label),
         r.sel,
-        r.verb
+        r.verb,
+        state_esc(&json!(r.run.as_ref().map(run_out)).to_string())
     );
     for (s, d) in r.items.iter().zip(&r.done) {
         let f = [&s.lang, &s.note, &s.cmd].map(|x| state_esc(x));
         b.push_str(&format!("step {}\t{}\t{}\t{}\n", u8::from(*d), f[0], f[1], f[2]));
     }
-    (b.len() as u64 <= STATE_MAX).then_some(b)
+    (b.len() as u64 <= HIDE_MAX).then_some(b)
 }
 
 /// The command and the steps a [`write_state`] file holds, refused unless it is
 /// a small regular file of this version, for this very pane.
 pub fn read_state(path: &Path, pane: &str) -> Result<(String, Resume), String> {
-    let body = read_small(path, STATE_MAX)?;
+    let body = read_small(path, HIDE_MAX)?;
     let Some(body) = body.strip_suffix('\n') else {
         return Err("cut short".into());
     };
@@ -213,6 +212,10 @@ pub fn read_state(path: &Path, pane: &str) -> Result<(String, Resume), String> {
         "paste" => "paste",
         "send" => "send",
         _ => return Err("a bad verb".into()),
+    };
+    let run = match serde_json::from_str(&field("run")?).map_err(|e| format!("not JSON: {e}"))? {
+        Value::Null => None,
+        v => Some(run_in(v)?),
     };
     let (mut items, mut done) = (vec![], vec![]);
     for l in lines {
@@ -243,6 +246,7 @@ pub fn read_state(path: &Path, pane: &str) -> Result<(String, Resume), String> {
             sel,
             done,
             verb,
+            run,
         },
     ))
 }
@@ -262,6 +266,7 @@ pub struct Hidden {
     /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
     pub asked: bool,
     pub run: Option<Run>,
+    pub before: Option<Before>,
     /// The template being made, which [`View::Form`] shows (#2970).
     pub form: Option<Form>,
     /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
@@ -275,12 +280,16 @@ pub struct Hidden {
 /// A Confirm is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
-    let b = format!("{HIDE_HEAD}\n{}\n", hide_json(a, &a.view, a.run.as_ref(), a.cur, now)?);
+    let b = format!(
+        "{HIDE_HEAD}\n{}\n",
+        hide_json(a, &a.view, (a.run.as_ref(), a.before.as_ref()), a.cur, now)?
+    );
     (b.len() as u64 <= HIDE_MAX).then_some(b)
 }
 
-/// [`hide_body`]'s JSON, with `view`, `run` and `cur` as the view, the run and the draft's cursor.
-fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> Option<Value> {
+/// [`hide_body`]'s JSON, with `view`, `run`, `before` and `cur` as the view, the run, what it goes
+/// back to and the draft's cursor.
+fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>), cur: usize, now: u64) -> Option<Value> {
     let view = under(view);
     let busy_back = match &a.busy_back {
         // the call for a form's values goes back to the form, which is the view kept
@@ -301,6 +310,9 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
         "busy_back": busy_back,
         "run": run.map(run_out),
     });
+    if let Some(b) = before {
+        j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
+    }
     // #2900: written only when true, so a draft no write or fix has had back has no key
     if a.draft_is_asked() {
         j["asked"] = json!(true);
@@ -359,6 +371,7 @@ pub struct Work<'a> {
     /// The run without the turn of a call that failed or is out: its text is in the box it went
     /// out from.
     run: Option<Run>,
+    before: Option<Before>,
     /// The answer or the question of the run to show, each a paid call.
     talk: Option<&'a View>,
 }
@@ -385,10 +398,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         View::Question { .. } => app.run.is_some(),
         _ => false,
     });
-    let run = app.first.clone().or(app.run.clone()).map(|mut r| {
-        super::app::drop_pending_in(&mut r, app.busy_back.as_ref());
-        r
-    });
+    let (run, before) = app.without_call();
     let w = Work {
         app,
         typed,
@@ -396,6 +406,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         fill,
         draft,
         run,
+        before,
         talk,
     };
     let none = typed.is_none() && form.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
@@ -488,7 +499,13 @@ impl Work<'_> {
         let body = if self.app.hide_taken {
             None
         } else {
-            hide_json(self.app, &self.view(), self.run.as_ref(), self.app.draft.len(), 0)
+            hide_json(
+                self.app,
+                &self.view(),
+                (self.run.as_ref(), self.before.as_ref()),
+                self.app.draft.len(),
+                0,
+            )
         };
         Keep {
             path,
@@ -501,7 +518,7 @@ impl Work<'_> {
 
 /// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
 /// character in it would act as a key when it is pasted. A write keeps no log, so its turns
-/// are read: a correction, the questions and the answers. `v` is the view it is shown on.
+/// are read: a change, the questions and the answers. `v` is the view it is shown on.
 fn conversation(r: &Run, v: &View) -> String {
     let mut log = r.log.clone();
     if !r.flow.is_qa() {
@@ -599,13 +616,9 @@ fn view_out(v: &View) -> Option<Value> {
                 InputKind::Other => "other",
                 InputKind::Explain => "explain",
                 InputKind::FollowUp => "followup",
-                InputKind::Correct(_) => "correct",
+                InputKind::Change => "change",
             };
-            let mut j = json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?});
-            if let InputKind::Correct(i) = kind {
-                j["which"] = json!(i);
-            }
-            j
+            json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?})
         }
         View::Result { label, text, scroll } => json!({"v": "result", "label": label, "text": text, "scroll": scroll}),
         View::Steps { label, items, sel, done } => {
@@ -859,17 +872,14 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
                 "other" => InputKind::Other,
                 "explain" => InputKind::Explain,
                 "followup" => InputKind::FollowUp,
-                "correct" => InputKind::Correct(o.num("which")?),
+                "change" => InputKind::Change,
                 _ => return Err("an unknown box".into()),
             };
             let text = o.text("text")?;
             let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
-            // a correction is to one of the result's assumptions
-            if let InputKind::Correct(i) = kind
-                && !matches!(&*back, View::Result { text, .. } if i < assumed(text).len())
-            {
-                return Err("a correction with no assumption to correct".into());
+            if kind == InputKind::Change && !matches!(*back, View::Result { .. } | View::Steps { .. }) {
+                return Err("a change with no text to change".into());
             }
             View::Input { kind, text, cur, back }
         }
@@ -1020,6 +1030,20 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         Value::Null => None,
         v => Some(run_in(v)?),
     };
+    let before = match o.0.remove("before") {
+        None => None,
+        Some(v) => {
+            let [view, r] = tuple(v)?;
+            let (view, r) = (view_in(view, false)?, run_in(r)?);
+            // a round is a write's, on its text, and goes on from the questions it had
+            let text = matches!(under_box(&view), View::Result { .. } | View::Steps { .. });
+            let writes = |r: &Run| matches!(r.flow, Flow::Write { .. });
+            if !text || !writes(&r) || !run.as_ref().is_some_and(writes) {
+                return Err("a round on no written text".into());
+            }
+            Some(Before { view, run: r })
+        }
+    };
     let compose_back = match o.0.remove("compose_back") {
         None => None,
         Some(v) => match (view_in(v, true)?, &view, &run) {
@@ -1050,15 +1074,14 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         (View::Question { sel, .. }, Some(r)) if *sel < r.options.len().max(1) => {}
         (View::Answer { .. }, Some(_)) => {}
         (View::Question { .. } | View::Answer { .. }, _) => return Err("a view with no run to show".into()),
-        // a correction is one more round of a write
+        // a change is one more round of a write
         (
             View::Input {
-                kind: InputKind::Correct(_),
-                ..
+                kind: InputKind::Change, ..
             },
             r,
         ) if !r.as_ref().is_some_and(|r| matches!(r.flow, Flow::Write { .. })) => {
-            return Err("a correction on a run that is not a write".into());
+            return Err("a change on a run that is not a write".into());
         }
         _ => {}
     }
@@ -1073,6 +1096,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         explore,
         asked,
         run,
+        before,
         form,
         fill,
         compose_back,
