@@ -5642,6 +5642,9 @@ sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_s
 sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Problems 3*'
 is "Check all names each problem and changes nothing" "3 problems,yes" \
     "$(sso capture-pane -p | grep -o '3 problems'),$(sst show -gqv @cockpit_trace)"
+sso send-keys Down; until_cap "$SSO" o '*▸ Use the default*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Check again*'
+is "Check all from a problem keeps its button lit" 1 "$(sso capture-pane -p | grep -c '▸ Check again')"
 sso send-keys Down; sleep 1; sso send-keys Enter; until_cap "$SSO" o '*▾ Problems 2*'
 is "and an Enter fixes the first one alone" "errors,g,Auto" \
     "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
