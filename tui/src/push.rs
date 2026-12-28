@@ -160,14 +160,31 @@ pub fn pane_closed() -> bool {
     CLOSED.swap(false, Ordering::SeqCst)
 }
 
+/// How long a panel goes on without looking for its pane when no wake comes.
+const LOOK: Duration = Duration::from_secs(30);
+
 /// #3062: tells the panel for `pane`, in the pane `own`, when that pane is gone. cockpit.tmux wakes the
-/// channel of each open panel as any pane closes, and a wake with nobody waiting is kept for the
-/// next wait, so the pane is looked for before each wait. Only a listing read whole says it is gone.
+/// channel of each open panel as any pane closes. Two wakes between two waits leave none, so the pane is
+/// looked for every [`LOOK`] too, beside the wait: a waiter killed at a time limit stays in the server.
+/// Only a listing read whole says that the pane is gone.
 pub fn watch_pane(pane: String, own: &str) {
     let (argv, chan) = (tmux_argv(), format!("cockpit-for-{own}"));
     if readonly() || argv.is_empty() || crate::data::refuses(&argv) {
         return;
     }
+    let (wake, woken) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        loop {
+            if !wait_cmd(&argv, &chan).status().is_ok_and(|s| s.success()) {
+                // with the server gone, this process ends before the line
+                std::thread::sleep(LOOK);
+                log("push: tmux wait-for failed; the panel looks for its pane every 30 s only");
+            }
+            if wake.send(()).is_err() {
+                return;
+            }
+        }
+    });
     std::thread::spawn(move || {
         loop {
             let rows = crate::data::slot_listing("the panel's pane", "#{pane_id}", '\u{1f}');
@@ -177,10 +194,7 @@ pub fn watch_pane(pane: String, own: &str) {
                 unsafe { libc::raise(libc::SIGWINCH) };
                 return;
             }
-            // the server is gone, and the panel's pane with it
-            if !wait_cmd(&argv, &chan).status().is_ok_and(|s| s.success()) {
-                return;
-            }
+            let _ = woken.recv_timeout(LOOK);
         }
     });
 }
