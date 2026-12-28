@@ -79,7 +79,7 @@ const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
 /// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
 const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
 /// The gauge cells the bar's tab budget takes off.
-pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
+pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{E:@cockpit_ctx_pct}x,}}}";
 
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
@@ -180,12 +180,16 @@ fn win_sums(t: &str) -> String {
     put(t, "-w", "@cockpit_win_state", "state", false) + &put(t, "-w", "@cockpit_win_review", "review", false)
 }
 
+/// The session's gauge cells on target `t`, which the panel sums too when its copy of its pane's gauge
+/// changes (crate::push, #3084).
+pub(crate) fn cells(t: &str) -> String {
+    put(t, "-", "@cockpit_ctx_all", "cells", true)
+}
+
 /// The session's sums on target `t`: its waiting and failed counts, and its gauge cells, compared
 /// as numbers, so a session with no gauge is never written.
 fn sess_sums(t: &str) -> String {
-    put(t, "-", "@cockpit_sess_nb", "snb", false)
-        + &put(t, "-", "@cockpit_sess_ne", "sne", false)
-        + &put(t, "-", "@cockpit_ctx_all", "cells", true)
+    put(t, "-", "@cockpit_sess_nb", "snb", false) + &put(t, "-", "@cockpit_sess_ne", "sne", false) + &cells(t)
 }
 
 /// The fleet's sums, global options, with `t` as the target their formats expand on.
