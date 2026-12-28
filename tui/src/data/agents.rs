@@ -238,9 +238,9 @@ fn tmux_name(root: &Path, pid: &str) -> Option<String> {
     })
 }
 
-/// #2711, #2838: a read under a process's /proc folder failed because the process is not there:
-/// NotFound, or ESRCH from one that exits during the read. The one test [`mark_gone`] and
-/// [`crate::data::bg_tree`] use for a process that ended.
+/// #2711: a read under a process's /proc folder failed because the process is not there:
+/// NotFound, or ESRCH from one that exits during the read. The one test for a
+/// process that ended.
 pub fn proc_ended(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
 }

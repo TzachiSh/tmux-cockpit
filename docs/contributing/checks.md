@@ -134,7 +134,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | Auto mode leaves a billed account at its plan limit, and keeps the session | `#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude` | tests/run.sh |
 | 6 | A billed account's plan limit closes it, and a short throttle does not | `a plan limit closes the account until its retry-after` | mods/cockpit-events/tests/account.test.ts |
 | 6 | The draft mark's `auto` and `retry` requests start auto mode only on a pane whose turn is over, and `retry` only on its own claude's spent mark | none yet |  |
-| 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
+| 6 | Auto mode restarts no claude whose turn ended in an error, as its background work may still run | `#2838: auto mode restarts no claude whose turn ended in an error, and marks the pane spent` | tests/run.sh |
 | 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |

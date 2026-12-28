@@ -1338,8 +1338,8 @@ pub enum Busy {
 }
 
 /// #2671: what [`Pane::busy`] finds of a pane's claude: between turns, between turns for all it can
-/// tell but with a background command that may still run, which a person is asked about before a
-/// restart, or busy.
+/// tell but with background work that may still run, which a person is asked about before a
+/// restart and auto mode restarts none for (#2838), or busy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Free,
@@ -1347,8 +1347,8 @@ pub enum Verdict {
     Busy(Busy),
 }
 
-/// #2671: why [`Pane::busy`] cannot tell that no background command of a person's claude runs.
-/// Neither state leaves a count of them in `@cockpit_bg`: Esc fires no Stop, nor does a claude
+/// #2671: why [`Pane::busy`] cannot tell that no background work of a claude runs.
+/// Neither state leaves a count of it in `@cockpit_bg`: Esc fires no Stop, nor does a claude
 /// that has had no prompt yet, and the turn that ends in an error fires StopFailure, not Stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doubt {
@@ -1604,12 +1604,12 @@ impl Pane {
     /// #1725, #2671: whether this pane's claude is between turns for `by`, the one rule of it. A
     /// running turn or one waiting for an answer holds it, and so does a background subagent
     /// ([`Pane::subs_running`], #1984): a Stop with subagents in flight is a pause, and a restart
-    /// would end them. The hooks' `done` frees it, and so does their `error`, which a turn that hit
-    /// a limit leaves, for `Auto`. With no state from the hooks, or one only the transcript filled
-    /// in ([`Pane::state_from_transcript`], which `accounts switch` does not read), `Auto` holds
-    /// it ([`Busy::NoState`]). A `Person` is asked instead ([`Verdict::Ask`]): such a claude
-    /// may be one that has had no prompt yet, or one whose turn Esc cut, whose background commands
-    /// may still run, and so may those of a turn that ended in an error. A person's claude is held
+    /// would end them. The hooks' `done` frees it. After their `error`, which a turn that hit a
+    /// limit leaves, its background work may still run ([`Verdict::Ask`]): a `Person` is asked
+    /// before a restart, and `Auto` restarts none (#2838). With no state from the hooks, or one only
+    /// the transcript filled in ([`Pane::state_from_transcript`], which `accounts switch` does not
+    /// read), `Auto` holds it ([`Busy::NoState`]), and a `Person` is asked too: such a claude may be
+    /// one that has had no prompt yet, or one whose turn Esc cut. A person's claude is held
     /// by tasks `@cockpit_bg` counts, or by a value there that is no count, and, unless the hooks
     /// say done, by a background job the pane shows.
     pub fn busy(&self, by: Asker) -> Verdict {
@@ -1620,8 +1620,7 @@ impl Pane {
         }
         let doubt = match by {
             Asker::Auto if self.doubt() == Some(Doubt::NoState) => return Verdict::Busy(Busy::NoState),
-            Asker::Auto => None,
-            Asker::Person { .. } => self.doubt(),
+            _ => self.doubt(),
         };
         if matches!(by, Asker::Person { .. }) {
             if doubt.is_some() && !self.job.is_empty() {
@@ -1639,11 +1638,11 @@ impl Pane {
         doubt.map_or(Verdict::Free, Verdict::Ask)
     }
 
-    /// #2671: why a claude that runs no turn and waits for no answer may still run a background
-    /// command, from its state alone: none for the hooks' `done`, [`Doubt::Error`] for their
+    /// #2671: why a claude that runs no turn and waits for no answer may still run background
+    /// work, from its state alone: none for the hooks' `done`, [`Doubt::Error`] for their
     /// `error`, and [`Doubt::NoState`] for no state from the hooks or one only the transcript
     /// gave. The one place the doubt is decided; [`Pane::busy`] asks it.
-    pub(crate) fn doubt(&self) -> Option<Doubt> {
+    fn doubt(&self) -> Option<Doubt> {
         match self.state {
             State::Done if !self.state_from_transcript => None,
             State::Error if !self.state_from_transcript => Some(Doubt::Error),
@@ -2085,10 +2084,10 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// #2838: the children of process `pid` under `root`, from each of its threads' `children` files,
+/// The children of process `pid` under `root`, from each of its threads' `children` files,
 /// unsorted. `None` when its task folder or a children file cannot be read, as for a process that
-/// ended during the read. The one read of a process's children, which [`proc_tree`],
-/// [`bg_under`] and [`at_prompt`] take.
+/// ended during the read. The one read of a process's children, which [`proc_tree`] and
+/// [`at_prompt`] take.
 fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
     let mut kids = vec![];
     for t in std::fs::read_dir(root.join(pid).join("task")).ok()? {
@@ -3858,66 +3857,6 @@ pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
     ))
 }
 
-/// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
-/// them still running, or why it cannot tell.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BgTree {
-    /// none of its children leads its own session
-    None,
-    /// this many of its children lead their own session
-    Running(usize),
-    /// why its children cannot be read
-    CannotTell(String),
-}
-
-/// #2838: whether the claude in the pane whose process is `pane_pid` still runs a background
-/// command: a child of it that leads its own session (its stat's session, [`agents::stat_field`]
-/// 3, is its own pid), as a shell Claude Code backgrounds or a command monitor does; its MCP
-/// servers and helpers stay in its session. Only its children count, as a process one of those
-/// starts in a session of its own (a browser an MCP server opens) is not Claude Code's background
-/// command. A child that ended, gone from /proc ([`agents::proc_ended`]) or not yet reaped (state Z),
-/// runs nothing. The claude is the one `published` names, the pane's `@cockpit_claude_pid`: one its
-/// hooks did not name cannot be told about. The published pid is checked by its start time
-/// ([`agents::alive`], AGENTS.md's rule), and nothing is signalled. A walk of the claude's children under
-/// [`agents::proc_root`]: Linux's alone. A children list that cannot be read after a few tries,
-/// or a child's stat that cannot be read for another cause than its end, is
-/// [`BgTree::CannotTell`].
-pub fn bg_tree(published: &str) -> BgTree {
-    match agents::split_key(published) {
-        Some((claude, _)) if agents::alive(published) => bg_under(&agents::proc_root(), claude),
-        _ => BgTree::CannotTell("the claude its hooks named does not run now".into()),
-    }
-}
-
-/// #2838: how many times [`bg_under`] reads a claude's children list before it cannot tell, as a
-/// thread that ends during the read takes its children file with it.
-const BG_READS: usize = 3;
-
-/// #2838: [`bg_tree`]'s count of the children of process `claude`, read under `root`.
-fn bg_under(root: &std::path::Path, claude: &str) -> BgTree {
-    if !root.join("self/task").is_dir() {
-        return BgTree::CannotTell("there is no /proc to read".into());
-    }
-    let Some(kids) = (0..BG_READS).find_map(|_| proc_children(root, claude)) else {
-        return BgTree::CannotTell("the processes under its claude cannot be read".into());
-    };
-    let mut n = 0;
-    for p in &kids {
-        let stat = match std::fs::read_to_string(root.join(p).join("stat")) {
-            Ok(s) => s,
-            Err(e) if agents::proc_ended(&e) => continue,
-            Err(_) => return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read")),
-        };
-        match (agents::stat_field(&stat, 0), agents::stat_field(&stat, 3)) {
-            (Some("Z"), _) => {}
-            (_, Some(s)) if s == p => n += 1,
-            (_, Some(_)) => {}
-            (_, None) => return BgTree::CannotTell(format!("the stat of process {p} under its claude names no session")),
-        }
-    }
-    if n == 0 { BgTree::None } else { BgTree::Running(n) }
-}
-
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
 /// under, the pane's foreground job, which tmux names the pane by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4351,8 +4290,8 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 );
 
 /// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
-/// `auto_pane`), as unsent or queued text may be lost, or its hold for a background command its
-/// claude may still run (#2838), `<end> <claude>`: the end of the account's closed window as a
+/// `auto_pane`), as unsent or queued text may be lost, or its hold after a turn that ended in
+/// an error (#2838), `<end> <claude>`: the end of the account's closed window as a
 /// unix second, and the claude the draft mark was read for, or the one `@cockpit_claude_pid` names.
 /// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and
 /// only on a claude `m` is offered on (`board::switchable`).
@@ -4515,8 +4454,8 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for `claude`,
 /// the one the caller read as in front (#2983), its `@cockpit_claude_pid` names that one, and its `@panestate` reads `state`, all read in the
-/// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
-/// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
+/// same call. With `state` `None`, for a hand restart without a yes to the
+/// background, the turn is over: `done` or `error`. Auto mode passes `done` (#2838). A hand restart with a yes to the background
 /// passes the `@panestate` the switch read before its login check, as a person may restart a
 /// claude with no state from its hooks, or one whose turn Esc cut, which tmux still holds
 /// `running`; a turn that starts since then moves it off that value, but for a cut turn's
