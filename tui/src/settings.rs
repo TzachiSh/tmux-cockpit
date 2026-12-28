@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
+mod carry;
 mod saved;
 mod screen;
 
@@ -778,7 +779,13 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     match s.allowed {
         Allowed::Key => {
             let k = key_of(s, v);
-            (k != "off" && k != s.default && tmux_refuses(&k)).then(|| (false, is("no key opens it")))
+            if k == "off" || k == s.default {
+                None
+            } else if !plain_key(&k) {
+                Some((false, is("the settings do not take it as a key")))
+            } else {
+                tmux_refuses(&k).then(|| (false, is("no key opens it")))
+            }
         }
         _ if v.is_empty() => None,
         Allowed::Words(words) => (!words.contains(&v)).then(|| (false, is(&default))),
@@ -950,11 +957,27 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     found
 }
 
-/// Whether tmux knows no such key.
+/// Whether `k` has the form of a tmux key: modifiers, then one character or a name. Nothing longer gets to tmux,
+/// which could read it as an option or a format.
+fn plain_key(k: &str) -> bool {
+    let mut key = k;
+    while let Some(rest) = ["C-", "c-", "M-", "m-", "S-", "s-", "^"]
+        .iter()
+        .find_map(|m| key.strip_prefix(m))
+        .filter(|r| !r.is_empty())
+    {
+        key = rest;
+    }
+    let one = |t: &str| t.chars().count() == 1 && !t.contains(char::is_control);
+    // the keypad has names as `KP/`
+    one(key) || key.strip_prefix("KP").is_some_and(one) || !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Whether tmux knows no such key. `k` is a [`plain_key`].
 fn tmux_refuses(k: &str) -> bool {
     let k = crate::branch::semi_esc(k.into());
     // a key with nothing on it is `unknown key`, and tmux knows it
-    crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
+    crate::data::tmux_said(&["list-keys", "-T", "prefix", "--", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
 }
 
 /// Whether tmux knows the colour `v`.
@@ -1004,11 +1027,13 @@ pub fn main(args: &[String]) -> i32 {
             Err(saved::No::Because(why)) => Err(why),
             Ok(said) => Ok(said),
         },
+        ["export", file] => carry::export(Path::new(file)),
+        ["import", file] => carry::import(Path::new(file)),
         ["reset"] => saved::changed(),
         ["reset", ..] => saved::reset(&args[1..], None),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value> or reset [<option>...]",
+                "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value>, reset [<option>...], export <file> or import <file>",
             );
             return 2;
         }
@@ -1020,7 +1045,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         Err(why) => {
             // a screen shows the answer to its change as it is
-            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset"]) {
+            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset" | "export" | "import"]) {
                 ""
             } else {
                 "cockpit-tui: "
