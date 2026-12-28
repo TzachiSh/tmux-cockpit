@@ -709,6 +709,28 @@ impl Login {
     }
 }
 
+/// #3088: whose a setup-token is, by the organization its answer named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// The login's organization. Two accounts of one organization read the same.
+    Same,
+    /// Another organization's.
+    Other,
+    /// Either side is no UUID, so nothing is known: the API's docs do not show the header's form.
+    Unknown,
+}
+
+/// The one rule of whose token was answered (#3088, #3089): `named`, the organization the answer
+/// named, against `own`, the one of the login in the account's folder, without regard to case.
+pub(crate) fn whose(own: Option<&str>, named: Option<&str>) -> Whose {
+    let id = |s: Option<&str>| s.map(str::to_ascii_lowercase).filter(|s| crate::board::is_session_id(s));
+    match (id(own), id(named)) {
+        (Some(a), Some(b)) if a == b => Whose::Same,
+        (Some(_), Some(_)) => Whose::Other,
+        _ => Whose::Unknown,
+    }
+}
+
 /// The login a global config's text `config` names ([`Login`]), from one parse of its
 /// `oauthAccount`: the values of the file read besides the trust. The other values stay raw, never
 /// parsed: a project can hold MCP servers with their secrets. Err for a text that is not a JSON

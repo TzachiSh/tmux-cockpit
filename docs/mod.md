@@ -539,6 +539,11 @@ says a plan limit was answered on the token (`limited`, #3089), and which organi
 `anthropic-organization-id` header names. It writes no option:
 `cockpit-tui accounts closed` keeps it in `accounts/<account>.closed`
 ([reference/states.md](reference/states.md)), as it holds for every pane.
+`token <account> <org>|-` asks whose the token is, once for each organization its answers name while the
+claude runs (`foreign`, #3088). `cockpit-tui accounts whose` decides it, and writes it in the log. An
+exit of 6 with why on stdout is another account's token: the mod marks the file refused as after a 401,
+under the same key, and keeps that in its memory too, for a store that cannot. Any other failure
+refuses nothing, and the next answer asks again.
 
 Before any word writes, `account-mod` asks cockpit-tui's launch gate, the rule
 the hooks ask (`hook launch`, #1992, #2797). A claude -p that a turn's Bash

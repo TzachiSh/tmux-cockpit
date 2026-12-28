@@ -343,11 +343,19 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
         ["closed", name, word, org] => accounts_closed(name, word, org),
+        ["whose", name, org] => match accounts_whose(name, org) {
+            Ok(None) => return 0,
+            Ok(Some(why)) => {
+                crate::out::line(why);
+                return WRONG_TOKEN;
+            }
+            Err(e) => Err(e),
+        },
         ["claude"] => return claude_main(None),
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | closed <name> <seconds>|unknown | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -529,6 +537,42 @@ fn accounts_closed(name: &str, word: &str, org: &str) -> Result<(), String> {
         login_at(name, dir)?,
         org,
     )
+}
+
+/// `accounts whose`'s exit for a token of another organization than its account's login.
+const WRONG_TOKEN: i32 = 6;
+
+/// `accounts whose <name> <org>` (#3088): the account mod, through agent-state's `account-mod`, got
+/// an answer on `name`'s token that named organization `org`, or `-` for none. `Some` is why the
+/// token is another account's ([`whose`](crate::data::accounts::whose)), naming the accounts whose
+/// logins are in that organization, if cockpit knows any. Each ask leaves one line in the log with
+/// the answer, and no id in it: `not comparable` there means that the check can catch nothing.
+fn accounts_whose(name: &str, org: &str) -> Result<Option<String>, String> {
+    use crate::data::accounts::{Whose, login_at, read, whose};
+    let found = read()?;
+    let (dir, _) = account_run(&found, name)?;
+    let named = (org != "-").then_some(org);
+    let is = |n: &str, d: &Path| login_at(n, d).map(|l| whose(l.and_then(|l| l.org).as_deref(), named));
+    let mine = is(name, dir)?;
+    let said = match mine {
+        Whose::Same => "the same",
+        Whose::Other => "different",
+        Whose::Unknown => "not comparable",
+    };
+    crate::data::log(&format!("accounts: {name}'s token and its login's organization: {said}"));
+    if mine != Whose::Other {
+        return Ok(None);
+    }
+    let of: Vec<&str> = found
+        .accounts
+        .iter()
+        .filter(|(n, d)| matches!(is(n, d), Ok(Whose::Same)))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    Ok(Some(match of.is_empty() {
+        true => format!("it belongs to another organization than {name}'s login"),
+        false => format!("it belongs to the organization of {}, not to {name}'s", of.join(" and ")),
+    }))
 }
 
 /// Where `listed`'s readings are kept, the state folder's `tmux-cockpit/`, or why there is none:

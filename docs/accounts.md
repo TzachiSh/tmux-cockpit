@@ -389,6 +389,18 @@ next prompt is refused before it is sent. When the mod cannot keep that mark, th
 `It was sent once, and the next prompt goes out on it again.`, and the next prompt goes out on that
 token once more.
 
+A token can be another account's: `claude setup-token` makes one for the account the browser is signed
+in to. The first answer on a token names its organization, and cockpit compares it with the login in the
+account's folder (#3088). When they differ, that answer still reaches you, as it is paid for, and nothing
+more goes on the token: the next request is refused with `it belongs to the organization of <account>, not
+to <name>'s`, or `it belongs to another organization than <name>'s login` when cockpit knows no account in
+it. Sign the browser in to the right account and run `cockpit-tui accounts token <name>` again. Two
+accounts of one organization read as the same. The compare needs a UUID on both sides, and Anthropic's
+docs do not show the form of the one in the answer. So each claude's first answer on a token leaves one
+line in `tmux-cockpit/tui.log` under the state folder, `accounts: <name>'s token and its login's
+organization: ` and then `the same`, `different` or `not comparable`. The last one means that this check
+catches no wrong token.
+
 A pane with a bill files no reading, so the mod says when the billed account reaches its plan limit
 (#3089). An answer of 429 with a header whose name starts `anthropic-ratelimit-unified-` is that
 limit (<https://code.claude.com/docs/en/errors>). It closes the account for every pane, for the
@@ -398,8 +410,8 @@ picker say `closed 2h10m`. Auto mode moves the pane itself at the end of its fai
 opens the account again: one still at its limit then costs one failed turn, which closes it again.
 Another login in the account's folder opens it too, as the limit was the old login's. So does
 deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
-organization than the login in the folder, the token is another account's: its limit closes nothing,
-and the transcript says so. A limit on one model closes the whole account for that time. You can still start a claude
+organization than the login in the folder, the token is another account's: its limit closes nothing.
+One that cannot be compared closes the account all the same. A limit on one model closes the whole account for that time. You can still start a claude
 under it from the picker. A 429 without that header is a short throttle, which closes nothing.
 Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
 transcript. An answer of 403 goes on unchanged too, and refuses no token: Anthropic's API also

@@ -287,6 +287,8 @@ account-auto|account-auto-all)
 # closed is no option: a plan's limit was answered on the account's token, and cockpit-tui's accounts
 # closed keeps it for every pane, in a file beside the account's reading (#3089). A verb that fails
 # says why and exits 2.
+# token is no option either: an answer on the account's token named an organization, and cockpit-tui's
+# accounts whose says on stdout why the token is another account's, with exit 6 (#3088).
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
 # TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
@@ -310,12 +312,14 @@ account-mod)
         6:closed) am_opt=- am_val=$5
             case $5 in unknown) ;; ''|*[!0-9]*) am_acct= ;; esac
             case $6 in -) ;; ''|-*|*[!A-Za-z0-9-]*) am_acct= ;; esac ;;
+        5:token) am_opt=-
+            case $5 in -) ;; ''|-*|*[!A-Za-z0-9-]*) am_acct= ;; esac ;;
         4:draft) am_opt=@cockpit_draft am_val=$4
             case $4 in 0|1|-) ;; *) am_opt= ;; esac ;;
         *) am_opt= ;;
     esac
     if [ -z "$pane" ] || [ -z "$am_opt" ] || { [ $# -gt 3 ] && [ -z "$am_acct" ]; }; then
-        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown <org>|-|draft 0|1|-\n' >&2
+        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown <org>|-|token <account> <org>|-|draft 0|1|-\n' >&2
         exit 1
     fi
     # #2797: a claude -p that a turn's Bash runs inherits the pane's TMUX_PANE and loads the mod
@@ -352,6 +356,21 @@ account-mod)
         am_rc=$?
         tui_failed "$am_rc" "accounts closed" "$am_out"
         printf 'agent-state account-mod: %s, so closed was not written\n' "$REPLY" >&2
+        exit 2
+    fi
+    # token writes no mark either (#3088): 6 and why, when the token is another account's.
+    # The log that gets its answer is named here, as Claude Code's processes have none.
+    if [ "$3" = token ]; then
+        # shellcheck source=lib/xdg.sh
+        . "${d%/*}/lib/xdg.sh" && tui_log && export COCKPIT_LOG="$REPLY"
+        am_out=$("$COCKPIT_TUI_BIN" accounts whose "$am_acct" "$5" 2>&1 < /dev/null)
+        am_rc=$?
+        case $am_rc in
+            0) exit 0 ;;
+            6) printf '%s\n' "$am_out"; exit 6 ;;
+        esac
+        tui_failed "$am_rc" "accounts whose" "$am_out"
+        printf 'agent-state account-mod: %s, so the token was not checked\n' "$REPLY" >&2
         exit 2
     fi
     # loaded, and draft's 0 and 1 (#2673), name the claude they were written for.

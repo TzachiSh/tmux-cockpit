@@ -54,6 +54,7 @@ type World = {
   state?: 'throw' | 'fail' | 'hang' | 'unsure' | 'nested'
   gate?: Promise<void> // what a hanging agent-state waits for
   redact?: 'throw' // session.redact rejects
+  wrong?: string // #3088: why account-mod token says that the token is another account's, exit 6
   // #2646: what $.process.hookEnv() gives as CLAUDE_PID ('4242' when unset), none at all, or a
   // call that rejects
   claude?: string | 'none' | 'throw'
@@ -70,6 +71,7 @@ let panes = 0
 function world($: Engine, on: On, w: World = {}) {
   const sent: { url: string; headers: Record<string, string>; init: unknown }[] = []
   const told: string[][] = []
+  const asked: string[][] = [] // each account-mod token run, by its words (#3088)
   // the CLAUDE_PID each account-mod run was handed in its env, by the order of told (#2646)
   const pids: (string | undefined)[] = []
   const kept: string[][] = [] // each agent-state token-kept argv after the script
@@ -114,6 +116,10 @@ function world($: Engine, on: On, w: World = {}) {
     }
     // the draft mark's verb, which the session start runs (draft.js, #2673): not the account mod's
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'draft') return RUN
+    if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'token') {
+      asked.push(args.slice(2))
+      return w.wrong === undefined ? RUN : { ...RUN, exitCode: 6, stdout: `${w.wrong}\n` }
+    }
     if (cmd?.endsWith('/../../scripts/agent-state')) {
       if (w.state === 'throw') throw new Error('spawn EACCES')
       told.push(args)
@@ -222,7 +228,7 @@ function world($: Engine, on: On, w: World = {}) {
   // start, both to the module this file imports, which keeps whether ask reached it.
   const turn = (reason = 'answer') => accountTurn(mod, { reason })
   const restart = () => accountStart(mod)
-  return { sent, told, pids, kept, logs, answers, store, started, ask, turn, restart, mark, pane, w }
+  return { sent, told, asked, pids, kept, logs, answers, store, started, ask, turn, restart, mark, pane, w }
 }
 
 // Lets every promise that can settle without the gate settle: the mod's $ here is promises
@@ -765,6 +771,31 @@ for (const [name, status, headers, closed] of limits) {
     expect(w.told).toEqual([w.mark('loaded'), ...(closed.length ? [w.mark(...closed)] : []), w.mark('on', '2')])
   })
 }
+
+for (const store of [undefined, 'set'] as const) {
+  test(`a token of another account is refused after its first answer (#3088)${store ? ', though the store keeps no mark' : ''}`,
+    async ($, on) => {
+      const why = "it belongs to the organization of main, not to 2's"
+      // a file of its own, as the mod keeps a refused one for as long as it is loaded
+      const keep = { exitCode: 0, stdout: `${SIG_OK}${store ?? 'get'}\n` }
+      const w = world($, on, { keep, wrong: why, store })
+      w.answers.push({ status: 200, headers: { 'anthropic-organization-id': ORG } })
+      expect(await w.ask()).toEqual({ status: 200 })
+      expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+      expect(w.sent).toHaveLength(1)
+      expect(w.asked).toEqual([['token', '2', ORG]])
+      expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
+    })
+}
+
+test('a token whose account is right, or cannot be compared, is asked about once and stays (#3088)',
+  async ($, on) => {
+    const w = world($, on, { keep: KEPT })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.asked).toEqual([['token', '2', '-']])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2')])
+  })
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
   async ($, on) => {
