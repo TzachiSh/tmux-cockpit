@@ -130,6 +130,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
 | 6 | Auto mode switches an idle pane once, though tmux loses the first start | `#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once` | tests/run.sh |
 | 6 | Auto mode leaves a closed account at a turn's end, once, though tmux loses the first start | `#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once` | tests/run.sh |
+| 6 | Auto mode leaves a billed account at its plan limit, and keeps the session | `#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude` | tests/run.sh |
+| 6 | A billed account's plan limit closes it, and a short throttle does not | `a plan limit closes the account until its retry-after` | mods/cockpit-events/tests/account.test.ts |
 | 6 | The draft mark's `auto` and `retry` requests start auto mode only on a pane whose turn is over, and `retry` only on its own claude's spent mark | none yet |  |
 | 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
 | 6 | A folder with accents finds its session | none yet |  |

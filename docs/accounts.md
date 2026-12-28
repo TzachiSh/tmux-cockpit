@@ -57,6 +57,8 @@ allowance. With one there is none to tell apart.
   So does an `accounts/` folder that is a link, another user's or open to others: no
   reading is kept there, and each account's line gives the folder's refusal with what to do
   (#1921).
+- An account whose plan limit the account mod saw answered is closed too, whatever its reading says
+  ([Switch through the account mod](#switch-through-the-account-mod), #3089).
 
 Give each folder a UTF-8 path with no control character: a hook cannot record another on its
 pane, and the board then names no account for that pane
@@ -202,6 +204,11 @@ set -g @cockpit_pool "main 2 3"
 
 It takes the first account in that order that is not the pane's own and is not closed, as
 `cockpit-tui accounts` lists it.
+
+When the conversation goes on under the new account and that account belongs to another organization,
+Anthropic can [refuse it with a
+403](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403).
+Then switch back to the first account, or send `/clear` for a new conversation.
 
 When the pane's claude has the account mod loaded
 ([Switch through the account mod](#switch-through-the-account-mod)), the switch restarts nothing.
@@ -405,6 +412,23 @@ next prompt is refused before it is sent. When the mod cannot keep that mark, th
 `It was sent once, and the next prompt goes out on it again.`, and the next prompt goes out on that
 token once more.
 
+A pane with a bill files no reading, so the mod says when the billed account reaches its plan limit
+(#3089). An answer of 429 with a header whose name starts `anthropic-ratelimit-unified-` is that
+limit (<https://code.claude.com/docs/en/errors>). It closes the account for every pane, for the
+seconds in the answer's `retry-after`, 8 days at most, or for an hour when that header gives no such
+number. The switch, `m` and auto mode then pass over the account, and `cockpit-tui accounts` and the
+picker say `closed 2h10m`. Auto mode moves the pane itself at the end of its failed turn. The time
+opens the account again: one still at its limit then costs one failed turn, which closes it again.
+Another login in the account's folder opens it too, as the limit was the old login's. So does
+deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
+organization than the login in the folder, the token is another account's: its limit closes nothing,
+and the transcript says so. A limit on one model closes the whole account for that time. You can still start a claude
+under it from the picker. A 429 without that header is a short throttle, which closes nothing.
+Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
+transcript. An answer of 403 goes on unchanged too, and refuses no token: Anthropic's API also
+answers one for [a conversation begun in another
+organization](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403).
+
 Where Claude Code's built-in guard keeps the mod off the pane's model requests, the mod drops the
 pane's bill at a turn's end and says so on the transcript, in a line that starts
 `cockpit: %N's bill to <account> was dropped:`, goes on
@@ -510,7 +534,8 @@ set -g @cockpit_switch auto
 
 At each turn end of a pane's own claude, done or stopped on an error, its hook has tmux run
 `cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals and the
-draft mark's below, but only when the pane's account is closed by its kept reading. A pane whose
+draft mark's below, but only when the pane's account is closed, by its kept reading or by a plan
+limit the account mod saw. A pane whose
 account is open, or that the board names no account for, stays, and nothing is said. A reading that
 cannot be read, or that is no reading, leaves auto mode unable to tell, so the pane stays and the
 log says why. A move shows `cockpit: <pane> moved from <a> to <b>: <a> closed <time>`, with `,
@@ -530,7 +555,8 @@ an edge when it already closes the account, as the board has just learned it is 
 asks each account's login once, however many of its panes pick it, so it waits at most 10 s for
 each account it picks. Nothing of those answers is kept after the run.
 
-Auto mode acts on the kept reading alone. No run has shown whether the status line's reading
+A pane on its login files only a reading, so its own limit closes the account by that alone. A limit
+the account mod saw on another pane moves it too. No run has shown whether the status line's reading
 reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
 turn failed on `rate_limit` and what the reading said.
