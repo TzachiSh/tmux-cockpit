@@ -99,6 +99,10 @@ keys and clicks work while it is open:
   key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
   view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
   draws it for one moment before it is out of view again.
+- The pane's border says that its panel is open, and what its call does, and so does the pane's row on
+  the board, which has the marks alone: `▣ panel` is open, `▣ panel ●` waits for Claude,
+  `▣ panel ✓` has the answer, `▣ panel ?` has questions for you, and `▣ panel ✕` had a call that
+  failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
 - Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.

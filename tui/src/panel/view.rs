@@ -1812,12 +1812,19 @@ pub fn run(app: &mut App) {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
+    let mut sign = "";
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         app.launch(&call);
         app.poll();
+        if sign != app.sign() {
+            sign = app.sign();
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Sign(sign));
+            }
+        }
         if crate::push::pane_closed() {
             app.pane_closed();
         }

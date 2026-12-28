@@ -381,6 +381,8 @@ pub struct App {
     pub started: Option<Instant>,
     /// When a `p` last came during the template form's call or right after it ([`HELD`]).
     held: Option<Instant>,
+    /// The sign of the template form: how its call ended, until the next key there.
+    form_sign: &'static str,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -398,6 +400,8 @@ pub struct App {
     pub reopened: bool,
     /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
     pub closed: bool,
+    /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
+    pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
@@ -532,6 +536,7 @@ impl App {
             req: None,
             started: None,
             held: None,
+            form_sign: "open",
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -560,6 +565,7 @@ impl App {
             reopened: false,
             closed: false,
             unhid: None,
+            watch: None,
             quit: false,
             last_step: None,
             room: 0,
@@ -1290,6 +1296,18 @@ impl App {
         self.exit();
     }
 
+    /// What the panel says of itself on its pane's border and the board's row (#3062, `@cockpit_panel`).
+    pub fn sign(&self) -> &'static str {
+        match &self.view {
+            _ if self.req.is_some() || self.building.is_some() => "running",
+            View::Form => self.form_sign,
+            View::Error { .. } => "error",
+            View::Question { .. } => "asks",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } => "done",
+            _ => "open",
+        }
+    }
+
     /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
     /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
     pub fn pane_closed(&mut self) {
@@ -1785,6 +1803,7 @@ impl App {
             return self.held = Some(Instant::now());
         }
         self.note = None;
+        self.form_sign = "open";
         if let Some(top) = f.whole {
             let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
             return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
@@ -1819,6 +1838,7 @@ impl App {
             Ok(None) => Act::Warn("claude's answer cannot be read, so nothing was added: p asks again".into()),
             Ok(Some(found)) => self.form.as_mut().map_or(Act::Stay, |f| f.propose(found)),
         };
+        self.form_sign = if matches!(act, Act::Warn(_)) { "error" } else { "done" };
         self.form_did(act);
         if warned.is_some()
             && let Some(said) = std::mem::replace(&mut self.note, warned)
