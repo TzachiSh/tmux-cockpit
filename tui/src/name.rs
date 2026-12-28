@@ -1,5 +1,5 @@
 //! A pane's own name, its `@cockpit_role` (#1408, #3064): what a name may be, that no two panes
-//! hold one, and the write. `cockpit-tui name %N` is the menu's Name this pane, which
+//! of one project hold one (#3110), which pane a name means ([`holders`]), and the write. `cockpit-tui name %N` is the menu's Name this pane, which
 //! `scripts/tmux-rename pane` runs on the text the user typed. `cockpit-tui name --own` is the
 //! command with which a Claude names its own pane, `cockpit-msg name`.
 //!
@@ -85,6 +85,55 @@ pub(crate) fn same(name: &str) -> String {
         .collect()
 }
 
+/// A pane where a name is looked up: one of [`data::pane_names`], or of the list a message goes by.
+pub(crate) trait Holder {
+    fn name(&self) -> &str;
+    fn project(&self) -> Option<&str>;
+
+    /// Its name as `project/Name`, the project by its last folder. None with no name or no project.
+    fn far(&self) -> Option<String> {
+        let project = self.project().filter(|_| !self.name().is_empty())?;
+        Some(format!("{}/{}", crate::panel::project::name(project), self.name()))
+    }
+}
+
+impl Holder for data::NamedPane {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn project(&self) -> Option<&str> {
+        self.project.as_deref()
+    }
+}
+
+/// The panes of `all` that `to` means to a reader in the project `mine` (#3110), names compared as
+/// [`same`] does. A bare name means those of the reader's own project, else any other's.
+/// `project/Name` means those of a project of that name. A user's name can hold a `/`, so a text that
+/// is both means all of them. More than one is for the caller to refuse: none is taken by a guess.
+pub(crate) fn holders<'a, T: Holder>(all: &'a [T], mine: Option<&str>, to: &str) -> Vec<&'a T> {
+    let want = same(to);
+    let bare = |p: &T| !want.is_empty() && same(p.name()) == want;
+    let own = |p: &T| mine.is_some() && p.project() == mine;
+    let near = all.iter().any(|p| bare(p) && own(p));
+    all.iter()
+        .filter(|p| bare(p) && (own(p) || !near) || p.far().is_some_and(|f| same(&f) == want))
+        .collect()
+}
+
+/// Whether two panes are in one project. One whose project is not known counts as in every one, so
+/// it never hides a second holder of a name.
+pub(crate) fn one_project(a: Option<&str>, b: Option<&str>) -> bool {
+    a.is_none() || b.is_none() || a == b
+}
+
+/// The other named panes of `pane`'s project, among which its name must be the only one.
+fn beside<'a>(names: &'a [data::NamedPane], pane: &str) -> impl Iterator<Item = &'a data::NamedPane> {
+    let mine = names.iter().find(|p| p.id == pane).and_then(|p| p.project());
+    names
+        .iter()
+        .filter(move |p| p.id != pane && !p.name.is_empty() && one_project(p.project(), mine))
+}
+
 /// `text` as a pane's description, the one rule of it: letters and digits of any language with their marks
 /// ([`is_mark`]), spaces and
 /// `. , : - _ / ( ) + & ? ! '`. A line break is a space and any other character goes, so what is left
@@ -159,8 +208,8 @@ pub(crate) const CLAUDE_NOW: &str = "#{@cockpit_claude_pid}";
 pub(crate) fn restored(pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
     let _held = lock().map_err(WriteError::Refused)?;
     let names = data::pane_names().map_err(WriteError::Refused)?;
-    if let Some((id, held)) = names.iter().find(|(id, n)| id != pane && same(n) == same(name)) {
-        return Err(WriteError::Refused(format!("the name {held} is taken by {}", label(id))));
+    if let Some(p) = beside(&names, pane).find(|p| same(&p.name) == same(name)) {
+        return Err(WriteError::Refused(format!("the name {} is taken by {}", p.name, label(&p.id))));
     }
     // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
     put_back(pane, ROLE, &crate::branch::semi_esc(name.to_string()), agents.then_some(BY))?;
@@ -206,7 +255,8 @@ fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), 
 }
 
 /// Gives `pane` the name the user typed, or takes its name away for an empty one. `Err` is the
-/// line that says why not. A name another pane holds is refused, and the line names that pane.
+/// line that says why not. A name another pane of its project holds is refused, and the line names
+/// that pane.
 fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE, ";", "set-option", "-pqu", "-t", pane, BY])
@@ -219,8 +269,8 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     let failed = |why: String| format!("could not name {} {name}: {why}", label(pane));
     let _held = lock().map_err(failed)?;
     let names = data::pane_names().map_err(failed)?;
-    if let Some((id, held)) = names.iter().find(|(id, n)| id != pane && same(n) == same(name)) {
-        return Err(format!("the name {held} is taken by {}", label(id)));
+    if let Some(p) = beside(&names, pane).find(|p| same(&p.name) == same(name)) {
+        return Err(format!("the name {} is taken by {}", p.name, label(&p.id)));
     }
     // the mark goes first: one left on a typed name would let the agent replace it
     let mut args = data::twice_q(pane, &[(BY, None)]);
@@ -290,8 +340,8 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
     if claude != me {
         return Err(format!("cockpit's hooks did not name this claude as the one of {pane}"));
     }
-    let (mine, others): (Vec<_>, Vec<_>) = data::pane_names()?.into_iter().partition(|(id, _)| *id == pane);
-    let held = mine.first().map_or("", |(_, n)| n);
+    let names = data::pane_names()?;
+    let held = names.iter().find(|p| p.id == pane).map_or("", |p| p.name.as_str());
     let users = !held.is_empty() && by.is_empty();
     let name = if users && same(want) == same(held) {
         held.to_string()
@@ -307,7 +357,7 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
             "a name is up to {OWN_MAX} letters and digits, from a capital letter, such as Builder1"
         ));
     } else {
-        free(want, &others.into_iter().map(|(_, n)| n).collect::<Vec<_>>())
+        free(want, &beside(&names, &pane).map(|p| p.name.clone()).collect::<Vec<_>>())
     };
     // the mark first: a name without it would be the user's
     let mut sets = if name == held {

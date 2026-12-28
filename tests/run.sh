@@ -5497,18 +5497,31 @@ ow_msg="$(ow_say 1 msg send --session ${OWI}1 BUILD-er "$OWD/sum" "$OWD/body")"
 ow_msg="$ow_msg $(tail -n 1 "$OWD/said.1")|$(ow_say 0 msg list --session ${OWI}0) $(cut -f2,3 "$OWD/said.0" | tr '\t' ,)"
 ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 nobody "$OWD/sum" "$OWD/body") $(grep -c 'can receive: Builder, api$' "$OWD/said.1")"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
-ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 Builder "$OWD/sum" "$OWD/body") $(grep -c "2 panes have that name: give a session id, ${OWI}0 or ${OWI}1" "$OWD/said.1")"
+ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 Builder "$OWD/sum" "$OWD/body") $(grep -c "2 panes have that name.*(${OWI}0), .*(${OWI}1)" "$OWD/said.1")"
 "$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role api
 ow_say 1 end >/dev/null
 ow_msg="$ow_msg|$(ow_say 0 msg send --session ${OWI}0 api "$OWD/sum" "$OWD/body") $(grep -c 'no Claude runs now in the pane with that name, %1.*can receive: Builder$' "$OWD/said.0")"
 is "a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored" \
    "0 api (${OWI}1)|0 ${OWI}1,hi|1 1|1 1|1 1|1" "$ow_msg|$(find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' ')"
+# #3110: a third stand-in in a repo of its own, and a shell in a third project
+git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
+"$TMUX_REAL" -L "$OWN" new-session -d -s shop -x 120 -y 40 -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWN" new-session -d -s else -x 120 -y 40 -c "$OWD/else" 'exec sleep 300' >/dev/null 2>&1
+ow_to() { ow_say "$1" msg to "$2" >/dev/null; tr '\n' ' ' < "$OWD/said.$1"; }
+ow_far="$(ow_say 2 Builder)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
+ow_far="$ow_far|$(ow_say 0 msg send --session ${OWI}0 shop/Builder "$OWD/sum" "$OWD/body") $(tail -n 1 "$OWD/said.0")"
+ow_far="$ow_far|$(TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') TMUX_PANE=%3 "$COCKPIT_TUI_BIN" msg to Builder 2>&1 |
+    grep -c "2 panes have that name.*: shop/Builder (${OWI}2), $ow_p/Builder (${OWI}0)")"
+ow_far="$ow_far|$(ow_say 2 Seller)|$(ow_to 0 Seller)"
+is "each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices" \
+   "Builder:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller:0|${OWI}2 shop/Seller " "$ow_far"
+ow_say 2 end >/dev/null
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2:0 010 :1 Builderafgredb (touch ran),api, ,api,|1" \
    "$ow_got $(ow_names)|$(grep -c 'This pane has no name' "$OWD/note.0")"
 end_block "$OWD" -L "$OWN"
-unset ow_got ow_msg
+unset ow_got ow_msg ow_far ow_p
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="

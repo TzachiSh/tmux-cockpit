@@ -2459,7 +2459,16 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
 /// A pane's name, set on purpose by [`crate::name`] and only with `-p` (#1408).
 pub(crate) const ROLE: &str = "@cockpit_role";
 
-/// #1408: each pane that has a name of its own, its `@cockpit_role`, with it, in tmux's order. Each
+/// One pane as the names' rule reads it: its name, empty when it has none, and its project
+/// ([`fleet::project_at`]) by the folder its program was started in. A claude's work folder follows each
+/// `cd`, and a pane's address must not (#3110).
+pub(crate) struct NamedPane {
+    pub id: String,
+    pub name: String,
+    pub project: Option<String>,
+}
+
+/// #1408: each pane with its own name, its `@cockpit_role`, in tmux's order. Each
 /// pane's options are read with `show-options -p`, all in one tmux call: a format reads the window's
 /// value for a pane with none, and a server's ahead of the pane's own. No name argument, as in
 /// [`options_and_reads`], whose rule the answer is read by ([`records`]) with the pane's id ahead of
@@ -2467,8 +2476,10 @@ pub(crate) const ROLE: &str = "@cockpit_role";
 /// with no name. A pane with no option of its own, or gone since the list, prints nothing. The ids
 /// are [`pane_listing`]'s, so a pane in more than one session is named once (#3046). `Err` says why
 /// there is no answer.
-pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
-    let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
+pub(crate) fn pane_names() -> Result<Vec<NamedPane>, String> {
+    let fields = format!("#{{pane_id}}{SEP}{}", blank_us("#{s/\n/ /:pane_current_path}"));
+    let rows = pane_listing("named panes", &fields, SEP).map_err(listing_why)?;
+    let (ids, dirs): (Vec<&str>, Vec<&str>) = rows.iter().map(|r| r.split_once(SEP).unwrap_or((r, ""))).unzip();
     let mut argv: Vec<String> = vec![];
     for id in &ids {
         if !argv.is_empty() {
@@ -2495,7 +2506,12 @@ pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
         Reread::Cut(why) => why,
         e => listing_why(e),
     })?;
-    Ok(ids.into_iter().zip(names).filter(|(_, n)| !n.is_empty()).collect())
+    let panes = ids.iter().zip(dirs).enumerate().map(|(i, (id, dir))| NamedPane {
+        id: id.to_string(),
+        name: names.get(i).cloned().unwrap_or_default(),
+        project: fleet::project_at(dir),
+    });
+    Ok(panes.collect())
 }
 
 thread_local! {
@@ -4109,6 +4125,8 @@ pub struct PaneDir {
     /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
     pub name: String,
     pub desc: String,
+    /// The project its name is unique in, as [`NamedPane`]'s
+    pub project: Option<String>,
     /// No claude runs there by its hooks: they name none, as after a SessionEnd, or one that has ended
     /// ([`agents::claude_ended`]). False while R restarts it (Field::Restarting), as the same session
     /// goes on.
@@ -4168,6 +4186,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         label,
         name: unsentinel(f[Field::Role.i()]),
         desc: unsentinel(f[Field::Desc.i()]),
+        project: fleet::project_at(f[Field::Path.i()]),
         ended,
     })
 }

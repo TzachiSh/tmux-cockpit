@@ -387,15 +387,20 @@ pub(crate) fn branch_at(dir: &str) -> Option<String> {
     (!b.is_empty() && b != ".invalid").then(|| b.to_string())
 }
 
-/// The name of the project the folder `dir` is in ([`project::name`](crate::panel::project::name)), read
-/// with no git started (#3064): its repo's, whose worktrees share one git folder, else the folder's.
-pub(crate) fn project_at(dir: &str) -> String {
-    let repo = super::activein::repo_at(dir).map(|(_, gd)| {
+/// The project of a pane whose program was started in `dir`, as the path two panes of one project share
+/// ([`Project::path`](crate::panel::project::Project::path)), read with no git started (#3064, #3110): its
+/// repo's git folder, which all worktrees share, else the folder. None for a folder that is not on disk.
+/// [`project::name`](crate::panel::project::name) says its name, which two projects can share.
+pub(crate) fn project_at(dir: &str) -> Option<String> {
+    if !super::workdir::holds(dir) {
+        return None;
+    }
+    let common = super::activein::repo_at(dir).map(|(_, gd)| {
         // a linked worktree's git dir names the shared one, from itself, as git's get_common_dir_noenv reads it
-        let common = std::fs::read_to_string(gd.join("commondir")).map_or(gd.clone(), |c| gd.join(c.trim_end()));
-        std::fs::canonicalize(&common).unwrap_or(common).display().to_string()
+        std::fs::read_to_string(gd.join("commondir")).map_or(gd.clone(), |c| gd.join(c.trim_end()))
     });
-    crate::panel::project::name(repo.as_deref().unwrap_or(dir))
+    let path = common.unwrap_or_else(|| dir.into());
+    Some(std::fs::canonicalize(&path).unwrap_or(path).display().to_string())
 }
 
 /// A reftable repo's HEAD, from git as `run` runs it (#2467): the branch gitsafe's
