@@ -59,7 +59,7 @@ fn a_key_at_the_cut_is_hidden_whole() {
     assert!(a.hidden >= 1);
 }
 
-/// The ^Z state holds the redacted lines, never the secret. It also names the
+/// The kept state holds the redacted lines, never the secret. It also names the
 /// repo, whose path sits under the temp dir and can hold any word, so the path
 /// is swapped for a fixed word and all the rest is searched (#910). The swap is
 /// checked too: the word sits in the `repo` field, before the code line as

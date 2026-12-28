@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, hide_body, sanitize, state_body, work};
+use super::action::{Hidden, sanitize, state_body, work};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
@@ -75,18 +75,6 @@ fn explain_caps(e: Effort) -> Option<(f64, Duration)> {
         Effort::Medium => Some((EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT)),
         Effort::High | Effort::XHigh | Effort::Max => Some((EXPLAIN_DEEP_BUDGET_USD, EXPLAIN_DEEP_TIMEOUT)),
     }
-}
-/// The longest panel key the ^Z help names (#1121). tmux 3.8's `key_string` for a
-/// keyboard key with all three modifiers tops out at 13 bytes (`C-M-S-KPEnter`). Mouse
-/// names past 16 bytes get the generic words; `DoubleClick1Pane`, 16, is drawn.
-pub const PANEL_KEY_MAX: usize = 16;
-
-/// The panel key as the ^Z help may draw it, or None: 1 to [`PANEL_KEY_MAX`] bytes of
-/// printable ASCII, no space. A UTF-8 key (`é`) is refused too: the rule needs no list
-/// of the marks that reorder text, and the generic words stay true.
-pub fn checked_panel_key(raw: &str) -> Option<String> {
-    let ok = (1..=PANEL_KEY_MAX).contains(&raw.len()) && raw.bytes().all(|b| b.is_ascii_graphic());
-    ok.then(|| raw.to_string())
 }
 const ROUNDS_WRITE: usize = 3;
 const ROUNDS_EXPLAIN: usize = 6;
@@ -406,14 +394,8 @@ pub struct App {
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
-    /// ^Z: out with no action, and the whole state in `<action>.state` (#278).
-    pub hide: bool,
-    /// A panel is hidden on this pane already (an ask left it so): ^Z cannot hide
-    /// this one too, as the pane keeps one.
+    /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
-    /// The prefix key bound with the note `cockpit: panel`, as cockpit-panel read it
-    /// (#1121), once checked: the ^Z help names it. None draws the generic words.
-    panel_key: Option<String>,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
     /// from Compose carries, expanded after the draft.
     pub basket: Vec<crate::refs::Ref>,
@@ -460,9 +442,6 @@ pub struct App {
     pub tablet: bool,
     /// Text for the event loop to copy.
     pub copy: Option<String>,
-    /// A click on the footer's copy hint presses it, outside tablet mode too: set where a drag
-    /// selects nothing anyway (`COCKPIT_PANEL_CLICK`, #3012).
-    pub click: bool,
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
@@ -545,9 +524,7 @@ impl App {
             said: 0,
             action: None,
             resume: None,
-            hide: false,
             hide_taken: false,
-            panel_key: None,
             basket: vec![],
             basket_raw: String::new(),
             claude: false,
@@ -575,7 +552,6 @@ impl App {
             size: None,
             tablet: false,
             copy: None,
-            click: false,
             termux: false,
             seen: None,
             seen_at: 0,
@@ -627,7 +603,7 @@ impl App {
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
-    /// is the hidden body of the view the send came from ([`hide_body`]),
+    /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
     /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
     /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
     /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
@@ -707,7 +683,7 @@ impl App {
         self.exit();
     }
 
-    /// The hidden panel `--resume <state> --last hidden` names, back where ^Z left it,
+    /// The hidden panel `--resume <state> --last hidden` names, back where it was,
     /// with the work folder cockpit-panel kept beside the state as `<state>.wd` (#1344);
     /// or a note on why it was dropped. `now` is unix seconds, for the state's age.
     pub fn unhide_file(&mut self, state: &Path, now: u64) {
@@ -732,7 +708,7 @@ impl App {
                 } else {
                     ""
                 };
-                self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
+                self.say(Level::Warn, format!("the kept work was dropped: {e}{kept}"));
                 drop_state(state);
             }
         }
@@ -746,7 +722,7 @@ impl App {
         }
     }
 
-    /// Back where ^Z left it, `was` being the work folder the panel was hidden on, as
+    /// Back where it was, `was` being the work folder the panel was hidden on, as
     /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
     /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
@@ -960,11 +936,6 @@ impl App {
         self.changes.as_ref().filter(|_| explain)?.shown()
     }
 
-    /// Whether the panel takes the mouse.
-    pub fn mouse(&self) -> bool {
-        self.tablet || self.click
-    }
-
     /// The wheel is Up and Down, except in a text box, where those keys move the
     /// cursor (Compose) or do nothing: a scroll is never read as an edit.
     pub fn wheel(&mut self, up: bool) {
@@ -1061,10 +1032,6 @@ impl App {
             Some(about) => return self.go_on(about),
             None => false,
         };
-        // before the card and the overlay: hiding loses nothing, whatever is on screen
-        if ctrl && k.code == KeyCode::Char('z') {
-            return self.hide_key();
-        }
         if let Some(top) = self.help.take() {
             self.help = self.scrolled(k.code, top);
             return;
@@ -1257,42 +1224,10 @@ impl App {
         crate::chrome::scroll(code, scroll, self.bottom, self.room)
     }
 
-    /// The panel key the ^Z help names, through [`checked_panel_key`]: a value it
-    /// refuses leaves None, so nothing can set a key the help would draw unchecked.
-    pub fn set_panel_key(&mut self, raw: &str) {
-        self.panel_key = checked_panel_key(raw);
-    }
-
-    /// The checked panel key, or None when the help says "the panel key" (#1121).
-    pub fn panel_key(&self) -> Option<&str> {
-        self.panel_key.as_deref()
-    }
-
     /// Out with no action, the call killed: a hangup, or a loop that broke.
     pub fn stop(&mut self) {
         self.action = None;
         self.resume = None;
-        self.hide = false;
-        self.exit();
-    }
-
-    /// ^Z: out with no action and the state kept for the next panel key on
-    /// this pane. Never while a call is out: `claude -p` cannot outlive the
-    /// process, and running it again on the way back would be a second paid call.
-    fn hide_key(&mut self) {
-        if self.view == View::Busy {
-            return self.say(Level::Warn, "a call is out: esc cancels it, then ^Z hides");
-        }
-        if self.hide_taken {
-            let why = "a panel is already hidden on this pane: ^C closes this one";
-            return self.say(Level::Warn, why);
-        }
-        // u64::MAX: the longest timestamp the file can carry
-        if hide_body(self, u64::MAX).is_none() {
-            return self.say(Level::Warn, "too much to keep hidden: ^C closes the panel");
-        }
-        self.help = None;
-        self.hide = true;
         self.exit();
     }
 
