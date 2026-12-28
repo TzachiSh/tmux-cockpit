@@ -255,6 +255,14 @@ describes.
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work it just took away because the pane is gone: `%N=<buffer>` when the text is now in that tmux buffer, `%N` when there was no text. The panel's note names the buffers and counts the panes, since a gone pane has no label. A word that is neither is ignored. A text that tmux did not take stays in its file for the next open, and the log says so |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
+| `COCKPIT_TUI_BIN` | the full path of the `cockpit-tui` the scripts run. Unset, it is `bin/cockpit-tui` in the plugin's folder |
+| `COCKPIT_TUI_REPO` | the GitHub repo that `scripts/tui-fetch` gives `gh` for a download. Unset, it is the project's own |
+| `COCKPIT_TUI_RELEASES` | the address that `scripts/tui-fetch` downloads a release from, with `curl` alone. Unset, it is this repo's releases |
+| `COCKPIT_TUI_OFFLINE` | any non-empty value: `scripts/tui-fetch` downloads and builds nothing |
+| `COCKPIT_GITHUB` | the host that `bootstrap.sh` downloads tmux, libevent and revdiff from. Unset or empty is `https://github.com` |
+| `NO_COLOR` | any non-empty value: no colours, on the screens and the bar |
+| `VISUAL`, `EDITOR` | the editor for a file when `@cockpit_editor` names none and VS Code is not installed, `VISUAL` first |
+| `REVDIFF_CONFIG`, `REVDIFF_EXCLUDE` | revdiff's config file, and the files it leaves out of a review ([review.md](../review.md)) |
 
 Each wrapper execs the binary by its path, never as `env`'s command: env reads a
 path that holds `=` as a setting. A launch whose verb can start a Claude
