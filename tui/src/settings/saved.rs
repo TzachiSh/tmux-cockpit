@@ -91,7 +91,7 @@ fn left_out(option: &str, v: &str) -> Option<String> {
     if v.is_empty() && !s.default.is_empty() {
         return Some(format!("is empty, use {}", s.allowed));
     }
-    refused(s, v, &super::tmux_refuses, &super::no_pool).map(|_| format!("is {:?}, use {}", safe(v), s.allowed))
+    refused(s, v).map(|_| format!("is {:?}, use {}", safe(v), s.allowed))
 }
 
 /// What to set, None to unset, and the marks after it. An option that still has the value the last load
@@ -293,7 +293,7 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
         let (mut live, _) = live()?;
         let said = |live: &Values| {
             let set: Vec<_> = live.clone().into_iter().collect();
-            let found = super::wrong(&set, super::tmux_refuses, super::no_pool);
+            let found = super::wrong(&set);
             found.into_iter().map(|f| format!("{} {}", f.option, f.wrong)).collect::<Vec<_>>()
         };
         let before = said(&live);
