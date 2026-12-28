@@ -1204,11 +1204,11 @@ impl App {
             *top = (*top).min(self.bottom);
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
-            p.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            p.area = Rect::new(0, 0, w, room as u16);
             p.pick.clamp(p.area);
         }
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
-            s.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            s.area = Rect::new(0, 0, w, room as u16);
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
@@ -1926,7 +1926,7 @@ impl App {
             KeyCode::Char('r') if ctrl => self.toggle_explore(),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
-                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w).saturating_sub(4));
+                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w));
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
             KeyCode::Tab => {
