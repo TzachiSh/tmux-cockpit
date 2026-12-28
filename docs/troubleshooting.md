@@ -239,7 +239,9 @@ line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So th
 (`tui/src/panestate.rs`) carries `-q` on each set at the top of its lists, and the poller's
 unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
 unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
-names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
+names none, and checks the end of every line (#2608). The settings also need two window options,
+which they ask by name with `-q`: tmux always has both, so one that is missing was cut, and the
+read is made again (#3167). A hook's read that comes back cut is made
 again, up to three reads in all, and only a third cut fails the hook (#2704). A state write that
 sets `@panestate` is checked by the mark it prints right after the set, and one a cut left
 unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its

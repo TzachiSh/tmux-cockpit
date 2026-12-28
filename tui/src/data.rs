@@ -127,7 +127,8 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 }
 
 /// The window options that [`every_global`] reads too. Each is asked by its name, as the list of all of them can
-/// hold a user option that `-g` has with another value.
+/// hold a user option that `-g` has with another value. With `-q`, a name that tmux's time limit cut prints
+/// nothing and fails nothing, so [`every_global`] finds it missing and the read is made again.
 const WINDOW_OPTIONS: [&str; 2] = ["automatic-rename", "automatic-rename-format"];
 
 /// Every global tmux option that is set, by name, with its value: [`global_options`]'s read with no names, and
@@ -143,7 +144,7 @@ pub(crate) fn every_global() -> Result<Vec<(String, String)>, String> {
     };
     let mut argv = vec!["show-options", "-g", "-F", &format];
     for o in WINDOW_OPTIONS {
-        argv.extend([";", "show-options", "-gw", "-F", &format, o]);
+        argv.extend([";", "show-options", "-gwq", "-F", &format, o]);
     }
     let read = reread(&argv, "option read", None, parse);
     read.map(|(all, _)| all).map_err(|e| match e {

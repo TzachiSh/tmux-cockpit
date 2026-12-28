@@ -49,7 +49,7 @@ const TREE: [Group; 9] = [
     group(super::PANEL, "How the panel looks, how hard its Claude thinks and what it keeps."),
     group(super::ACCOUNTS, "When cockpit switches to another account, and when it warns."),
     group(super::LAYOUTS, "How often cockpit saves your windows, and how many saves it keeps."),
-    group(super::TMUX, "The two options of tmux itself that cockpit needs."),
+    group(super::TMUX, "Options of tmux itself that cockpit needs and does not set."),
     Group {
         name: "Advanced",
         about: "Settings that few people need: the hooks, the colours and the download.",

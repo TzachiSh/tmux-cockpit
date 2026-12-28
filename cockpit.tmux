@@ -444,7 +444,7 @@ Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
-    tmux display-message "tmux-cockpit: the mouse is off, so taps and clicks on the bar and the borders do nothing: turn it on in cockpit's settings"
+    tmux display-message "tmux-cockpit: taps need the mouse: 'set -g mouse on', or cockpit's settings"
 fi
 
 # Browse folder is the menu's o row. That row and the path tap both send o to
