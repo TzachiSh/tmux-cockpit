@@ -35,8 +35,7 @@ wrapped into 131 and +4.3% on a full-screen fill, with identical output.
 
 The bar has the same layout on every device. A touch client
 (`@cockpit_touch on`, or unset and under 100 columns) adds `‹` and `›` at the
-ends of the window line to step through the windows (red with `▲` when a
-waiting window lies off-screen on that side), compact tabs at least 5 cells
+ends of the window line to step through the windows, compact tabs at least 5 cells
 wide, and a padded `≡` and session name on a pane wide enough for them. Taps
 act on release. See [status-bar.md](status-bar.md#what-is-where).
 
