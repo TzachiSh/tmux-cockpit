@@ -5,7 +5,8 @@ use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::changes::repo_key;
-use super::{boundary_at, boundary_before, is_word, project, redact};
+use super::envelope::esc;
+use super::{boundary_at, boundary_before, is_word, parse, project, redact};
 use crate::board::read_small;
 use crate::pick::clean;
 use crate::store::{create_file, euid, own_leaf, present_dir, replace_if, shown, xdg_dir};
@@ -19,6 +20,10 @@ pub const FILE_MAX: u64 = 4 * 1024 * 1024;
 const NAME_MAX: usize = 64;
 /// The most values of one text.
 const ROWS_MAX: usize = 100;
+/// The most values one `p` adds.
+const ASKED_MAX: usize = 12;
+/// The longest text `p` sends, in bytes.
+const SENT_MAX: usize = 64 * 1024;
 /// In the text of a saved template each place is one character from here on, as its file does not
 /// hold what the place stood for. The block is for private use, and a file with one is refused.
 const SLOTS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{100063}';
@@ -269,6 +274,8 @@ pub enum Act {
     Ask(About, String),
     /// `g`: from now on for this pane's project only, which the panel knows ([`Form::only`]).
     Only,
+    /// `p`: ask the model for the values, the panel's one call from here ([`Form::sent`]).
+    Values,
     /// Back to the list it came from, with what was saved.
     Leave(Option<String>),
 }
@@ -509,6 +516,71 @@ impl Form {
     /// `^S` saves over the file it was opened on: what that held.
     pub fn saves_over(&self) -> Option<&str> {
         self.from.as_ref().filter(|(id, _)| *id == self.id()).map(|(_, file)| file.as_str())
+    }
+
+    /// What `p` sends, all of it: the text and its folder, each with its secrets hidden, and how
+    /// many were.
+    pub fn sent(&self) -> (String, usize) {
+        let ((folder, n), (text, m)) = (redact::redact_clean(&self.folder), redact::redact_clean(&self.text));
+        let sent = format!("<folder>{}</folder>\n<prompt>\n{}\n</prompt>", esc(&folder), esc(&text));
+        (sent, n + m)
+    }
+
+    /// Adds what the model proposed to the rows, ticked, and says what it left out. The form's own
+    /// text decides: a value it does not hold as a whole word is no value.
+    pub fn propose(&mut self, found: Vec<parse::Value>) -> Act {
+        let was = self.rows.len();
+        let (mut secret, mut absent, mut unnamed, mut over) = (0, 0, 0, 0);
+        for v in found {
+            let (value, question) = (sanitize(&v.text), sanitize(&v.question).replace('\n', " "));
+            if self.rows.iter().any(|r| r.value == value) {
+                continue;
+            }
+            let left_out = if value.contains(redact::HIDDEN) || !redact::kinds(&value).is_empty() {
+                &mut secret
+            } else if value.is_empty() || value.contains('\n') || slot(&value) || !self.has(&value) {
+                &mut absent
+            } else if place_name(&v.name).is_err()
+                || question.trim().is_empty()
+                || slot(&question)
+                || self.rows.iter().any(|r| r.name == v.name)
+            {
+                &mut unnamed
+            } else if self.rows.len() >= ROWS_MAX.min(was + ASKED_MAX) {
+                &mut over
+            } else {
+                self.rows.push(Row {
+                    on: true,
+                    name: v.name,
+                    question,
+                    default: value.clone(),
+                    value,
+                    slot: false,
+                });
+                continue;
+            };
+            *left_out += 1;
+        }
+        let added = self.rows.len() - was;
+        if added > 0 {
+            (self.sel, self.changed) = (was, true);
+        }
+        let why = [
+            (secret, "with a secret"),
+            (absent, "not in the text as a whole word"),
+            (unnamed, "with no name or question of its own"),
+            (over, "over the limit"),
+        ];
+        let why: Vec<String> = why.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        let mut said = match added {
+            0 => "no new value found".to_string(),
+            1 => "1 value added".into(),
+            n => format!("{n} values added"),
+        };
+        if !why.is_empty() {
+            said.push_str(&format!("; left out: {}", why.join(", ")));
+        }
+        Act::Said(said)
     }
 
     /// It is for `project` only from now on, when that is known.
@@ -777,6 +849,16 @@ impl Form {
             KeyCode::Up => self.sel = self.sel.saturating_sub(1),
             KeyCode::Down => self.sel = (self.sel + 1).min(last),
             KeyCode::Tab => self.whole = Some(0),
+            KeyCode::Char('p') if self.from.is_some() => {
+                return Act::Warn("a saved template does not hold the values its places stood for: a adds one by hand".into());
+            }
+            KeyCode::Char('p') if self.text.len() > SENT_MAX => {
+                return Act::Warn(format!(
+                    "the text is over {} KB, too long to send: a adds a value by hand",
+                    SENT_MAX / 1024
+                ));
+            }
+            KeyCode::Char('p') => return Act::Values,
             KeyCode::Char('n') => self.type_in(Field::Template),
             KeyCode::Char('a') => self.type_in(Field::Value),
             KeyCode::Char('g') if self.owner == Owner::Every => return Act::Only,

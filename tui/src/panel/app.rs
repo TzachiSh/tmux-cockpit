@@ -12,7 +12,7 @@ use super::past::Past;
 use super::project::Project;
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
-use super::route::{Route, route};
+use super::route::{Route, for_values, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
+/// The limit of the template form's `p` (#2922).
+const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
 pub const OUT_CYCLE: [OutType; 7] = [
     OutType::Auto,
@@ -1743,6 +1745,27 @@ impl App {
         self.form_did(act);
     }
 
+    /// The call that is out is the template form's, which has no run.
+    pub fn asks_values(&self) -> bool {
+        self.view == View::Busy && self.busy_back == Some(View::Form)
+    }
+
+    /// The model the template form's `p` asks.
+    pub fn values_model(&self) -> String {
+        for_values(MODELS[self.model]).model
+    }
+
+    /// The answer to the template form's `p`, or why there is none: either way back on the form.
+    fn values_reply(&mut self, a: Result<String, Fail>) {
+        self.view = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
+        let act = match a.map(|out| parse::values(&out)) {
+            Err(f) => Act::Warn(self.failed(&f)),
+            Ok(None) => Act::Warn("claude's answer cannot be read, so nothing was added: p asks again".into()),
+            Ok(Some(found)) => self.form.as_mut().map_or(Act::Stay, |f| f.propose(found)),
+        };
+        self.form_did(act);
+    }
+
     fn form_did(&mut self, act: Act) {
         match act {
             Act::Stay => {}
@@ -1755,6 +1778,10 @@ impl App {
                     let act = f.only(project);
                     self.form_did(act);
                 }
+            }
+            Act::Values => {
+                (self.view, self.busy_back) = (View::Busy, Some(View::Form));
+                (self.pending, self.building, self.list_wait) = (true, None, false);
             }
             Act::Leave(saved) => {
                 let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
@@ -2312,6 +2339,21 @@ impl App {
         if !self.pending {
             return;
         }
+        if self.asks_values() {
+            self.pending = false;
+            let Some(f) = &self.form else { return };
+            let (system, note) = prompts::template_noted();
+            let p = Profile {
+                timeout: Some(VALUES_TIMEOUT),
+                ..Profile::TEXT
+            };
+            self.req = Some(Request::spawn_with(call, &p, &system, &f.sent().0, &self.values_model()));
+            (self.started, self.timeout) = (Some(Instant::now()), VALUES_TIMEOUT);
+            if let Some(n) = note {
+                self.say(Level::Warn, n);
+            }
+            return;
+        }
         if self.list_wait {
             if self.list_out() {
                 return;
@@ -2507,24 +2549,29 @@ impl App {
         self.busy(back);
     }
 
+    /// Logs why a call failed, and gives it as a line to show.
+    fn failed(&self, f: &Fail) -> String {
+        crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
+        if matches!(f, Fail::Timeout) && !self.timeout.is_zero() {
+            return format!("claude took longer than {} s", self.timeout.as_secs());
+        }
+        let t = f.to_string();
+        let cut = if t.chars().count() > 160 { "..." } else { "" };
+        format!("claude failed: {}{cut}", t.chars().take(160).collect::<String>())
+    }
+
     /// The answer from claude, or why there is none.
     pub fn reply(&mut self, a: Result<String, Fail>) {
         self.req = None;
         self.started = None;
+        if self.asks_values() {
+            return self.values_reply(a);
+        }
         let out = match a {
             Ok(o) => o,
             Err(f) => {
-                crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
-                let line = match f {
-                    Fail::Timeout if !self.timeout.is_zero() => format!("claude took longer than {} s", self.timeout.as_secs()),
-                    _ => {
-                        let t = f.to_string();
-                        let cut = if t.chars().count() > 160 { "..." } else { "" };
-                        format!("claude failed: {}{cut}", t.chars().take(160).collect::<String>())
-                    }
-                };
                 self.view = View::Error {
-                    line,
+                    line: self.failed(&f),
                     hint: self.fail_hint(&f),
                 };
                 return;

@@ -2,8 +2,11 @@
 //! `Call`, so nothing here touches the process environment.
 mod fake;
 
+use cockpit_tui::panel::app::{App, View};
+use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
-
+use cockpit_tui::panel::template::Form;
+use crossterm::event::{KeyCode, KeyEvent};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -318,4 +321,54 @@ fn read_dir_ok_refuses_a_link_to_home() {
     std::os::unix::fs::symlink(std::env::var_os("HOME").expect("HOME"), &link).unwrap();
     let why = read_dir_ok(&link).expect_err("a link to home");
     assert_eq!(said(&why, &link), Some("is your home folder or holds it; refused"), "{why}");
+}
+
+/// #2922: `p` on a new template sends the text and its folder with their secrets hidden, and to no
+/// tool. What comes back joins the rows ticked: not a value the text has not got, nor a hidden
+/// one, nor one whose name is taken. An answer that is none changes nothing.
+#[test]
+fn the_values_of_a_text_are_asked_with_its_secrets_hidden() {
+    let one = |v: &str, n: &str| format!("<value><text>{v}</text><name>{n}</name><question>איזה {n}?</question></value>");
+    let all = [
+        ("v3", "rel"),
+        ("v4", "gone"),
+        ("[hidden]", "key"),
+        ("make check", "folder"),
+        ("eploy", "part"),
+    ]
+    .map(|(v, n)| one(v, n));
+    let script = "printf '%s\\n' \"$@\" > \"$D/argv\"\ncat > \"$D/in\"\ncat \"$D/out\"";
+    let rig = Rig::new("values", script);
+    std::fs::write(rig.dir.join("out"), all.join("\n")).unwrap();
+    let key = format!("ghp_{}", "a1B2".repeat(9));
+    let mut a = App::new("%3", Capture::default());
+    let text = format!("in /w/app deploy v3 with make check, token {key}");
+    (a.view, a.form) = (View::Form, Some(Form::new(text.clone(), "/w/app".into())));
+    let ask = |a: &mut App| {
+        a.key(KeyEvent::from(KeyCode::Char('p')));
+        assert_eq!(a.view, View::Busy);
+        let _g = FORK.lock().unwrap_or_else(|e| e.into_inner());
+        a.launch(&rig.call(10));
+        drop(_g);
+        assert!(until(|| a.poll()), "no answer in 10 s");
+        assert_eq!(a.view, View::Form);
+        a.note.as_ref().unwrap().text.clone()
+    };
+    let said = ask(&mut a);
+    let sent = rig.read("in");
+    assert!(
+        sent.contains("[hidden]") && sent.contains("<folder>/w/app</folder>") && !sent.contains("ghp_"),
+        "{sent}"
+    );
+    assert!(rig.read("argv").contains("--tools\n\n"), "{}", rig.read("argv"));
+    let rows = |a: &App| -> Vec<(bool, String)> { a.form.as_ref().unwrap().rows.iter().map(|r| (r.on, r.value.clone())).collect() };
+    assert_eq!(rows(&a), [(true, "/w/app".into()), (true, "v3".into())], "{said}");
+    assert!(
+        said.starts_with("1 value added; left out: 1 with a secret, 2 not in the text"),
+        "{said}"
+    );
+    std::fs::write(rig.dir.join("out"), "I would rather not.").unwrap();
+    let was = rows(&a);
+    assert!(ask(&mut a).contains("cannot be read"));
+    assert_eq!(rows(&a), was);
 }
