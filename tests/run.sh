@@ -1996,12 +1996,23 @@ fi
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
 # fails every call. A row that reads the exit of a run about the hooks puts this claude first on
-# PATH: it knows no marketplace and takes every call. Prints its folder.
+# PATH: it knows no marketplace until one is added, and lists the plugin once it is installed.
+# Prints its folder.
 hk_claude() {
     local d
     d=$(mktmpd) || return 1
-    printf '#!/bin/sh\n[ "$*" = "plugin marketplace list --json" ] && echo "[]"\nexit 0\n' \
-        > "$d/claude" && chmod +x "$d/claude" && printf '%s' "$d"
+    echo '[]' | tee "$d/at" > "$d/on"
+    cat > "$d/claude" <<EOF
+#!/bin/sh
+case "\$*" in
+    "plugin marketplace list --json") cat "$d/at" ;;
+    "plugin list --json") cat "$d/on" ;;
+    "plugin marketplace add "*) printf '[{"name":"tmux-cockpit","source":"directory","path":"%s"}]' "\$4" > "$d/at" ;;
+    "plugin marketplace remove "*) echo '[]' | tee "$d/at" > "$d/on" ;;
+    "plugin install "*) echo '[{"id":"cockpit-events@tmux-cockpit","scope":"user","enabled":true}]' > "$d/on" ;;
+esac
+EOF
+    chmod +x "$d/claude" && printf '%s' "$d"
 }
 HK=$(mktmpd); mkdir -p "$HK/.claude"
 cat > "$HK/.claude/settings.json" <<'EOF'
@@ -2025,6 +2036,27 @@ is "the user's other settings are untouched" "opus" \
 before=$(cat "$HK/.claude/settings.json")
 HOME="$HK" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "a second run changes nothing (idempotent)" "$before" "$(cat "$HK/.claude/settings.json")"
+# #3168: one part put right alone, from the file the preview read.
+mkdir -p "$HK/no"
+printf '#!/bin/sh\necho ran >> "%s/claude-ran"\n' "$HK" > "$HK/no/claude" && chmod +x "$HK/no/claude"
+hko() {
+    HOME="$HK" XDG_BIN_HOME="$HK/only" PATH="$HK/no:$PATH" \
+        "$DIR/install.sh" --hooks --only=hooks "$@" 2>/dev/null
+}
+jq 'del(.hooks.SessionEnd, .statusLine)' "$HK/.claude/settings.json" > "$HK/cut"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hk_seen=$(hko --dry-run | sed -n 's/^seen  *//p')
+jq '.model = "sonnet"' "$HK/cut" > "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks --seen writes nothing in a file that changed since the preview" "1|sonnet false" \
+   "$?|$(jq -r '"\(.model) \(.hooks | has("SessionEnd"))"' "$HK/.claude/settings.json")"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks puts back the missing hook alone, with no link, status line or mod" \
+   "0|$(jq -S 'del(.statusLine)' <<< "$before")|" \
+   "$?|$(jq -S . "$HK/.claude/settings.json")|$(ls -d "$HK/only" "$HK/claude-ran" 2>/dev/null)"
+unset -f hko
+unset hk_seen
 
 # M5: a dangling settings.json symlink used to pass the file-exists guard,
 # and the seed write followed it -- writing outside ~/.claude entirely, at
@@ -5494,6 +5526,13 @@ is "each wrong value is named, the misspelt name with the nearest one, and a wro
     "fail trace,warn board_key,warn panel_key,warn panel_mode,warn panl_key,warn statusbar,warn switch,warn warn_5h, 1" \
     "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
 $(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key, which has a value')"
+is "tmux's mouse, status bar and window names are named when off, the last two only while cockpit has them" \
+    "warn automatic-rename,warn mouse,warn status, warn mouse, warn mouse," "$(
+    names() { se_check | cut -f1,2 | tr '\t' ' ' | grep -xE 'warn (mouse|status|automatic-rename)' | sort | tr '\n' ','; }
+    sek set -g mouse off \; set -g status off \; set -g automatic-rename off; names; printf ' '
+    sek set -g automatic-rename-format mine \; set -g status 2; names; printf ' '
+    sek set -g status off \; set -g @cockpit_statusbar off; names)"
+sek set -gu mouse \; set -gu status \; set -gu @cockpit_statusbar
 # the popup's size is judged in bash and in the table
 is "and a popup size is wrong for the check just when bash refuses it" "" "$(
     . "$DIR/scripts/lib/fmt.sh"
@@ -5597,8 +5636,17 @@ ke send-keys -t "$KEI" y Enter; until_out '*Import 2 settings*' ke capture-pane 
 ke send-keys -t "$KEI" y Enter; until_out '*It counts*' ke capture-pane -p -t "$KEI"
 is "an import of the exported settings gives them back after a reset, the command by its own yes, and nothing before both" \
     "h|| h|| h|| h|off|code --wait" "$ke_v $(ke_is)"
+# list-keys takes this value as its -F, whose format runs the job (#3173)
+ke_bad="-F#(touch $KED/ran)"; printf '{"schema":1,"set":{"@cockpit_panel_key":"%s"}}' "$ke_bad" > "$KED/bad.json"
+ke_v=$(ke_do import "$KED/bad.json" | grep -c 'left out: @cockpit_panel_key is'); sleep 0.5; ke_v="$ke_v$(ls "$KED/ran" 2>/dev/null)"
+ke_v="$ke_v $(ke_do set @cockpit_panel_key "$ke_bad" | tail -1)"; sleep 0.5; ke_v="$ke_v$(ls "$KED/ran" 2>/dev/null)"
+ke_save "$(cat "$KED/bad.json")"; ke run-shell "$DIR/cockpit.tmux"; sleep 0.5; ke_v="$ke_v load$(ls "$KED/ran" 2>/dev/null)"
+ke set -g @cockpit_panel_key "$ke_bad"; ke_v="$ke_v $(ke_do check | grep -c '@cockpit_panel_key.*is ')"; sleep 0.5
+ke run-shell "$DIR/cockpit.tmux"; sleep 0.5
+is "a key that tmux would read as a format is refused by an import, set, the load and the check, and runs nowhere" \
+    "1 1 load 1|" "$ke_v|$(ls "$KED/ran" 2>/dev/null)"
 end_block "$KED" -L "$KEP"
-unset KEP KED KEF KEE KEI ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
+unset KEP KED KEF KEE KEI ke_ed ke_bad ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
 echo "== the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137) =="
@@ -5620,7 +5668,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 105*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 108*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5639,7 +5687,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 108*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5669,7 +5717,7 @@ sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 108*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5

@@ -131,6 +131,14 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_layout_interval` | `15` | **Save every.** The minutes between two timed saves of the layout. | 1 to 999999, or off | at the next check of the poller |
 | `@cockpit_layout_keep` | `50` | **Saves kept.** How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others. | a whole number from 1 | at the next save |
 
+### tmux
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `mouse` | `on` | **Mouse.** Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it. | on or off | at once |
+| `status` | `on` | **tmux's bar.** The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. The full screen key hides it in one session, and changes nothing here. | on, off, 2, 3, 4 or 5 | at once |
+| `automatic-rename` | `on` | **Windows named by their pane.** A window shows the name of its active pane. One that you named by hand keeps its name. | on or off | at once |
+
 ### Hooks and background
 
 | option | default | does | allowed | a change counts |

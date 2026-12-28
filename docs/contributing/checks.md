@@ -65,6 +65,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A name or path never runs as a tmux format (shell `fesc`) | `a name, path or error line never runs as a tmux format (#289)` | tests/run.sh |
 | 4 | A folder name never runs through a shell in the status job (since tmux 3.8, `#{q:}` escapes newline and tab too) | `a directory name can no longer run code through the status job` | tests/run.sh |
 | 4 | A folder name never runs as tmux commands through the menu | `the menu is not a way for a directory name to run tmux commands` | tests/run.sh |
+| 4 | A setting's key that tmux would read as an option or a format is refused, and runs nowhere | `a key that tmux would read as a format is refused by an import, set, the load and the check, and runs nowhere` | tests/run.sh, the #3129 block |
 | 4 | A clicked file name with a quote reaches the editor's command as data | `tmux-open-path: the editor command survives odd filenames` | tests/run.sh |
 | 4 | A plugin folder's name is data where a shell reads it | `the board binary starts from a plugin under a folder holding = and a quote (#1808)` | tests/run.sh |
 | 4 | `semi_esc` and `branch::fesc` (tmux command text written in Rust) | `a_session_window_and_folder_that_end_in_a_semicolon_come_back` | tui/tests/layout.rs |
@@ -239,6 +240,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A changed template form comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
 | lost work | A draft, an answer with its conversation and a form are kept whatever view is on top, each way a panel ends, and a line sent from a box is back in it when its call has no answer | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
 | lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
+| lost work | A saved template gets places under a second name, and the old file goes only while it is the one asked about | `a_saved_template_is_made_reusable_beside_the_old_one` | tui/tests/panel_request.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | lost work | An edit or a delete of a saved template never touches a file that changed since it was read, nor the global or project one of the same name | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
 | lost work | A template is filled in for another project, its answers as text, the history keeps the result once, they come back after the panel ends, and in Compose they are lost only on a second key | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
@@ -277,7 +279,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
+| settings | `tmux's mouse, status bar and window names are named when off, the last two only while cockpit has them` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, a broken file changes nothing, and an import gives back what was exported (#3129, #3166)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
-| install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |
+| install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

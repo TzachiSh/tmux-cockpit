@@ -89,6 +89,16 @@ impl Fill {
         &self.form.about
     }
 
+    /// The template when it has no places (#3164): it opens on its text, as there is nothing to fill in.
+    pub fn fixed(&self) -> Option<&Form> {
+        self.form.rows.is_empty().then_some(&self.form)
+    }
+
+    /// Its file as it was opened.
+    pub fn file(&self) -> &str {
+        &self.from.1
+    }
+
     /// Each place, all of them in the text: [`Form::edit`] refuses a file with one that is not.
     pub fn rows(&self) -> &[Row] {
         &self.form.rows

@@ -45,13 +45,14 @@ const CHANGED: Group = group(
     "Every setting with another value than its default. Each is in its own group too.",
 );
 /// The groups as they are shown.
-const TREE: [Group; 8] = [
+const TREE: [Group; 9] = [
     group(super::KEYS, "The keys after the prefix that open cockpit's screens."),
     group(super::LOOK, "Cockpit's status bar, its icons and its places to tap."),
     group(super::WINDOWS, "How large the popups are, and what opens a file."),
     group(super::PANEL, "How the panel looks, how hard its Claude thinks and what it keeps."),
     group(super::ACCOUNTS, "When cockpit switches to another account, and when it warns."),
     group(super::LAYOUTS, "How often cockpit saves your windows, and how many saves it keeps."),
+    group(super::TMUX, "Options of tmux itself that cockpit needs and does not set."),
     Group {
         name: "Advanced",
         about: "Settings that few people need: the hooks, the colours and the download.",
@@ -645,7 +646,7 @@ impl Screen {
         let fine = super::ALL.iter().filter(|s| !self.wrong.iter().any(|f| f.option == s.option));
         let s = if n == 1 { "" } else { "s" };
         self.said = Some(Ok(format!("{n} problem{s}, {} settings are fine.", fine.count())));
-        self.go_into(&[PROBLEMS.name]);
+        self.go_into(PROBLEMS.name);
         self.go_back(&("", PROBLEMS.name.into()));
         self.light_check();
     }
@@ -656,10 +657,10 @@ impl Screen {
         self.light(at.unwrap_or(0));
     }
 
-    /// The whole tree again, with these groups open.
-    fn go_into(&mut self, groups: &[&'static str]) {
+    /// The whole tree again, with this group open.
+    fn go_into(&mut self, group: &'static str) {
         self.pick.query.clear();
-        self.open = [groups.first().copied(), groups.get(1).copied()];
+        self.open = [Some(group), None];
         self.opened = true;
         self.list();
     }
@@ -717,8 +718,8 @@ impl Screen {
                 let end = text.len();
                 self.show(View::Box(s, text, end, None));
             }
-            // the list is of the values from before
-            View::All(_) | View::Changes(_) => self.show(View::List),
+            // what these show, and what their buttons say, is from before
+            View::All(_) | View::Both(_) | View::Changes(_) => self.show(View::List),
             _ if done.is_ok() => self.show(View::List),
             _ => {}
         }
@@ -953,7 +954,7 @@ impl Screen {
         }
         let mut was = vec![e.was.as_str()];
         if !e.option.is_empty() && !e.changed {
-            was.push("the default");
+            was.insert(0, "the default");
         }
         was.retain(|w| !w.is_empty());
         let was = if was.is_empty() {
@@ -1585,7 +1586,8 @@ fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Saw), String> {
     let mut wrong = super::wrong(&now);
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
-    Ok((super::entries()?, wrong, saved::saw(now)))
+    let saw = saved::saw(now);
+    Ok((super::entries(&saw)?, wrong, saw))
 }
 
 pub(super) fn main() -> i32 {

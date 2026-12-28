@@ -2,7 +2,7 @@
 //! settings.json, to take to another computer or to get back after a reset. An import shows each change and
 //! asks, and [`saved::take`] writes it. docs/reference/options.md, "Export and import".
 use super::saved::{self, Saw, Values};
-use super::{ALL, Change, Setting, hides};
+use super::{ALL, Change, Setting, has_value, hides};
 use crate::store::shown;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, IsTerminal, Read, Write};
@@ -28,7 +28,7 @@ pub(super) fn gather(saw: &Saw) -> Out {
     let (mut set, mut lines, mut left) = (Values::new(), Vec::new(), Vec::new());
     for s in &ALL {
         let Some(v) = saw.live.get(s.option) else { continue };
-        if saw.was.contains_key(s.option) || !["", s.default].contains(&v.as_str()) {
+        if saw.was.contains_key(s.option) || has_value(s, v) {
             match why_not(s.option, v) {
                 Some(why) => left.push(format!("left out: {} {why}", s.option)),
                 None => {
@@ -157,6 +157,7 @@ pub fn import(file: &Path) -> Result<String, String> {
     for why in &offer.left {
         crate::out::line(format_args!("left out: {why}"));
     }
+    let none = offer.changes.is_empty();
     let asks = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let (commands, mut changes): (Vec<_>, Vec<_>) = offer.changes.into_iter().partition(runs);
     for (s, v) in &changes {
@@ -171,7 +172,8 @@ pub fn import(file: &Path) -> Result<String, String> {
     }
     let n = changes.len();
     if n == 0 {
-        return Err("nothing changed: there is no change to import".into());
+        let why = if none { ": there is no change to import" } else { "" };
+        return Err(format!("nothing changed{why}"));
     }
     if !asks {
         return Err("nothing changed: an import asks first, and this is no terminal".into());
