@@ -428,9 +428,11 @@ numbered. `cockpit-tui pane <name>` finds it again.
 The board, the pane's border and its window's tab then show the name before the title.
 
 A Claude can name its own pane too (#3064): cockpit tells it at its start to run
-`<plugin>/scripts/cockpit-msg name <Name>`, with a role such as `Builder1` or its work, such as
+`<plugin>/scripts/cockpit-msg name <Name> "<description>"`, with a role such as `Builder1` or its work, such as
 `DockerInstall`. Such a name goes when that Claude ends. A name you typed is never replaced by one,
-and an empty name typed here lets the agent name the pane again. In Claude Code's default
+and an empty name typed here lets the agent name the pane again. The description says what it does
+now, and the tab, the border and the board show it after the name, in place of the session's name. The
+agent can describe a pane you named too. In Claude Code's default
 permission mode the command asks you first. To let it run without a question, add the rule
 `Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
 full path. Cockpit does not change your permission settings. Run `install.sh --hooks` once more to

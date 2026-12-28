@@ -4,7 +4,8 @@
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
-//! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064). It names one
+//! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
+//! prompt after a branch change the reminder ([`crate::msg::Reminder`], #3064). It names one
 //! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
@@ -105,6 +106,18 @@ impl Plugin for Session {
                     by_cockpit: new_process && had.restarted == Some(true),
                     mail: matches!(e.source, Some("resume" | "clear")),
                     named,
+                    desc: session::desc(&seen, &had),
+                })
+            }
+            _ => None,
+        };
+        // #3064: a prompt on another branch than the description's says so once
+        let remind = match &ev.body {
+            Body::UserPromptSubmit(_) if session::desc(&seen, &had).is_some() => {
+                session::moved(&seen, &had).map(|(was, now)| crate::msg::Reminder {
+                    named: session::named(&seen, &had),
+                    was,
+                    now,
                 })
             }
             _ => None,
@@ -113,6 +126,9 @@ impl Plugin for Session {
             files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             note,
+            // its write, once the line is out
+            calls: u32::from(remind.is_some()),
+            remind,
             ..Effects::default()
         })
     }
