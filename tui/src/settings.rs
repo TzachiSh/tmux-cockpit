@@ -257,6 +257,7 @@ mod tests {
         // the defaults that bash and tmux use, as the plugin's files write them
         let load = include_str!("../../cockpit.tmux");
         let bar = include_str!("../../scripts/lib/statusbar.conf");
+        let fmt = include_str!("../../scripts/lib/fmt.sh");
         for s in ALL {
             let (o, d) = (s.option, s.default);
             let written = match s.group {
@@ -277,12 +278,12 @@ mod tests {
             bar.matches("set -goq @thm_").count(),
             ALL.iter().filter(|s| s.group == COLOURS).count()
         );
-        for (o, var) in [
-            ("@cockpit_popup_width", "PW"),
-            ("@cockpit_popup_height", "PH"),
-            ("@cockpit_panel_mode", "pmode"),
+        for (o, var, file) in [
+            ("@cockpit_popup_width", "pw", fmt),
+            ("@cockpit_popup_height", "ph", fmt),
+            ("@cockpit_panel_mode", "pmode", load),
         ] {
-            assert!(load.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
+            assert!(file.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
         }
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         // the board's own: an unset option and the default read the same
