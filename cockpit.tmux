@@ -175,16 +175,20 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
         "$COCKPIT_TUI_BIN" bar-branch "$p" || tmux set-option -pu -t "$p" @cockpit_branch
     done
 } >/dev/null 2>&1 &
-# Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
-# Skipped when status-format[0] is not stock's (yours, or already rewritten). A format of yours
-# that holds them and ends in ; keeps that ; through cockpit_key_arg: tmux reads an argument that
-# ends in ; as the end of its command (#1908).
+# The overflow markers tmux draws where it cuts the tab row, set to cockpit's signs
+# (@cockpit_sign_*, scripts/lib/statusbar.conf). Skipped when the markers in status-format[0] are
+# neither stock's nor cockpit's, as they are yours. A format of yours that holds them and ends in ;
+# keeps that ; through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
+# command (#1908).
 if [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     sf=$(tmux show-option -gv 'status-format[0]' 2>/dev/null)
-    stock='#[list=left-marker]<#[list=right-marker]>'
-    case "$sf" in *"$stock"*)
-        mark='#[list=left-marker]#{?#{E:@cockpit_is_touch},,< }#[list=right-marker]#{?#{E:@cockpit_is_touch},, >}'
-        tmux set-option -g 'status-format[0]' "$(cockpit_key_arg "${sf/"$stock"/"$mark"}")" ;;
+    lm='#[list=left-marker]' rm='#[list=right-marker]'
+    case "$sf" in *"$lm"*"$rm"*'#[list=on]'*)
+        old=${sf#*"$lm"} old=${old%%'#[list=on]'*}
+        case "$old" in "<$rm>"|*'@cockpit_'*)
+            tmux set-option -g 'status-format[0]' \
+                "$(cockpit_key_arg "${sf/"$lm$old"/"$lm#{E:@cockpit_sign_before}$rm#{E:@cockpit_sign_after}"}")" ;;
+        esac ;;
     esac
 fi
 

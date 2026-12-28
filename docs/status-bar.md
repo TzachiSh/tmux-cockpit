@@ -24,6 +24,9 @@ happening.
   gauge's cells off the room the tabs share. A compact tab shows the bare `◔`. With a panel in
   front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
+- **`<` or `>` at an end of the row** where it is wider than the screen. A red `▲` beside it says that an
+  agent in a window on that side needs you, and if none does, `✕` says that one has failed (#3101). On
+  touch the mark stands beside `‹` or `›`. It can stand beside a tab that shows the same mark.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
   corner:**
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
