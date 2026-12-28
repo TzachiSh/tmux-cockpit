@@ -19,6 +19,7 @@
 pub mod backend;
 pub mod basket;
 pub mod board;
+pub mod buttons;
 pub mod chrome;
 pub mod data;
 pub mod fleet;

@@ -182,6 +182,8 @@ pub struct Glyphs {
     /// #313: the subagent badge on a list row; nerd-font's nf-oct-workflow in the nerd tier
     pub sub: &'static str,
     pub active: &'static str,
+    /// The lit button's mark.
+    pub lit: &'static str,
     pub enter: &'static str,
     pub ellipsis: &'static str,
     pub dot: &'static str,
@@ -282,6 +284,7 @@ impl Glyphs {
             // U+2726, one cell, never followed by U+FE0F
             sub: "\u{2726}",
             active: "▎",
+            lit: "▸",
             enter: "↵",
             ellipsis: "…",
             dot: "·",
@@ -349,6 +352,7 @@ impl Glyphs {
             panel: "P",
             sub: "&",
             active: ">",
+            lit: ">",
             enter: "<",
             ellipsis: "...",
             dot: ".",
