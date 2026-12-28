@@ -41,8 +41,10 @@ file and the answer to a private temp file for the paste.
   anyway, leaving that point to Claude Code's options or a placeholder. The
   error shows only if it asks again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
-  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The lit one is filled
-  with `@thm_accent`, the others with `@thm_sel`. The line under the row
+  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
+  the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
+  line under them, with 8 rows left for a longer text. With less, a button is one filled
+  row. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
   Enter there, and "Send now" does, after a confirm. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
@@ -1094,16 +1096,16 @@ runs Claude, not a shell.
 ▎2 Build again
      $ cargo build --release
 ▸ Write it as a prompt      Copy
-  Put in pane      More ▾
+  Put in pane               More ▾
 Sends your words and this pane's screen
 (3 lines, 0 secrets hidden) to sonnet.
 One paid call.
- Enter press  ? keys  esc back ─────────
+ Enter press  ←→ move  ? keys  esc back
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
-  the help key stay, but with buttons on screen `Enter press` stays before the help
-  key, under 31 columns. `esc` names where it goes: `home`, `draft`,
+  the help key stay, but with buttons on screen the hints of `Enter` and the arrows
+  stay before the help key, under 40 columns. `esc` names where it goes: `home`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^N`, `⇥` and `F2` included,
   and each `esc` row says where it leads, so the way back to Home reads off the

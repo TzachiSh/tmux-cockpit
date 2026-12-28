@@ -173,11 +173,10 @@ impl Theme {
         st.add_modifier(Modifier::BOLD)
     }
 
-    /// A button that is not lit, filled as a selected row is. With no colour it has no fill.
+    /// A button of one row that is not lit. `sel` is too close to the background to show where it ends.
     pub fn unlit(&self) -> Style {
-        match self.sel {
+        match self.faint {
             Color::Reset => Style::new().fg(self.value),
-            fill if contrast(self.value, fill) >= 4.5 => Style::new().fg(self.value).bg(fill),
             fill => Style::new().fg(ink(fill)).bg(fill),
         }
     }
@@ -256,6 +255,8 @@ pub struct Glyphs {
     pub key_left: &'static str,
     pub key_right: &'static str,
     pub key_updown: &'static str,
+    /// Both arrows to the sides, in a hint.
+    pub key_sides: &'static str,
     /// The flow renderer's marks (#935), with `plain` for its box, lifelines,
     /// solid shafts and frames: a failed and a needs step, a step claimed done
     /// with no citation (#1611), a dashed shaft, the filled and the open arrow
@@ -353,6 +354,7 @@ impl Glyphs {
             key_left: "←",
             key_right: "→",
             key_updown: "↑↓",
+            key_sides: "←→",
             step_failed: "✗",
             step_needs: "!",
             claimed: "?",
@@ -422,6 +424,7 @@ impl Glyphs {
             key_left: "left",
             key_right: "right",
             key_updown: "up/dn",
+            key_sides: "left/right",
             step_failed: "x",
             step_needs: "!",
             claimed: "?",

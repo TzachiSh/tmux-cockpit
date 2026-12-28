@@ -8,8 +8,8 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-/// The columns between two buttons.
-const GAP: usize = 2;
+/// The rows that a longer text keeps before buttons are boxes: half of what 80x24 leaves it.
+const TEXT: usize = 8;
 
 /// An Enter is a new press only after this long without one. A held key first repeats after 660 ms
 /// under X11's default, and tmux tells a repeat from a press by nothing else.
@@ -145,50 +145,91 @@ pub fn moved(code: KeyCode, lit: usize, n: usize) -> Option<usize> {
     }
 }
 
-/// The row wrapped to `w` and its line, in at most `most` rows, with where each button is. Short of
-/// rows the line is cut first, then the buttons away from the lit one: the lit one and a row of its
-/// line stay from two rows on. A paid button's line comes before the other buttons, and keeps its last
-/// words, the cost.
-pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, most: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-    let (mut rows, mut at): (Vec<Line<'static>>, Vec<(Rect, usize)>) = (vec![Line::default()], vec![]);
-    let mut lit_row = 0;
-    for (i, b) in all.iter().enumerate() {
-        let on = i == lit;
-        let opens = if b.opens { format!(" {}", th.g.opens) } else { String::new() };
-        // the mark has its column in each, so no name moves with the light
-        let (l, r) = match on {
-            true => (th.g.lit, " "),
-            false if th.sel == Color::Reset => ("[", "]"),
-            false => (" ", " "),
-        };
-        let text = th.g.trunc(&format!("{l} {}{opens} {r}", b.name), w);
-        let st = if on { th.lit() } else { th.unlit() };
-        let x = rows.last().map_or(0, Line::width);
-        if x > 0 && x + GAP + text.width() > w {
-            rows.push(Line::default());
-        }
-        let y = rows.len() - 1;
-        if rows[y].width() > 0 {
-            rows[y].spans.push(Span::raw(" ".repeat(GAP)));
-        }
-        let x = rows[y].width();
-        at.push((Rect::new(x as u16, y as u16, text.width() as u16, 1), i));
-        rows[y].spans.push(Span::styled(text, st));
-        if on {
-            lit_row = y;
+/// The buttons in columns for `w`: how wide each is, and the columns between two. As many columns as
+/// fit, `gap` apart, or closer when that saves a row. A button is `extra` wider than its name.
+fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>, usize) {
+    for n in (1..=names.len()).rev() {
+        let wide: Vec<usize> = (0..n)
+            .map(|c| extra + names.iter().skip(c).step_by(n).map(|x| x.width()).max().unwrap_or(0))
+            .collect();
+        if let Some(g) = (1..=gap).rev().find(|g| wide.iter().sum::<usize>() + g * (n - 1) <= w) {
+            return (wide, g);
         }
     }
-    let mut said = all.get(lit).map_or(vec![], |b| many(&b.line, w, "", Style::new().fg(th.meta)));
-    let paid = all.get(lit).is_some_and(|b| b.paid);
-    let words = if paid { said.len() } else { 1 };
-    let most_rows = most.saturating_sub(words).max(1);
-    let first = (lit_row + 1).saturating_sub(most_rows);
-    rows = rows.into_iter().skip(first).take(most_rows).collect();
-    at.retain(|(r, _)| (first..first + rows.len()).contains(&(r.y as usize)));
-    at.iter_mut().for_each(|(r, _)| r.y -= first as u16);
+    (vec![w], 0)
+}
+
+/// The buttons, then what the lit one does, for a screen of `w` by `room` whose text has `text` rows.
+/// Returns the rows and where each button is.
+///
+/// Buttons are boxes when all of it fits under the text, of which [`TEXT`] rows are enough. With less
+/// room they are filled and one row high. Then the empty rows go first, then the line is cut, then
+/// the buttons away from the lit one: the lit one and a row of its line stay from two rows on. A paid
+/// button's line comes before the other buttons, and a line that ends with the cost keeps it.
+pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
+    let Some(on) = all.get(lit) else { return (vec![], vec![]) };
+    let name = |b: &Button<A>| {
+        if b.opens {
+            format!("{} {}", b.name, th.g.opens)
+        } else {
+            b.name.to_string()
+        }
+    };
+    let names: Vec<String> = all.iter().map(name).collect();
+    let line = |b: &Button<A>| many(&b.line, w, "", Style::new().fg(th.meta));
+    // the longest line, so that no button moves or changes its form with the light
+    let long = all.iter().map(|b| line(b).len()).max().unwrap_or(0);
+    let free = room.saturating_sub(text.min(TEXT));
+
+    let (wide, gap) = columns(&names, 6, 3, w);
+    let boxed = names.iter().all(|n| n.width() + 6 <= w) && 3 * all.len().div_ceil(wide.len()) + long + 2 <= free;
+    let (wide, gap) = if boxed { (wide, gap) } else { columns(&names, 4, 2, w) };
+    let cols = wide.len();
+    let bands = all.len().div_ceil(cols);
+    let high = if boxed { 3 } else { 1 };
+    // one empty row before the line, one before the buttons, then those between filled ones
+    let spare = free.saturating_sub(bands * high + long);
+    let apart = usize::from(!boxed && spare > bands);
+
+    let mut said = line(on);
+    let half = room / 2;
+    let most = if on.paid { half.max(room.saturating_sub(1).min(7)) } else { half };
+    let most = most.max(free).max(2);
+    let words = if on.paid { said.len() } else { 1 };
+    let shown = if boxed {
+        bands
+    } else {
+        bands.min(most.saturating_sub(words).max(1))
+    };
+    let first = (lit / cols + 1).saturating_sub(shown);
+
+    let (mut rows, mut at): (Vec<Line<'static>>, Vec<(Rect, usize)>) = (vec![], vec![]);
+    if spare > 1 {
+        rows.push(Line::default());
+    }
+    for band in first..first + shown {
+        if band > first && apart > 0 {
+            rows.push(Line::default());
+        }
+        let y = rows.len();
+        rows.resize(y + high, Line::default());
+        for (c, i) in (band * cols..all.len().min((band + 1) * cols)).enumerate() {
+            let x = rows[y].width() + if c > 0 { gap } else { 0 };
+            rows[y..]
+                .iter_mut()
+                .filter(|_| c > 0)
+                .for_each(|l| l.spans.push(Span::raw(" ".repeat(gap))));
+            at.push((Rect::new(x as u16, y as u16, wide[c] as u16, high as u16), i));
+            cell(th, &mut rows[y..], &names[i], wide[c], i == lit);
+        }
+    }
+    if spare > 0 {
+        rows.push(Line::default());
+    }
+    let most = most.max(rows.len() + 1);
     let room = most - rows.len();
-    if paid && said.len() > room && room > 1 {
-        said.truncate(room - 1);
+    if on.line.ends_with(COST) && said.len() > room {
+        said.truncate(room.saturating_sub(1));
         said.push(Line::styled(format!("{} {COST}", th.g.ellipsis), Style::new().fg(th.meta)));
     } else if said.len() > room {
         said.truncate(room);
@@ -200,4 +241,28 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, most: usize)
     }
     rows.extend(said);
     (rows, at)
+}
+
+/// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its
+/// room in each, so no name moves with the light.
+fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
+    let mark = if lit { th.g.lit } else { " " };
+    if let [top, mid, low] = rows {
+        let (g, inner) = (&th.g.round, w - 2);
+        let frame = Style::new().fg(if lit { th.accent } else { th.faint });
+        let st = if lit { th.lit() } else { Style::new().fg(th.value) };
+        let edge = |l: &str, m: &str, r: &str| Span::styled(format!("{l}{}{r}", m.repeat(inner)), frame);
+        top.spans.push(edge(g.top_left, g.horizontal_top, g.top_right));
+        mid.spans.push(Span::styled(g.vertical_left, frame));
+        mid.spans.push(Span::styled(format!("{:<inner$}", format!(" {mark} {name} ")), st));
+        mid.spans.push(Span::styled(g.vertical_right, frame));
+        low.spans.push(edge(g.bottom_left, g.horizontal_bottom, g.bottom_right));
+    } else if let [row] = rows {
+        // with no colour a button that is not lit has brackets for its fill
+        let bare = !lit && th.faint == Color::Reset;
+        let (l, r) = if bare { ("[", "]") } else { (mark, " ") };
+        let (n, st) = (w.saturating_sub(4), if lit { th.lit() } else { th.unlit() });
+        let name = th.g.trunc(name, n);
+        row.spans.push(Span::styled(format!("{l} {name:<n$} {r}"), st));
+    }
 }

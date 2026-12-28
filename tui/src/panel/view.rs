@@ -500,13 +500,12 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
 
 /// The footer of a screen with buttons (#3117): Enter first, then `keys` to move the light, then `own`.
 fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
-    let tab = format!("Tab {keys}");
-    let (first, last) = ([("Enter", "press"), (&tab, "move")], [("?", "keys"), ("esc", "back")]);
+    let (first, last) = ([("Enter", "press"), (keys, "move")], [("?", "keys"), ("esc", "back")]);
     pills(&[&first, own, &last].concat())
 }
 
 /// A list to pick from: each name, with its note beside it while that fits whole, else under it.
-/// `button`: the lit row is filled as a lit button is.
+/// `button`: the lit entry is filled as a lit button is.
 fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool, button: bool) {
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
@@ -520,16 +519,17 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
         };
         let fill = on && button;
         let (mark, st) = if fill { (th.g.lit, th.lit()) } else { (mark, st) };
+        let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };
         let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
         if rows[0].width() + 3 + note.width() <= tw {
-            let st = if fill { st } else { meta };
-            rows[0].spans.push(Span::styled(format!("   {note}"), st));
+            rows[0].spans.push(Span::styled(format!("   {note}"), note_st));
         } else {
-            rows.extend(many(note, tw, "    ", meta));
+            rows.extend(many(note, tw, "    ", note_st));
         }
         if fill {
-            let rest = tw.saturating_sub(rows[0].width());
-            rows[0].spans.push(Span::styled(" ".repeat(rest), st));
+            for l in &mut rows {
+                l.spans.push(Span::styled(" ".repeat(tw.saturating_sub(l.width())), note_st));
+            }
         }
         let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
         if on {
@@ -561,7 +561,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         taps: vec![],
         big: vec![],
     };
-    let sides = format!("{}{}{}", g.key_left, if g.ascii { " " } else { "" }, g.key_right);
     // a tall tile's text sits inside its box
     let tw = if tall { w.saturating_sub(4) } else { w };
     let asks = app.again();
@@ -858,7 +857,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.lines = coded(th, text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = row_hints(&sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
@@ -900,7 +899,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.count = true;
             let ud = if items.len() > 1 { g.key_updown } else { "" };
-            b.footer = row_hints(&sides, &[(ud, "pick a step")]);
+            b.footer = row_hints(g.key_sides, &[(ud, "pick a step")]);
         }
         View::More { sel, back } => {
             let rows: Vec<_> = app.more(back).into_iter().map(|x| (x.name, x.line)).collect();
@@ -1636,22 +1635,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let row = |text: usize, up: usize, low: usize| {
         let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
-        // the words on what a paid button sends come before the text, of which a row stays
-        let paid = btns.get(app.lit).is_some_and(|b| b.paid);
-        let half = room / 2;
-        let most = if paid { half.max(room.saturating_sub(1).min(7)) } else { half };
-        if btns.is_empty() {
-            return (vec![], vec![]);
-        }
-        let (mut rows, mut at) = buttons::draw(th, &btns, app.lit, w, most.max(2));
-        // the rule goes first: it stays while the text fits, or keeps half of the rows
-        let with = rows.len() + 1;
-        if with + text <= room || with * 2 <= room {
-            let rule = th.g.plain.horizontal_top.repeat(w);
-            rows.insert(0, styled(rule, Style::new().fg(th.faint)));
-            at.iter_mut().for_each(|(r, _)| r.y += 1);
-        }
-        (rows, at)
+        buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
     if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
