@@ -13,7 +13,7 @@ The menu's `Settings…` row (`prefix + a s`) shows the same in a list to search
 ### Saved settings
 
 A value in `$XDG_CONFIG_HOME/tmux-cockpit/settings.json`, else under `~/.config`, comes back after a tmux
-restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file:
+restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file.
 
 `cockpit-tui settings set <option> <value>` saves a value, and it counts at once or as the answer says.
 `settings reset <option>` takes it out again ([cli.md](cli.md#cockpit-tui-verbs)). The file can also be written by
@@ -32,10 +32,12 @@ hand:
   saved, the older one comes back until the next `prefix R`.
 - A value that `cockpit-tui settings check` would call wrong, one over 1000 bytes, an empty one for a setting that
   has a default, a name that is no setting, and the two download settings are left out. The load names them, and the others count.
-- Two settings on one key are both set, and only one of them works. The load does not say so, but
-  `cockpit-tui settings check` names them.
+- `set` and `reset` refuse a change that puts two settings on one key. Written by hand, both are set, and only one
+  of them works: `cockpit-tui settings check` names them.
+- The file is the one of the tmux server's own environment, also when a shell in a pane has another
+  `XDG_CONFIG_HOME`.
 - Nothing in the file counts, and the load says why, when it is no JSON, has a newer schema, is a link, belongs to
-  another user or can be written by others (`chmod 600`). The options stay as they are, and cockpit never
+  another user or can be written by others (`chmod 600`), or its folder is so (`chmod go-w`). The options stay as they are, and cockpit never
   overwrites it.
 - An `XDG_CONFIG_HOME` that is no full path does not count. `~/.config` is read, and the load says so.
 - With `cockpit-tui` missing, or silent for 2 seconds, `tmux.conf` counts and the load says so.

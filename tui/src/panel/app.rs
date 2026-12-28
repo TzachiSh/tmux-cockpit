@@ -17,7 +17,7 @@ use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
-use crate::buttons::{self, Button};
+use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -100,8 +100,6 @@ pub const PREFILL_MAX: usize = 2000;
 pub const DRAFT_COUNT: usize = 6000;
 /// Termux is said to cut an OSC string near 8 KB (unconfirmed): warned, not refused.
 pub const COPY_TERMUX: usize = 6_000;
-/// A tap this soon after the view changed is the second half of a double tap.
-pub const TAP_GUARD_MS: u64 = 300;
 /// A resumed panel's first view: the close, the paste and the reopen fit inside
 /// a slow double tap, and the reopened Steps put a button under the same finger.
 pub const RESUME_GUARD_MS: u64 = 800;
@@ -408,7 +406,7 @@ const CLOSED: &str = "this pane has closed: nothing can be sent, but copying sti
 /// What a frame showed that a tap or an Enter must not answer unread. Two frames that differ here
 /// are two screens, and the selection moving is not in it.
 #[derive(PartialEq)]
-struct Seen {
+pub struct Seen {
     view: std::mem::Discriminant<View>,
     /// Claude's question, by its number, and whether it is scrolled away from its options.
     question: Option<(usize, bool)>,
@@ -529,16 +527,8 @@ pub struct App {
     pub copy: Option<String>,
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
-    /// What the last frame showed.
-    seen: Option<Seen>,
-    /// When the tap guard ends, in the loop's milliseconds. `None` once it is over.
-    taps_at: Option<u64>,
-    /// Since when the panel waits for a time with no Enter ([`App::looks_for`]): from the frame that
-    /// first drew this screen, or the last Enter that came too soon. `None` once it is over, or text
-    /// was typed into the box on screen.
-    since: Option<u64>,
-    /// The screen after text was typed into its box: a frame that shows it starts no wait.
-    typed_in: Option<Seen>,
+    /// When the screen takes an Enter or a tap.
+    pub wait: Wait<Seen>,
     /// The run as it was before "Write it as a prompt", which a call with no answer goes back to.
     pub first: Option<Run>,
     /// The guard for the first view: longer after a resume.
@@ -647,10 +637,7 @@ impl App {
             tablet: false,
             copy: None,
             termux: false,
-            seen: None,
-            taps_at: None,
-            since: None,
-            typed_in: None,
+            wait: Wait::default(),
             first: None,
             first_guard: TAP_GUARD_MS,
             changes: None,
@@ -945,7 +932,7 @@ impl App {
 
     fn tapped(&mut self, t: Tap, now: u64) {
         // under the floor too: the card shows nothing a tap could be meant for
-        if self.taps_at.is_some() || self.tiny {
+        if !self.wait.takes_tap() || self.tiny {
             return;
         }
         let i = match t {
@@ -1005,19 +992,16 @@ impl App {
         (self.lit, self.again) = (i, None);
         let paid = all.get(i).is_some_and(|b| b.paid);
         if paid {
-            self.taps_at = Some(now + TAP_GUARD_MS);
+            self.wait.guard_taps(now);
         }
         paid
     }
 
-    /// A key at `now`, the loop's clock. No screen takes an Enter that comes too soon after it was
-    /// drawn. One held down keeps coming, so each starts the wait again.
+    /// A key at `now`, the loop's clock. A panel that is closing takes none, and an Enter then keeps
+    /// it for longer.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        if self.quit || enter && self.since.is_some() {
-            if enter {
-                self.since = Some(now);
-            }
+        if enter && !self.wait.takes_enter(now) || self.quit {
             return;
         }
         let into = self
@@ -1045,42 +1029,23 @@ impl App {
 
     /// Text went into the box on screen: its Enter is meant for it.
     fn typed(&mut self) {
-        (self.since, self.typed_in) = (None, Some(self.shown()));
+        self.wait.typed(self.shown());
     }
 
     /// After an Enter or a tap at `now` that may have closed the panel.
     fn shuts(&mut self, now: u64) {
         if self.quit {
-            self.since = Some(now);
+            self.wait.start(now);
             if self.action.is_some() {
                 self.say(Level::Info, "the text goes to the pane once Enter is let go");
             }
         }
     }
 
-    /// How long the loop still looks for input before the next wait can end. `None`: an Enter is a
-    /// new press, and a tap was meant for this screen.
-    pub fn looks_for(&self, now: u64) -> Option<u64> {
-        let enter = self.since.map(|at| buttons::quiet_in(at, now));
-        let tap = self.taps_at.map(|at| at.saturating_sub(now));
-        enter.into_iter().chain(tap).min()
-    }
-
-    /// The loop looked at `now` and found no input. Only this ends a wait: what came too soon may be
-    /// read late, by a panel that was stopped or on a slow disk. `unread`: there is some all the same,
-    /// which may be an Enter or a tap, so both waits start again.
-    pub fn no_input(&mut self, now: u64, unread: bool) {
-        if unread {
-            (self.since, self.taps_at) = (Some(now), Some(now + TAP_GUARD_MS));
-        }
-        self.since = self.since.filter(|&at| buttons::quiet_in(at, now) > 0);
-        self.taps_at = self.taps_at.filter(|&at| at > now);
-    }
-
     /// Whether a panel that is closing ends now. After an Enter it stays until the wait is over, and
     /// its action is done only then, so a panel killed before that keeps its text.
     pub fn leaves(&self) -> bool {
-        self.quit && self.since.is_none()
+        self.quit && self.wait.over()
     }
 
     fn shown(&self) -> Seen {
@@ -1106,13 +1071,7 @@ impl App {
     /// frame's starts the tap guard, and the wait for an Enter unless text typed into
     /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
-        let seen = Some(self.shown());
-        if seen != self.seen {
-            let guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
-            self.since = (seen != self.typed_in).then_some(now);
-            (self.seen, self.taps_at) = (seen, Some(now + guard));
-        }
-        self.typed_in = None;
+        self.wait.frame(self.shown(), now, self.first_guard);
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
         // the floor card and the help overlay are drawn in the body's place (#1269)
@@ -1482,7 +1441,8 @@ impl App {
         if let Some(mut r) = self.req.take() {
             r.cancel();
         }
-        (self.quit, self.since) = (true, None);
+        self.quit = true;
+        self.wait.end();
     }
 
     /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked

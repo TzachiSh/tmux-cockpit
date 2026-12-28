@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Serialize, Deserialize)]
@@ -38,16 +38,38 @@ pub(super) struct Was {
 pub(super) type Marks = BTreeMap<String, Was>;
 type Values = BTreeMap<String, String>;
 
-fn path() -> Option<PathBuf> {
-    let var = |n| std::env::var(n).ok();
-    let config = crate::store::xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config")?;
-    Some(config.join("tmux-cockpit/settings.json"))
+/// The variables that say where the file is.
+const PLACES: [&str; 2] = ["XDG_CONFIG_HOME", "HOME"];
+
+fn path(vars: &[String]) -> Result<PathBuf, String> {
+    let var = |i: usize| vars.get(i).map(String::as_str);
+    let config = crate::store::xdg_dir(var(0), var(1), ".config").ok_or("HOME and XDG_CONFIG_HOME name no folder")?;
+    Ok(config.join("tmux-cockpit/settings.json"))
+}
+
+/// The file that the server's load reads: a command's own shell can have another folder.
+fn servers() -> Result<PathBuf, String> {
+    path(&crate::data::passed_on(&PLACES)?)
+}
+
+/// Why nothing in a file or folder counts that another user can change, or None.
+fn others(m: &std::fs::Metadata) -> Option<&'static str> {
+    if m.uid() != crate::store::euid() {
+        Some("another user owns")
+    } else if m.mode() & 0o022 != 0 {
+        Some("other users can write")
+    } else {
+        None
+    }
 }
 
 /// The file's values, none when there is no file. Err says why nothing in it counts: a value there can be
 /// a command cockpit runs, so only a file that this user alone can write is read.
-fn read(path: &Path) -> Result<Values, String> {
-    let (f, m) = match crate::store::open_unfollowed(path) {
+fn read(at: &Place) -> Result<Values, String> {
+    if let Some(why) = at.open {
+        return Err(format!("{why} its folder: chmod go-w"));
+    }
+    let (f, m) = match crate::store::open_unfollowed(&at.path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("it is a link".into()),
         opened => opened.map_err(|e| e.to_string())?,
@@ -55,11 +77,8 @@ fn read(path: &Path) -> Result<Values, String> {
     if !m.is_file() || m.len() > FILE_MAX {
         return Err("it is not a small regular file".into());
     }
-    if m.uid() != crate::store::euid() {
-        return Err("another user owns it".into());
-    }
-    if m.mode() & 0o022 != 0 {
-        return Err("other users can write it: chmod 600".into());
+    if let Some(why) = others(&m) {
+        return Err(format!("{why} it: chmod 600"));
     }
     let mut body = String::new();
     f.take(FILE_MAX).read_to_string(&mut body).map_err(|e| e.to_string())?;
@@ -121,22 +140,29 @@ struct Place {
     /// The path as a line shows it.
     name: String,
     held: Result<Option<Held>, String>,
+    /// Why the folder is open to another user, by [`others`].
+    open: Option<&'static str>,
 }
 
 /// A folder that is not there has no file either, so there is nothing to hold.
-fn place(wait: Duration) -> Result<Place, String> {
-    let path = path().ok_or("HOME and XDG_CONFIG_HOME name no folder")?;
+fn place(path: PathBuf, wait: Duration) -> Result<Place, String> {
     let dir = path.parent().unwrap_or(&path);
+    let mut open = None;
     let held = match File::open(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        f => f.and_then(|f| hold(f, libc::LOCK_EX, wait)).map(Some),
+        f => f
+            .and_then(|f| {
+                open = others(&f.metadata()?);
+                hold(f, libc::LOCK_EX, wait)
+            })
+            .map(Some),
     };
     let held = held.map_err(|e| match e.kind() {
         std::io::ErrorKind::WouldBlock => format!("another cockpit command held {} for {} s", shown(dir), wait.as_secs()),
         _ => format!("cannot lock {}: {e}", shown(dir)),
     });
     let name = shown(&path);
-    Ok(Place { path, name, held })
+    Ok(Place { path, name, held, open })
 }
 
 /// Every global option now, and the mark of the last load.
@@ -153,8 +179,9 @@ pub(super) fn marks(mark: &str) -> Marks {
 
 /// The load. Its text is the hint for the user, empty when every saved value counts.
 pub fn load() -> Result<String, String> {
-    let at = place(Duration::from_secs(1))?;
-    let left = match read(&at.path) {
+    // it runs as a job of the server, so its own environment is the server's
+    let at = place(path(&PLACES.map(|n| std::env::var(n).unwrap_or_default()))?, Duration::from_secs(1))?;
+    let left = match read(&at) {
         Ok(saved) => apply(saved, &at.name)?,
         // it changes nothing, not even what an earlier load set
         Err(why) => return Ok(format!("no value in {} counts: {why}\n", at.name)),
@@ -169,15 +196,39 @@ pub fn load() -> Result<String, String> {
     Ok(if hint.is_empty() { String::new() } else { hint.join(" · ") + "\n" })
 }
 
-/// Gives tmux the values of the file `name`, and says what it left out.
-fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
-    let (live, was) = live()?;
+/// Takes the values that do not count out of `saved`, and says why, a text each.
+fn leave_out(saved: &mut Values) -> Vec<String> {
     let mut out = Vec::new();
     saved.retain(|o, v| {
         let why = left_out(o, v);
         out.extend(why.iter().map(|why| format!("{} {why}", crate::pick::clean(o))));
         why.is_none()
     });
+    out
+}
+
+/// The two settings on one key that tmux would have with `saved` in the file and does not have now. A key
+/// that comes back may be another's by now.
+fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
+    let mut saved = saved.clone();
+    leave_out(&mut saved);
+    let said = |all: &Values| super::clashes(&|o| all.get(o).map_or("", String::as_str));
+    let mut then = live.clone();
+    for (o, v) in plan(&saved, live, was).0 {
+        match v {
+            Some(v) => then.insert(o, v),
+            None => then.remove(&o),
+        };
+    }
+    let before = said(live);
+    let new = said(&then).into_iter().find(|c| !before.contains(c));
+    new.map(|(option, wrong)| format!("nothing changed: {option} {wrong}"))
+}
+
+/// Gives tmux the values of the file `name`, and says what it left out.
+fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
+    let (live, was) = live()?;
+    let out = leave_out(&mut saved);
     let (mut set, marks) = plan(&saved, &live, &was);
     if marks != was {
         // first: an option set with no mark would pass for tmux.conf's own value
@@ -211,21 +262,28 @@ fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The file's place and its values, for a change of it.
-fn open() -> Result<(Place, Values), String> {
+/// The file's place and its values, for a change of it. `make` makes its folder first, so that there is one
+/// to hold.
+fn open(make: bool) -> Result<(Place, Values), String> {
     if readonly() {
         return Err("nothing changed: COCKPIT_READONLY is set".into());
     }
-    let at = place(Duration::from_secs(2))?;
+    let path = servers().map_err(|why| format!("nothing changed: {why}"))?;
+    if make && let Some(dir) = path.parent() {
+        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        made.map_err(|e| format!("nothing changed: cannot make {}: {e}", shown(dir)))?;
+    }
+    let at = place(path, Duration::from_secs(2))?;
     if let Err(why) = &at.held {
         return Err(format!("nothing changed: {why}, try again"));
     }
-    let saved = read(&at.path).map_err(|why| format!("nothing changed: no value in {} counts: {why}", at.name))?;
+    let saved = read(&at).map_err(|why| format!("nothing changed: no value in {} counts: {why}", at.name))?;
     Ok((at, saved))
 }
 
-/// The file first, so that a value tmux did not take now counts from the next load on.
-fn write(at: Place, saved: Values) -> Result<(), String> {
+/// The file first, so that a value tmux did not take now counts from the next load on. Gives what to add to
+/// the answer, mostly nothing.
+fn write(at: Place, saved: Values) -> Result<String, String> {
     let dir = at.path.parent().unwrap_or(&at.path);
     let mut text = serde_json::to_string_pretty(&Saved {
         schema: 1,
@@ -236,10 +294,14 @@ fn write(at: Place, saved: Values) -> Result<(), String> {
     if text.len() as u64 > FILE_MAX {
         return Err(format!("nothing changed: {} would be too large", at.name));
     }
-    crate::store::replace_file(dir, &dir.join(".settings.json.tmp"), &at.path, text.as_bytes())
-        .map_err(|(p, e)| format!("nothing changed: {}: {e}", shown(&p)))?;
-    apply(saved, &at.name).map_err(|e| format!("saved, and it counts from the next reload on: {e}"))?;
-    Ok(())
+    let note = match crate::store::replace_file(dir, &dir.join(".settings.json.tmp"), &at.path, text.as_bytes()) {
+        Ok(()) => String::new(),
+        // the folder's own sync comes last, with the new file in place
+        Err((p, e)) if p == dir => format!(" The disk did not confirm the write, so a crash can undo it: {e}."),
+        Err((p, e)) => return Err(format!("nothing changed: {}: {e}", shown(&p))),
+    };
+    apply(saved, &at.name).map_err(|e| format!("saved, and it counts from the next reload on: {e}.{note}"))?;
+    Ok(note)
 }
 
 /// The plugin's own load, by the server, whose environment has its folder, and when it counts then. It
@@ -253,11 +315,22 @@ fn reload() -> Result<&'static str, String> {
     }
 }
 
-/// When a change that this command made counts: the command makes the reload itself.
-fn counts(when: When, loaded: &str) -> String {
-    match when {
-        When::Now | When::Reload => loaded.into(),
-        later => later.to_string(),
+const POLL: &str = "@cockpit_bg_poll";
+
+/// Whether `option` counts only after a load: its off value ended what reads it, or a load alone reads it.
+fn needs_load(s: &Setting, live: &Values) -> bool {
+    s.when == When::Reload || s.option == POLL && live.get(POLL).is_some_and(|v| v == "off")
+}
+
+/// When a change that this command made counts, `loaded` by the reload the command made itself, if any. `live` is
+/// what tmux had before it, and `then` the background check's value after it.
+fn counts(s: &Setting, loaded: Option<&str>, live: &Values, then: &str) -> String {
+    match (s.when, loaded) {
+        (When::Now, loaded) => loaded.unwrap_or("now").into(),
+        (_, Some(loaded)) if needs_load(s, live) => loaded.into(),
+        // the poller makes the timed saves, and off ended it
+        _ if s.option == "@cockpit_layout_interval" && then == "off" => "once the background check is on".into(),
+        (later, _) => later.to_string(),
     }
 }
 
@@ -291,28 +364,18 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
         );
         return Err(No::ShowFirst(why));
     }
-    let (at, mut saved) = open()?;
-    if matches!(s.allowed, super::Allowed::Key) {
-        // what the check would say that it does not say now
-        let (mut live, _) = live()?;
-        let said = |live: &Values| {
-            let set: Vec<_> = live.clone().into_iter().collect();
-            let found = super::wrong(&set);
-            found.into_iter().map(|f| format!("{} {}", f.option, f.wrong)).collect::<Vec<_>>()
-        };
-        let before = said(&live);
-        live.insert(option.into(), v.into());
-        if let Some(why) = said(&live).into_iter().find(|w| !before.contains(w)) {
-            return Err(No::Because(format!("nothing changed: {why}")));
-        }
-    }
-    let dir = at.path.parent().unwrap_or(&at.path);
-    crate::store::own_leaf(dir, crate::store::euid()).map_err(|e| format!("nothing changed: {e}"))?;
+    let (at, mut saved) = open(true)?;
     saved.insert(option.into(), v.into());
-    write(at, saved)?;
-    let loaded = if s.when == When::Reload { reload()? } else { "now" };
+    let (live, was) = live()?;
+    if let Some(why) = clash(&saved, &live, &was) {
+        return Err(No::Because(why));
+    }
+    let note = write(at, saved)?;
+    let loaded = if needs_load(s, &live) { Some(reload()?) } else { None };
+    let poll = live.get(POLL).map_or("", String::as_str);
+    let when = counts(s, loaded, &live, poll);
     let v = s.shown(v);
-    Ok(format!("{}: {v}. It counts {}.\n", s.name, counts(s.when, loaded)))
+    Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
 }
 
 /// The value `option` has without its saved one, and where that comes from.
@@ -334,8 +397,8 @@ fn back(option: &str, live: &Values, was: &Marks) -> (String, &'static str) {
 /// `settings reset` with no option: what a reset of all would change, a line each, by tabs the option, its
 /// saved value, the one it goes back to and where that comes from.
 pub fn changed() -> Result<String, String> {
-    let at = place(Duration::ZERO)?;
-    let saved = read(&at.path).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
+    let at = place(servers()?, Duration::ZERO)?;
+    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
     let (live, was) = live()?;
     let line = |(o, v): (&String, &String)| {
         let (then, from) = back(o, &live, &was);
@@ -346,19 +409,27 @@ pub fn changed() -> Result<String, String> {
 
 /// `settings reset` of the options named, all or none of them.
 pub fn reset(options: &[String]) -> Result<String, String> {
-    let (at, mut saved) = open()?;
+    let (at, mut saved) = open(false)?;
     if let Some(o) = options.iter().find(|o| !saved.contains_key(*o)) {
         return Err(format!("nothing changed: {} has no saved value", crate::pick::clean(o)));
     }
     let (live, was) = live()?;
     saved.retain(|o, _| !options.contains(o));
-    write(at, saved)?;
+    if let Some(why) = clash(&saved, &live, &was) {
+        return Err(why);
+    }
+    let poll = if options.iter().any(|o| o == POLL) {
+        back(POLL, &live, &was).0
+    } else {
+        live.get(POLL).cloned().unwrap_or_default()
+    };
+    let note = write(at, saved)?;
     // the load gives an unset colour its default, and what else counts by a load
     let loaded = reload()?;
     let one = |o: &String| {
         let (then, from) = back(o, &live, &was);
         let s = ALL.iter().find(|s| s.option == o);
-        let when = s.map_or(loaded.into(), |s| counts(s.when, loaded));
+        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), &live, &poll));
         let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
         let whose = if from == "default" {
             "the default"
@@ -368,8 +439,11 @@ pub fn reset(options: &[String]) -> Result<String, String> {
         format!("{name}: back to {whose}, {then}. It counts {when}.")
     };
     Ok(match options {
-        [o] => one(o) + "\n",
-        _ => format!("{} settings are back to the value of tmux.conf or the default.\n", options.len()),
+        [o] => format!("{}{note}\n", one(o)),
+        _ => format!(
+            "{} settings are back to the value of tmux.conf or the default.{note}\n",
+            options.len()
+        ),
     })
 }
 

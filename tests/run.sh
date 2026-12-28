@@ -5503,9 +5503,9 @@ is "and a popup size is wrong for the check just when bash refuses it" "" "$(
         [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
     done)"
 sek set -gu @cockpit_popup_width
-# tui-fetch judges a pin's version, and real tags of the repo are among these
+# tui-fetch judges a pin's version. The tags are far above any floor it will have
 is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
-    for v in cockpit-tui-v{0.8.4,0.8.5-rc.1,0.8.5-rc.4,99.0.0,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
+    for v in cockpit-tui-v{99.0.0,99.0.1-rc.4,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
         sek set -g @cockpit_tui_version "$v"
         HOME="$SED" TMUX="$SEE" COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" >/dev/null 2>&1; a=$?
         [ "$a" = "$(se_check | grep -c tui_version)" ] || echo "$v"
@@ -5572,14 +5572,19 @@ rm "$KEF"; ke run-shell "$DIR/cockpit.tmux"
 KEE="$(ke display -p '#{socket_path},#{pid},0')"
 ke_do() { HOME="$KED" XDG_STATE_HOME="$KED/state" TMUX="$KEE" "$COCKPIT_TUI_BIN" settings "$@" 2>&1; echo "$?"; }
 ke_key() { until_out '*cockpit*' ke list-keys -T prefix "$1"; printf '%s' "$(ke show -gqv @cockpit_panel_key):$(ke list-keys -T prefix "$1" 2>/dev/null | grep -c cockpit)"; }
+rmdir "$KED/.config/tmux-cockpit"
+(for o in glyphs/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
+is "the first four changes, at once and with no folder yet, are all saved" 4 "$(grep -c '"@cockpit' "$KEF")"
 is "settings set saves a value, and its key works at once" "Panel: F9. 0|F9:1|600" \
     "$(ke_do set @cockpit_panel_key F9 | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key F9)|$(stat -c %a "$KEF")"
 ke_v=$(cat "$KEF")
 is "a wrong value, a taken key, a download setting and a command not shown yet are not saved" "1 1 1 3 |same" \
     "$(for o in 'panel_mode phone' 'board_key s' 'tui_fetch on' 'editor vim'; do
         ke_do set "@cockpit_${o% *}" "${o#* }" | tail -1; done | tr '\n' ' ')|$([ "$ke_v" = "$(cat "$KEF")" ] && echo same)"
-(for o in glyphs/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
-is "four changes at once are all saved" 5 "$(grep -c '"@cockpit' "$KEF")"
+is "a reset is refused when the key it brings back is another setting's by now" \
+    'nothing changed: @cockpit_panel_key is on "h", as @cockpit_board_key is, so only one of them works 1|F9:1' \
+    "$(ke_do set @cockpit_board_key h >/dev/null; ke_do reset @cockpit_panel_key | paste -sd' ')|$(ke_key F9)"
+ke_do reset @cockpit_board_key >/dev/null
 is "settings reset lists each saved value and what it goes back to, and changes nothing" "@cockpit_panel_key F9 h tmux.conf|5" \
     "$(ke_do reset | grep panel_key | tr '\t' ' ')|$(grep -c '"@cockpit' "$KEF")"
 is "with a name it gives that one tmux.conf's value back, and its key works" "Panel: back to the value of tmux.conf, h. 0|h:1|4" \
