@@ -83,7 +83,7 @@ scrub_state() {
 }
 # hook_log -> REPLY: the log a hook's cockpit-tui writes in (#2699), lib/xdg.sh's tui_log. Under
 # the scrub only once scrub_state took the server's folder: a hook that did not, agent-context's,
-# has no folder of its own there, and names no log, as its acct-note keeps nothing (#1622). 1 with
+# has no folder of its own there, and names no log, as it keeps no reading (#1622). 1 with
 # no log.
 hook_log() {
     if scrub_on && [ -z "${SCRUB_TOOK:-}" ]; then return 1; fi

@@ -1459,7 +1459,7 @@ fn auto_logged(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
 /// ([`due`](crate::data::accounts::due), #2952), as agent-state's `account-auto-all` runs it. It
 /// takes the edge first, and with none kept, or another run ahead of it, it moves nothing and exits
 /// 0, so a start made twice runs once. An error is on stderr and in the log, and puts the edge
-/// back, for `acct-note` to try again a minute on. The exit is then 5 the first time, which
+/// back, for the status line to try again a minute on. The exit is then 5 the first time, which
 /// agent-state says on the client, and 1 once a failure of the edge was said. 1 too for a name that
 /// is no account, and when the accounts or the state folder cannot be read. A run that dies after
 /// it took the edge leaves none.
@@ -1507,7 +1507,7 @@ fn accounts_auto(pane: &str, limit: bool, managed: &Path) -> Result<(), String> 
     Ok(())
 }
 
-/// #1604: auto mode at an account's closing edge. `acct-note` starts it, through agent-state's
+/// #1604: auto mode at an account's closing edge. The status line starts it, through agent-state's
 /// `account-auto-all`, when the reading it keeps closes account `name`. With `@cockpit_switch
 /// auto`, each pane the board names that account for ([`agents_on`](crate::data::agents_on)) goes
 /// through [`auto_pane`], as at a turn's end: an idle one moves, and the switch's gate refuses a

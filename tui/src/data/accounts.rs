@@ -559,7 +559,7 @@ pub(crate) const UNSEEN: &str = "?";
 
 /// #1603: the state folder's `tmux-cockpit/accounts/`. It holds one file per listed account,
 /// named by it: the newest status-line reading of a pane on that account, as `@panestate_rl`
-/// holds it, and a newline. The hook's `acct-note` writes it.
+/// holds it, and a newline. The status line writes it.
 pub const DIR: &str = "accounts";
 
 /// #1603: how long past a window's reset its account stays closed, 60 s, for a clock that runs
@@ -662,7 +662,7 @@ pub(crate) fn next_open(pool: &[String], current: &str, passed: &[String], said:
 }
 
 /// #1604: whether `@cockpit_switch` asks for auto mode, the one mode rule of its two triggers: a
-/// turn's end (`cockpit-tui accounts auto`) and an account's closing edge (`acct-note`). Unset or
+/// turn's end (`cockpit-tui accounts auto`) and an account's closing edge (the status line's). Unset or
 /// `key`, the switch is the board's `m` alone: `false`. `auto`: `true`. Any other value, and a
 /// tmux that does not answer, is an error.
 pub(crate) fn switch_mode() -> Result<bool, String> {
@@ -773,7 +773,7 @@ pub(crate) fn said(kept: Kept, now: u64, lines: super::Lines) -> Said {
 impl Said {
     /// #1604: how long the reading keeps the account closed, `None` while it does not: the one
     /// closed rule that the switch's pick ([`next_open`]), auto mode at a turn's end and
-    /// `acct-note`'s closing edge read.
+    /// the status line's closing edge read.
     pub(crate) fn closed(&self) -> Option<u64> {
         match self {
             Said::Open(_, closed) => *closed,
