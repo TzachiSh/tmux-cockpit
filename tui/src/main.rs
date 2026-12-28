@@ -115,6 +115,9 @@ fn panel(args: &[String]) {
             }
         }
     }
+    if let Ok(own) = std::env::var("TMUX_PANE") {
+        cockpit_tui::push::watch_pane(pane.into(), &own);
+    }
     view::run(&mut a);
     // #2900: a hide or an action takes the draft with it, so a late hangup keeps nothing
     if a.hide || a.action.is_some() {
