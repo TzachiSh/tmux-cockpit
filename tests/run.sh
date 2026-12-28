@@ -3707,7 +3707,9 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     until_cap "$PN" "$PNB" '*will send*' || return 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-s
+    # an Enter that comes with other keys is a paste's line end
+    until_cap "$PN" "$PNB" "*$2*" >/dev/null; sleep 0.2
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
     until_cap "$PN" "$PNB" '*Put in pane*'
 }
 pn_enter() {                  # <keys before it>  Enter in PNB, pressed again if the screen stays as it is
@@ -3849,7 +3851,7 @@ is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
 PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
-until_cap "$PN" "$PNB" '*insert as typed*' >/dev/null
+until_cap "$PN" "$PNB" '*One paid call*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l ' as typed here'
 until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
@@ -3862,7 +3864,9 @@ PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
 until_cap "$PN" "$PNB" '*as typed here*' ||
     bad "#2875: the draft comes back" "as typed here" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-t
+pn_enter Tab
+until_cap "$PN" "$PNB" '*as they are*No model*' >/dev/null
+pn_enter Down
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*as typed here*'
 is "#2875: a draft kept and brought back pastes into its claude, its folder moved meanwhile" "1" \

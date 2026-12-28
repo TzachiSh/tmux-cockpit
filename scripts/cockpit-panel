@@ -689,8 +689,7 @@ while :; do
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
     act || exit 0
     if [ -n "$reopen" ]; then
-        # the view it reopens on holds the draft too
-        rm -f "$f.keep" "$f.draft" "$f.words"
+        # the draft beside the send stays until the binary holds it, and then the binary deletes it
         resume=(--resume "$d/back" --last "$reopen")
         continue
     fi

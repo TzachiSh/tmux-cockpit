@@ -147,7 +147,7 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
 The sections:
 
 - `--- request`, the user's words, trimmed, which the rig types into Compose and
-  sends with `^S`. An Explain case's go to Explain, below.
+  sends with `Enter`. An Explain case's go to Explain, below.
 - `--- screen`, the pane's screen as the capture holds it, kept as written.
 - Write only. `--- repo` is the repo block the panel sends, kept as written, and
   a window outside a repo has none. `--- conversation` is the panel's earlier
