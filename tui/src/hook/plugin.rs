@@ -152,6 +152,8 @@ pub struct Effects {
     pub note: Option<crate::msg::Note>,
     pub remind: Option<crate::msg::Reminder>,
     pub calls: u32,
+    /// `tmux` takes an agent's name off the pane, so its window's name is looked at after (#3064)
+    pub unnamed: bool,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call and its microsecond, from
