@@ -430,6 +430,18 @@ impl Reuse {
         }
     }
 
+    /// The text is the saved template `f`, whose name and the rest are proposed for the new one (#3164).
+    pub fn of(mut self, f: &Form) -> Self {
+        let named = [f.name.as_str(), f.about.as_str(), &f.owner.whom()];
+        self.name = Boxes::new(&[
+            ("Name", self.name.all[0].hint, named[0]),
+            ("What for", self.name.all[1].hint, named[1]),
+            ("For", "", named[2]),
+        ]);
+        self.owner = f.owner.clone();
+        self
+    }
+
     pub fn sent(&self) -> String {
         sent(&self.text, &self.here)
     }

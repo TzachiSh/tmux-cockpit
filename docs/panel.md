@@ -299,7 +299,8 @@ project's join it.
 A project's template and a global one may have the same name. Both are listed, and each
 key acts on the row you chose, never on the other one.
 
-- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
+- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
+  [opens on its text](#a-template-with-no-places).
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called. `a` adds a place
@@ -329,7 +330,8 @@ read: each place's name, value, question and default, then the prompt.
 
 ### Reuse it
 
-"Reuse it" on a written text, or on one opened from the History, asks Claude what changes
+"Reuse it" on a written text, or on one opened from the History, and "Make reusable" on a
+[template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
 says before that what goes out and to which model: the one you picked with `^N` in Compose, else
 the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
@@ -346,14 +348,17 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
 - `Enter` on a picked change, or a second tap, opens it. A place has a name, a question and
   "Starts with", its first answer. For new wording you type the words, and with none your old
-  ones go. "Keep" puts it in the text. `Esc` asks before it drops what you typed.
+  ones go. "Keep" puts it in the text. `Esc` and "Take back" ask before they drop what you typed.
 - A change that does not fit your text is left out, and the screen says which and why. So is a
   place that goes on past the end of a sentence or a line, as a rule could go with it.
 - "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
   When it finds nothing that fits, the ones you had stay.
 - "Next: name it" asks for the name, what the template is for, and whether it is for every project or
   only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
-  places, holds a secret, or has the name of another one.
+  places or holds a secret.
+- When there is a template of that name already, "Keep both" saves the new one with a number after
+  the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
+  changed meanwhile, nothing is saved and the panel asks again.
 - The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
   History. With no places, or when the History does not hold your text, the panel goes back to it.
 - "Add a place" opens the form above, where `^S` saves. A name that no template can have stays in
@@ -365,6 +370,17 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
+
+### A template with no places
+
+It gives the same text every time, so it opens on that text. No model is called.
+
+- "Put in pane" puts the text in the pane, and More has "Send now", "Copy" and "Edit it here".
+- "Make reusable" is ["Reuse it"](#reuse-it) for it, one paid call. The new template starts with its
+  name, what it is for and whom. Its folder, project and branch are sent only when the text holds
+  the ones of this window, as the file does not say where it was written.
+- "Delete" asks under the text, with "No, go back" lit. One that was changed meanwhile is kept.
+- Its text is in its file, so using it adds no entry to the History.
 
 ### Filling in a template
 
@@ -1360,13 +1376,13 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 4 of the panel's state file: a `cockpit-panel-state 4` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
-`busy_back` and `run`. Five more
+`busy_back` and `run`. Six more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `form`, the template form, when the view is one; `reuse`, a text's
+the draft back; `kept`, when the History has the text of the run; `form`, the template form, when the view is one; `reuse`, a text's
 changes with Claude's reply, each as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
-boxes or the text they made; `compose_back`, the answer a draft was made from; and
+boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
@@ -1383,7 +1399,7 @@ requires (#936, #1886). The form holds whom it is for, and it and the answers ho
 they were opened on, a project's or a global one. A form is refused when the template's name or a
 place's name is not one that can be typed, when a place is not in the text, when a value is there twice, when it has more
 than 100 values, or when it is under another view. Answers are refused when they do not fit their
-template, when there is a run beside them, or under any view but the two that `fill` names.
+template, when there is a run beside them, or under any view but those that `fill` names.
 A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
