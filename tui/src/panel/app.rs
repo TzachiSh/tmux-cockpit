@@ -281,8 +281,6 @@ pub enum View {
         to: usize,
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
-        /// The first line on screen after a swipe or a tap. None, it follows the keys.
-        scroll: Option<usize>,
     },
     /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
     Delete {
@@ -632,6 +630,10 @@ pub struct App {
     pub cells: RefCell<Vec<words::Cell>>,
     /// The first line of the body that the last frame drew.
     pub top: Cell<usize>,
+    /// The view the wheel or a tap was on, and the first line on screen since then.
+    wheeled: Option<(std::mem::Discriminant<View>, usize)>,
+    /// The last frame had the picked row, or its screen has none.
+    pub seen: Cell<bool>,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
@@ -711,6 +713,8 @@ impl App {
             wrapped: RefCell::default(),
             cells: RefCell::default(),
             top: Cell::default(),
+            wheeled: None,
+            seen: Cell::new(true),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1023,7 +1027,15 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
+        if !self.shows_picked(&k) {
+            self.press(k);
+        }
+    }
+
+    /// `k` with the picked row on the screen, or one that needs none.
+    fn press(&mut self, k: KeyEvent) {
         let (was, said) = (std::mem::discriminant(&self.view), self.said);
+        self.unwheel();
         self.handle(k);
         self.settle(was, said);
     }
@@ -1064,6 +1076,10 @@ impl App {
         if self.again.take().is_some_and(|q| q.about.spends()) {
             return;
         }
+        // what is tapped is on the screen and stays where it is, for a second tap on it
+        if self.list().is_none() {
+            self.window(self.top.get());
+        }
         let was = match &self.view {
             View::More { sel, back } => Some((*sel, self.more(back))),
             _ => None,
@@ -1072,7 +1088,7 @@ impl App {
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
-            View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
+            View::Question { sel, .. } => *sel = i,
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
                 None => return,
@@ -1097,7 +1113,6 @@ impl App {
                     from: if more { a } else { i },
                     to: i,
                     tapped: !more,
-                    scroll: Some(self.top.get()),
                 };
                 if more {
                     self.wait.guard_taps(now);
@@ -1122,7 +1137,7 @@ impl App {
             _ => return,
         }
         if matches!(t, Tap::Pick(_)) && !reads {
-            self.key(KeyEvent::from(KeyCode::Enter));
+            self.press(KeyEvent::from(KeyCode::Enter));
         }
     }
 
@@ -1274,20 +1289,100 @@ impl App {
         self.changes.as_ref().filter(|_| explain)?.shown()
     }
 
-    /// The wheel is Up and Down, except in a text box, where those keys move the
-    /// cursor (Compose) or do nothing: a scroll is never read as an edit. Where words are picked it
-    /// only scrolls.
+    /// The wheel or a swipe scrolls what is longer than the window and does nothing else: no
+    /// selection, box or light moves, and no question is answered.
     pub fn wheel(&mut self, up: bool) {
-        if self.help.is_none() && matches!(self.view, View::Compose | View::Input { .. }) {
+        let code = if up { KeyCode::Up } else { KeyCode::Down };
+        if self.tiny {
             return;
         }
-        let code = if up { KeyCode::Up } else { KeyCode::Down };
-        // these keys pick there
-        let read = self.scrolled(code, self.top.get());
-        if let (None, View::Words { scroll, .. }) = (self.help, &mut self.view) {
-            return *scroll = read;
+        if let Some(top) = self.help {
+            return self.help = self.scrolled(code, top);
         }
-        self.key(KeyEvent::from(code));
+        if let Some((p, area)) = self.list() {
+            let top = if up { p.top.saturating_sub(1) } else { p.top + 1 };
+            p.slide(top, area);
+            let top = p.top;
+            return self.wheeled = Some((std::mem::discriminant(&self.view), top));
+        }
+        let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
+            return;
+        };
+        self.window(top);
+    }
+
+    /// Puts the first line on screen at `top`, wherever the picked row is.
+    fn window(&mut self, top: usize) {
+        match &mut self.view {
+            View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } => {
+                *scroll = top
+            }
+            View::Question { scroll, .. } | View::Reuse { scroll, .. } => *scroll = Some(top),
+            v => self.wheeled = Some((std::mem::discriminant(v), top)),
+        }
+    }
+
+    /// The first line on screen where the wheel, a tap or a page key left it. None, the window follows
+    /// the picked row.
+    pub fn window_at(&self) -> Option<usize> {
+        match self.view {
+            View::Question { scroll, .. } | View::Reuse { scroll, .. } => scroll,
+            _ => self.wheeled.filter(|w| w.0 == std::mem::discriminant(&self.view)).map(|w| w.1),
+        }
+    }
+
+    /// The list on screen, and its area.
+    fn list(&mut self) -> Option<(&mut pick::Pick, Rect)> {
+        match self.view {
+            View::History => self.past.as_mut().map(|p| (&mut p.pick, p.area)),
+            View::Templates => self.shelf.as_mut().map(|s| (&mut s.pick, s.area)),
+            _ => None,
+        }
+    }
+
+    /// Ends what the wheel did: the window follows what is picked again.
+    fn unwheel(&mut self) {
+        self.wheeled = None;
+        if let Some((p, area)) = self.list() {
+            p.clamp(area);
+        }
+    }
+
+    /// The one rule for what acts on the picked row (#3176): it does so only when the last frame had that
+    /// row. Else it is shown, true, and nothing more happens.
+    fn shows_picked(&mut self, k: &KeyEvent) -> bool {
+        if self.seen.get() || !self.on_picked(k) {
+            return false;
+        }
+        self.unwheel();
+        if let View::Question { scroll, .. } | View::Reuse { scroll, .. } = &mut self.view {
+            *scroll = None;
+        }
+        true
+    }
+
+    /// Whether `k` acts on the picked row. A key not named here does, so a new one is safe by itself.
+    fn on_picked(&self, k: &KeyEvent) -> bool {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let list = matches!(self.view, View::History | View::Templates);
+        if self.help.is_some() || self.types().is_some() {
+            return false;
+        }
+        match (&self.view, k.code) {
+            // these move, go back or read
+            (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::BackTab) => false,
+            (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
+            (_, KeyCode::Tab) => list,
+            (_, KeyCode::Char('c')) if ctrl => false,
+            // letters filter a list. Elsewhere a digit names its own row
+            (_, KeyCode::Char(_) | KeyCode::Backspace) if list && !ctrl => false,
+            (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
+            // about all of them, or none
+            (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
+            (View::Question { .. }, KeyCode::Char('o' | 'g')) => false,
+            (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
+            _ => true,
+        }
     }
 
     /// Queues `text` for the event loop, which copies it and says so.
@@ -1508,6 +1603,7 @@ impl App {
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
         self.again = None;
+        self.unwheel();
         if self.tiny || self.quit {
             return;
         }
@@ -1546,17 +1642,19 @@ impl App {
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w, room as u16);
-            p.pick.clamp(p.area);
         }
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
             s.area = Rect::new(0, 0, w, room as u16);
-            s.pick.clamp(s.area);
+        }
+        let wheeled = self.window_at();
+        if let Some((p, area)) = self.list() {
+            match wheeled {
+                Some(top) => p.slide(top, area),
+                None => p.clamp(area),
+            }
         }
         // a resize that fits it all unpins: nothing is left to read from the start
-        if let View::Question { scroll: s @ Some(_), .. }
-        | View::Reuse { scroll: s @ Some(_), .. }
-        | View::Words { scroll: s @ Some(_), .. } = &mut self.view
-        {
+        if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
         }
     }
@@ -2330,7 +2428,6 @@ impl App {
                 from: at,
                 to: at,
                 tapped: false,
-                scroll: None,
             },
             0,
         );
@@ -2369,14 +2466,12 @@ impl App {
                 from: next,
                 to: next,
                 tapped: false,
-                scroll: None,
             };
         } else if p.joined(from, next) {
             self.view = View::Words {
                 from,
                 to: next,
                 tapped: false,
-                scroll: None,
             };
         } else {
             self.say(Level::Info, "a place or a change of yours is there, so the words stop at it");
@@ -4168,14 +4263,12 @@ impl App {
                 let scroll = Some(scroll.map_or(0, |s| s.saturating_sub(page)));
                 self.view = View::Question { sel, scroll }
             }
-            // at the bottom it follows the selection again: Enter must not need a second press
+            // at the bottom it follows the selection again
             KeyCode::PageDown => {
                 let scroll = scroll.map(|s| s + page).filter(|&s| s < self.bottom);
                 self.view = View::Question { sel, scroll }
             }
             KeyCode::Char(c @ '1'..='4') if (c as usize - '1' as usize) < n => self.pick_option(c as usize - '1' as usize),
-            // after PgUp the selection may be off screen: Enter shows it before it answers
-            KeyCode::Enter if n > 0 && scroll.is_some() => self.view = View::Question { sel, scroll: None },
             KeyCode::Enter if n > 0 => self.pick_option(sel.min(n - 1)),
             KeyCode::Char('o') | KeyCode::Enter => {
                 self.view = View::Input {
