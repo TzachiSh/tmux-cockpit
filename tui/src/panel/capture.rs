@@ -203,6 +203,14 @@ impl Repo {
         self.0.common.get().map(String::as_str)
     }
 
+    /// The branch that is checked out, when git gave it by now. Never waits.
+    pub fn branch(&self) -> Option<&str> {
+        let all = self.try_get()?.lines().find_map(|l| l.strip_prefix("branch: "))?;
+        // a branch's name has no space: "detached at ..." is none
+        let name = all.strip_suffix(" (no commits yet)").unwrap_or(all);
+        (!name.contains(' ') && !["unknown", "detached"].contains(&name)).then_some(name)
+    }
+
     /// The block, or the last part of it the worker sent before the deadline.
     pub fn get(&self) -> &str {
         if let Some(d) = self.0.done.get() {

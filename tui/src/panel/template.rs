@@ -503,8 +503,14 @@ impl Form {
     }
 
     /// The place that stands for the project's folder.
-    pub fn is_folder(&self, r: &Row) -> bool {
+    fn is_folder(&self, r: &Row) -> bool {
         r.value == self.folder
+    }
+
+    /// What of the window fills the place `r` at first: `folder`, `project` or `branch`, by its name.
+    pub fn own<'a>(&self, r: &'a Row) -> Option<&'a str> {
+        let name = if self.is_folder(r) { "folder" } else { r.name.as_str() };
+        ["folder", "project", "branch"].contains(&name).then_some(name)
     }
 
     /// The template `^S` saves.
