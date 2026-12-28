@@ -175,19 +175,19 @@ fn values(read: Vec<(String, String)>) -> Values {
 
 /// What a screen showed: every option as it was read, the marks among them, and the saved values.
 pub struct Saw {
-    live: Values,
-    was: Marks,
-    saved: Values,
+    pub(super) live: Values,
+    pub(super) was: Marks,
+    /// Or why no value of the file counts.
+    pub(super) saved: Result<Values, String>,
 }
 
-/// What a screen shows that read the options `set`. A file that does not count has no value to show, and
-/// [`open`] refuses a change of it.
+/// What a screen shows that read the options `set`.
 pub(super) fn saw(set: Vec<(String, String)>) -> Saw {
     let saved = servers().and_then(|path| place(path, Duration::ZERO)).and_then(|at| read(&at));
     let live = values(set);
     Saw {
         was: marks_in(&live),
-        saved: saved.unwrap_or_default(),
+        saved,
         live,
     }
 }
@@ -206,7 +206,7 @@ fn moved<'a>(
     let (o, how) = options.find_map(|o| {
         let how = if saw.live.get(o) != live.get(o) {
             "has another value".into()
-        } else if saw.saved.get(o) != saved.get(o) {
+        } else if saw.saved.as_ref().map_or(None, |s| s.get(o)) != saved.get(o) {
             let v = saved.get(o).map_or_else(|| "nothing".into(), |v| format!("{:?}", safe(v)));
             format!("has {v} saved in the settings file")
         } else if reset && to(o, &saw.live, &saw.was) != to(o, live, was) {
