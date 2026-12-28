@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
+mod carry;
 mod saved;
 mod screen;
 
@@ -907,11 +908,13 @@ pub fn main(args: &[String]) -> i32 {
             Err(saved::No::Because(why)) => Err(why),
             Ok(said) => Ok(said),
         },
+        ["export", file] => carry::export(Path::new(file)),
+        ["import", file] => carry::import(Path::new(file)),
         ["reset"] => saved::changed(),
         ["reset", ..] => saved::reset(&args[1..]),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value> or reset [<option>...]",
+                "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value>, reset [<option>...], export <file> or import <file>",
             );
             return 2;
         }
@@ -923,7 +926,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         Err(why) => {
             // a screen shows the answer to its change as it is
-            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset"]) {
+            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset" | "export" | "import"]) {
                 ""
             } else {
                 "cockpit-tui: "

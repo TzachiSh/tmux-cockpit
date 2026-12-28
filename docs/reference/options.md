@@ -43,6 +43,22 @@ hand:
 - An `XDG_CONFIG_HOME` that is no full path does not count. `~/.config` is read, and the load says so.
 - With `cockpit-tui` missing, or silent for 2 seconds, `tmux.conf` counts and the load says so.
 
+### Export and import
+
+`cockpit-tui settings export <file>` writes the changed settings to a file, and `cockpit-tui settings import
+<file>` takes them from one, on another computer or after a reset (#3166). The file has the form above.
+
+- The export has each setting whose value is not its default, also one from `tmux.conf`, and each saved one. It
+  never replaces a file that is there.
+- The import lists each old and new value and asks. Nothing is written before the yes, and what was listed is
+  what is written. It needs a terminal to ask on.
+- It adds to the saved settings: one that the file does not name stays as it is.
+- `@cockpit_editor` is a command that cockpit runs, so it is shown whole and has its own question.
+- The two download settings, a value that looks like a secret, a wrong value, an unknown name and a key that
+  another setting has are left out, each with the reason. The rest can still be imported.
+- Of a file from a newer cockpit, it offers what this one knows.
+- `@cockpit_pool` holds the names of accounts. The same name can be another login on another computer.
+
 ## Every setting
 
 A test keeps this part the same as the table in the code. Change a row in `tui/src/settings.rs`, then write

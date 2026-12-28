@@ -5527,7 +5527,7 @@ end_block "$SED" -L "$SEK"
 unset SEK SED SEE se_o; unset -f sek se_check
 fi
 
-echo "== a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129) =="
+echo "== a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, a broken file changes nothing, and an import gives back what was exported (#3129, #3166) =="
 if need_tmux "a saved setting"; then :; else
 KEP="cockpit-kep-$$"; SOCKS="$SOCKS $KEP"; KED=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$KED/state" "$KED/.config/tmux-cockpit"
 KEF="$KED/.config/tmux-cockpit/settings.json"; chmod 700 "$KED/.config/tmux-cockpit"
@@ -5589,8 +5589,16 @@ is "settings reset lists each saved value and what it goes back to, and changes 
     "$(ke_do reset | grep panel_key | tr '\t' ' ')|$(grep -c '"@cockpit' "$KEF")"
 is "with a name it gives that one tmux.conf's value back, and its key works" "Panel: back to the value of tmux.conf, h. 0|h:1|4" \
     "$(ke_do reset @cockpit_panel_key | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key h)|$(grep -c '"@cockpit' "$KEF")"
+ke_do set --shown @cockpit_editor 'code --wait' >/dev/null; ke_do export "$KED/out.json" >/dev/null
+ke_do reset @cockpit_md_view @cockpit_editor >/dev/null; ke_v=$(ke_is)
+KEI=$(ke new-window -dP -F '#{pane_id}' -t s: "\"$COCKPIT_TUI_BIN\" settings import \"$KED/out.json\"; exec sleep 300")
+until_out '*Take this command*' ke capture-pane -p -t "$KEI"; ke_v="$ke_v $(ke_is)"
+ke send-keys -t "$KEI" y Enter; until_out '*Import 2 settings*' ke capture-pane -p -t "$KEI"; ke_v="$ke_v $(ke_is)"
+ke send-keys -t "$KEI" y Enter; until_out '*It counts*' ke capture-pane -p -t "$KEI"
+is "an import of the exported settings gives them back after a reset, the command by its own yes, and nothing before both" \
+    "h|| h|| h|| h|off|code --wait" "$ke_v $(ke_is)"
 end_block "$KED" -L "$KEP"
-unset KEP KED KEF KEE ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
+unset KEP KED KEF KEE KEI ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
 echo "== the menu's Settings row opens every setting, typing finds one, and Enter changes and resets it (#3130, #3133) =="

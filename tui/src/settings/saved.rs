@@ -2,6 +2,7 @@
 //! folder, `{"schema":1,"set":{"@cockpit_panel_key":"g"}}`. `cockpit-tui settings load`, which
 //! `cockpit.tmux` runs before it reads an option, sets each value there, so a saved value wins over
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
+use super::carry::Taken;
 use super::{ALL, Change, Setting, When, or_unset, refused, safe};
 use crate::branch::semi_esc;
 use crate::data::{WriteError, every_global, readonly, tmux_write_said};
@@ -23,7 +24,7 @@ struct Saved {
 
 /// The option that says what the last load set.
 pub(super) const MARK: &str = "@cockpit_saved";
-const FILE_MAX: u64 = 64 * 1024;
+pub(super) const FILE_MAX: u64 = 64 * 1024;
 /// The bytes after which a tmux call takes no more values: it refuses one of about 16 KB.
 const CALL_MAX: usize = 4000;
 /// So that the mark, which holds each value twice, fits in one call.
@@ -36,7 +37,7 @@ pub(super) struct Was {
     before: Option<String>,
 }
 pub(super) type Marks = BTreeMap<String, Was>;
-type Values = BTreeMap<String, String>;
+pub(super) type Values = BTreeMap<String, String>;
 
 /// The variables that say where the file is.
 const PLACES: [&str; 2] = ["XDG_CONFIG_HOME", "HOME"];
@@ -93,7 +94,7 @@ fn read(at: &Place) -> Result<Values, String> {
 }
 
 /// Why the load leaves `v` out, or None when it counts.
-fn left_out(option: &str, v: &str) -> Option<String> {
+pub(super) fn left_out(option: &str, v: &str) -> Option<String> {
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
         return Some("is no setting of cockpit".into());
     };
@@ -166,7 +167,7 @@ fn place(path: PathBuf, wait: Duration) -> Result<Place, String> {
 }
 
 /// Every global option now, and the mark of the last load.
-fn live() -> Result<(Values, Marks), String> {
+pub(super) fn live() -> Result<(Values, Marks), String> {
     // a newline in a value is read as \x1f
     let live: Values = every_global()?.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect();
     let was = live.get(MARK).map_or_else(Marks::new, |m| marks(m));
@@ -209,7 +210,7 @@ fn leave_out(saved: &mut Values) -> Vec<String> {
 
 /// The two settings on one key that tmux would have with `saved` in the file and does not have now. A key
 /// that comes back may be another's by now.
-fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
+fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<super::Clash> {
     let mut saved = saved.clone();
     leave_out(&mut saved);
     let said = |all: &Values| super::clashes(&|o| all.get(o).map_or("", String::as_str));
@@ -221,11 +222,40 @@ fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
         };
     }
     let before = said(live);
-    let new = said(&then).into_iter().find(|(this, other, k)| {
+    said(&then).into_iter().find(|(this, other, k)| {
         let same = |(a, b, held): &super::Clash| held == k && ((a, b) == (this, other) || (b, a) == (this, other));
         !before.iter().any(same)
-    });
-    new.map(|(option, other, k)| format!("nothing changed: {option} {}", super::on_one_key(other, &k)))
+    })
+}
+
+/// The line that refuses a change for its [`clash`].
+fn no_clash(saved: &Values, live: &Values, was: &Marks) -> Result<(), String> {
+    clash(saved, live, was).map_or(Ok(()), |(option, other, k)| {
+        Err(format!("nothing changed: {option} {}", super::on_one_key(other, &k)))
+    })
+}
+
+/// The file and tmux as they are now, for a change that is only planned.
+pub(super) struct Now {
+    saved: Values,
+    pub live: Values,
+    was: Marks,
+}
+
+pub(super) fn now() -> Result<Now, String> {
+    let at = place(servers()?, Duration::ZERO)?;
+    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
+    let (live, was) = live()?;
+    Ok(Now { saved, live, was })
+}
+
+impl Now {
+    /// The two settings on one key that `more` over the saved values would bring.
+    pub fn clash_with(&self, more: &Values) -> Option<super::Clash> {
+        let mut saved = self.saved.clone();
+        saved.extend(more.clone());
+        clash(&saved, &self.live, &self.was)
+    }
 }
 
 /// Gives tmux the values of the file `name`, and says what it left out.
@@ -284,16 +314,17 @@ fn open(make: bool) -> Result<(Place, Values), String> {
     Ok((at, saved))
 }
 
+/// The text of a file with `set`.
+pub(super) fn text(set: Values) -> Result<String, String> {
+    let text = serde_json::to_string_pretty(&Saved { schema: 1, set });
+    text.map(|t| t + "\n").map_err(|e| e.to_string())
+}
+
 /// The file first, so that a value tmux did not take now counts from the next load on. Gives what to add to
 /// the answer, mostly nothing.
 fn write(at: Place, saved: Values) -> Result<String, String> {
     let dir = at.path.parent().unwrap_or(&at.path);
-    let mut text = serde_json::to_string_pretty(&Saved {
-        schema: 1,
-        set: saved.clone(),
-    })
-    .map_err(|e| e.to_string())?;
-    text.push('\n');
+    let text = text(saved.clone())?;
     if text.len() as u64 > FILE_MAX {
         return Err(format!("nothing changed: {} would be too large", at.name));
     }
@@ -383,20 +414,43 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
     let (at, mut saved) = open(true)?;
     saved.insert(option.into(), v.into());
     let (live, was) = live()?;
-    if let Some(why) = clash(&saved, &live, &was) {
-        return Err(No::Because(why));
-    }
+    no_clash(&saved, &live, &was)?;
+    Ok(change(at, saved, &live, &[(s, v)])?)
+}
+
+/// Writes `saved`, in which `new` are the changes, and makes them count: a line for each.
+fn change(at: Place, saved: Values, live: &Values, new: &[(&Setting, &str)]) -> Result<String, String> {
     let note = write(at, saved)?;
     let poll = live.get(POLL).map_or("", String::as_str);
-    let loaded = if needs_load(s, poll) { Some(reload()?) } else { None };
-    let loaded = if s.when == super::CHECK && wake() {
-        loaded.or(Some("now"))
-    } else {
-        loaded
+    let any = |is: &dyn Fn(&Setting) -> bool| new.iter().any(|(s, _)| is(s));
+    let loaded = if any(&|s| needs_load(s, poll)) { Some(reload()?) } else { None };
+    let woke = any(&|s| s.when == super::CHECK) && wake();
+    let line = |(s, v): &(&Setting, &str)| {
+        let loaded = if s.when == super::CHECK && woke {
+            loaded.or(Some("now"))
+        } else {
+            loaded
+        };
+        format!("{}: {}. It counts {}.", s.name, s.shown(v), counts(s, loaded, poll))
     };
-    let when = counts(s, loaded, poll);
-    let v = s.shown(v);
-    Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
+    Ok(new.iter().map(line).collect::<Vec<_>>().join("\n") + &note + "\n")
+}
+
+/// The changes of an import, all or none. The user saw each old and new value.
+pub(super) fn take(new: &[Taken]) -> Result<String, String> {
+    let (at, mut saved) = open(true)?;
+    let (live, was) = live()?;
+    if let Some(t) = new.iter().find(|t| live.get(t.s.option) != t.old.as_ref()) {
+        return Err(format!("nothing changed: {} has another value by now, so import again", t.s.option));
+    }
+    // a key or an account can be gone since the list was made
+    if let Some(why) = new.iter().find_map(|t| not_taken(t.s.option, &t.new)) {
+        return Err(why);
+    }
+    saved.extend(new.iter().map(|t| (t.s.option.into(), t.new.clone())));
+    no_clash(&saved, &live, &was)?;
+    let new: Vec<_> = new.iter().map(|t| (t.s, t.new.as_str())).collect();
+    change(at, saved, &live, &new)
 }
 
 /// The value `option` has without its saved one, and where that comes from.
@@ -425,9 +479,7 @@ pub(super) struct Undo {
 
 /// What a reset of all would change.
 pub(super) fn undo() -> Result<Vec<Undo>, String> {
-    let at = place(servers()?, Duration::ZERO)?;
-    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
-    let (live, was) = live()?;
+    let Now { saved, live, was } = now()?;
     let one = |(o, v): (&String, &String)| {
         let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         Undo {
@@ -454,9 +506,7 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     }
     let (live, was) = live()?;
     saved.retain(|o, _| !options.contains(o));
-    if let Some(why) = clash(&saved, &live, &was) {
-        return Err(why);
-    }
+    no_clash(&saved, &live, &was)?;
     let poll = live.get(POLL).map_or("", String::as_str);
     let note = write(at, saved)?;
     // the load gives an unset colour its default, and what else counts by a load
