@@ -39,7 +39,7 @@ pub struct View<'a> {
     pub sel: usize,
     /// first visible grid row
     pub top: usize,
-    /// tmux's active pane id
+    /// tmux's active pane, or the one an open panel in front is for (#3062)
     pub active: &'a str,
     pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
@@ -5352,7 +5352,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // the lookup runs behind the fetch here; dropped at quit, it kills a call still running
     let _agents = crate::data::agents::Background::start();
     let th = Theme::load();
-    let active = crate::data::tmux(&["display-message", "-p", "#{pane_id}"])
+    let active = crate::data::tmux(&["display-message", "-p", "#{E:@cockpit_at}"])
         .unwrap_or_default()
         .trim()
         .to_string();
