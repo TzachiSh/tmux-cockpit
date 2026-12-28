@@ -282,13 +282,17 @@ fn key_value(s: &str, i: usize) -> Option<(usize, usize)> {
 /// A command's flag named for a secret, and the word after it: `--db-password x` (#3119). The word stays when
 /// it is a flag itself or already hidden, or when the key word is in a flag's value, as in `--grep=token x`.
 fn flag(s: &str, i: usize) -> Option<(usize, usize)> {
-    let before = s[..i].rsplit(char::is_whitespace).next()?;
-    if !before.starts_with("--") || before.contains('=') || !boundary_before(s, i) && !joined(s, i) && !camel(s, i) {
+    if !boundary_before(s, i) && !joined(s, i) && !camel(s, i) {
         return None;
     }
     let j = KEYS.iter().find_map(|k| ci(s, i, k))?;
     let keep = j + run(s, j, |b| b == b' ');
-    let word = keep > j && !s[keep..].starts_with('-') && !s[keep..].starts_with(HIDDEN);
+    if keep == j {
+        return None;
+    }
+    // the key word ends its word here, so each word is looked back over once
+    let before = s[..i].rsplit(char::is_whitespace).next()?;
+    let word = before.starts_with("--") && !before.contains('=') && !s[keep..].starts_with('-') && !s[keep..].starts_with(HIDDEN);
     word.then(|| value(s, keep))?
 }
 

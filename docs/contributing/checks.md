@@ -21,7 +21,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only an agent pane (the early guards) | `tmux-review --deliver: guards refuse before anything is pasted` | tests/run.sh |
 | 1 | Review text reaches only its own pane: two deliveries at once do not cross | `tmux-review --deliver: concurrent deliveries do not cross-wire panes` | tests/run.sh |
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
-| 1 | Panel text reaches only its own pane | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
 | 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |
@@ -272,6 +272,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
+| settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |

@@ -52,6 +52,16 @@ pub enum Flow {
 impl Flow {
     /// A question and its answers, the thread kept for follow-ups: Explain, and
     /// the viewer's ask. Write and Fix make text to paste instead.
+    /// Its call holds the pane's screen: all but an ask, which is about a file.
+    pub fn sends_screen(&self) -> bool {
+        !matches!(self, Flow::Ask(_))
+    }
+
+    /// Its call holds the git state, when the pane is in a repo.
+    pub fn sends_repo(&self) -> bool {
+        matches!(self, Flow::Write { .. })
+    }
+
     pub fn is_qa(&self) -> bool {
         matches!(self, Flow::Explain | Flow::Ask(_))
     }
@@ -394,15 +404,19 @@ pub fn build_refs(
     // A `"` in a window name would end the attribute early.
     let window = format!("{name} · {cmd}").replace('"', "&quot;");
     let mut parts = Vec::new();
+    if flow.sends_screen() {
+        let empty = screen.is_empty() && matches!(flow, Flow::Write { .. });
+        let shown = if empty { "(empty)" } else { &screen };
+        parts.push(format!("<screen window=\"{window}\">\n{shown}\n</screen>"));
+        screen_hidden = on_screen;
+    }
     match flow {
         Flow::Write { draft, out } => {
-            let shown = if screen.is_empty() { "(empty)" } else { &screen };
-            parts.push(format!("<screen window=\"{window}\">\n{shown}\n</screen>"));
             let (path, path_hidden) = redact_clean(&cap.path);
             let (work, work_hidden) = window_work(cap);
-            screen_hidden = on_screen + path_hidden + work_hidden;
+            screen_hidden += path_hidden + work_hidden;
             parts.push(format!("<window>{name} · {cmd} · {}{work}</window>", esc(&path)));
-            let repo = cap.repo.get();
+            let repo = if flow.sends_repo() { cap.repo.get() } else { "" };
             if !repo.is_empty() {
                 // Its commit messages and file names carry secrets as a screen
                 // does. The window's name and path are redacted above; a ref
@@ -419,11 +433,7 @@ pub fn build_refs(
                 parts.push(format!("<output_type>{}</output_type>", out.as_str()));
             }
         }
-        Flow::Fix { draft } => {
-            screen_hidden = on_screen;
-            parts.push(format!("<screen window=\"{window}\">\n{screen}\n</screen>"));
-            parts.push(format!("<text>{}</text>", esc(&sanitize(draft))));
-        }
+        Flow::Fix { draft } => parts.push(format!("<text>{}</text>", esc(&sanitize(draft)))),
         // the code, never the screen: the question is about the file (#365)
         Flow::Ask(a) => {
             // ask::load cleaned and redacted each line before it cut any; a
@@ -447,8 +457,6 @@ pub fn build_refs(
             }
         }
         Flow::Explain => {
-            screen_hidden = on_screen;
-            parts.push(format!("<screen window=\"{window}\">\n{screen}\n</screen>"));
             if let Some(st) = session_state(&cap.screen, &cap.cmd, cap.agent.is_some()) {
                 parts.push(format!(
                     "<session app=\"claude-code\" state=\"{}\">The window runs Claude Code; it {}.</session>",

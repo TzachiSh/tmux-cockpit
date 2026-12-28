@@ -320,10 +320,15 @@ fn agents(v: &str) -> bool {
     agents_in(v).is_some()
 }
 
-/// The form of a release's tag. Whether it is new enough is `tui-fetch`'s to say, as the floor is the plugin's.
+/// The form of a release's tag, a candidate's as `cockpit-tui-v1.2.3-rc.4` too, as `semver_ge` in
+/// scripts/lib/vnum.sh reads it. Whether it is new enough is `tui-fetch`'s to say, as the floor is the plugin's.
 fn tag(v: &str) -> bool {
-    let parts = v.strip_prefix("cockpit-tui-v").map(|n| n.split('.').collect::<Vec<_>>());
-    parts.is_some_and(|p| p.len() == 3 && p.iter().all(|n| crate::data::agents::all_digits(n)))
+    let Some(version) = v.strip_prefix("cockpit-tui-v") else {
+        return false;
+    };
+    let (core, candidate) = version.split_once('-').map_or((version, None), |(c, p)| (c, Some(p)));
+    let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    core.split('.').count() == 3 && core.split('.').all(crate::data::agents::all_digits) && candidate.is_none_or(|p| p.split('.').all(word))
 }
 
 /// The list the formats match, which a load makes from [`AGENTS`].
@@ -471,7 +476,7 @@ fn tmux_draws(v: &str) -> bool {
     let plain = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ');
     let known =
         || crate::data::tmux_said(&["display-message", "-p", &format!("#{{c:#{{l:{v}}}}}")]).map_or(true, |rgb| !rgb.trim().is_empty());
-    hex || ["default", "terminal"].contains(&v) || plain && known()
+    hex || ["default", "terminal"].iter().any(|w| w.eq_ignore_ascii_case(v)) || plain && known()
 }
 
 /// Why `v` names no accounts of this computer.
@@ -696,6 +701,60 @@ mod tests {
             assert!(held.contains(&s.option), "no check holds the default of {}", s.option);
         }
     }
+    /// The table as docs/reference/options.md has it, between its two `settings` markers.
+    fn page() -> String {
+        let cell = |v: &str| v.replace('|', "\\|");
+        let mut out = String::new();
+        let mut group = "";
+        for s in ALL {
+            if s.group != group {
+                group = s.group;
+                out.push_str(&format!(
+                    "\n### {group}\n\n| option | default | does | allowed | a change counts |\n"
+                ));
+                out.push_str("|--------|---------|------|---------|-----------------|\n");
+            }
+            let default = if s.default.is_empty() {
+                "unset".into()
+            } else {
+                format!("`{}`", cell(s.default))
+            };
+            let (about, allowed) = (cell(s.about), cell(&s.allowed.to_string()));
+            out.push_str(&format!(
+                "| `{}` | {default} | **{}.** {about} | {allowed} | {} |\n",
+                s.option, s.name, s.when
+            ));
+        }
+        out + "\n"
+    }
+
+    /// `COCKPIT_WRITE_DOCS=1` writes the table into the page.
+    #[test]
+    fn the_options_page_has_the_table() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/reference/options.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (before, rest) = text.split_once("<!-- settings -->\n").unwrap();
+        let (has, after) = rest.split_once("<!-- /settings -->\n").unwrap();
+        if std::env::var_os("COCKPIT_WRITE_DOCS").is_some() {
+            std::fs::write(&path, format!("{before}<!-- settings -->\n{}<!-- /settings -->\n{after}", page())).unwrap();
+        } else {
+            assert!(
+                has == page(),
+                "the page is behind the table: COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml the_options_page"
+            );
+        }
+        // the rows on what an option does in full name its default too
+        for row in before.lines().chain(after.lines()).filter(|l| l.starts_with("| `@cockpit_")) {
+            let cells: Vec<_> = row.split(" | ").collect();
+            for (o, d) in cells[0].trim_start_matches("| ").split(", ").zip(cells[1].split(", ")) {
+                if let Some(s) = ALL.iter().find(|s| s.option == o.trim_matches('`')) {
+                    let d = if d == "unset" { "" } else { d.trim_matches('`') };
+                    assert_eq!(d, s.default, "{o}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_option_the_code_names_is_a_setting_or_cockpits_own() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

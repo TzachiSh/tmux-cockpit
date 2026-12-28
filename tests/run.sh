@@ -3572,7 +3572,7 @@ mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
 cp /bin/bash "$RHD/claude"
 printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
 printf '%s\n' '#!/bin/sh' "printf '%s\\n' \"\$*\" > $(tq "$RHD")/resumed-\"\${TMUX_PANE#%}\"" \
-    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 9:99" \
+    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 0:9" \
     'exec sleep 3600' > "$RHD/zzclaude"
 chmod +x "$RHD/zzclaude"
 rhslug=$(printf '%s' "$RHD/w" | sed 's/[^A-Za-z0-9-]/-/g')
@@ -3676,34 +3676,57 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-s
-    until_cap "$PN" "$PNB" '*i insert*'
+    until_cap "$PN" "$PNB" '*Put in pane*'
+}
+pn_enter() {                  # <keys before it>  Enter in PNB, pressed again if the screen stays as it is
+    local i j was
+    [ $# -eq 0 ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$@"
+    for i in 1 2 3 4 5 6 7 8; do
+        # a new screen takes no Enter for 0.75 s, by the panel's clock
+        sleep 0.85
+        was=$(pn_cap)
+        "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+        for j in 1 2 3 4 5; do
+            sleep 0.1
+            [ "$(pn_cap)" = "$was" ] || return 0
+        done
+    done
 }
 pn_count() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$1" | grep -cxF "$2"; }
 pn_cap() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB" 2>/dev/null; }
 
 printf '<text>panel says hi</text>' > "$PND/reply"
 pn_go 'exec cat' 'say hi' ||
-    bad "the panel reaches its result view" "i insert" \
+    bad "the panel reaches its result view" "Put in pane" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB")"
-# #3012: x says "copied" only of a text tmux has, under set-clipboard's default
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" x
+# #3012: Copy says "copied" only of a text tmux has, under set-clipboard's default
+pn_enter Tab Tab
+until_cap "$PN" "$PNB" '*Edit it here*'
+pn_enter
 until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'
-is "x copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
+is "Copy copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
     "$("$TMUX_REAL" -L "$PN" show-buffer 2>/dev/null)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
+# more of them, as from a double press or a held key, go to whichever pane is in front by then
+front=$PNB
+for _ in 1 2 3; do
+    sleep 0.2
+    "$TMUX_REAL" -L "$PN" list-panes -a -F '#{pane_id}' | grep -qx "$PNB" || front=$PNA
+    "$TMUX_REAL" -L "$PN" send-keys -t "$front" Enter
+done
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*'
 # cat echoes a pasted line once and prints it again only after Enter.
-is "i inserts the answer into the target pane without Enter" "1" \
+is "Put in pane puts the answer into the target pane without Enter, though Enter comes again" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 
-pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" s
+pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "Put in pane" "$(pn_cap)"
+pn_enter Tab
 until_cap "$PN" "$PNB" '*confirm*'
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+pn_enter
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
-is "s, after its confirm, sends the answer and presses Enter" "2" \
+is "Send now, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
@@ -3736,15 +3759,15 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
 pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel
     local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
     pn_go "$t $(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
-        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
+        bad "the panel reaches its result view (a claude its hooks named)" "Put in pane" "$(pn_cap)"
 }
 pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
-pn_insert() {                 # i, then the panel gone
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_insert() {                 # Put in pane, then the panel gone
+    pn_enter
     pn_gone "$PNB"
 }
-pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_refuse() {                 # Put in pane on a send the panel refuses: its box closed with ^C, and the log's line
+    pn_enter
     until_cap "$PN" "$PNB" '*not sent*' >/dev/null
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
     pn_gone "$PNB"
@@ -3754,7 +3777,7 @@ pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
 pn_insert
 until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
+is "#2875: Put in pane pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 pn_hooked_go "$PND/flip-b"
 : > "$PND/flip-b"
@@ -3782,7 +3805,7 @@ pn_jobbed() {                 # PNA: an interactive bash running such a claude a
         set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
 }
 pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a claude run as a job)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
@@ -3821,7 +3844,7 @@ pn_unsent() {                 # the unsent buffers of PNA, one name a line
 }
 # a send refused as the folder moved
 pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a refused send)" "Put in pane" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
 pn_refuse >/dev/null
 PNU=$(pn_unsent)
@@ -3836,7 +3859,7 @@ rm -f "$PND/asked"
 PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/heldtui")"
 pn_hooked_go "$PND/flip-u"
 PNENV=$PNENV0
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
 until_out '?*' ls -- "$PND/asked" >/dev/null
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
 until_out '?*' pn_unsent >/dev/null
@@ -3847,10 +3870,10 @@ is "#2875: a popup torn down while the send is checked keeps the text in a tmux 
 # #2875: a refused send opens a box over its text. With a shell in front of the claude,
 # the first y only arms the box, and the second sends.
 pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a shell in front, the box)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a shell in front, the box)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
 until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
 until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
@@ -3862,8 +3885,8 @@ is "#2875: a shell in front asks twice: the first y sends nothing, the second se
     "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
-pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"
+pn_enter
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*cdef*'
 # An ESC that got through would echo as ^[ and the BEL would vanish silently.
@@ -3873,7 +3896,7 @@ is "control characters never reach the pane" "ab[31mcdef" \
 # The answer is held while you read it, and the pane can move on meanwhile.
 printf '<text>panel says hi</text>' > "$PND/reply"
 pn_go "sh -c 'cat; exec sleep 300'" 'say hi' ||
-    bad "the panel reaches its result view (pane moves on)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (pane moves on)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-d
 for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break
@@ -4183,12 +4206,12 @@ until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_cu
 # would restart it: a mark of 1, as a key pressed after a check made before that call, or a
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, which runs
-# nowhere. For `<0|1> own` both name the pane's own claude.
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 0:7, which runs
+# nowhere, as no process has pid 0. For `<0|1> own` both name the pane's own claude.
 asw_mark() {
     "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; $aswpane" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
-        set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
+        set -p -t "$aswp" @cockpit_claude_pid 0:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
         set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' >/dev/null 2>&1
     if [ "$1" = - ]; then "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_draft >/dev/null 2>&1
@@ -4288,10 +4311,10 @@ is "#2986: a yes to m's question leaves a claude that came after the question" \
     "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
     "$(asw_kept "$aswn")$aswo"
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
-# SessionEnd ran. 7:7 is no process of the pane, whose own claude never wrote a mark.
+# SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first" \
-    "$(asw_hand '0 7:7')"
+    "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
 # run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
@@ -5480,9 +5503,17 @@ is "and a popup size is wrong for the check just when bash refuses it" "" "$(
         [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
     done)"
 sek set -gu @cockpit_popup_width
+# tui-fetch judges a pin's version, and real tags of the repo are among these
+is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
+    for v in cockpit-tui-v{0.8.4,0.8.5-rc.1,0.8.5-rc.4,99.0.0,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
+        sek set -g @cockpit_tui_version "$v"
+        HOME="$SED" TMUX="$SEE" COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" >/dev/null 2>&1; a=$?
+        [ "$a" = "$(se_check | grep -c tui_version)" ] || echo "$v"
+    done)"
+sek set -gu @cockpit_tui_version
 is "a colour is wrong where the bar or the screens do not draw it, and names of an older cockpit give no line" \
     "thm_fg,thm_needs,thm_surface," "$(
-    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg default \; \
+    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg Default \; \
         set -g @thm_bg_light AliceBlue \; set -g @thm_surface ffffff \; set -g @thm_fg red \; set -g @thm_needs '#fff'
     se_check | cut -f2 | grep -v '_mode\|trace\|switch\|warn_5h\|_key\|statusbar' | tr -d '@' | sort | tr '\n' ',')"
 # and the agents list by the load
