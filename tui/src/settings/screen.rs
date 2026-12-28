@@ -2,7 +2,7 @@
 //! and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133).
 use super::saved::{self, Undo};
 use super::{Change, Entry, Found, When};
-use crate::buttons::{self, Button};
+use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
@@ -82,7 +82,13 @@ struct Screen {
     /// What the last change did, or why it did not, until the next key.
     said: Option<Result<String, String>>,
     todo: Option<Do>,
+    /// How many changes were tried, so that each one is a new screen for [`Wait`].
+    tries: usize,
+    wait: Wait<Seen>,
 }
+
+/// What a second Enter or tap must not answer unread: the view, the changes tried and the help.
+type Seen = (std::mem::Discriminant<View>, usize, bool);
 
 /// A variable that is set is no change of a setting, and its source says that it is set.
 fn changed(e: &Entry) -> bool {
@@ -178,7 +184,13 @@ impl Screen {
             top: 0,
             said: None,
             todo: None,
+            tries: 0,
+            wait: Wait::default(),
         }
+    }
+
+    fn shown(&self) -> Seen {
+        (std::mem::discriminant(&self.view), self.tries, self.pick.help.is_some())
     }
 
     /// The row that is chosen.
@@ -357,6 +369,7 @@ impl Screen {
             }),
             Some(Do::Reset(options)) => saved::reset(&options),
         };
+        self.tries += 1;
         if done.is_ok() {
             self.open(View::List, 0);
         }
@@ -503,7 +516,7 @@ impl Screen {
                         .iter()
                         .find(|s| s.option == u.option)
                         .map_or(u.option.as_str(), |s| s.name);
-                    let from = if u.from == "default" { "the default" } else { u.from };
+                    let from = if u.from == "default" { "the default" } else { "from tmux.conf" };
                     let line = format!("{}: {} goes back to {}, {from}", pick::clean(name), u.saved, u.then);
                     info.extend(many(&line, w, "", value));
                 }
@@ -682,7 +695,7 @@ impl Screen {
     }
 
     /// Whether the tap closes the screen.
-    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect) -> bool {
+    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64) -> bool {
         let list = under_title(area);
         let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
         // no key has to be there in tablet mode: the help and the small card close with a tap too
@@ -696,10 +709,18 @@ impl Screen {
             return false;
         }
         if tap {
+            if !self.wait.takes_tap() {
+                return false;
+            }
             self.said = None;
             let hit = |r: &Rect| r.contains((m.column, m.row).into());
             if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
-                self.lit = i;
+                let was = std::mem::replace(&mut self.lit, i);
+                if was != i && self.buttons().get(i).is_some_and(|b| b.act == Act::AllOfThem) {
+                    // what it does is read first
+                    self.wait.guard_taps(now);
+                    return false;
+                }
                 return self.buttons().get(i).is_some_and(|b| self.act(b.act));
             }
         }
@@ -777,6 +798,10 @@ pub(super) fn main() -> i32 {
             return 1;
         }
     };
+    let start = std::time::Instant::now();
+    let ms = || start.elapsed().as_millis() as u64;
+    // an Enter closed it: the next one would land in the pane under the popup
+    let mut leaving = false;
     let code = loop {
         let size = term.size().unwrap_or_default();
         let area = Rect::new(0, 0, size.width, size.height);
@@ -787,17 +812,48 @@ pub(super) fn main() -> i32 {
         if term.draw(|f| s.render(f, &th)).is_err() {
             break 1;
         }
+        s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
+        if leaving && s.wait.over() {
+            break 0;
+        }
         if s.todo.is_some() {
             s.run(area);
             // a key typed meanwhile was meant for the screen before
             crate::backend::flush_input();
             continue;
         }
+        if let Some(wait) = s.wait.looks_for(ms()) {
+            match event::poll(std::time::Duration::from_millis(wait)) {
+                Ok(true) => {}
+                Ok(false) => {
+                    s.wait.no_input(ms(), crate::backend::drop_unread);
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break 1,
+            }
+        }
         let closes = match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => s.key(&th, k, area),
-            Ok(Event::Mouse(m)) => s.mouse(&th, m, area),
-            Ok(Event::Paste(text)) => {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+                let enter = k.code == KeyCode::Enter;
+                if enter && !s.wait.takes_enter(ms()) || leaving {
+                    continue;
+                }
+                let closes = s.key(&th, k, area);
+                if enter && closes {
+                    s.wait.start(ms());
+                    leaving = true;
+                    continue;
+                }
+                if !enter {
+                    s.wait.typed(s.shown());
+                }
+                closes
+            }
+            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
+            Ok(Event::Paste(text)) if !leaving => {
                 s.paste(&text);
+                s.wait.typed(s.shown());
                 false
             }
             Ok(_) => false,

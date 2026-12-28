@@ -344,7 +344,7 @@ pub(super) fn undo() -> Result<Vec<Undo>, String> {
         let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         Undo {
             option: o.clone(),
-            saved: safe(v),
+            saved: ALL.iter().find(|s| s.option == o).map_or_else(|| safe(v), |s| s.shown(v)),
             then,
             from,
         }
