@@ -184,5 +184,6 @@ set -g @cockpit_panel_key     f    # the panel; off restores stock find-window
 set -g @cockpit_fullscreen_key e    # hide the chrome; off keeps stock tmux
 set -g @cockpit_move_key      M
 set -g @cockpit_reload_key    R
+set -g @cockpit_branch_key    b    # the branch popup; off disables
 set -g @cockpit_start_key     y    # the accounts picker
 ```
