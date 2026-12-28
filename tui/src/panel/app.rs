@@ -797,9 +797,9 @@ impl App {
     /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
     /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
     /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
-    /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
-    /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
-    /// ask twice.
+    /// the text's line count, with a tab and `menu` when Claude is on one (#3198), then the box's
+    /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
+    /// may run line by line ([`line_hazard`]) makes y ask twice.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
@@ -819,7 +819,7 @@ impl App {
         let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
         let verb = if verb == "send" { "send" } else { "paste" };
         let runs = is_shell(front) || line_hazard(n, front);
-        let shell = front.is_empty() || runs;
+        let shell = front.is_empty() || runs || head.next() == Some("menu");
         let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
         if runs {
             lines.push(format!("{} may run each line as a command.", sanitize(front)));
@@ -835,7 +835,7 @@ impl App {
 
     /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
     /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
-    /// view the send came from. Any other key leaves the box as it is. With a shell in front y
+    /// view the send came from. Any other key leaves the box as it is. With a shell in front, or on a menu, y
     /// only asks, and the y that answers comes to [`App::send_anyway`].
     fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, back: Box<View>) {
         match k.code {

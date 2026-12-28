@@ -429,14 +429,14 @@ A refused send opens a box over the view it came from (#2875). With every action
 writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
-front of the pane now, a tab and the text's line count, then the box's lines, which say what is
-in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
+front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
+then the box's lines, which say what is in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
 it, and its text goes to a buffer as above. Esc and Enter go back to the view. `y` writes
 `anyway %N`, and the wrapper runs the checks again on the
 kept text and its kept basket. When the pane reads as the box said, the text is sent, and
 otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
-session and program in front, and for any other pane the same command and folder. With a shell in
-front, a front tmux did not name, or a text of several lines for a program the panel's confirm
+session and program in front, and for any other pane the same command and folder. On a menu, with
+a shell in front, a front tmux did not name, or a text of several lines for a program the panel's confirm
 warns about, the first `y` only arms the box. The paste and the Enter each run in one tmux command
 with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198), and a send refused on a
 menu comes back as the verb `paste`, so its `y` presses no Enter. A send anyway from the

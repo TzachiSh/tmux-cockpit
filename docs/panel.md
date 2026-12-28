@@ -1431,7 +1431,8 @@ now and gives each reason, at most five lines. A longer one is cut with the view
   confirm), the first `y` only asks and a second `y` right after it sends. Any other key in
   between calls it off, and the next `y` asks again. A send anyway from the steps comes
   back to the steps.
-- On a menu, `y` puts the text in the pane and presses no Enter, for Send now too. The box is right
+- On a menu, the first `y` only asks, as the text may answer the menu. The second puts it in the
+  pane and presses no Enter, for Send now too. The box is right
   about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
   outlast a menu closed with Esc, and then `y` is the way to put the text in.
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first

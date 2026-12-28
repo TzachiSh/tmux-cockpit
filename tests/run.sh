@@ -3911,7 +3911,7 @@ until_cap "$PN" "$PNB" '*not sent*y*insert anyway*' >/dev/null
 until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
 PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-pn_gone "$PNB"
+pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
     "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
@@ -3937,11 +3937,13 @@ cat "$PND/menu" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
 until_cap "$PN" "$PNA" '*2. No*' >/dev/null
 pn_enter
 until_cap "$PN" "$PNB" '*is on a menu*y*insert anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
 PNC=$(pn_texts)
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-pn_gone "$PNB"
+pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
-is "#3198: Send now on a menu that opened since pastes nothing, and y then pastes with no Enter" "0-0|1-0" \
+is "#3198: Send now on a menu that opened since pastes nothing, and y twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
 pn_menu_send "read -rsn1 l; cat $(tq "$PND/menu"); $pn_line"
 pn_enter

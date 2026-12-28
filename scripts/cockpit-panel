@@ -454,10 +454,11 @@ act() {
         off_menu "$target" "paste-buffer -p -d -b $buf -t $target"; rc=$? err=$REPLY
     fi
     case $rc in
-        1) menu=1 reasons=("Claude is on a menu there, which would take the text as its answer") ;;
+        1) menu=1 reasons=("Claude is on a menu there, and the text may answer the menu") ;;
         2) reasons=("tmux did not say whether Claude is on a menu there") ;;
     esac
-    if [ "${#reasons[@]}" -gt 0 ]; then
+    # by rc: after a send anyway, reasons still holds what the box said
+    if [ "$rc" -eq 1 ] || [ "$rc" -eq 2 ]; then
         tmux delete-buffer -b "$buf" 2>/dev/null
         front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
         refused "${reasons[0]}"
@@ -563,8 +564,9 @@ box() {
         l="tmux did not answer, so cockpit can not tell what $target runs now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
-    # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok)
-    kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')"
+    # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok), and a menu, on which
+    # y asks twice
+    kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")
     for x in "${reasons[@]}"; do kept_body+=$'\n'"$(esc_line "$x.")"; done
