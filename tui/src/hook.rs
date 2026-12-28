@@ -68,8 +68,9 @@ pub(crate) use review::queued;
 /// was 9 until `hook_run` handed it on for `session` too, the start note of a resume or a /clear
 /// (#2672), and was 10 until `acct-note` kept a closing edge in `accounts/<name>.due` (#2952). It was
 /// 11 until the session plugin wrote `@cockpit_sandboxed` on the pane (#3043), and 12 until it kept
-/// or took off the name an agent gave the pane, and said it in the start note (#3064).
-pub const ABI: u32 = 13;
+/// or took off the name an agent gave the pane, and said it in the start note (#3064). It was 13 until
+/// it did so with the pane's description too, and a prompt after a branch change said so (#3064).
+pub const ABI: u32 = 14;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

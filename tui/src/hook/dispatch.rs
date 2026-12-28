@@ -23,7 +23,7 @@ use std::time::Instant;
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
-/// dropped), and so the start note each of them plans (#2672), the tmux calls the plugins made
+/// dropped), and so the start note and the reminder each of them plans (#2672, #3064), the tmux calls the plugins made
 /// themselves ([`super::plugin::Effects::calls`]), and
 /// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
@@ -35,6 +35,7 @@ pub struct Run {
     pub said: Vec<String>,
     pub out: Vec<(&'static str, serde_json::Value)>,
     pub notes: Vec<(&'static str, crate::msg::Note)>,
+    pub reminders: Vec<(&'static str, crate::msg::Reminder)>,
     pub calls: u32,
     pub ran: Vec<Ran>,
 }
@@ -129,6 +130,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                     run.said.extend(fx.say);
                     run.out.extend(fx.out.map(|o| (p.name(), o)));
                     run.notes.extend(fx.note.map(|n| (p.name(), n)));
+                    run.reminders.extend(fx.remind.map(|n| (p.name(), n)));
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -355,6 +357,12 @@ pub fn sub(
             noted = Err(why);
         }
     }
+    for (name, reminder) in &r.reminders {
+        match reminder.line(env.msg()) {
+            Ok(line) => r.out.push((*name, line)),
+            Err(why) => noted = Err(why),
+        }
+    }
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")
@@ -365,6 +373,11 @@ pub fn sub(
             many.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(" and ")
         )),
     };
+    // #3064: only a reminder that went out is kept as said: a hook that ends before this says it again
+    let told = match cx.pane {
+        Some(pane) if printed.is_ok() && noted.is_ok() => r.reminders.iter().try_for_each(|(_, m)| m.told(pane)),
+        _ => Ok(()),
+    };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
     // a /clear's link no later event makes (#2676), said after the pane writes that save the new id
     let made = if unmade.is_empty() { Ok(()) } else { Err(unmade.join("; ")) };
@@ -373,6 +386,7 @@ pub fn sub(
         .and(healed)
         .and(noted)
         .and(printed)
+        .and(told)
         .and(said)
         .map_err(crate::data::Fault::from)
 }

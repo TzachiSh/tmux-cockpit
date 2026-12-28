@@ -43,6 +43,8 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_title`,
 `@cockpit_role` (a pane's own name, which `cockpit-tui name` writes),
 `@cockpit_role_by` (the claude that set it, unset for a name the user set, #3064),
+`@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
+it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),

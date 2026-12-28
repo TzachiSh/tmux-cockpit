@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # cockpit-msg: the board's `cockpit-tui msg`, for the cockpit-events mod's send tool, for the fetch
 # line a send prints, for an agent that lists the sessions it can send to, and for one that lists
-# its unread messages (#1583, #1751, #2670, docs/mod.md "Send tool"). name gives this pane the name its
-# Claude chose, cockpit-tui name --own (#3064).
+# its unread messages (#1583, #1751, #2670, docs/mod.md "Send tool"). name gives this pane the name and
+# description its Claude chose, cockpit-tui name --own (#3064).
 #   cockpit-msg who
 #   cockpit-msg send --session <id> <to> <summary-file> <body-file>
 #   cockpit-msg read --session <id> <msg_id>
 #   cockpit-msg list --session <id>
-#   cockpit-msg name <Name>
+#   cockpit-msg name <Name> ["<description>"]
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
 # --version within TUI_BOUND or is older than TUI_MIN, and one not asked with no timeout on PATH,
 # get one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's tui_refusal,
