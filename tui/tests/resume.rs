@@ -129,7 +129,7 @@ fn claude_opts(r: &Rig, pane: &str, id: &str) {
 /// by the file `mode`: `fail` says why and exits 1, as `claude --resume` of a conversation it
 /// cannot find does, `quiet` runs on with no SessionStart, `gone` exits 0 at once, which closes
 /// the pane, `kill` dies by SIGKILL, and else it writes the new claude's mark, as its SessionStart
-/// would, and its account mod's draft mark, and runs on.
+/// would, and its account mod's draft mark, 1 s later with `late`, and runs on.
 fn resumed_claude(r: &Rig) -> PathBuf {
     let d = r.dir.display();
     let body = format!(
@@ -141,10 +141,12 @@ fn resumed_claude(r: &Rig) -> PathBuf {
             "  quiet) exec sleep 300 ;;\n",
             "  gone) exit 0 ;;\n",
             "  kill) kill -KILL $$ ;;\n",
+            "  late) late=1 ;;\n",
             "esac\n",
             // its own server by its socket, as TMUX names it: never a tmux found by name alone
-            "tmux -S \"${{TMUX%%,*}}\" set-option -p -t \"$TMUX_PANE\" @cockpit_claude_pid 9:99 \\; ",
-            "set-option -p -t \"$TMUX_PANE\" @cockpit_draft '0 9:99'\n",
+            "tmux -S \"${{TMUX%%,*}}\" set-option -p -t \"$TMUX_PANE\" @cockpit_claude_pid 9:99\n",
+            "[ -z \"$late\" ] || sleep 1\n",
+            "tmux -S \"${{TMUX%%,*}}\" set-option -p -t \"$TMUX_PANE\" @cockpit_draft '0 9:99'\n",
             "exec sleep 300\n"
         ),
         d = d
@@ -169,12 +171,18 @@ impl Rig {
 
     /// [`Rig::restart_by`] with the variables `env` set too.
     fn restart_env(&self, tmux: &str, env: &[(&str, &Path)], args: &[&str]) -> (Option<i32>, String, String) {
+        let out = self.restart_cmd(tmux, env, args).output().unwrap();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    }
+
+    /// The command [`Rig::restart_env`] runs.
+    fn restart_cmd(&self, tmux: &str, env: &[(&str, &Path)], args: &[&str]) -> Command {
         let state = self.dir.join("state");
         let managed = self.dir.join("managed");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::create_dir_all(&managed).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-            .arg("resume")
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.arg("resume")
             .arg("restart")
             .args(args)
             .env("COCKPIT_TMUX", tmux)
@@ -184,10 +192,8 @@ impl Rig {
             .env("COCKPIT_MANAGED_DIR", &managed)
             .env("COCKPIT_CLAUDE", resumed_claude(self))
             .envs(env.iter().copied())
-            .env_remove("TMUX")
-            .output()
-            .unwrap();
-        (out.status.code(), text(&out.stdout), text(&out.stderr))
+            .env_remove("TMUX");
+        c
     }
 
     /// The pane's process, which a respawn replaces.
@@ -236,7 +242,8 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
 }
 
 /// #2868: a pane the account mod bills to 3 is billed to 3 again once it restarted, with 3's token file
-/// and nothing said. One whose token file the mod would refuse is left as it is.
+/// and nothing said, also when its terminal is closed while it waits for the account mod, as then each
+/// write to it fails. One whose token file the mod would refuse is left as it is.
 #[test]
 fn a_restart_bills_the_pane_to_the_account_it_billed_before() {
     let Some(r) = Rig::start("restartbill") else {
@@ -279,6 +286,28 @@ fn a_restart_bills_the_pane_to_the_account_it_billed_before() {
     assert_eq!(
         bill("#{@cockpit_bill} #{@cockpit_bill_file} [#{@cockpit_bill_said}]"),
         format!("3 {} []", file.display())
+    );
+
+    // the next restart is of the claude the last one started, its marks its own again
+    let (b, h) = (
+        r.dir.join("claude").display().to_string(),
+        r.dir.join("hold.sh").display().to_string(),
+    );
+    r.tmux(&["respawn-pane", "-k", "-t", &pane, &format!("exec {b} {h}")]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h]);
+    r.mark(&pane, &r.pid(&pane), "0");
+    std::fs::write(r.dir.join("mode"), "late").unwrap();
+    let full = || std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let ended = r
+        .restart_cmd(&r.own(), &[("XDG_CONFIG_HOME", &cfg)], &[&pane])
+        .stdout(full())
+        .stderr(full())
+        .status()
+        .unwrap();
+    assert_eq!(
+        (ended.code(), bill("#{@cockpit_bill}")),
+        (Some(0), "3".into()),
+        "its terminal is gone"
     );
 }
 

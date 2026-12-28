@@ -481,12 +481,13 @@ failed.
 
 `R` on a pane the account mod bills restarts it and bills it to the same account again (#2868). The new
 claude's `SessionStart` drops the old bill, so the new one is written after it, and only once the
-account mod shows in that claude: its draft mark, `@cockpit_draft`, names it. When the mark is not
-there at the first look, the board's popup says `%N resumed, waiting for its account mod to bill it to
-<b> again (up to 10 s)`. Until the bill is written, a request goes out on the pane's login account, and
+account mod shows in that claude: its draft mark, `@cockpit_draft`, names it. It waits for
+the mark up to 10 s, also after the board's popup is closed. Until the bill is written, a request goes out on the pane's login account, and
 the board shows that account.
 
-- With no mark in 10 s the pane stays on its login account, and the note says so and names `m`.
+- With no mark in 10 s the pane stays on its login account, and the note says so and names `m`. When tmux
+  did not answer the last look, the note says that the account is not known.
+- When no new claude shows in 30 s, the pane is no longer billed to `<b>`, and the note says so and names `m`.
 - A switch in that time stands: `R` bills the pane only while it still runs that claude with no bill.
 - `R` restarts nothing when the account is gone, or when the mod would refuse its token file.
 - An account whose token was answered 401 is billed again as it was, and the mod still refuses it at the next prompt.

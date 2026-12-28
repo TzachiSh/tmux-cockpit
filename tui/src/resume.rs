@@ -271,8 +271,9 @@ impl From<String> for Unrestarted {
 /// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
 /// `--yes=dropped`: exit 0 restarted, 1 refused with nothing
 /// written, 3 did not resume (the old claude ended, and the new one ended before it showed), 4 not
-/// known, or resumed and not billed as before (#2868), each with one line on stderr, as `accounts
-/// switch` has it: stdout holds what a wait is for ([`billed_again`]).
+/// known, or resumed and not billed as before (#2868), each with one line on stderr,
+/// whose failed write changes no exit ([`out::err_line`](crate::out::err_line)), so a terminal closed
+/// during the restart leaves the exit true. Nothing goes to stdout.
 fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
     match restart(pane, seen, yes) {
         Ok(said) => {
@@ -392,18 +393,29 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         ],
     )?;
     let args = resuming.args(pane);
+    let login = read.login.as_deref().unwrap_or("account");
+    // the respawn's call unsets the bill, so an end that does not reach billed_again says so
+    let unsure = |why: String| {
+        Unrestarted::Unsure(match &bill {
+            None => why,
+            Some((to, _)) => {
+                format!("{why}. A claude this restart started runs on its login {login} and is no longer billed to {to}: m switches it")
+            }
+        })
+    };
     crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "", "restart").map_err(|e| match e.exit() {
-        4 => Unrestarted::Unsure(e.to_string()),
+        4 => unsure(e.to_string()),
         _ => Unrestarted::Refused(e.to_string()),
     })?;
-    let shown = awaited(pane, &id, &p.claude)?;
+    // from here to the last write nothing is printed: a failed print would end the run
+    let shown = awaited(pane, &id, &p.claude).map_err(|e| match e {
+        Unrestarted::Unsure(why) => unsure(why),
+        e => e,
+    })?;
     let billed = match &bill {
         None => String::new(),
-        Some((to, file)) => {
-            let login = read.login.as_deref().unwrap_or("account");
-            billed_again(pane, to, file, &shown.claude, login)
-                .map_err(|why| Unrestarted::Unsure(format!("{pane} resumed {}, but {why}", short(&id))))?
-        }
+        Some((to, file)) => billed_again(pane, to, file, &shown.claude, login)
+            .map_err(|why| Unrestarted::Unsure(format!("{pane} resumed {}, but {why}", short(&id))))?,
     };
     if let Some(why) = shown.stays {
         return Err(Unrestarted::Unsure(format!("{pane} resumed {}{billed}, but {why}", short(&id))));
@@ -418,38 +430,33 @@ const MOD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// #2868: bills `pane` to `to` again, its token file `file`, once the account mod shows in `claude`, the
 /// one a restart started there: its draft mark ([`DRAFT`](data::DRAFT)) names it. A claude with no mod
-/// would show `to` while its requests go out on `login`. Up to [`MOD_WAIT`], and the first look that
-/// finds no mark says on stdout what it waits for, which the board's popup shows. `Ok` is what the
+/// would show `to` while its requests go out on `login`. Up to [`MOD_WAIT`]. It prints
+/// nothing: [`out::line`](crate::out::line) ends the process when its terminal is gone, and the pane
+/// would stay on its login. `Ok` is what the
 /// restart's line says of the bill, a switch that billed the pane meanwhile included, and `Err` why
 /// the pane is not billed to `to`, or that it is not known.
 fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> Result<String, String> {
     use crate::layout::restore::START_POLL;
     let gone = || format!("its claude ended before it was billed to {to} again");
-    let looks = MOD_WAIT.as_millis() / START_POLL.as_millis();
-    let mut loaded = false;
-    for n in 0..looks {
-        match crate::layout::pane_read("restart mod wait", pane, &format!("#{{{}}}", data::DRAFT)) {
-            Ok(Some(mark)) => loaded = mark.split_once(' ').is_some_and(|(_, c)| c == claude),
+    let end = std::time::Instant::now() + MOD_WAIT;
+    loop {
+        let look = crate::layout::pane_read("restart mod wait", pane, &format!("#{{{}}}", data::DRAFT));
+        match &look {
+            Ok(Some(mark)) if mark.split_once(' ').is_some_and(|(_, c)| c == claude) => break,
             Ok(None) => return Err(gone()),
-            // cut or not answered: read again
-            Err(_) => {}
+            // no mark yet, or cut or not answered: read again
+            _ => {}
         }
-        if loaded {
-            break;
-        }
-        if n == 0 {
-            crate::out::line(format_args!(
-                "cockpit: {pane} resumed, waiting for its account mod to bill it to {to} again (up to {} s)",
-                MOD_WAIT.as_secs()
-            ));
+        if std::time::Instant::now() >= end {
+            let secs = MOD_WAIT.as_secs();
+            return Err(match look {
+                Ok(_) => format!("it runs on its login {login}, not on {to}: its claude showed no account mod in {secs} s. m switches it"),
+                Err(why) => format!(
+                    "which account it runs on is not known, and it was not billed to {to} again: whether its account mod loaded could not be read in {secs} s: {why}"
+                ),
+            });
         }
         std::thread::sleep(START_POLL);
-    }
-    if !loaded {
-        return Err(format!(
-            "it runs on its login {login}, not on {to}: its claude showed no account mod in {} s. m switches it",
-            MOD_WAIT.as_secs()
-        ));
     }
     if crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| e.to_string())? {
         return Ok(format!(", billed to {to} again"));
