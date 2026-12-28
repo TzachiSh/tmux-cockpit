@@ -40,7 +40,6 @@ impl About {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
-            About::DeleteTemplate(..) if enter => k.code == KeyCode::Enter,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
             About::TakeBack => k.code == KeyCode::Enter,
@@ -79,7 +78,7 @@ pub enum Press {
 
 impl Again {
     pub fn new(about: About, words: String, view: &View) -> Self {
-        let enter = matches!(view, View::Name | View::Result { .. });
+        let enter = matches!(view, View::Name);
         let view = std::mem::discriminant(view);
         Self { about, words, view, enter }
     }

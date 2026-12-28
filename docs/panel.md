@@ -389,7 +389,7 @@ It gives the same text every time, so it opens on that text. No model is called.
 - "Make reusable" is ["Reuse it"](#reuse-it) for it, one paid call. The new template starts with its
   name, what it is for and whom. Its folder, project and branch are sent only when the text holds
   the ones of this window, as the file does not say where it was written.
-- "Delete" asks first, and `Enter` again deletes it. One that was changed meanwhile is kept.
+- "Delete" asks under the text, with "No, go back" lit. One that was changed meanwhile is kept.
 - Its text is in its file, so using it adds no entry to the History.
 
 ### Filling in a template
@@ -1392,7 +1392,7 @@ the draft back; `kept`, when the History has the text of the run; `form`, the te
 changes with Claude's reply, if there is one, and where the words are that you picked, each as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
-boxes or the text they made; `compose_back`, the answer a draft was made from; and
+boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
@@ -1409,7 +1409,7 @@ requires (#936, #1886). The form holds whom it is for, and it and the answers ho
 they were opened on, a project's or a global one. A form is refused when the template's name or a
 place's name is not one that can be typed, when a place is not in the text, when a value is there twice, when it has more
 than 100 values, or when it is under another view. Answers are refused when they do not fit their
-template, when there is a run beside them, or under any view but the two that `fill` names.
+template, when there is a run beside them, or under any view but those that `fill` names.
 A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 

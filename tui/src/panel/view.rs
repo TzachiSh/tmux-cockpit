@@ -1148,6 +1148,19 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ],
             );
         }
+        View::Delete { back } => {
+            let (View::Result { text, .. }, Some(f)) = (&**back, &app.fill) else {
+                return b;
+            };
+            b.head.push(plain(""));
+            b.lines = coded(th, text, w, value);
+            b.lines.push(plain(""));
+            let from = b.lines.len();
+            b.lines
+                .extend(many(&format!("Delete the template {}?", f.id().title()), w, "", heading));
+            b.sel = Some((from, b.lines.len()));
+            b.footer = row_hints(g.key_sides, &[]);
+        }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
                 0 => "no places".into(),
@@ -1566,6 +1579,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Name => return Some(format!("Make it reusable {rule} name it")),
         View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
         View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
+        View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
@@ -1689,6 +1703,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s("esc", "back, with nothing picked"),
             s("^C", "close the panel; the changes are kept"),
+        ],
+        View::Delete { .. } => vec![
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
+            help,
+            s("esc", "back to the text, nothing is deleted"),
+            quit,
         ],
         View::Taken { .. } => vec![
             row[0].clone(),
