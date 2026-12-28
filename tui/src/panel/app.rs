@@ -2,6 +2,7 @@
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, sanitize, state_body, under, under_box, work};
 use super::again::{About, Again, Press};
+use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::fill::{Fill, Here};
@@ -12,12 +13,13 @@ use super::past::Past;
 use super::project::{self, Project};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
-use super::reuse::{self, Reuse};
+use super::reuse::{self, Reuse, spaced};
 use super::route::{Route, for_reuse, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
-use super::template::{Act, Field, Form, Id};
+use super::template::{Act, Field, Form, Id, Owner};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
@@ -271,6 +273,10 @@ pub enum View {
         /// `None` follows the selection. It opens on the text's start.
         scroll: Option<usize>,
     },
+    /// One of these changes, in the boxes of [`App::reuse`] (#3162).
+    Change,
+    /// The boxes for the new template's name (#3162), in [`App::reuse`] too.
+    Name,
     /// The selected one, whole, to read.
     Entry {
         scroll: usize,
@@ -420,9 +426,16 @@ pub enum Do {
     More,
     /// Asks Claude what changes from use to use (#3124).
     Reuse,
-    /// On to the form that names and saves the template.
+    /// Opens the picked change.
+    Correct,
+    /// Keeps the open change as its boxes have it.
+    Keep,
+    /// Takes the open change back.
+    Drop,
+    /// On to the template's name.
     Name,
-    /// The same with a place made by hand first.
+    Save,
+    /// On to the form, for a place made by hand.
     Place,
 }
 
@@ -1010,11 +1023,20 @@ impl App {
                 Some(f) => f.sel = i,
                 None => return,
             },
-            // a tap on the picked change takes it back, but not the second half of a double tap
-            View::Reuse { sel, .. } if *sel == i => return self.key(KeyEvent::from(KeyCode::Char(' '))),
+            // a tap on the picked change opens it, but not the second half of a double tap
+            View::Reuse { sel, .. } if *sel == i => return self.act_on(Do::Correct, self.view.clone()),
             View::Reuse { sel, .. } => {
                 *sel = i;
+                self.lit = 1;
                 self.wait.guard_taps(now);
+            }
+            View::Change | View::Name => {
+                let Some(b) = self.boxes_mut() else { return };
+                b.pick(i);
+                self.lit = 0;
+                if self.on_whom() {
+                    self.switch_whom();
+                }
             }
             _ => return,
         }
@@ -1064,6 +1086,7 @@ impl App {
         let boxed = match self.view {
             View::Compose | View::Input { .. } | View::Fill => true,
             View::Form => field.is_some(),
+            View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         };
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
@@ -1238,6 +1261,7 @@ impl App {
             View::Form => self.form.as_ref().is_some_and(Form::esc_asks),
             View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
             View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
+            View::Change => self.boxes().is_some_and(Boxes::touched),
             _ => false,
         }
     }
@@ -1282,7 +1306,7 @@ impl App {
         let form_box = self.view == View::Form && self.form.as_ref().is_some_and(|f| f.typing.is_some());
         let boxed = matches!(
             self.view,
-            View::Compose | View::Input { .. } | View::History | View::Templates | View::Fill
+            View::Compose | View::Input { .. } | View::History | View::Templates | View::Fill | View::Change | View::Name
         ) || form_box;
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
@@ -1302,6 +1326,8 @@ impl App {
                 | View::Form
                 | View::Fill
                 | View::Reuse { .. }
+                | View::Change
+                | View::Name
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -1327,6 +1353,7 @@ impl App {
             View::Form => self.form_key(k, ctrl),
             View::Fill => self.fill_key(k, ctrl),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
+            View::Change | View::Name => self.box_key(k, ctrl),
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
@@ -1386,6 +1413,8 @@ impl App {
             }
             About::FormLeave if self.view == View::Fill => self.leave_fill(),
             About::FormLeave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
+            About::FormLeave if self.view == View::Change => self.back_to_changes(),
+            About::FormStatic | About::FormSecret | About::FormReplace(_) if self.view == View::Name => self.save_named(Some(&about)),
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormStatic | About::FormSecret | About::FormReplace(_) => {
                 if let Some(f) = &mut self.form {
@@ -1403,6 +1432,9 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
+        if self.on_whom() {
+            return;
+        }
         let dropped = match &mut self.view {
             View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
@@ -1412,6 +1444,10 @@ impl App {
             },
             View::Fill => match self.fill.as_mut() {
                 Some(f) => f.typed(|text, cur| put(text, cur, &pasted(s, false))),
+                None => return,
+            },
+            View::Change | View::Name => match self.boxes_mut() {
+                Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
             },
             _ => return,
@@ -1481,6 +1517,7 @@ impl App {
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
             View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
+            View::Change | View::Name => "done",
             _ => "open",
         }
     }
@@ -1932,8 +1969,13 @@ impl App {
         let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
             return;
         };
-        let made = t.seen.clone().and_then(|file| Fill::new(&t.id, file, &self.here()));
-        match made {
+        let (id, file) = (t.id.clone(), t.seen.clone());
+        self.fill_in(&id, file);
+    }
+
+    /// The template `id`, whose file holds `file`, to fill in for this pane.
+    fn fill_in(&mut self, id: &Id, file: Result<String, String>) {
+        match file.and_then(|file| Fill::new(id, file, &self.here())) {
             Ok(mut f) => {
                 f.tablet = self.tablet;
                 (self.run, self.last_step) = (None, None);
@@ -2075,7 +2117,9 @@ impl App {
         let Some(plan) = self.reuse.as_mut().and_then(|r| r.done.as_mut()).map(|(_, p)| p) else {
             return self.leave_reuse();
         };
-        let n = plan.edits.len();
+        // what was left out is picked too, so that it scrolls into view
+        let (n, all) = (plan.edits.len(), plan.edits.len() + plan.left.len());
+        let pick = |sel: usize| (usize::from(sel < n), View::Reuse { sel, scroll: None });
         match k.code {
             KeyCode::Esc if n > 0 => {
                 let how = if self.tablet {
@@ -2091,16 +2135,8 @@ impl App {
                     self.say(Level::Info, why);
                 }
             }
-            KeyCode::Up | KeyCode::Char('k') if n > 0 => {
-                self.view = View::Reuse {
-                    sel: sel.saturating_sub(1),
-                    scroll: None,
-                };
-            }
-            KeyCode::Down | KeyCode::Char('j') if n > 0 => {
-                let sel = (sel + 1).min(n - 1);
-                self.view = View::Reuse { sel, scroll: None };
-            }
+            KeyCode::Up | KeyCode::Char('k') if all > 0 => (self.lit, self.view) = pick(sel.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') if all > 0 => (self.lit, self.view) = pick((sel + 1).min(all - 1)),
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => self.row_key(k.code, here),
             c => {
                 if let Some(top) = self.scrolled(c, scroll.unwrap_or(self.bottom)) {
@@ -2113,6 +2149,113 @@ impl App {
     /// Back to the text it came from.
     fn leave_reuse(&mut self) {
         self.view = self.reuse.take().map_or(View::Home { sel: 0 }, |r| r.back);
+    }
+
+    /// The boxes of the change that is open, or of the name.
+    pub fn boxes(&self) -> Option<&Boxes> {
+        let r = self.reuse.as_ref()?;
+        match self.view {
+            View::Change => r.one.as_ref().map(|(_, b)| b),
+            View::Name => Some(&r.name),
+            _ => None,
+        }
+    }
+
+    fn boxes_mut(&mut self) -> Option<&mut Boxes> {
+        let r = self.reuse.as_mut()?;
+        match self.view {
+            View::Change => r.one.as_mut().map(|(_, b)| b),
+            View::Name => Some(&mut r.name),
+            _ => None,
+        }
+    }
+
+    /// The cursor is on whom the template is for, which is switched and not typed.
+    pub fn on_whom(&self) -> bool {
+        self.view == View::Name && self.boxes().and_then(Boxes::on) == Some(2)
+    }
+
+    fn box_key(&mut self, k: KeyEvent, ctrl: bool) {
+        self.note = None;
+        let (n, whom, asks) = (self.buttons(&self.view).len(), self.on_whom(), self.esc_asks());
+        let Some(b) = self.boxes_mut() else {
+            return self.leave_reuse();
+        };
+        match k.code {
+            KeyCode::Esc if asks => {
+                let how = if self.tablet {
+                    "tap that button again, or esc, to drop it, anything else stays"
+                } else {
+                    "esc again drops it, any other key stays"
+                };
+                self.ask_first(About::FormLeave, format!("what you typed is not kept yet: {how}"));
+            }
+            KeyCode::Esc => self.back_to_changes(),
+            KeyCode::Enter => self.row_key(k.code, self.view.clone()),
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if whom => self.switch_whom(),
+            c if b.moved(c, n) => self.lit = b.lit(),
+            _ if whom => {}
+            _ => {
+                let left_out = b.key(k, ctrl);
+                self.cap_note(left_out);
+            }
+        }
+    }
+
+    /// Back to the changes, on the one that was open.
+    fn back_to_changes(&mut self) {
+        let one = self.reuse.as_mut().and_then(|r| r.one.take());
+        self.view = match one {
+            Some((sel, _)) => View::Reuse { sel, scroll: None },
+            None => View::Reuse { sel: 0, scroll: Some(0) },
+        };
+    }
+
+    /// The new template is for every project, or only for this pane's.
+    fn switch_whom(&mut self) {
+        let project = self.project();
+        let Some(r) = &mut self.reuse else { return };
+        let to = match (&r.owner, project) {
+            (Owner::Only(_), _) => Owner::Every,
+            (Owner::Every, Ok(path)) => Owner::Only(path),
+            (Owner::Every, Err(why)) => return self.say(Level::Warn, format!("still for every project: {why}")),
+        };
+        r.name.all[2].text = to.whom();
+        r.owner = to;
+    }
+
+    /// Whether the new template opens to fill in once it is saved: it has a place, and the history keeps
+    /// the text it came from, which is on no screen then.
+    fn fills_next(&self) -> bool {
+        let form = self.reuse.as_ref().and_then(Reuse::form);
+        form.is_some_and(|f| !f.rows.is_empty()) && matches!(self.history, Some(Ok(_)))
+    }
+
+    /// Saves the template under the name in the box, or asks first. `yes` is the question just answered.
+    fn save_named(&mut self, yes: Option<&About>) {
+        let Some(mut f) = self.reuse.as_ref().and_then(Reuse::form) else {
+            return;
+        };
+        (f.tablet, f.saves) = (self.tablet, "Enter");
+        if let Err(why) = super::template::template_name(&f.name) {
+            if let Some(b) = self.boxes_mut() {
+                b.pick(0);
+            }
+            self.lit = 0;
+            return self.say(Level::Warn, why);
+        }
+        match f.save(self.templates.as_deref(), yes) {
+            Act::Leave(said) => {
+                let (id, fills) = (f.id(), self.fills_next());
+                self.leave_reuse();
+                self.say(Level::Info, said.unwrap_or_default());
+                if fills && let Some(dir) = &self.templates {
+                    let file = read_small(&id.file(dir), super::template::FILE_MAX);
+                    self.fill_in(&id, file);
+                }
+            }
+            act => self.form_did(act),
+        }
     }
 
     fn form_did(&mut self, act: Act) {
@@ -2434,7 +2577,10 @@ impl App {
             Do::Prompt => ("Write it as a prompt", self.costs("your words", &self.write_route().model)),
             Do::Again if matches!(view, View::Reuse { .. }) => (
                 "Try again",
-                format!("Sends the same text to {} again. One paid call.", self.reuse_model()),
+                format!(
+                    "Replaces these changes. Sends the same text to {} again. One paid call.",
+                    self.reuse_model()
+                ),
             ),
             Do::Again => ("Write it again", self.costs("your words", self.asks())),
             Do::Change => {
@@ -2470,6 +2616,45 @@ impl App {
                 "Save without places",
                 "Asks for a name. The template gives this same text every time.".into(),
             ),
+            Do::Correct => {
+                let sel = if let View::Reuse { sel, .. } = view { *sel } else { 0 };
+                let edit = self.reuse.as_ref().and_then(Reuse::plan).and_then(|p| p.edits.get(sel));
+                let line = match edit {
+                    Some(e) if e.kind == reuse::Kind::Hidden => format!("Opens \"{}\": its name and its question.", spaced(&e.new)),
+                    Some(e) if e.kind == reuse::Kind::Place => {
+                        format!("Opens \"{}\": its name and its question, or take it back.", spaced(&e.new))
+                    }
+                    _ => "Opens the picked change: other words, or take it back.".into(),
+                };
+                ("Correct it", line)
+            }
+            Do::Keep => {
+                let edit = self.reuse.as_ref().and_then(Reuse::edit);
+                let name = self.boxes().map(|b| b.text(0)).unwrap_or_default();
+                let line = match edit.map(|e| e.kind) {
+                    Some(reuse::Kind::Wording) => "Puts these words in your text. Nothing is sent.",
+                    _ if ["folder", "project", "branch"].contains(&name) => {
+                        "Keeps this place. The pane you use it in fills it, so \"Starts with\" is not used."
+                    }
+                    _ => "Keeps this place. \"Starts with\" is for a value that is right in every project.",
+                };
+                let name = if edit.is_none_or(|e| e.on) { "Keep" } else { "Put back in" };
+                (name, line.into())
+            }
+            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_none_or(|e| e.on) => {
+                ("Take back", "Your own words stay there.".into())
+            }
+            Do::Drop => ("Leave it out", "Your own words stay there.".into()),
+            Do::Save if self.on_whom() => {
+                let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
+                let line = format!("Saves a new template. {how} switches between every project and only this pane's.");
+                ("Save", line)
+            }
+            Do::Save if self.fills_next() => {
+                let line = "Saves a new template and opens it to fill in. Your text stays in the History.";
+                ("Save", line.into())
+            }
+            Do::Save => ("Save", "Saves a new template and goes back to your text.".into()),
             Do::Place => ("Add a place", "You type the words that change. Nothing is sent.".into()),
             Do::More => {
                 let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
@@ -2502,7 +2687,18 @@ impl App {
         // a filled template is one already
         let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
-            View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::unsaved) => &[Do::Name, Do::Place, Do::Again],
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::unsaved) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
+            View::Change
+                if self
+                    .reuse
+                    .as_ref()
+                    .and_then(Reuse::edit)
+                    .is_some_and(|e| e.kind == reuse::Kind::Hidden) =>
+            {
+                &[Do::Keep]
+            }
+            View::Change => &[Do::Keep, Do::Drop],
+            View::Name => &[Do::Save],
             View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
             View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
             View::Result { .. } | View::Steps { .. } if self.changes() && one => &[Do::Put, Do::Send, Do::Change, Do::Reuse, Do::More],
@@ -2581,13 +2777,30 @@ impl App {
                 self.reuse = Some(Reuse::new(&text, self.written_in(), self.view.clone()));
                 self.ask_reuse();
             }
-            Do::Name | Do::Place => {
-                let Some(plan) = self.reuse.as_ref().and_then(Reuse::plan) else {
+            Do::Correct => {
+                let View::Reuse { sel, .. } = self.view else { return };
+                if self.reuse.as_mut().is_some_and(|r| r.open(sel)) {
+                    (self.view, self.lit) = (View::Change, 0);
+                } else {
+                    self.say(Level::Info, "this was left out, so there is nothing to correct");
+                }
+            }
+            Do::Keep | Do::Drop => {
+                let Some(r) = &mut self.reuse else { return };
+                let sel = r.one.as_ref().map_or(0, |(i, _)| *i);
+                match r.close(act == Do::Keep) {
+                    Ok(()) => self.view = View::Reuse { sel, scroll: None },
+                    Err(why) => self.say(Level::Warn, why),
+                }
+            }
+            Do::Name => self.view = View::Name,
+            Do::Save => self.save_named(None),
+            Do::Place => {
+                let Some(mut f) = self.reuse.as_ref().and_then(Reuse::form) else {
                     return;
                 };
-                let mut f = plan.form();
                 f.tablet = self.tablet;
-                f.type_in(if act == Do::Name { Field::Template } else { Field::Value });
+                f.type_in(Field::Value);
                 (self.form, self.form_sign, self.view) = (Some(f), "open", View::Form);
             }
             Do::Again if matches!(self.view, View::Reuse { .. }) => self.ask_reuse(),

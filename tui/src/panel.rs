@@ -4,6 +4,7 @@ pub mod action;
 pub mod again;
 pub mod app;
 pub mod ask;
+pub mod boxes;
 pub mod capture;
 pub mod changes;
 pub mod envelope;

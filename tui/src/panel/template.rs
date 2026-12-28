@@ -103,14 +103,14 @@ impl Owner {
     }
 
     /// For a hidden panel's state, which [`Owner::restore`] reads.
-    fn state(&self) -> Value {
+    pub fn state(&self) -> Value {
         match self {
             Owner::Every => Value::Null,
             Owner::Only(path) => json!(path),
         }
     }
 
-    fn restore(v: Value) -> Result<Self, String> {
+    pub fn restore(v: Value) -> Result<Self, String> {
         match v {
             Value::Null => Ok(Owner::Every),
             v => match text(v)? {
@@ -235,7 +235,7 @@ const FIELDS: [(Field, &str); 6] = [
     (Field::Default, "default"),
 ];
 
-fn template_name(s: &str) -> Result<(), String> {
+pub fn template_name(s: &str) -> Result<(), String> {
     let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
     if s.is_empty() || s.len() > NAME_MAX || s.starts_with('-') || !s.bytes().all(ok) {
         return Err(format!(
@@ -304,6 +304,8 @@ pub struct Form {
     pub from: Option<(Id, String)>,
     /// The words of a question name the button to tap.
     pub tablet: bool,
+    /// The key that saves it, for the words of a question.
+    pub saves: &'static str,
 }
 
 impl Form {
@@ -324,6 +326,7 @@ impl Form {
             made: false,
             from: None,
             tablet: false,
+            saves: "^S",
         };
         let row = Row {
             on: true,
@@ -421,6 +424,7 @@ impl Form {
                 }
             },
             tablet: false,
+            saves: "^S",
         };
         if !f.name.is_empty() {
             template_name(&f.name)?;
@@ -854,28 +858,30 @@ impl Form {
     /// Saves, or asks first: with no places, then about a secret, then about a template of the same
     /// name. `yes` is the question that was just answered, so none before it is asked again.
     pub fn save(&mut self, templates: Option<&Path>, yes: Option<&About>) -> Act {
+        let key = self.saves;
         let Some(templates) = templates else {
             return Act::Warn("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
         };
         if self.name.is_empty() {
             self.type_in(Field::Template);
-            let save = if self.tablet { "save" } else { "^S" };
+            let save = if self.tablet { "save" } else { key };
             return Act::Warn(format!("name the template first, then {save}"));
         }
         if yes.is_none() && self.used().is_empty() {
-            let how = if self.tablet {
-                "tap add a place, or save as it is"
-            } else {
-                "a adds a place, ^S again saves it as it is"
+            let how = match (self.tablet, key) {
+                (true, "^S") => "tap add a place, or save as it is".to_string(),
+                (false, "^S") => "a adds a place, ^S again saves it as it is".into(),
+                (true, _) => "tap save again to save it as it is, anything else does not".into(),
+                (false, _) => format!("{key} again saves it as it is, any other key does not"),
             };
             return Act::Ask(About::FormStatic, format!("{SAME_TEXT}. {how}"));
         }
         let found = self.secrets();
         if matches!(yes, None | Some(About::FormStatic)) && !found.is_empty() {
             let how = if self.tablet {
-                "tap save again, or ^S, to save it, anything else does not"
+                format!("tap save again, or {key}, to save it, anything else does not")
             } else {
-                "^S again saves it, any other key does not"
+                format!("{key} again saves it, any other key does not")
             };
             return Act::Ask(About::FormSecret, format!("this would save {}. {how}", found.join(", ")));
         }
@@ -889,9 +895,9 @@ impl Form {
         let gone = || std::fs::symlink_metadata(id.file(templates)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         if over.is_none() && own.is_some() && gone() {
             let how = if self.tablet {
-                "tap save again, or ^S, to save it anew, anything else does not"
+                format!("tap save again, or {key}, to save it anew, anything else does not")
             } else {
-                "^S again saves it anew, any other key does not"
+                format!("{key} again saves it anew, any other key does not")
             };
             let said = format!("the template {title} was deleted meanwhile. {how}");
             return Act::Ask(About::FormReplace(String::new()), said);
@@ -911,9 +917,9 @@ impl Form {
                     "is there already"
                 };
                 let how = if self.tablet {
-                    "tap save again, or ^S, to replace it, anything else keeps it"
+                    format!("tap save again, or {key}, to replace it, anything else keeps it")
                 } else {
-                    "^S again replaces it, any other key keeps it"
+                    format!("{key} again replaces it, any other key keeps it")
                 };
                 let said = format!("a template named {title} {what}. {how}");
                 Act::Ask(About::FormReplace(there), said)

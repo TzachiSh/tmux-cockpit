@@ -357,13 +357,16 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     };
     let from = a.view.clone();
     let press = |a: &mut App, codes: &[KeyCode]| codes.iter().for_each(|c| a.key(KeyEvent::from(*c)));
-    let ask = |a: &mut App| {
-        press(a, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    let call = |a: &mut App| {
         assert_eq!(a.view, View::Busy);
         let _g = FORK.lock().unwrap_or_else(|e| e.into_inner());
         a.launch(&rig.call(10));
         drop(_g);
         assert!(until(|| a.poll()), "no answer in 10 s");
+    };
+    let ask = |a: &mut App| {
+        press(a, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+        call(a);
     };
     ask(&mut a);
     let sent = rig.read("in");
@@ -389,16 +392,34 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     let mut b = App::new("%3", bash.clone());
     b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
     assert_eq!(new(&b), kept);
-    // a line typed for the name, a panel that ends there too, then esc twice: back on the changes
+    // a place gets another name, and what is typed in an open change or for the name comes back too
+    let write = |a: &mut App, s: &str| s.chars().for_each(|c| a.key(KeyEvent::from(KeyCode::Char(c))));
+    let again = |a: &App| {
+        std::fs::write(&state, hide_body(a, 1_800_000_000).unwrap()).unwrap();
+        let mut b = App::new("%3", bash.clone());
+        b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
+        b
+    };
+    press(&mut b, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    write(&mut b, " x");
+    let mut b = again(&b);
+    assert!(b.view == View::Change && work(&b).unwrap().text().contains("Place: check command x"));
+    press(&mut b, &[KeyCode::Backspace, KeyCode::Char('2'), KeyCode::Enter]);
+    let kept = kept.replace("check command", "check command 2");
+    assert_eq!(new(&again(&b)), kept);
     press(&mut b, &[KeyCode::Enter]);
-    assert!(b.view == View::Form && b.form.as_ref().unwrap().typing.is_some());
-    std::fs::write(&state, hide_body(&b, 1_800_000_000).unwrap()).unwrap();
-    let mut b = App::new("%3", bash.clone());
-    b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
+    write(&mut b, "a page");
+    let mut b = again(&b);
+    assert!(b.view == View::Name && b.boxes().unwrap().text(0) == "a page");
     let copy = work(&b).unwrap().text();
-    assert!(copy.contains("In <<folder>> run <<check_command>>, token <<secret>>."), "{copy}");
-    press(&mut b, &[KeyCode::Esc, KeyCode::Esc]);
-    assert_eq!(new(&b), kept, "the form goes back to the changes");
+    assert!(copy.contains("In <<folder>> run <<check_command_2>>, token <<secret>>."), "{copy}");
+    press(&mut b, &[KeyCode::Esc]);
+    assert_eq!(new(&b), kept, "the name goes back to the changes");
+    // a second try with no changes keeps those that were paid for
+    std::fs::write(rig.dir.join("out"), "<edits></edits>").unwrap();
+    press(&mut b, &[KeyCode::BackTab, KeyCode::Enter]);
+    call(&mut b);
+    assert_eq!(new(&b), kept);
     press(&mut b, &[KeyCode::Esc]);
     assert!(b.again().is_some(), "a paid answer is not dropped unasked");
     press(&mut b, &[KeyCode::Esc]);
