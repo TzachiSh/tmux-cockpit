@@ -472,6 +472,8 @@ else
     # A board that cannot run is said here, before the pane's folder is read and before any
     # popup, editor or viewer (#2146). 0: run-shell would show a non-zero exit over the note.
     tui_ready || exit 0
+    tui_glyphs
+    tui_glyphs_export
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed (status 4, 5) gives no folder: that is
     # said, and nothing opens on a folder the board did not give (#2640). 0, as above.
