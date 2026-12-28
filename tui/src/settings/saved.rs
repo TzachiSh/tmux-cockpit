@@ -4,7 +4,7 @@
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
 use super::{ALL, Change, refused, safe};
 use crate::branch::semi_esc;
-use crate::data::{every_global, tmux_said};
+use crate::data::{every_global, tmux_write_said};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -138,7 +138,7 @@ pub fn load() -> Result<String, String> {
     }
     let send = |args: &[String]| {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        tmux_said(&args).map_err(|e| format!("not every value of {name} was set: {e}"))
+        tmux_write_said(&args).map_err(|e| format!("not every value of {name} was set: {e}"))
     };
     let mut args: Vec<String> = Vec::new();
     for (option, value) in set {
