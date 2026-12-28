@@ -239,14 +239,19 @@ refusals listed there come at the pane's next prompt, after the bill.
 A claude that has sent no model request yet has no
 mark, as the mod writes `loaded` at its first one, so it restarts too.
 
-The restart keeps the conversation when it can (#2902). When the new account's folder holds the same
-transcript of the session as the pane's own account, the new claude resumes it, in the folder the
-session started in and with the flags `R` keeps, and the line ends `; it resumed session <id>`. The
+The restart keeps the conversation only when the two accounts share one `projects` folder, so that
+both read the same transcript file (#2902). The new claude then resumes it, in the folder the session
+started in and with the flags `R` keeps, and the line ends `; it resumed session <id>`. A switch back
+resumes it too, with every turn. `m` goes to the next open account after the pane's, so with three
+accounts the way back can take more than one press, and an account whose limit is reached is passed
+over until it opens. An account that Add account made has a folder of its own, so there the switch
+asks. A copy of the transcript is not resumed, even one with the same bytes: the resume would add to
+one copy, and the way back would find the other older. The
 switch then waits up to 30 s for the new claude to show. A resume that fails exits 4 and says so,
 and the pane stays with claude's words. A claude with no conversation yet, one with no turn and no
 transcript, restarts as a new session in the pane's folder. In every other case the conversation would be
-lost, or cockpit cannot tell: the new account has no copy, or one that differs, such as an older one,
-or the session, its folder or its flags cannot be read. The switch by hand then refuses with
+lost, or cockpit cannot tell: `<b> keeps its conversations in a folder of its own`, or the session, its
+folder or its flags cannot be read. The switch by hand then refuses with
 `%N was not restarted: a restart would lose its conversation, as <why>: pass --yes=conversation to
 restart it anyway`, the board's `m` asks, `The new Claude would start without this conversation:
 <why>. Restart anyway?`, and auto mode leaves the pane and logs why. When the resume would start

@@ -194,31 +194,13 @@ pub(crate) fn never_written(cfg: &Path, sid: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// #2902: whether transcripts `a` and `b` hold the same conversation: one file by two paths, as
-/// when two accounts share a projects folder, or two files with the same bytes. An older copy, which
-/// lacks the last turns, does not.
-pub(crate) fn same(a: &Path, b: &Path) -> std::io::Result<bool> {
-    use std::io::{BufRead, BufReader};
-    if std::fs::canonicalize(a)? == std::fs::canonicalize(b)? {
-        return Ok(true);
-    }
-    let (a, b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
-    if a.metadata()?.len() != b.metadata()?.len() {
-        return Ok(false);
-    }
-    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
-    loop {
-        let (x, y) = (a.fill_buf()?, b.fill_buf()?);
-        let n = x.len().min(y.len());
-        if x[..n] != y[..n] || (n == 0 && x.len() != y.len()) {
-            return Ok(false);
-        }
-        if n == 0 {
-            return Ok(true);
-        }
-        a.consume(n);
-        b.consume(n);
-    }
+/// #2902: whether `a` and `b` are one file by two paths, as when two accounts share a `projects`
+/// folder. Two copies are not, whatever they hold: a resume adds to one of them, and the way back
+/// would then find the other older.
+pub(crate) fn one_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let (a, b) = (std::fs::metadata(a)?, std::fs::metadata(b)?);
+    Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
 }
 
 /// Each `<dir>/*/<sid>.jsonl` that is a file, as the shell's glob lists them: sorted, dot

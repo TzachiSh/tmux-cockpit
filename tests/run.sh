@@ -4009,7 +4009,7 @@ echo "== accounts switch restarts a pane's claude under the next open account (#
 # one running a turn. The pool is main 2 3, and 2's 5h window is full: closed. The running pane is
 # refused and keeps its process. The done pane then runs the stub claude, by full path through
 # COCKPIT_CLAUDE, in the same pane, under .claude-3, in its folder, resuming its session, as
-# .claude-3 holds the same transcript (#2902), and without the login variable tmux's environment
+# .claude-3 shares its projects folder (#2902), and without the login variable tmux's environment
 # holds. The stub then waits, so the pane stays to be counted. The stub's first act, as the new
 # claude's first hook would, sets @panestate and names its process. Asked `auth status` before a restart
 # (#2696), the stub says logged in.
@@ -4050,11 +4050,10 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
 # The agent list is `|claude|` here. cockpit.tmux sets a longer one, and this names the one
 # command these panes run: with none the switch cannot tell whether a claude runs on 3, and says
 # so (#2056).
-# each account holds the same transcript of the done pane's session
+# the accounts share one projects folder, which holds the done pane's session
 aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
-for a in .claude .claude-2 .claude-3; do
-    mkdir -p "$aswh/$a/projects/-w"; echo '{}' > "$aswh/$a/projects/-w/$aswsid.jsonl"
-done
+mkdir -p "$aswh/.claude/projects/-w"; echo '{}' > "$aswh/.claude/projects/-w/$aswsid.jsonl"
+ln -s ../.claude/projects "$aswh/.claude-2/projects"; ln -s ../.claude/projects "$aswh/.claude-3/projects"
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
     set -p -t "$aswp" @cockpit_session "$aswsid" \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude" \; \
@@ -4189,16 +4188,16 @@ aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 own')"
-# #2902: main's copy of the conversation is older, so a restart there would lose the last turns: a
-# hand switch asks for a yes to that, and auto mode leaves the pane.
-echo '{} {}' > "$aswh/.claude-3/projects/-w/$aswsid.jsonl"
-aswlost="a restart would lose its conversation, as it does not go on under main: its copy of the conversation is not the same as this one"
+# #2902: 3 has a copy of its own, the same byte for byte: a resume from main's would make two
+# versions, so a hand switch asks for a yes to a new session, and auto mode leaves the pane.
+rm "$aswh/.claude-3/projects"; cp -r "$aswh/.claude/projects" "$aswh/.claude-3/projects"
+aswlost="a restart would lose its conversation, as main keeps its conversations in a folder of its own"
 is "#2902: a hand switch that would lose the conversation asks first" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: $aswlost: pass --yes=conversation to restart it anyway" \
     "$(asw_hand '0 own')"
 is "#2902: auto mode leaves a pane whose conversation a restart would lose, and logs why" \
     "kept|$aswleft $aswlost" "$(asw_auto)"
-echo '{}' > "$aswh/.claude-3/projects/-w/$aswsid.jsonl"
+rm -r "$aswh/.claude-3/projects"; ln -s ../.claude/projects "$aswh/.claude-3/projects"
 # #2986: m's question is open while the pane is restarted elsewhere, and then answered y: the board
 # hands over the claude of its question, whose pane process was 1
 asw_mark '1 own'

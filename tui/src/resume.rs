@@ -398,7 +398,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
 /// A session [`resuming`] found it can resume in its own pane, and what the resume leaves out.
 pub(crate) struct Resuming {
     id: String,
-    /// the file the resume reads
+    /// the file the resume reads and adds to
     transcript: std::path::PathBuf,
     folder: String,
     /// what the pane runs ([`resume_line`])
@@ -496,6 +496,16 @@ impl Resuming {
         })
     }
 
+    /// #2902: `Err` with why, unless the resume under account `next` reads `own`, the file the pane's
+    /// own account reads ([`one_file`](data::transcript::one_file)).
+    pub(crate) fn shared(&self, own: &std::path::Path, next: &str) -> Result<(), String> {
+        match data::transcript::one_file(own, &self.transcript) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(own_folder(next)),
+            Err(e) => Err(format!("the conversation's file under {next} cannot be read: {e}")),
+        }
+    }
+
     /// What the restart did, for the switch's line.
     pub(crate) fn did(&self) -> String {
         let left = if self.left_out.is_empty() {
@@ -507,12 +517,17 @@ impl Resuming {
     }
 }
 
+/// #2902: why a conversation does not go on under account `next`: its folder has none, or a copy.
+fn own_folder(next: &str) -> String {
+    format!("{next} keeps its conversations in a folder of its own")
+}
+
 /// #2902: what a restart of a pane under another account does to its conversation.
 pub(crate) enum Conversation {
     /// it has none yet, so a new session loses nothing
     None,
-    /// the new account's folder holds it, and the restart resumes it
-    Resumes(Box<Resuming>),
+    /// the restart resumes it, and the pane's own account reads the same file, at this path
+    Resumes(Box<Resuming>, std::path::PathBuf),
     /// a new session would start without it, or cockpit cannot tell, and why
     Lost(String),
 }
@@ -520,9 +535,9 @@ pub(crate) enum Conversation {
 /// #2902: [`Conversation`] of `read`'s claude in `pane` when it restarts under account `next`,
 /// whose recorded config dir is `config`, `""` for Claude Code's default. `None` only when the pane
 /// had no turn its hooks saw and its own account's folder, read whole, holds no transcript of its
-/// session. [`Resumes`](Conversation::Resumes) when [`resuming`] can resume it there and the
-/// transcript in `next`'s folder is the one of its own account ([`same`](data::transcript::same)):
-/// an older copy would drop the last turns. Anything else is [`Lost`](Conversation::Lost).
+/// session. [`Resumes`](Conversation::Resumes) when [`resuming`] can resume it there from the file its
+/// own account reads ([`Resuming::shared`]), so a switch back resumes it too. Anything else is
+/// [`Lost`](Conversation::Lost).
 pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str, config: &str) -> Conversation {
     let (id, layout) = (&read.pane.sess, read.layout.as_ref());
     if !crate::board::is_session_id(id) {
@@ -545,17 +560,17 @@ pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str
             ));
         }
     }
-    let resumes = resuming(pane, read, Some(config)).and_then(|r| {
-        let mine = crate::layout::restore::resumable(&own, id, &r.folder)?;
-        match data::transcript::same(&mine, &r.transcript) {
-            Ok(true) => Ok(r),
-            Ok(false) => Err("its copy of the conversation is not the same as this one".to_string()),
-            Err(e) => Err(format!("its copy of the conversation cannot be compared: {e}")),
-        }
-    });
-    match resumes {
-        Ok(r) => Conversation::Resumes(Box::new(r)),
-        Err(why) => Conversation::Lost(format!("it does not go on under {next}: {why}")),
+    // the usual case first, so its reason is the one a person reads
+    let theirs = data::account_dir(config, home.as_deref());
+    if theirs.is_some_and(|d| data::transcript::never_written(&d, id).is_ok_and(|none| none)) {
+        return Conversation::Lost(own_folder(next));
+    }
+    let resumes = resuming(pane, read, Some(config))
+        .and_then(|r| Ok((crate::layout::restore::resumable(&own, id, &r.folder)?, r)))
+        .map_err(|why| format!("it does not go on under {next}: {why}"));
+    match resumes.and_then(|(mine, r)| r.shared(&mine, next).map(|()| (mine, r))) {
+        Ok((mine, r)) => Conversation::Resumes(Box::new(r), mine),
+        Err(why) => Conversation::Lost(why),
     }
 }
 

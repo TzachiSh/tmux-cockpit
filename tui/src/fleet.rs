@@ -776,7 +776,7 @@ fn accounts_switch(
         state_seen = hand_yes(pane, by, doubt, loses.conversation.as_deref(), &loses.dropped)?;
         let none = profiles_none().map_err(|why| refused(&why))?;
         let start = match talk {
-            Conversation::Resumes(r) => Start::Resume(r),
+            Conversation::Resumes(r, own) => Start::Resume(r, own),
             Conversation::None | Conversation::Lost(_) => {
                 let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
                 if let Some(why) = folder_refused(&path) {
@@ -869,8 +869,13 @@ fn accounts_switch(
                     args.extend(crate::data::forget_claude(pane));
                     args
                 }
-                Start::Resume(r) => r.args(pane),
+                Start::Resume(r, _) => r.args(pane),
             };
+            // #2902: looked at again, as the login check above can take 10 s
+            if let Start::Resume(r, own) = &start {
+                r.shared(own, &next)
+                    .map_err(|why| format!("{pane} was not restarted under {next}: {}", conversation_why(&why)))?;
+            }
             // #2838: auto mode leaves a claude that may still run a background command, read from
             // /proc right before the restart, after a turn that ended in an error alone: after a
             // Stop its hooks' count of background shells holds it (Pane::busy). The claude is the one
@@ -884,7 +889,7 @@ fn accounts_switch(
             gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"), "switch")?;
             let why = match &start {
                 Start::New(_) => why,
-                Start::Resume(r) => {
+                Start::Resume(r, _) => {
                     r.shown(pane, &p.claude)
                         .map_err(|why| Unswitched::Unsure(format!("restarted under {next}, but {why}")))?;
                     format!("{why}; it {}", r.did())
@@ -1051,10 +1056,10 @@ enum Go<'a> {
 }
 
 /// #2902: how a restart starts the pane's claude: a new session in the pane's folder, or its
-/// conversation resumed.
+/// conversation resumed, with the file of it the pane's own account reads.
 enum Start {
     New(String),
-    Resume(Box<crate::resume::Resuming>),
+    Resume(Box<crate::resume::Resuming>, std::path::PathBuf),
 }
 
 /// #2902: what a restart under another account loses of the pane's session, which a person says yes
@@ -1069,7 +1074,7 @@ impl Loses {
     fn of(talk: &Conversation) -> Loses {
         let (conversation, dropped) = match talk {
             Conversation::None => (None, Vec::new()),
-            Conversation::Resumes(r) => (None, r.changes.clone()),
+            Conversation::Resumes(r, _) => (None, r.changes.clone()),
             Conversation::Lost(why) => (Some(why.clone()), Vec::new()),
         };
         Loses { conversation, dropped }
