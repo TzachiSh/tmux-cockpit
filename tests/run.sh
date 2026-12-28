@@ -1966,9 +1966,20 @@ is "#3009: a sweep whose /proc has another process by the pane's pid ends no sta
     "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}|#{@cockpit_claude_pid}')"
 gn_under "$(gn display -p '#{pid}')"
 is "#2711: a sweep ends the state of a pane whose mark names another start, and leaves a live one's" \
-    "rc=0||||0|2|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+    "rc=0||||1|2|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
-        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn display -p -t b: '#{@panestate}')|$(gn_done)"
+        gn show -gv @cockpit_fleet_nb_in | grep -cxF "$(gn display -p '#{S:#{?#{m/r:^[bd]$,#{session_name}},#{session_id} ,}}')")|$(gn show -gqv @cockpit_fleet_nb)|$(gn display -p -t b: '#{@panestate}')|$(gn_done)"
+# Two sessions of one group share a's window: its agent waits and goes on, then b's starts to wait.
+gn_away() {
+    gn run-shell -t "$1:" "$(tq "$COCKPIT_TUI_BIN") state $2 #{pane_id}"
+    gn display -p -t a: '#{E:@cockpit_away}'; gn display -p -t a2: '#{E:@cockpit_away}'
+}
+for s in a c d e; do gn set -pu -t "$s:" @panestate; done
+gn source-file "$DIR/scripts/lib/statusbar.conf" \; set -g @cockpit_agents_glob '|sleep|' \; \
+    new-session -d -t a -s a2 >/dev/null 2>&1
+gn_away a needs-input >/dev/null; gn_sweep >/dev/null
+is "#3097: each session of a group says that an agent waits elsewhere, and not when none does" \
+    "-w-w" "$(gn_away a running | tr -d '\n')-$(gn_away b needs-input | paste -sd-)"
 gn kill-server >/dev/null 2>&1
 fi
 
@@ -4045,20 +4056,33 @@ printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_A
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
-# #2838: auto mode's restart reads the pane's claude by its process name in /proc, which exec -a
-# leaves as the command's own, so a pane auto mode restarts runs python3 through a link named
-# claude, as the account mod blocks' panes do: its process is then named claude too. python3 runs
-# as itself under any name, where a multicall coreutils (uutils, as Ubuntu 26.04 ships) refuses a
-# link named claude to sleep or tail, and it reaps no child it did not start, so a sleep the pane's
-# shell started before the exec stays a zombie once stopped. The pane no longer ends with the
-# suite: end_block kills its server, as for the account mod block.
-ln -s "$(command -v python3)" "$aswd/claude"
-aswpane="exec -a claude $(tq "$aswd/claude") -c 'import time; time.sleep(14400)'"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/2"
+# a resume keeps the flags of the pane's claude, and it cannot read tail's of SUITE_PANE (#2902)
+ln -s "$(command -v python3)" "$aswd/claude"
+aswpane="exec -a claude $(tq "$aswd/claude") -c 'import time; time.sleep(14400)'"
+# <session> [config dir]: a claude whose SessionEnd comes 1 s after a switch ended it, by the real
+# agent-state, and then a mark of its account mod, whose exit goes to out.end (#3070)
+cat > "$aswd/late.sh" <<ASWLATE
+export COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")
+[ -z "\$2" ] || export CLAUDE_CONFIG_DIR="\$2"
+late() {
+    sleep 1
+    printf '{"hook_event_name":"SessionEnd","session_id":"%s","reason":"other"}' "\$1" |
+        CLAUDE_PID=\$\$ $(tq "$DIR/scripts/agent-state") sub-end
+    $(tq "$DIR/scripts/agent-state") account-mod "\$TMUX_PANE" on 2 2>/dev/null
+    echo \$? > $(tq "$aswd/out.end")
+    exit
+}
+trap 'late "\$1"' HUP
+while :; do sleep 0.1; done
+ASWLATE
+mkdir -p "$aswd/late"; cp /bin/bash "$aswd/late/claude"
+aswlate="$(tq "$aswd/late/claude") $(tq "$aswd/late.sh")"
+aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
 # The folder reaches each pane's shell in the server's environment, never in its command string.
 ASWF="$aswf" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ASW" -f /dev/null -- -d -s t -x 120 \
-    -y 30 -c "$aswd" "cd \"\$ASWF\" && $aswpane"
+    -y 30 -c "$aswd" "cd \"\$ASWF\" && exec $aswlate $aswsid"
 aswp=$("$TMUX_REAL" -L "$ASW" display -p -t t: '#{pane_id}' 2>/dev/null)
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' >/dev/null
 aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
@@ -4071,7 +4095,6 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
 # command these panes run: with none the switch cannot tell whether a claude runs on 3, and says
 # so (#2056).
 # the accounts share one projects folder, which holds the done pane's session
-aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
 mkdir -p "$aswh/.claude/projects/-w"; echo '{}' > "$aswh/.claude/projects/-w/$aswsid.jsonl"
 ln -s ../.claude/projects "$aswh/.claude-2/projects"; ln -s ../.claude/projects "$aswh/.claude-3/projects"
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
@@ -4095,7 +4118,7 @@ asw_own() {
 asw_own 0
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
-        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
+        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$@" 2>&1
 }
 aswwhy="cockpit-tui: accounts: $aswr is running a turn:"
 is "accounts switch leaves a pane that is running a turn (#1725)" \
@@ -4107,12 +4130,30 @@ is "a pane whose claude has not loaded the account mod restarts, and stderr says
 cockpit-tui: accounts: $aswp restarts under 3, not through the account mod: its claude has not loaded the account mod; it resumed session 3f2a9c0d" \
     "$(asw_run "$aswp")"
 until_file "$aswd/out" '?*'
-# the stub writes no @cockpit_cfg, as an account with no cockpit hooks: the switch's own call names it
+until_file "$aswd/out.end" '?*'
+# the stub writes no @cockpit_cfg, as an account with no cockpit hooks: the switch's own call names
+# it, and the late SessionEnd of the claude on main leaves that name
 is "the switch resumes the pane's session under 3, in its folder, with no login variable, and the pane names 3 (#1725, #2902)" \
     "$aswh/.claude-3|$aswf|--resume $aswsid|none|$aswh/.claude-3" \
     "$(cat "$aswd/out" 2>/dev/null)|$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_cfg)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+# #3070: that late claude under 2, and a new session under main that runs no hook of cockpit's. What
+# the switch and the new claude wrote on the pane stays: the state the stub sets, and no config dir
+# of 2's. The old claude's account mod then marks a bill, which exits 3 and leaves no mark.
+rm -f "$aswd/out.end"
+aswl=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "exec $aswlate 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5f $(tq "$aswh/.claude-2")" 2>/dev/null)
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswl" '#{pane_current_command}' >/dev/null
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswl" @panestate done \; set -p -t "$aswl" @cockpit_cfg "$aswh/.claude-2" \; \
+    set -p -t "$aswl" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5f >/dev/null 2>&1
+aswhold=$aswp aswp=$aswl; asw_own 0; aswp=$aswhold
+rm -f "$aswd/out"; asw_run "$aswl" --yes=conversation >/dev/null
+until_file "$aswd/out" '?*'
+until_file "$aswd/out.end" '?*'
+is "#3070: a late SessionEnd of the claude a switch ended leaves the new claude's pane" "3|running|||" \
+    "$(cat "$aswd/out.end" 2>/dev/null)|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswl" '#{@panestate}|#{@cockpit_cfg}|#{@cockpit_session}|#{@cockpit_bill_said}' 2>/dev/null)"
+"$TMUX_REAL" -L "$ASW" kill-pane -t "$aswl" >/dev/null 2>&1
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
 "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $aswpane" \; \
@@ -4133,9 +4174,9 @@ until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_cu
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
 # <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, which runs
-# nowhere, running ASW_CMD when set, else aswpane. For `<0|1> own` both name the pane's own claude.
+# nowhere. For `<0|1> own` both name the pane's own claude.
 asw_mark() {
-    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; $aswpane" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
         set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
@@ -4177,7 +4218,14 @@ aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under
 is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
     "kept|$aswleft it holds unsent or queued text$aswrule" \
     "$(asw_draft '1 own')"
-# The draft gate left auto mode's spent mark on the pane. The hand switch below starts from a pane
+# #2838: a turn that fails lists no background work, so auto mode restarts nothing after one, though
+# the box is empty, and the board names m by the spent mark.
+asw_mark '0 own'
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate error \; set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
+is "#2838: auto mode restarts no claude whose turn ended in an error, and marks the pane spent" \
+    "kept|$aswleft its turn ended in an error, so background work may still run; auto mode restarts no pane after an error, and m restarts it by hand|1" \
+    "$(asw_auto)|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{?@cockpit_spent,1,0}' 2>/dev/null)"
+# The hold left auto mode's spent mark on the pane. The hand switch below starts from a pane
 # with none.
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
 # #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
@@ -4685,7 +4733,8 @@ av_hook() {                   # av_hook <type>: a front end's relayed notificati
         env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
-av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
+# a hook's call starts with the test of its claude (#3070), and run-shell comes after it
+av_runs() { grep -c '^-u .*; run-shell -b ' "$AVLOG"; }
 av_published() {              # the published pid is a live poller
     local p; p=$(av_tm show-option -gqv @cockpit_poll_pid)
     [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
@@ -5574,7 +5623,7 @@ cqreset() {
     [ -z "$3" ] || a+=(\; set -p -t "$CQP" @panestate_msg "$3")
     [ -z "$4" ] || a+=(\; set -p -t "$CQP" @panestate_ask "$4")
     [ -z "${5:-}" ] || a+=(\; set -p -t "$CQP" @panestate_since "$5")
-    for k in review snb sne nb ne fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
+    for k in review nb ne nb_in ne_in fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
     a+=(\; set -g @cockpit_fmt_state '#{?#{@panestate},#{@panestate},idle}')
     cqt "${a[@]}"
 }

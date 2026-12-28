@@ -93,7 +93,7 @@ in cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
 by `tui_log` in `scripts/lib/xdg.sh` (#2699). Under Claude Code's env scrub a
 hook names it only once `scrub_state` took the tmux server's folder
 (`hook_log` in `scripts/lib/hook.sh`): agent-context takes none, so its verb
-logs only to a `COCKPIT_LOG` already in their environment. Each line starts with
+logs only to a `COCKPIT_LOG` already in its environment. Each line starts with
 the time in microseconds since 1970, which `date -d @$((<stamp> / 1000000))`
 reads. The lines:
 - `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format

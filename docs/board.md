@@ -251,7 +251,7 @@ over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
 own state, the other sessions go on, and the read is used when it lands.
 
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
-lost, a background command its claude started may still run (#2838) or its claude runs in a sandbox (#3037), reads `spent` after its
+lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` after its
 badge, in the error role, and its tile reads `spent · m switches` after the account's name, while
 `m` is offered on it. A narrow tile drops the model and the context first, then the allowance, then
 the account's name, and shows the context alone only where not even the notice fits. A row too

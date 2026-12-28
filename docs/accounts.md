@@ -316,9 +316,9 @@ new account.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod
-one turn's requests go out on one account. Its hooks' `done` is between turns, and so, for auto
-mode, is their `error`, which is how a turn that hits its limit ends. Auto mode moves nothing
-else. For the switch by hand and the board's `m`, a claude whose hooks set no state, or `error`,
+one turn's requests go out on one account. Its hooks' `done` is between turns, and so is their
+`error`, which is how a turn that hits its limit ends. Auto mode moves nothing
+else, and after an `error` it restarts nothing ([Auto mode](#auto-mode)). For the switch by hand and the board's `m`, a claude whose hooks set no state, or `error`,
 may still run a background command: Esc fires no `Stop` to count them in `@cockpit_bg`, nor
 does a claude that has had no prompt yet, and a turn that ends in an error fires `StopFailure`,
 which counts none either (#2671). Such a claude moves through the account mod, which ends nothing,
@@ -336,7 +336,7 @@ Restart anyway?`. Without `--yes=text` or `--yes` the switch by hand refuses wit
 `%N was not restarted: it holds unsent or queued text, and a restart loses any such text: pass
 --yes=text to restart it anyway`, before it asks claude for a login, and its restart then runs only
 while the mark still reads `0`, tested in the restart's own tmux call. That call also wants
-`@panestate` to read `done` or `error`, as auto mode's restart does, or after a yes to the
+`@panestate` to read `done` or `error`, or after a yes to the
 background what the switch read, a claude with no state from its hooks or a turn Esc cut included.
 With a yes to text nothing is tested in the restart's own call, so a turn that starts right then is
 cut off. A yes covers only what it names, as the board passes the one its question asked. With both
@@ -417,7 +417,7 @@ A pane with a bill files no reading, so the mod says when the billed account rea
 limit (<https://code.claude.com/docs/en/errors>). It closes the account for every pane, for the
 seconds in the answer's `retry-after`, 8 days at most, or for an hour when that header gives no such
 number. The switch, `m` and auto mode then pass over the account, and `cockpit-tui accounts` and the
-picker say `closed 2h10m`. Auto mode moves the pane itself at the end of its failed turn. The time
+picker say `closed 2h10m`. At the end of its failed turn auto mode moves the pane through the mod, and restarts none (#2838). The time
 opens the account again: one still at its limit then costs one failed turn, which closes it again.
 Another login in the account's folder opens it too, as the limit was the old login's. So does
 deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
@@ -534,8 +534,8 @@ set -g @cockpit_switch auto
 ```
 
 At each turn end of a pane's own claude, done or stopped on an error, its hook has tmux run
-`cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals and the
-draft mark's below, but only when the pane's account is closed, by its kept reading or by a plan
+`cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals and those
+below, but only when the pane's account is closed, by its kept reading or by a plan
 limit the account mod saw. A pane whose
 account is open, or that the board names no account for, stays, and nothing is said. A reading that
 cannot be read, or that is no reading, leaves auto mode unable to tell, so the pane stays and the
@@ -567,7 +567,7 @@ writes `@cockpit_draft` on its pane, never the text: `1 <pid>:<start>` while the
 text or a prompt the person sent while a turn ran waits in Claude Code's queue, and
 `0 <pid>:<start>` when neither does, each naming the claude the mod runs in as `@cockpit_claude_pid`
 does. Auto mode restarts a pane only while the mark reads `0` for the claude in
-front, `@cockpit_claude_pid` names that claude too, and `@panestate` reads `done` or `error`, all read
+front, `@cockpit_claude_pid` names that claude too, and `@panestate` reads `done`, all read
 in the same tmux call as the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
@@ -579,28 +579,13 @@ A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
 loads the mod too, and writes no mark there: the mod writes through `agent-state account-mod <pane>
 draft`, behind the launch gate the hooks ask (#2797).
 
-Auto mode restarts no pane whose claude may still run a background command (#2838). A turn that
-fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no hook
-state says whether one still runs. Right before the restart, after the switch's second read, auto
-mode reads the processes in /proc of the claude its `@cockpit_claude_pid` names. Each child of it that
-leads its own session is a background command. A shell Claude Code backgrounds and a command monitor
-do. Its MCP servers and helpers stay in its session, a process one of them starts in a session of
-its own (a browser an MCP server opens) is not a child of the claude and does not count, and a child
-that ended, gone from /proc or not yet reaped, runs nothing. After a turn that ended well, a `Stop`
-counted the background shells, so auto mode reads no processes then. Such a command survives the
-restart, but claude loses track of it, so the pane stays, and the log says why: `... was not
-restarted under <b>: a background command it started is still running (1), and a restart would lose
-track of it; auto mode restarts no pane whose claude may still run a background command, and m
-restarts it by hand`. A pane whose processes cannot be read stays too, with `cannot tell whether a
-background command it started still runs: <why>`, and so does one whose claude cannot be read. A background
-subagent or a WebSocket monitor runs no process of its own, so this read does not see one. A
-subagent holds the pane already (above). A move through the account mod restarts nothing and reads
-no processes, and neither does the switch by hand. When such a command ends by itself, Claude Code
-wakes the session with a prompt that carries its task notification (#1562, [Background
-work](how-it-works.md#background-work)): that turn fails on the limit too, and its `StopFailure`
-runs auto mode again, with nothing left to hold the pane. A command the person stops in `/tasks`
-wakes nothing (#1565), so then the pane waits for its claude's next turn end, the account's next
-closing edge, or `m`.
+Auto mode restarts no pane whose turn ended in an error, a usage limit included (#2838). Such a turn
+fires `StopFailure`, whose hook gets no list of the background tasks, so a background command, a
+workflow or a monitor may still run, and a restart would end it or lose track of it. The pane stays,
+and the log says why: `... was not restarted under <b>: its turn ended in an error, so background
+work may still run; auto mode restarts no pane after an error, and m restarts it by hand`. So when a
+turn fails on its limit, auto mode moves the pane through the account mod, or you press `m`. After a
+turn that ended well, a `Stop` listed those tasks, and auto mode restarts the pane.
 
 A restart ends the pane's shell, so no switch restarts a claude whose shell also holds another agent,
 stopped with ^Z or in the background (#2975). `m` and `accounts switch` refuse and name it, with no
@@ -624,32 +609,31 @@ request, and the switch then keeps the conversation. The log says `its account m
 has no loaded mark of it yet`. `m` restarts such a claude.
 
 A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
-lost, by a background command its claude may still run (#2838, above), or by its claude's sandbox (#3037, above), says so: its tile reads
+lost, by a turn that ended in an error (#2838, above), or by its claude's sandbox (#3037, above), says so: its tile reads
 `spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
 word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and
-the claude it read the draft mark for, or for a background command the claude its
+the claude it read the draft mark for, or after an error the claude its
 `@cockpit_claude_pid` names, as `1793700000 4:5`. It writes it only while the pane's `@cockpit_bill`
 reads what auto mode read when it decided, so a move through the account mod in between leaves none.
 A turn that started writes none. The board shows the words only for that claude, which tmux tests in
 the board's own read, only before that end, which must be digits alone, and only while `m` is
 offered on the pane: a pane that runs a turn shows none. The pane's next auto run drops the mark,
-and so do a switch by `m` and a restart. An edit or a change that empties the box writes the draft
+and so do a switch by `m` and a restart. A run that finds the pane changed right before its write leaves
+the mark as it is, since another run may have written it by then. An edit or a change that empties the box writes the draft
 mark's `0` over its `1`. 10 s after that write, with no edit since and the box still empty, the mod
 asks for that run through `agent-state request retry %N`: the Stop's account-auto, when the switch
 is set, the pane reads `done` or `error`, and its spent mark names its own claude. The run tests
 the pane again as it restarts it. The wait lets a person who empties the box to type anew keep the
 new text, and it lets a spent mark auto mode writes after it read the `1` land first. A clear keeps the `1` (below), so it asks
-for no retry. On a pane a background command holds, that run finds the command still running and
-leaves the pane again. A box that still holds text keeps the spent mark until the pane's next turn
+for no retry. On a pane whose turn ended in an error, that run leaves the pane again, unless the
+account mod can move it by then. A box that still holds text keeps the spent mark until the pane's next turn
 end or the account's next closing edge. A claude that ends, or another that starts, changes
 `@cockpit_claude_pid`, so the mark shows nothing then. The board does not read the account's kept
 reading, so an account that opens again before that end, as by a reset its reading did not foresee,
 keeps the words until then, and `m` still switches the pane. The other accounts may close in that
 time too, and then `m` finds no open account to move the pane to.
 
-Some gaps stay. A background command started after auto mode reads the claude's processes and before
-tmux restarts the pane is not seen, and neither is a daemon whose shell ended first, as it is no
-longer the claude's child. A key pressed after the call reads the mark and before tmux restarts the
+Some gaps stay. A key pressed after the call reads the mark and before tmux restarts the
 pane is not seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a
 submit, a clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps
 a `1`. A prompt the person sends, typed, through Remote Control or as a Slack ping, at idle too,

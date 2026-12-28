@@ -115,6 +115,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | R on a billed pane bills it to the same account again, and leaves one whose token file the mod would refuse | `a_restart_bills_the_pane_to_the_account_it_billed_before` | tui/tests/resume.rs |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
+| 6 | A late hook of the claude R ended changes nothing on the pane (#3070) | `a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane` | tui/tests/resume.rs |
+| 6 | Nor does a late hook or account mark of the claude a switch ended (#3070) | `#3070: a late SessionEnd of the claude a switch ended leaves the new claude's pane` | tests/run.sh |
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
 | 6 | A yes to m's question restarts only the claude the question was about | `#2986: a yes to m's question leaves a claude that came after the question` | tests/run.sh |
 | 6 | A killed claude's empty prompt box is not taken for that of the claude back in front | `#2983: a hand switch does not take the empty box of a killed claude for that of the one in front` | tests/run.sh |
@@ -133,11 +135,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | Auto mode leaves a billed account at its plan limit, and keeps the session | `#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude` | tests/run.sh |
 | 6 | A billed account's plan limit closes it, and a short throttle does not | `a plan limit closes the account until its retry-after` | mods/cockpit-events/tests/account.test.ts |
 | 6 | The draft mark's `auto` and `retry` requests start auto mode only on a pane whose turn is over, and `retry` only on its own claude's spent mark | none yet |  |
-| 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
+| 6 | Auto mode restarts no claude whose turn ended in an error, as its background work may still run | `#2838: auto mode restarts no claude whose turn ended in an error, and marks the pane spent` | tests/run.sh |
 | 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
+| 7 | Needs-you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
 | 7 | Needs-you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |

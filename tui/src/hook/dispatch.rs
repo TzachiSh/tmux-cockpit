@@ -24,7 +24,8 @@ use std::time::Instant;
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
 /// dropped), and so the start note and the reminder each of them plans (#2672, #3064), the tmux calls the plugins made
-/// themselves ([`super::plugin::Effects::calls`]), and
+/// themselves ([`super::plugin::Effects::calls`]), whether the kept pane writes take an agent's
+/// name off ([`super::plugin::Effects::unnamed`]), and
 /// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
@@ -37,6 +38,7 @@ pub struct Run {
     pub notes: Vec<(&'static str, crate::msg::Note)>,
     pub reminders: Vec<(&'static str, crate::msg::Reminder)>,
     pub calls: u32,
+    pub unnamed: bool,
     pub ran: Vec<Ran>,
 }
 
@@ -124,6 +126,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 let kept_in = folders(&kept, set || st, st, woke || st);
                 run.ops.extend(kept);
                 if set {
+                    run.unnamed |= fx.unnamed;
                     run.tmux.extend(fx.tmux);
                 }
                 if g.sets() {
@@ -285,10 +288,10 @@ pub fn sub(
             _ => None,
         })
     });
-    // an ended claude's name goes with it, and so its window's (#3064)
+    // an agent's name goes at its claude's end and at another one's start, and so its window's (#3064)
     let gone = cx.pane.filter(|_| {
         use crate::panestate::{End, Req};
-        r.state.iter().any(|s| matches!(s, Req::Ended(e, ..) if *e != End::Keep))
+        r.unnamed || r.state.iter().any(|s| matches!(s, Req::Ended(e, ..) if *e != End::Keep))
     });
     let relay = cx.pane.is_some()
         && r.state
