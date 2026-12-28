@@ -5454,6 +5454,35 @@ is "and no payload ran" "none" "$(fe_ran)"
 rm -rf "$FED"
 fi
 
+echo "== settings check names each wrong value, two keys on one letter and a misspelt name (#3119) =="
+if need_tmux "settings check"; then :; else
+SEK="cockpit-set-$$"; SOCKS="$SOCKS $SEK"; SED=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SED/state"
+sek() { "$TMUX_REAL" -L "$SEK" "$@"; }
+HOME="$SED" XDG_STATE_HOME="$SED/state" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$SEK" -f /dev/null -- -d -s s -x 120 -y 30 -c "$SED" 'exec sleep 300'
+sek run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+SEE="$(sek display -p '#{socket_path},#{pid},0')"
+se_check() { HOME="$SED" TMUX="$SEE" "$COCKPIT_TUI_BIN" settings check 2>&1; }
+is "a load with nothing set gives no line, so no option of cockpit's own is called misspelt" \
+    "loaded 0:" "$(sek show -gqv @cockpit_fmt_v | grep -q . && printf loaded; r=$(se_check); echo " $?:$r")"
+for se_o in 'panel_mode phone' 'trace yes' 'switch Auto' 'warn_5h 300' 'panel_key a b' 'statusbar no' \
+    'panl_key x' 'board_key s'; do sek set -g "@cockpit_${se_o%% *}" "${se_o#* }"; done
+is "each wrong value is named, the misspelt name with the nearest one, and a wrong trace word fails" \
+    "fail trace,warn panel_key,warn panel_mode,warn panl_key,warn sessions_key,warn statusbar,warn switch,warn warn_5h, 1" \
+    "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
+$(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
+# the popup's size is judged in bash and in the table
+is "and a popup size is wrong for the check just when bash refuses it" "" "$(
+    . "$DIR/scripts/lib/fmt.sh"
+    for v in 100 70% 0 007 % 7a 70%% -5 '7 0' 5.5; do
+        sek set -g @cockpit_popup_width "$v"
+        popup_cells se_n "$v" 100 && a=0 || a=1
+        [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
+    done)"
+end_block "$SED" -L "$SEK"
+unset SEK SED SEE se_o; unset -f sek se_check
+fi
+
 echo "== a claude names its own pane (#3064) =="
 # Two stand-ins, a script whose bash is a copy named claude, each in a pane of a private server. Each
 # sends its SessionStart, runs the lines of its fifo as a claude's Bash tool would, and sends its

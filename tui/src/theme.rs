@@ -58,7 +58,7 @@ fn light_set(opts: &str) -> bool {
     }
 }
 
-fn hex(s: &str) -> Option<Color> {
+pub(crate) fn hex(s: &str) -> Option<Color> {
     let h = s.trim().trim_matches('"').trim_start_matches('#');
     if h.len() != 6 {
         return None;

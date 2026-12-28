@@ -85,9 +85,14 @@ impl Effort {
         }
     }
 
-    /// `word` if it is one of the CLI's, exactly; anything else is `medium`.
+    /// `word` if it is one of the CLI's, exactly.
+    pub fn named(word: &str) -> Option<Effort> {
+        Effort::ALL.into_iter().find(|e| e.as_str() == word)
+    }
+
+    /// [`Effort::named`]; anything else is `medium`.
     pub fn read(word: &str) -> Effort {
-        Effort::ALL.into_iter().find(|e| e.as_str() == word).unwrap_or_default()
+        Effort::named(word).unwrap_or_default()
     }
 
     /// The panel's effort, from `COCKPIT_PANEL_EFFORT` (`@cockpit_panel_effort`): the one

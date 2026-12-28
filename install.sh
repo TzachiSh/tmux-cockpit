@@ -617,6 +617,22 @@ set*\ @catppuccin_window_current_text\ *)
         esac
     fi
 
+    # Each wrong value, two keys on one letter and a misspelt name (#3119), by the board's own table
+    # and rules. A board with no such verb gets stale_fix's line.
+    if ! tui_gate settings; then :
+    elif ! ask_tmux show -gqv @cockpit_agents; then row skip settings "$NO_SRV"
+    else
+        found=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" settings check 2>&1)
+        frc=$?
+        if tui_stale "$frc" /dev/stdin <<< "$found"; then stale_fix; row warn settings 'not checked' "$REPLY"
+        elif [ "$frc" = 124 ]; then tui_silent "settings check"; row warn settings 'not checked' "$REPLY"
+        elif [ "$frc" != 0 ]; then row warn settings 'not checked' "${found#cockpit-tui: }"
+        elif [ -z "$found" ]; then row ok settings 'no wrong value'
+        else
+            while IFS=$'\t' read -r lvl opt why use; do row "$lvl" settings "$opt $why:" "$use"; done <<< "$found"
+        fi
+    fi
+
     printf '\n'
     case "$worst" in
         0) printf 'ok\n' ;;
