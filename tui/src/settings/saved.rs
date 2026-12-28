@@ -244,7 +244,7 @@ fn reload() -> Result<&'static str, String> {
     match tmux_write_said(&["run-shell", "exec \"${TMUX_COCKPIT_DIR:?}/cockpit.tmux\""]) {
         Ok(_) => Ok("now"),
         // the server runs it on
-        Err(WriteError::NoAnswer(_)) => Ok("when the reload ends, which still runs"),
+        Err(WriteError::Late(_)) => Ok("when the reload ends, which still runs"),
         Err(e) => Err(format!("saved, and it counts from the next reload on: {e}")),
     }
 }
