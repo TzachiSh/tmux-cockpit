@@ -177,7 +177,7 @@ impl Shelf {
 
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) {
         let empty = if self.saved.is_empty() {
-            "nothing yet: ^T on an entry of the History makes one".into()
+            "nothing yet: \"Reuse it\" on a written prompt makes one".into()
         } else {
             format!("no match for \"{}\"", self.pick.query)
         };

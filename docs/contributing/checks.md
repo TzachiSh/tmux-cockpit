@@ -88,7 +88,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
-| 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
+| 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes and the places picked by hand come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |

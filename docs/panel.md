@@ -209,7 +209,6 @@ entry written before the panel kept the window's name shows its project alone.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
   keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
   deleted and the panel says so.
-- `^T` makes a [template](#templates) of the entry.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`. It can be deleted, not pinned.
 
@@ -263,10 +262,8 @@ never deletes it and leaves it out.
 ## Templates
 
 A template is a prompt with named places, for the values that differ between
-projects. [Reuse it](#reuse-it) has Claude find them. `^T` on an entry of
-the History opens a form on its text to do it by hand, with no model. The folder the
-entry was written in is proposed as the first place, when the text holds it. You add
-the others.
+projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
+pick them yourself, with no model. `^E` on a saved one opens it in this form:
 
 - `a` adds a place: type the words as the text has them, which is shown under the box. `Enter`
   then goes on to its name, its question and its default.
@@ -287,7 +284,7 @@ the others.
 - When the line's project, or every project, has a template of that name
   already, `^S` asks, and only a second `^S` replaces it. If that file changed in between,
   it asks again.
-- `Esc` goes back to the History, and asks first when you changed something.
+- `Esc` goes back to the list, and asks first when you changed something.
 
 **The Templates tile on Home** lists the templates of the project the pane is in, then
 those for every project, each part by name. A row starts with its mark, `project` or
@@ -361,8 +358,7 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
   changed meanwhile, nothing is saved and the panel asks again.
 - The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
   History. With no places, or when the History does not hold your text, the panel goes back to it.
-- "Add a place" opens the form above, where `^S` saves. A name that no template can have stays in
-  its box, and the panel says so.
+- "Add a place" is for words [you pick yourself](#a-place-by-hand).
 - `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
   off, nothing is changed and `Enter` tries again.
 - `Esc` on the changes asks before it drops them, or a name you typed. A panel that closes keeps
@@ -370,6 +366,24 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
+
+### A place by hand
+
+"Add a place" is on the changes, and in More on a written text, one opened from the History and a
+template with no places. From More it starts with no changes, and no model is called.
+
+- The arrows move by word, and `Shift` with an arrow takes more words. In tablet mode you tap the
+  first word and then the last one, and a swipe between them only scrolls. The marks around the
+  words stay in the text.
+- "Make it a place" asks for its name and its question, and "Starts with" has the words you picked.
+  This window's own folder, project or branch gets that name, and the pane fills it.
+- The words become the place wherever they stand as whole words. The button says how many times
+  that is.
+- Words that are in a place already can't be picked, and a secret has a place from the start. Take a
+  change back first to pick its words anew. While your new place has them, the old change stays in the
+  list and can't be put back in. The panel says which place that is.
+- It is one more change in the list, to correct or take back. "Try again" keeps it. Where Claude's
+  new answer has a change of the same words, that one comes in as taken back.
 
 ### A template with no places
 
@@ -1373,13 +1387,13 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 4 of the panel's state file: a `cockpit-panel-state 4` line,
+It is version 5 of the panel's state file: a `cockpit-panel-state 5` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Six more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `kept`, when the History has the text of the run; `form`, the template form, when the view is one; `reuse`, a text's
-changes with Claude's reply, each as it was corrected or taken back, and what is typed in an open one and for
+changes with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
 boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
