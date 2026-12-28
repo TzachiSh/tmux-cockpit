@@ -36,6 +36,7 @@ impl Picks {
             match part {
                 Part::New(e) if e.is_place() => p.shown.push_str(&format!("{}{}{}", marks[0], spaced(&e.new), marks[1])),
                 Part::New(e) => p.shown.push_str(&e.new),
+                Part::Back(text) => p.shown.push_str(text),
                 Part::Kept(text) => {
                     let base = p.shown.len();
                     let one = |w: Range<usize>| Word {

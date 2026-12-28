@@ -2,9 +2,8 @@
 //! default. The places named folder, project and branch start with this pane's own. No model is
 //! called, and nothing here writes a file.
 use super::action::{Obj, num, sanitize, text, tuple};
-use super::again::About;
 use super::app::{boundary, edit};
-use super::template::{Act, FILE_MAX, Form, Id, Row};
+use super::template::{FILE_MAX, Form, Id, Row};
 use crate::board::read_small;
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
@@ -64,12 +63,12 @@ impl Fill {
     /// The template `id`, whose file holds `file`, in the window `here`. What it does not know
     /// leaves its box empty: the template's own is another project's.
     pub fn new(id: &Id, file: String, here: &Here) -> Result<Self, String> {
-        let form = Form::edit(id, file.clone())?;
+        let form = Form::read(id, &file)?;
         let first = |r: &Row| match form.own(r) {
             Some(own) => sanitize(here.get(own)).replace('\n', " "),
             None => r.default.clone(),
         };
-        let answers = form.rows.iter().map(first).map(Answer::new).collect();
+        let answers = form.rows().iter().map(first).map(Answer::new).collect();
         Ok(Self {
             form,
             from: (id.clone(), file),
@@ -91,7 +90,7 @@ impl Fill {
 
     /// The template when it has no places (#3164): it opens on its text, as there is nothing to fill in.
     pub fn fixed(&self) -> Option<&Form> {
-        self.form.rows.is_empty().then_some(&self.form)
+        self.form.rows().is_empty().then_some(&self.form)
     }
 
     /// Its file as it was opened.
@@ -99,9 +98,9 @@ impl Fill {
         &self.from.1
     }
 
-    /// Each place, all of them in the text: [`Form::edit`] refuses a file with one that is not.
+    /// Each place, all of them in the text: [`Form::read`] refuses a file with one that is not.
     pub fn rows(&self) -> &[Row] {
-        &self.form.rows
+        self.form.rows()
     }
 
     /// Where the answer `i` comes from, for the person to see which are another project's.
@@ -151,8 +150,9 @@ impl Fill {
         self.answers.iter().filter(|a| a.asked).count()
     }
 
-    /// Any key but Enter. Gives how many characters the box had no room for.
-    pub fn key(&mut self, k: KeyEvent, ctrl: bool) -> Result<usize, Act> {
+    /// Any key but Enter. Gives how many characters the box had no room for. `Err` leaves, or asks first in
+    /// these words.
+    pub fn key(&mut self, k: KeyEvent, ctrl: bool) -> Result<usize, Option<String>> {
         let n = self.answers.len();
         match k.code {
             KeyCode::Esc if self.touched => {
@@ -161,9 +161,9 @@ impl Fill {
                 } else {
                     "esc again drops them, any other key stays"
                 };
-                return Err(Act::Ask(About::FormLeave, format!("your answers are not used yet: {how}")));
+                return Err(Some(format!("your answers are not used yet: {how}")));
             }
-            KeyCode::Esc => return Err(Act::Leave(None)),
+            KeyCode::Esc => return Err(None),
             KeyCode::Tab | KeyCode::Down if n > 0 => self.sel = (self.sel + 1) % n,
             KeyCode::BackTab | KeyCode::Up if n > 0 => self.sel = (self.sel + n - 1) % n,
             _ => return Ok(self.typed(|text, cur| edit(text, cur, k, ctrl, false))),

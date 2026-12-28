@@ -307,8 +307,6 @@ pub enum View {
     Entry {
         scroll: usize,
     },
-    /// A template made from an entry (#2922), in [`App::form`].
-    Form,
     /// ^B from Compose (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -484,7 +482,6 @@ pub struct Seen {
     question: Option<(usize, bool)>,
     /// The panel's own question, by its number.
     asked: Option<usize>,
-    form: Option<super::template::Shape>,
     /// The empty answers of a template it was told of.
     gaps: usize,
     help: bool,
@@ -530,8 +527,6 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
-    /// The sign of the template form: how its call ended, until the next key there.
-    form_sign: &'static str,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -626,8 +621,6 @@ pub struct App {
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
     pub cells: RefCell<Vec<words::Cell>>,
-    /// The template being made, while [`View::Form`] is on screen.
-    pub form: Option<Form>,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
@@ -684,7 +677,6 @@ impl App {
             pending: false,
             req: None,
             started: None,
-            form_sign: "open",
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -729,7 +721,6 @@ impl App {
             changes: None,
             history: None,
             past: None,
-            form: None,
             reuse: None,
             written: None,
             kept: false,
@@ -907,11 +898,8 @@ impl App {
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run, self.before) = (h.view, h.busy_back, h.run, h.before);
-        (self.form, self.fill, self.reuse) = (h.form, h.fill, h.reuse);
+        (self.fill, self.reuse) = (h.fill, h.reuse);
         self.compose_back = h.compose_back;
-        if let Some(f) = &mut self.form {
-            f.tablet = self.tablet;
-        }
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -1061,7 +1049,7 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        if self.again.take().is_some_and(|q| q.about.spends(KeyEvent::from(KeyCode::Null))) {
+        if self.again.take().is_some_and(|q| q.about.spends()) {
             return;
         }
         let was = match &self.view {
@@ -1082,10 +1070,6 @@ impl App {
                 None => return,
             },
             View::Fill => match self.fill.as_mut() {
-                Some(f) => f.sel = i,
-                None => return,
-            },
-            View::Form => match self.form.as_mut() {
                 Some(f) => f.sel = i,
                 None => return,
             },
@@ -1157,17 +1141,15 @@ impl App {
         }
     }
 
-    /// The box on screen that takes text, by its view and the form's field.
-    fn types(&self) -> Option<(std::mem::Discriminant<View>, Option<super::template::Field>)> {
-        let field = self.form.as_ref().and_then(|f| f.typing.as_ref()).map(|t| t.0);
+    /// The box on screen that takes text, by its view.
+    fn types(&self) -> Option<std::mem::Discriminant<View>> {
         let boxed = match self.view {
             View::Compose | View::Input { .. } | View::Fill => true,
-            View::Form => field.is_some(),
             View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         };
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
-        (boxed && !covered).then(|| (std::mem::discriminant(&self.view), field))
+        (boxed && !covered).then(|| std::mem::discriminant(&self.view))
     }
 
     /// Text went into the box on screen: its Enter is meant for it.
@@ -1218,7 +1200,6 @@ impl App {
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
             // a double tap never answers the question its first tap asked
             asked: self.again().map(|_| self.asks),
-            form: self.form.as_ref().map(Form::shape),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
             help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
             tiny: self.tiny,
@@ -1335,7 +1316,6 @@ impl App {
     pub fn esc_asks(&self) -> bool {
         match self.view {
             View::Answer { .. } => true,
-            View::Form => self.form.as_ref().is_some_and(Form::esc_asks),
             View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
             View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
             View::Change => self.boxes().is_some_and(Boxes::touched),
@@ -1380,11 +1360,10 @@ impl App {
         }
         // esc and q act as on the view under the card, so nothing is lost unasked;
         // a key whose effect nobody can see is dropped, q typed into a box too
-        let form_box = self.view == View::Form && self.form.as_ref().is_some_and(|f| f.typing.is_some());
         let boxed = matches!(
             self.view,
             View::Compose | View::Input { .. } | View::History | View::Templates | View::Fill | View::Change | View::Name
-        ) || form_box;
+        );
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
@@ -1400,7 +1379,6 @@ impl App {
                 | View::Refused { .. }
                 | View::History
                 | View::Templates
-                | View::Form
                 | View::Fill
                 | View::Reuse { .. }
                 | View::Change
@@ -1427,7 +1405,6 @@ impl App {
             View::History => self.history_key(k, ctrl),
             View::Templates => self.shelf_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
-            View::Form => self.form_key(k, ctrl),
             View::Fill => self.fill_key(k, ctrl),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Change | View::Name => self.box_key(k, ctrl),
@@ -1500,18 +1477,13 @@ impl App {
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }
             }
-            About::FormLeave if self.view == View::Fill => self.leave_fill(),
-            About::FormLeave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
-            About::FormLeave if self.view == View::Change => self.back_to_changes(),
+            About::Leave if self.view == View::Fill => self.leave_fill(),
+            About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
+            About::Leave if self.view == View::Change => self.back_to_changes(),
             About::TakeBack => self.close_change(false),
-            About::FormStatic | About::FormSecret if self.view == View::Name => self.save_named(Some(&about)),
-            About::FormLeave => self.form_did(Act::Leave(None)),
-            About::FormStatic | About::FormSecret | About::FormReplace(_) => {
-                if let Some(f) = &mut self.form {
-                    let act = f.save(self.templates.as_deref(), Some(&about));
-                    self.form_did(act);
-                }
-            }
+            About::Static | About::Secret if self.view == View::Name => self.save_named(Some(&about)),
+            // each of these is asked on one screen alone
+            About::Leave | About::Static | About::Secret | About::Replace(_) => {}
         }
     }
 
@@ -1528,10 +1500,6 @@ impl App {
         let dropped = match &mut self.view {
             View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
-            View::Form => match self.form.as_mut().and_then(|f| f.typing.as_mut()) {
-                Some((_, text, cur)) => put(text, cur, &pasted(s, false)),
-                None => return,
-            },
             View::Fill => match self.fill.as_mut() {
                 Some(f) => f.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
@@ -1558,9 +1526,6 @@ impl App {
             &mut self.view
         {
             *scroll = (*scroll).min(self.bottom);
-        }
-        if let Some(top) = self.form.as_mut().and_then(|f| f.whole.as_mut()) {
-            *top = (*top).min(self.bottom);
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w, room as u16);
@@ -1603,7 +1568,6 @@ impl App {
     pub fn sign(&self) -> &'static str {
         match &self.view {
             _ if self.req.is_some() || self.building.is_some() => "running",
-            View::Form => self.form_sign,
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
             View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
@@ -2014,12 +1978,18 @@ impl App {
             }
             KeyCode::Char('e') if ctrl => {
                 let Some(t) = s.selected() else { return };
-                match t.form.clone() {
-                    Ok(mut f) => {
-                        f.tablet = self.tablet;
-                        (self.form, self.view) = (Some(f), View::Form);
+                let (id, read) = (t.id.clone(), t.seen.clone());
+                let made = read.and_then(|file| Reuse::edit_saved(&id, file, self.here()));
+                match (made, &self.templates) {
+                    (Ok(r), _) => {
+                        self.reuse = Some(r);
+                        (self.view, self.lit) = (View::Reuse { sel: 0, scroll: None }, 0);
                     }
-                    Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+                    (Err(why), Some(dir)) => {
+                        let file = crate::store::shown(&id.file(dir));
+                        self.say(Level::Warn, format!("can't be changed here: {why}. You can edit its file, {file}"));
+                    }
+                    (Err(why), None) => self.say(Level::Warn, why),
                 }
                 return;
             }
@@ -2068,6 +2038,11 @@ impl App {
         self.fill.as_ref()?.fixed()
     }
 
+    /// The saved template whose places are on the changes screen.
+    pub fn edits(&self) -> Option<&Id> {
+        self.reuse.as_ref()?.from.as_ref().map(|(id, _)| id)
+    }
+
     /// What this window has for the places that fill themselves.
     pub fn here(&self) -> Here {
         Here {
@@ -2101,7 +2076,7 @@ impl App {
         }
         match f.key(k, ctrl) {
             Ok(left_out) => self.cap_note(left_out),
-            Err(Act::Ask(about, words)) => self.ask_first(about, words),
+            Err(Some(words)) => self.ask_first(About::Leave, words),
             Err(_) => self.leave_fill(),
         }
     }
@@ -2122,21 +2097,6 @@ impl App {
         };
         let ask = format!("delete the template {}? {how}", id.title());
         self.ask_first(About::DeleteTemplate(id, seen), ask);
-    }
-
-    fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let (bottom, room) = (self.bottom, self.room);
-        let Some(f) = &mut self.form else {
-            return self.view = View::History;
-        };
-        self.note = None;
-        self.form_sign = "open";
-        if let Some(top) = f.whole {
-            let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
-            return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
-        }
-        let act = f.key(k, ctrl, self.templates.as_deref());
-        self.form_did(act);
     }
 
     /// "Reuse it" on `text`, which is on screen.
@@ -2243,7 +2203,7 @@ impl App {
                 } else {
                     "esc again drops it, any other key stays"
                 };
-                self.ask_first(About::FormLeave, format!("this is not saved: {how}"));
+                self.ask_first(About::Leave, format!("this is not saved: {how}"));
             }
             KeyCode::Esc => self.leave_reuse(),
             KeyCode::Char(' ') => {
@@ -2264,7 +2224,12 @@ impl App {
 
     /// Back to the text it came from.
     fn leave_reuse(&mut self) {
-        self.view = self.reuse.take().map_or(View::Home { sel: 0 }, |r| r.back);
+        let r = self.reuse.take();
+        // a panel that came back has not read the list yet
+        if let Some((id, _)) = r.as_ref().and_then(|r| r.from.as_ref()) {
+            return self.open_shelf(Some(id));
+        }
+        self.view = r.map_or(View::Home { sel: 0 }, |r| r.back);
     }
 
     /// The boxes of the change that is open, or of the name.
@@ -2304,7 +2269,7 @@ impl App {
                 } else {
                     "esc again drops it, any other key stays"
                 };
-                self.ask_first(About::FormLeave, format!("what you typed is not kept yet: {how}"));
+                self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
             }
             KeyCode::Esc => self.back_to_changes(),
             KeyCode::Enter => self.row_key(k.code, self.view.clone()),
@@ -2441,14 +2406,13 @@ impl App {
     /// the text it came from, which is on no screen then.
     fn fills_next(&self) -> bool {
         let form = self.reuse.as_ref().and_then(Reuse::form);
-        form.is_some_and(|f| !f.rows.is_empty()) && self.reuse.as_ref().is_some_and(|r| r.kept)
+        form.is_some_and(|f| !f.rows().is_empty()) && self.reuse.as_ref().is_some_and(|r| r.kept)
     }
 
     /// Saves the template under the name in the box, or asks first. `yes` is the question just answered.
     fn save_named(&mut self, yes: Option<&About>) {
         let Some(r) = &self.reuse else { return };
-        let (Some(mut f), named) = (r.form(), r.named()) else { return };
-        (f.tablet, f.saves) = (self.tablet, "Enter");
+        let (Some(f), named) = (r.form(), r.named()) else { return };
         if let Err(why) = named {
             if let Some(b) = self.boxes_mut() {
                 b.pick(0);
@@ -2460,17 +2424,17 @@ impl App {
     }
 
     /// Saves the new template `f` when its name is free. Else [`View::Taken`] asks which one stays.
-    fn save_new(&mut self, mut f: Form, yes: Option<&About>) {
-        match f.save(self.templates.as_deref(), yes) {
-            Act::Leave(said) => {
+    fn save_new(&mut self, f: Form, yes: Option<&About>) {
+        match f.save(self.templates.as_deref(), yes, self.tablet) {
+            Act::Saved(said) => {
                 let (id, fills) = (f.id(), self.fills_next());
-                self.left_saved(&id, said.unwrap_or_default());
+                self.left_saved(&id, said);
                 if fills && let Some(dir) = &self.templates {
                     let file = read_small(&id.file(dir), super::template::FILE_MAX);
                     self.fill_in(&id, file);
                 }
             }
-            Act::Ask(About::FormReplace(there), _) => {
+            Act::There(there) => {
                 let Some(dir) = &self.templates else { return };
                 let (id, free) = (f.id(), f.id().free(dir));
                 let again = matches!(self.view, View::Taken { .. });
@@ -2479,49 +2443,20 @@ impl App {
                     self.say(Level::Warn, "nothing is saved: the file was changed meanwhile, so this asks again");
                 }
             }
-            act => self.form_did(act),
+            Act::Ask(about, words) => self.ask_first(about, words),
+            Act::Warn(why) => self.say(Level::Warn, why),
         }
     }
 
     /// The changes are in the template `id`: back to the text, or to the list when that was a template too.
     fn left_saved(&mut self, id: &Id, said: String) {
+        let edited = self.reuse.as_ref().is_some_and(|r| r.from.is_some());
         self.leave_reuse();
-        if self.fixed().is_some() {
+        if edited || self.fixed().is_some() {
             self.fill = None;
             self.open_shelf(Some(id));
         }
         self.say(Level::Info, said);
-    }
-
-    fn form_did(&mut self, act: Act) {
-        match act {
-            Act::Stay => {}
-            Act::Warn(why) => self.say(Level::Warn, why),
-            Act::Said(what) => self.say(Level::Info, what),
-            Act::Ask(about, words) => self.ask_first(about, words),
-            Act::Only => {
-                let project = self.project();
-                if let Some(f) = &mut self.form {
-                    let act = f.only(project);
-                    self.form_did(act);
-                }
-            }
-            Act::Leave(saved) => {
-                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
-                self.view = View::History;
-                if edited.is_some() {
-                    self.view = View::Home { sel: 0 };
-                    self.open_shelf(edited.as_ref());
-                } else if self.past.is_none() {
-                    // a panel that came back on the form has not read the history yet
-                    self.view = View::Home { sel: 0 };
-                    self.open_history();
-                }
-                if let Some(said) = saved {
-                    self.say(Level::Info, said);
-                }
-            }
-        }
     }
 
     fn entry_key(&mut self, k: KeyEvent, scroll: usize) {
@@ -2838,6 +2773,7 @@ impl App {
                     ("Reuse it", line)
                 }
             }
+            Do::Name if self.edits().is_some() => ("Next: save it", "You can give it another name there. Nothing is sent.".into()),
             Do::Name if self.reuse.as_ref().is_some_and(Reuse::changes) => {
                 ("Next: name it", "All else is your own words. Nothing is sent.".into())
             }
@@ -2862,13 +2798,16 @@ impl App {
                 let name = self.boxes().map(|b| b.text(0)).unwrap_or_default();
                 let line = match edit.map(|e| e.kind) {
                     Some(reuse::Kind::Wording) => "Puts these words in your text. Nothing is sent.",
-                    _ if ["folder", "project", "branch"].contains(&name) => {
+                    _ if edit.is_some_and(|e| e.folder) || ["folder", "project", "branch"].contains(&name) => {
                         "Keeps this place. The pane you use it in fills it, so \"Starts with\" is not used."
                     }
                     _ => "Keeps this place. \"Starts with\" is for a value that is right in every project.",
                 };
                 let name = if edit.is_none_or(|e| e.on) { "Keep" } else { "Put back in" };
                 (name, line.into())
+            }
+            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_some_and(|e| e.saved && e.on) => {
+                ("Take back", "What it starts with stays there as text.".into())
             }
             Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_none_or(|e| e.on) => {
                 ("Take back", "Your own words stay there.".into())
@@ -2893,6 +2832,16 @@ impl App {
             Do::Save if self.on_whom() => {
                 let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
                 let line = format!("Saves a new template. {how} switches between every project and only this pane's.");
+                ("Save", line)
+            }
+            Do::Save if self.edits().is_some() => {
+                let was = self.edits().map_or("", |id| id.name.as_str());
+                let same = self.reuse.as_ref().is_some_and(|r| r.named().is_ok_and(|n| n == was));
+                let line = if same {
+                    format!("Saves {was} and goes back to the list.")
+                } else {
+                    format!("Saves a second template. {was} stays as it is.")
+                };
                 ("Save", line)
             }
             Do::Save if self.fixed().is_some() => (
@@ -2956,6 +2905,9 @@ impl App {
         // a filled template is one already
         let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
+            View::Reuse { .. } if self.edits().is_some() && !self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Place, Do::Name],
+            // nobody asked Claude, so there is no second try
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
             View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
             View::Change
                 if self
@@ -2969,7 +2921,6 @@ impl App {
             View::Change => &[Do::Keep, Do::Drop],
             View::Name => &[Do::Save],
             View::Words { .. } => &[Do::Pick],
-            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
             View::Taken { .. } => &[Do::Both, Do::Over],
             View::Reuse { .. } if self.fixed().is_some() => &[Do::Place, Do::Again],
             View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
@@ -3079,10 +3030,10 @@ impl App {
                 };
                 // what Save asks before it looks for the name was answered on the way here
                 let yes = if act == Do::Over {
-                    About::FormReplace(there)
+                    About::Replace(there)
                 } else {
                     f.name = free;
-                    About::FormSecret
+                    About::Secret
                 };
                 self.save_new(f, Some(&yes));
             }
