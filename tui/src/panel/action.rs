@@ -327,7 +327,7 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
-    // the form that names them leads back to them
+    // the form that adds a place to them leads back to them
     if let (View::Reuse { .. } | View::Change | View::Name | View::Form, Some(r)) = (view, &a.reuse) {
         j["reuse"] = r.state(view_out(&r.back)?)?;
     }

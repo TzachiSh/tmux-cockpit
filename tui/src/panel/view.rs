@@ -1516,7 +1516,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
-        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::unsaved) => {
+        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => {
             return Some(format!("Make it reusable {rule} check the changes"));
         }
         View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),

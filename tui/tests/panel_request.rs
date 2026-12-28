@@ -415,6 +415,15 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     assert!(copy.contains("In <<folder>> run <<check_command_2>>, token <<secret>>."), "{copy}");
     press(&mut b, &[KeyCode::Esc]);
     assert_eq!(new(&b), kept, "the name goes back to the changes");
+    // a name that no file can have stays in its box, and takes nothing with it on the way to the form
+    press(&mut b, &[KeyCode::Enter]);
+    write(&mut b, " v1.2 דף");
+    press(&mut b, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    assert!(b.view == View::Form && b.note.as_ref().unwrap().text.contains("left out"));
+    let mut b = again(&b);
+    assert!(b.view == View::Form && b.form.as_ref().unwrap().name.is_empty());
+    press(&mut b, &[KeyCode::Esc, KeyCode::Esc]);
+    assert_eq!((new(&b), b.reuse.as_ref().unwrap().name.text(0)), (kept.clone(), "a page v1.2 דף"));
     // a second try with no changes keeps those that were paid for
     std::fs::write(rig.dir.join("out"), "<edits></edits>").unwrap();
     press(&mut b, &[KeyCode::BackTab, KeyCode::Enter]);

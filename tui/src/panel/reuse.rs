@@ -9,7 +9,7 @@ use super::fill::Here;
 use super::is_word;
 use super::parse::{self, Change};
 use super::redact::{self, HIDDEN};
-use super::template::{Form, Owner, Row, SLOTS, at, place_name, slot};
+use super::template::{Form, Owner, Row, SLOTS, at, place_name, slot, template_name};
 use serde_json::{Value, json};
 use std::ops::Range;
 
@@ -99,14 +99,14 @@ fn prefixed(before: &str) -> bool {
 /// Whether `s` goes on after the end of a line or of a sentence. As a place it would take a rule of the
 /// text with it, such as "Do not push.", and the answer to its question would not bring that back.
 ///
-/// A sentence ends in a letter or a digit and its mark, and the next word starts one: `./...` and `.` are
-/// no ends, nor is `1.` at the start of a list's line, nor a mark before a small letter or a dash.
+/// A sentence ends in a word with a letter or a digit and a mark, and the next word starts one: `./...` and
+/// `.` are no ends, nor is `1.` at the start of a list's line, nor a mark before a small letter or a dash.
 fn runs_on(s: &str) -> bool {
     let close = [')', ']', '"', '\'', '`', '*'];
     let ends = |w: &str| {
         let w = w.trim_end_matches(close);
         let word = w.trim_end_matches(['.', '!', '?', '…']);
-        word.len() < w.len() && word.trim_end_matches(close).ends_with(char::is_alphanumeric)
+        word.len() < w.len() && word.contains(char::is_alphanumeric)
     };
     let starts = |w: &str| w.starts_with(|c: char| c.is_alphanumeric() && !c.is_lowercase() || "\"'`([*".contains(c));
     let words: Vec<_> = s.split_whitespace().collect();
@@ -393,6 +393,8 @@ pub struct Reuse {
     here: Here,
     /// The view its button was on.
     pub back: View,
+    /// The history holds the text.
+    pub kept: bool,
     /// The call is out.
     pub asking: bool,
     /// Claude's reply, and what it became.
@@ -405,7 +407,7 @@ pub struct Reuse {
 }
 
 impl Reuse {
-    pub fn new(text: &str, here: Here, back: View) -> Self {
+    pub fn new(text: &str, here: Here, back: View, kept: bool) -> Self {
         let clean = |s: &str| sanitize(s);
         Self {
             text: shown(text),
@@ -415,6 +417,7 @@ impl Reuse {
                 branch: clean(&here.branch),
             },
             back,
+            kept,
             asking: true,
             done: None,
             one: None,
@@ -484,10 +487,17 @@ impl Reuse {
         Ok(())
     }
 
-    /// The template it makes, with the name and the rest as they were typed.
+    /// The template's name as it was typed, its blanks as dashes. `Err` says why it is none. The name
+    /// leaves its box only through here.
+    pub fn named(&self) -> Result<String, String> {
+        let name = sanitize(self.name.text(0)).replace([' ', '_'], "-");
+        template_name(&name).map(|()| name)
+    }
+
+    /// The template it makes, with what was typed about it. A name that is refused stays in its box.
     pub fn form(&self) -> Option<Form> {
         let mut f = self.plan()?.form();
-        f.name = sanitize(self.name.text(0)).replace([' ', '_'], "-");
+        f.name = self.named().unwrap_or_default();
         f.about = sanitize(self.name.text(1));
         f.owner = self.owner.clone();
         Some(f)
@@ -498,12 +508,21 @@ impl Reuse {
         let form = self.form().map(|f| f.plain()).unwrap_or_default();
         let open = self.one.iter().filter(|(_, b)| b.touched()).flat_map(|(_, b)| &b.all);
         let open: String = open.map(|l| format!("\nnot kept yet, {}: {}", l.label, l.text)).collect();
-        form + &open
+        let refused = match self.name.text(0) {
+            name if !name.is_empty() && self.named().is_err() => format!("\nnot kept yet, Name: {name}"),
+            _ => String::new(),
+        };
+        form + &open + &refused
     }
 
-    /// Something was paid for that is not saved.
-    pub fn unsaved(&self) -> bool {
+    /// Claude has changes in it, or the panel a place for a secret.
+    pub fn changes(&self) -> bool {
         self.plan().is_some_and(|p| !p.edits.is_empty())
+    }
+
+    /// Leaving it would lose something: changes that were paid for, or what was typed on any of its screens.
+    pub fn unsaved(&self) -> bool {
+        self.changes() || self.name.touched() || self.one.as_ref().is_some_and(|(_, b)| b.touched())
     }
 
     /// For a hidden panel's state, with `back` as its writer gives it. [`Reuse::restore`] reads it.
@@ -514,7 +533,7 @@ impl Reuse {
         let one = self.one.as_ref().map(|(i, b)| json!([i, b.state()]));
         let Here { folder, project, branch } = &self.here;
         Some(json!({
-            "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "reply": reply,
+            "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "kept": self.kept, "reply": reply,
             "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
         }))
     }
@@ -531,7 +550,7 @@ impl Reuse {
         if !matches!(back, View::Result { .. }) {
             return Err("a text from no result".into());
         }
-        let mut r = Self::new(&text, here, back);
+        let mut r = Self::new(&text, here, back, o.flag("kept")?);
         r.asking = false;
         r.take(o.text("reply")?)?;
         let edits = o.list("edits")?;

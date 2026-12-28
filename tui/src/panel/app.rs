@@ -591,6 +591,8 @@ pub struct App {
     pub fill: Option<Fill>,
     /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
+    /// The history has what the run wrote last.
+    kept: bool,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
     /// pane again before each call, off the UI thread. A fixture's is false.
     pub live: bool,
@@ -682,6 +684,7 @@ impl App {
             form: None,
             reuse: None,
             written: None,
+            kept: false,
             live: false,
             building: None,
             list_wait: false,
@@ -2114,6 +2117,7 @@ impl App {
     fn reuse_key(&mut self, k: KeyEvent, sel: usize, scroll: Option<usize>) {
         self.note = None;
         let here = self.view.clone();
+        let asks = self.esc_asks();
         let Some(plan) = self.reuse.as_mut().and_then(|r| r.done.as_mut()).map(|(_, p)| p) else {
             return self.leave_reuse();
         };
@@ -2121,13 +2125,13 @@ impl App {
         let (n, all) = (plan.edits.len(), plan.edits.len() + plan.left.len());
         let pick = |sel: usize| (usize::from(sel < n), View::Reuse { sel, scroll: None });
         match k.code {
-            KeyCode::Esc if n > 0 => {
+            KeyCode::Esc if asks => {
                 let how = if self.tablet {
                     "tap that button again, or esc, to drop them, anything else stays"
                 } else {
                     "esc again drops them, any other key stays"
                 };
-                self.ask_first(About::FormLeave, format!("these changes are not saved: {how}"));
+                self.ask_first(About::FormLeave, format!("this is not saved: {how}"));
             }
             KeyCode::Esc => self.leave_reuse(),
             KeyCode::Char(' ') => {
@@ -2228,16 +2232,15 @@ impl App {
     /// the text it came from, which is on no screen then.
     fn fills_next(&self) -> bool {
         let form = self.reuse.as_ref().and_then(Reuse::form);
-        form.is_some_and(|f| !f.rows.is_empty()) && matches!(self.history, Some(Ok(_)))
+        form.is_some_and(|f| !f.rows.is_empty()) && self.reuse.as_ref().is_some_and(|r| r.kept)
     }
 
     /// Saves the template under the name in the box, or asks first. `yes` is the question just answered.
     fn save_named(&mut self, yes: Option<&About>) {
-        let Some(mut f) = self.reuse.as_ref().and_then(Reuse::form) else {
-            return;
-        };
+        let Some(r) = &self.reuse else { return };
+        let (Some(mut f), named) = (r.form(), r.named()) else { return };
         (f.tablet, f.saves) = (self.tablet, "Enter");
-        if let Err(why) = super::template::template_name(&f.name) {
+        if let Err(why) = named {
             if let Some(b) = self.boxes_mut() {
                 b.pick(0);
             }
@@ -2609,7 +2612,7 @@ impl App {
                 );
                 ("Reuse it", line)
             }
-            Do::Name if self.reuse.as_ref().is_some_and(Reuse::unsaved) => {
+            Do::Name if self.reuse.as_ref().is_some_and(Reuse::changes) => {
                 ("Next: name it", "All else is your own words. Nothing is sent.".into())
             }
             Do::Name => (
@@ -2687,7 +2690,7 @@ impl App {
         // a filled template is one already
         let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
-            View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::unsaved) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
             View::Change
                 if self
                     .reuse
@@ -2774,7 +2777,12 @@ impl App {
                     let kb = reuse::SENT_MAX / 1024;
                     return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
                 }
-                self.reuse = Some(Reuse::new(&text, self.written_in(), self.view.clone()));
+                self.reuse = Some(Reuse::new(
+                    &text,
+                    self.written_in(),
+                    self.view.clone(),
+                    self.kept || self.run.is_none(),
+                ));
                 self.ask_reuse();
             }
             Do::Correct => {
@@ -2796,12 +2804,15 @@ impl App {
             Do::Name => self.view = View::Name,
             Do::Save => self.save_named(None),
             Do::Place => {
-                let Some(mut f) = self.reuse.as_ref().and_then(Reuse::form) else {
-                    return;
-                };
+                let Some(r) = &self.reuse else { return };
+                let Some(mut f) = r.form() else { return };
+                let refused = r.named().err().filter(|_| !r.name.text(0).is_empty());
                 f.tablet = self.tablet;
                 f.type_in(Field::Value);
                 (self.form, self.form_sign, self.view) = (Some(f), "open", View::Form);
+                if let Some(why) = refused {
+                    self.say(Level::Warn, format!("your name for it is left out: {why}"));
+                }
             }
             Do::Again if matches!(self.view, View::Reuse { .. }) => self.ask_reuse(),
             Do::Prompt => {
@@ -3452,6 +3463,7 @@ impl App {
 
     /// Holds what the run wrote for [`App::keep_written`].
     fn remember(&mut self, wrote: &Wrote) {
+        self.kept = false;
         if let (Some(_), Some(r)) = (&self.history, &self.run) {
             self.written = history::entry(r, wrote, self.work_dir(), self.cap.repo.common(), &self.cap.name);
         }
@@ -3469,6 +3481,7 @@ impl App {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
             Err(why) => Err(format!("not kept in the history: {why}")),
         };
+        self.kept = kept.is_ok();
         let why = match kept {
             Ok(None) => return false,
             Ok(Some(why)) => why,
