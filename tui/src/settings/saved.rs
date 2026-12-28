@@ -322,14 +322,14 @@ fn needs_load(s: &Setting, poll: &str) -> bool {
     s.when == When::Reload || s.option == POLL && poll == "off"
 }
 
-/// When a change of `s` counts, `loaded` by the reload that comes with it, if any. The background check was `poll`
-/// before it and is `then` after it.
-pub(super) fn counts(s: &Setting, loaded: Option<&str>, poll: &str, then: &str) -> String {
+/// When a change of `s` counts, `loaded` by the reload that comes with it, if any. The background check is `poll`
+/// before it.
+pub(super) fn counts(s: &Setting, loaded: Option<&str>, poll: &str) -> String {
     match (s.when, loaded) {
         (When::Now, loaded) => loaded.unwrap_or("now").into(),
         (_, Some(loaded)) if needs_load(s, poll) => loaded.into(),
         // the poller makes the timed saves, and off ended it
-        _ if s.option == "@cockpit_layout_interval" && then == "off" => "once the background check is on".into(),
+        _ if s.option == "@cockpit_layout_interval" && poll == "off" => "once the background check is on".into(),
         (later, _) => later.to_string(),
     }
 }
@@ -373,7 +373,7 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
     let note = write(at, saved)?;
     let poll = live.get(POLL).map_or("", String::as_str);
     let loaded = if needs_load(s, poll) { Some(reload()?) } else { None };
-    let when = counts(s, loaded, poll, poll);
+    let when = counts(s, loaded, poll);
     let v = s.shown(v);
     Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
 }
@@ -437,18 +437,13 @@ pub fn reset(options: &[String]) -> Result<String, String> {
         return Err(why);
     }
     let poll = live.get(POLL).map_or("", String::as_str);
-    let then = if options.iter().any(|o| o == POLL) {
-        back(POLL, poll, &was).0
-    } else {
-        poll.into()
-    };
     let note = write(at, saved)?;
     // the load gives an unset colour its default, and what else counts by a load
     let loaded = reload()?;
     let one = |o: &String| {
         let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         let s = ALL.iter().find(|s| s.option == o);
-        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), poll, &then));
+        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), poll));
         let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
         let whose = if from == "default" {
             "the default"
