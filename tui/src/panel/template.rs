@@ -530,7 +530,7 @@ impl Form {
     /// text decides: a value it does not hold as a whole word is no value.
     pub fn propose(&mut self, found: Vec<parse::Value>) -> Act {
         let was = self.rows.len();
-        let (mut secret, mut absent, mut unnamed, mut over) = (0, 0, 0, 0);
+        let (mut secret, mut absent, mut unnamed, mut over, mut covers) = (0, 0, 0, 0, 0);
         for v in found {
             let (value, question) = (sanitize(&v.text), sanitize(&v.question).replace('\n', " "));
             if self.rows.iter().any(|r| r.value == value) {
@@ -549,6 +549,7 @@ impl Form {
             } else if self.rows.len() >= ROWS_MAX.min(was + ASKED_MAX) {
                 &mut over
             } else {
+                let had = self.places();
                 self.rows.push(Row {
                     on: true,
                     name: v.name,
@@ -557,7 +558,12 @@ impl Form {
                     value,
                     slot: false,
                 });
-                continue;
+                // the longest value wins a place, and a row with none left is not saved
+                if had.iter().zip(self.places()).all(|(had, has)| *had == 0 || has > 0) {
+                    continue;
+                }
+                self.rows.pop();
+                &mut covers
             };
             *left_out += 1;
         }
@@ -569,6 +575,7 @@ impl Form {
             (secret, "with a secret"),
             (absent, "not in the text as a whole word"),
             (unnamed, "with no name or question of its own"),
+            (covers, "over every place of a value in the list"),
             (over, "over the limit"),
         ];
         let why: Vec<String> = why.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();

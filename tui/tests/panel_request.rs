@@ -330,6 +330,7 @@ fn read_dir_ok_refuses_a_link_to_home() {
 fn the_values_of_a_text_are_asked_with_its_secrets_hidden() {
     let one = |v: &str, n: &str| format!("<value><text>{v}</text><name>{n}</name><question>איזה {n}?</question></value>");
     let all = [
+        ("/w/app/src", "src"),
         ("v3", "rel"),
         ("v4", "gone"),
         ("[hidden]", "key"),
@@ -342,7 +343,7 @@ fn the_values_of_a_text_are_asked_with_its_secrets_hidden() {
     std::fs::write(rig.dir.join("out"), all.join("\n")).unwrap();
     let key = format!("ghp_{}", "a1B2".repeat(9));
     let mut a = App::new("%3", Capture::default());
-    let text = format!("in /w/app deploy v3 with make check, token {key}");
+    let text = format!("in /w/app/src deploy v3 with make check, token {key}");
     (a.view, a.form) = (View::Form, Some(Form::new(text.clone(), "/w/app".into())));
     let ask = |a: &mut App| {
         a.key(KeyEvent::from(KeyCode::Char('p')));
@@ -364,11 +365,19 @@ fn the_values_of_a_text_are_asked_with_its_secrets_hidden() {
     let rows = |a: &App| -> Vec<(bool, String)> { a.form.as_ref().unwrap().rows.iter().map(|r| (r.on, r.value.clone())).collect() };
     assert_eq!(rows(&a), [(true, "/w/app".into()), (true, "v3".into())], "{said}");
     assert!(
-        said.starts_with("1 value added; left out: 1 with a secret, 2 not in the text"),
+        said.starts_with("1 value added; left out: 1 with a secret, 2 not in the text")
+            && said.ends_with("1 over every place of a value in the list"),
         "{said}"
     );
     std::fs::write(rig.dir.join("out"), "I would rather not.").unwrap();
     let was = rows(&a);
     assert!(ask(&mut a).contains("cannot be read"));
     assert_eq!(rows(&a), was);
+    // a p held down through the call asks no second time, and the answer's note stays
+    a.key(KeyEvent::from(KeyCode::Char('p')));
+    a.key(KeyEvent::from(KeyCode::Char('p')));
+    a.reply(Err(Fail::Failed("claude: No such file (os error 2)".into())));
+    a.key(KeyEvent::from(KeyCode::Char('p')));
+    let said = a.note.as_ref().map(|n| n.text.as_str()).unwrap_or_default();
+    assert!(a.view == View::Form && said.contains("not installed"), "{said}");
 }
