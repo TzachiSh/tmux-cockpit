@@ -159,7 +159,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 68] = [
+pub static ALL: [Setting; 67] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -175,8 +175,7 @@ pub static ALL: [Setting; 68] = [
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
     row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
-    row("@cockpit_icons", "Icons on the borders", "The signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Now).of(LOOK),
-    row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
+    row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
     row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS).unit("columns"),
@@ -285,7 +284,7 @@ impl Display for When {
         match self {
             When::Now => f.write_str("at once"),
             When::Reload => f.write_str("after a reload"),
-            When::Drawn => f.write_str("at once on the bar, and on a screen when it opens again"),
+            When::Drawn => f.write_str("at once on the bar and the borders, and on a screen when it opens again"),
             When::Next(what) => write!(f, "at the next {what}"),
         }
     }
@@ -428,7 +427,7 @@ pub const SHOWN: [Shown; 38] = [
     fixed("Explain at high effort", || caps(app::EXPLAIN_DEEP_BUDGET_USD, app::EXPLAIN_DEEP_TIMEOUT), "The same, for the efforts high, xhigh and max."),
     fixed("Question about code", || caps(ask::BUDGET_USD, ask::TIMEOUT), "The same, for a question from the file viewer."),
     fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),
-    fixed("Filling in a template", || format!("{} s", app::VALUES_TIMEOUT.as_secs()), "How long the panel's call for a template's values may take."),
+    fixed("Making a text reusable", || format!("{} s", app::REUSE_TIMEOUT.as_secs()), "How long the panel's call for \"Reuse it\" may take."),
     fixed("Panel text", || format!("{} characters", app::MAX_DRAFT), "The longest text you can type in the panel."),
     fixed("Hidden panel", || format!("{} hours", crate::panel::action::HIDE_AGE / 3600), "How long a panel you hid keeps its text."),
     fixed("File viewer", || mib(crate::mdview::MAX_FILE), "The largest file it opens."),
@@ -684,11 +683,24 @@ fn tag(v: &str) -> bool {
 const GLOB: &str = "@cockpit_agents_glob";
 const AGENTS: &str = "@cockpit_agents";
 
-/// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
-/// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
+/// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
+const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
+
+/// What to do about the retired name.
+fn retired() -> String {
+    format!("set {} in its place", RETIRED.1)
+}
+
+/// Whether `s`, whose value is `now`, has one of the user's.
+fn has_value(s: &Setting, now: &str) -> bool {
+    ![s.default, ""].contains(&now)
+}
+
+/// The settings whose names are nearest to `name`, which is no setting, when that is up to two letters away. A
+/// name farther away may be one that an older cockpit wrote, which stays on the server until tmux restarts.
 fn meant(name: &str) -> Vec<&'static Setting> {
-    // the bar's sign of a state and the width of its branch, which the load writes
-    if ["@cockpit_glyph", "@cockpit_branch_len"].contains(&name) {
+    // the width of the branch on the bar, which the load writes
+    if name == "@cockpit_branch_len" {
         return vec![];
     }
     let near = ALL.iter().map(|s| apart(name, s.option)).min().filter(|n| (1..=2).contains(n));
@@ -853,14 +865,23 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             Fix::None,
         );
     }
-    for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
+    for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         let near = meant(name);
         let (fix, right) = match near[..] {
+            _ if name == RETIRED.0 => (Fix::None, retired()),
             [] => continue,
             // a value the user gave the right name is not replaced by an older one
-            [s] if ![s.default, ""].contains(&now(s.option)) => (
+            [s] if has_value(s, now(s.option)) => (
                 Fix::None,
-                format!("the nearest is {}, which has a value, so take this name out", s.option),
+                format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
+            ),
+            // no screen shows it whole, and what is saved has to be read first
+            [s] if safe(v) != *v => (
+                Fix::None,
+                format!(
+                    "the nearest is {}. The value holds a secret, so correct the name in tmux.conf",
+                    s.option
+                ),
             ),
             [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
             _ => {
@@ -868,8 +889,16 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
                 (Fix::None, format!("the nearest is {}", names.join(" or ")))
             }
         };
-        let wrong = "is no setting of cockpit, so it does nothing".into();
-        add(false, &crate::pick::clean(name), wrong, right, fix);
+        let right = match fix {
+            Fix::None => format!("{right}. tmux keeps the old one until it restarts"),
+            _ => right,
+        };
+        let wrong = if name == RETIRED.0 {
+            "does nothing any more"
+        } else {
+            "is no setting of cockpit, so it does nothing"
+        };
+        add(false, &crate::pick::clean(name), wrong.into(), right, fix);
     }
     found
 }
@@ -1052,11 +1081,8 @@ mod tests {
             ),
             (
                 "@cockpit_icons",
-                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons"))),
-            ),
-            (
-                "@cockpit_glyphs",
-                theme.contains(&format!("_ => Self::{}(),", default("@cockpit_glyphs"))),
+                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons")))
+                    && theme.contains(&format!("_ => Self::{}(),", default("@cockpit_icons"))),
             ),
         ] {
             assert!(written, "{o}");
@@ -1190,7 +1216,7 @@ mod tests {
             let whole = !rest[..end].ends_with(['_', '-']) && end > 0;
             let name = &text[i..i + 9 + end];
             assert!(
-                !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
+                !whole || [GLOB, RETIRED.0].contains(&name) || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
             let near: Vec<_> = meant(name).iter().map(|s| s.option).collect();

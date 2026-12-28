@@ -1542,7 +1542,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
 # cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
-# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
+# stub tmux answers @cockpit_icons with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded. A new session also writes to
 # <log>.env which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#1791).
 TMR=$(mktmpd)
@@ -1558,7 +1558,7 @@ case "$1" in
                     *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\0371\n' ;;
                   esac ;;
   show-option)    case $* in
-                    'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
+                    'show-option -gqv @cockpit_icons') printf '%s\n' "${TM_GLYPHS:-}" ;;
                     'show-option -gqv @cockpit_menu_bound') printf '%s\n' "${TM_MENU:-}" ;;
                   esac ;;
   list-keys)      case $* in *'cockpit: menu'*) [ -z "${TM_MENU:-}" ] || printf '%s\n' "$TM_MENU" ;; esac ;;
@@ -3700,7 +3700,7 @@ pn_go 'exec cat' 'say hi' ||
     bad "the panel reaches its result view" "Put in pane" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB")"
 # #3012: Copy says "copied" only of a text tmux has, under set-clipboard's default
-pn_enter Tab Tab Tab
+pn_enter Tab Tab Tab Tab
 until_cap "$PN" "$PNB" '*Edit it here*'
 pn_enter
 until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'
@@ -3923,8 +3923,8 @@ case "\$*" in
 esac
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
-# the @cockpit_glyphs read (#293) is not an action: unset, unrecorded
-[ "\$*" = "show-option -gqv @cockpit_glyphs" ] && exit 0
+# the @cockpit_icons read (#293) is not an action: unset, unrecorded
+[ "\$*" = "show-option -gqv @cockpit_icons" ] && exit 0
 # nor the @cockpit_panel_effort read (#623)
 [ "\$*" = "show-option -gqv @cockpit_panel_effort" ] && exit 0
 # nor the panel key's two reads (#1121): its record, and the binding noted cockpit: panel
@@ -5027,7 +5027,7 @@ qb_tm set-environment -gu COCKPIT_TUI_BIN
 qb_tm set-environment -g CLAUDECODE 1
 qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
 qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
-qb_tm set -g @cockpit_glyphs ascii
+qb_tm set -g @cockpit_icons ascii
 qb_got() {                    # <verb> [<window command>]: the stub's record of that verb's start
     if [ -n "${2:-}" ]; then rm -f "$QBD/ran.$1"; qb_tm new-window -d -t t: -c "$QBD/w" "$2"; fi
     until_file "$QBD/ran.$1" '?*'
@@ -5573,7 +5573,7 @@ KEE="$(ke display -p '#{socket_path},#{pid},0')"
 ke_do() { HOME="$KED" XDG_STATE_HOME="$KED/state" TMUX="$KEE" "$COCKPIT_TUI_BIN" settings "$@" 2>&1; echo "$?"; }
 ke_key() { until_out '*cockpit*' ke list-keys -T prefix "$1"; printf '%s' "$(ke show -gqv @cockpit_panel_key):$(ke list-keys -T prefix "$1" 2>/dev/null | grep -c cockpit)"; }
 rmdir "$KED/.config/tmux-cockpit"
-(for o in glyphs/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
+(for o in icons/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
 is "the first four changes, at once and with no folder yet, are all saved" 4 "$(grep -c '"@cockpit' "$KEF")"
 is "settings set saves a value, and its key works at once" "Panel: F9. 0|F9:1|600" \
     "$(ke_do set @cockpit_panel_key F9 | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key F9)|$(stat -c %a "$KEF")"
@@ -5612,7 +5612,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 106*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 105*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5631,7 +5631,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 106*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5646,7 +5646,7 @@ sso send-keys Down; sleep 1; sso send-keys Enter; until_cap "$SSO" o '*▾ Probl
 is "and an Enter fixes the first one alone" "errors,g,Auto" \
     "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
@@ -5675,8 +5675,9 @@ while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
     [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit: name and describe this pane now' > "$OWD/out.\$n"; continue; }
     v=
-    [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d 2>&1 | grep -o 'sessionTitle":"[^"]*' > "$OWD/said.\$n" || echo '":"-' > "$OWD/said.\$n"
-        sed 's/.*"//' "$OWD/said.\$n" > "$OWD/out.\$n"; continue; }
+    [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
+        r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
+        echo "\${r##*\"}" > "$OWD/out.\$n"; continue; }
     [ "\$c" = note ] && { hk session SessionStart ',"source":"compact"' > "$OWD/said.\$n" 2>&1; echo noted > "$OWD/out.\$n"; continue; }
     [ "\$c" = stop ] && { hk sub-reconcile Stop ',"stop_hook_active":false' >/dev/null 2>&1; echo "stop:\$?" > "$OWD/out.\$n"; continue; }
     [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
@@ -5755,20 +5756,33 @@ ow_t() { ow_say "$1" "title${ow_v:-$1}" "${2:-UserPromptSubmit} ,\"prompt\":\"x\
 ow_was() { printf ',"session_title":"%s"' "$1"; }
 "$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
 ow_say 7 stop >/dev/null; ow_say 4 Painter w >/dev/null
-ow_fill="$(ow_t 7)"; ow_title 7 'Pack the box'; ow_fill="$ow_fill $(ow_t 7)|$(ow_t 4) $(ow_t 4 '' "$(ow_was Painter)")"; ow_say 4 Drawer w >/dev/null
-ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Painter)")|$(ow_t 4 '' "$(ow_was 'my_\"job\"')") $(ow_t 4 '' ',"cut":')"
+ow_fill="$(ow_t 7)"; ow_title 7 'Pack the box'; ow_fill="$ow_fill $(ow_t 7)|$(ow_t 4) $(ow_t 4 '' "$(ow_was Painter)")$(ow_t 4 '' "$(ow_was Painter-quiet-otter)")"; ow_say 4 Drawer w >/dev/null
+ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Painter-quiet-otter)")|$(ow_t 7 '' "$(ow_was 'my_\"job\"')") $(ow_t 7 '' ',"cut":')"
 ow_fill="$ow_fill|$(ow_t 6 SessionStart ',"source":"clear"') $(ow_t 6 SessionStart ',"source":"resume"')"
-# a /clear gives a new id and cockpit's title is still known, then a new session has the same title from the user
+# a /clear gives a new id, with the title or without, and cockpit's title is still known, then a new session has the same title from the user
 ow_v=a; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"clear\"$(ow_was Drawer)")"; ow_say 4 Cutter w >/dev/null
 ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Drawer)")"
+ow_v=e; ow_fill="$ow_fill $(ow_t 4 SessionStart ',"source":"clear"')"; ow_say 4 Carver w >/dev/null; ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Cutter)")"
 ow_v=b; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"startup\"$(ow_was Cutter)") $(ow_t 4 '' "$(ow_was Cutter)")"
 ow_say 4 Sewer w >/dev/null; ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Cutter)")"; ow_v=
 ow_line() { TMUX=$ow_sock TMUX_PANE=%6 HOME="$OWD" XDG_STATE_HOME="$OWD/state" feed "{\"session_id\":\"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b66\",\"session_name\":\"$1\"}" "$DIR/scripts/agent-context" >/dev/null 2>&1
     "$TMUX_REAL" -L "$OWN" show-options -pqv -t %6 @cockpit_title; }
 ow_sock=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0')
-ow_fill="$ow_fill|$(ow_line mine),$(ow_line 'Fix it')"
-is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane" \
-   "- W|Painter - Drawer|- -|- mine|- Cutter|- - -|,Fix it" "$ow_fill"
+ow_fill="$ow_fill|$(ow_line mine)$(ow_line 'Mi ne'),$(ow_line 'Fix it')"
+is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, Claude Code's variant of it still counts as cockpit's, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane" \
+   "- W|Painter -- Drawer|-! -|- mine|- Cutter - Carver|- - -|,Fix it" "$ow_fill"
+# #3151, the other way: 4 has the name Cutter, by its --name. Title and pane after each /rename
+ow_v=b; ow_r() { printf '%s=%s ' "$(ow_t 4 "${2:-}" "${3:-}$(ow_was "$1")")" "$(ow_is 4 | cut -d= -f1)"; }
+ow_fill="$(ow_r 'login\u0020bug')$(ow_say 4 Painter w)$(ow_r 'login\u0020bug')"
+TMUX=$ow_sock "$COCKPIT_TUI_BIN" name %4 typed >/dev/null 2>&1
+ow_fill="$ow_fill|$(ow_r 'login\u0020bug')$(ow_r typed)|$(ow_r 'a#(touch\u0020ran)')$(ow_r 'a#(touch\u0020ran)')$(ow_r mine)$(ow_r 'תיקון\u0020באג')"
+ow_v=c; ow_fill="$ow_fill|$(ow_r Checkout SessionStart ',"source":"clear"')$(ow_r Checkout)"
+ow_v=d; ow_fill="$ow_fill|$(ow_r Old SessionStart ',"source":"resume"')$(ow_r Old)"; ow_v=
+# quit and resumed in its pane, the agent's name comes back and is the agent's: Tailor replaces it
+ow_fill="$ow_fill|$(ow_t 5)$(ow_say 5 end)$(ow_is 5 | cut -d= -f1)"
+ow_fill="$ow_fill $(ow_t 5 SessionStart ",\"source\":\"resume\"$(ow_was Builder2-quiet-otter)")=$(ow_is 5 | cut -d= -f1) $(ow_say 5 Tailor w)"
+is "a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back" \
+   "-=LoginBug :1-=LoginBug |typed=typed -=typed |-!=typed -=typed -!=typed -!=typed |-=Checkout -=Checkout |-=Checkout -=Checkout |Builder2ended -=Builder2 Tailor+w:0" "$ow_fill"
 for ow_i in 4 5 6 7; do ow_say "$ow_i" end >/dev/null; done
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \

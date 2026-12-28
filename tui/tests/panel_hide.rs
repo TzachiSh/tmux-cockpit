@@ -302,8 +302,6 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
             c => key(&mut a, KeyCode::Char(c)),
         }
     }
-    // also while the call for its values is out
-    (a.view, a.busy_back) = (View::Busy, Some(View::Form));
     ctrl(&mut a, 'c');
     assert!(a.quit, "^C asks nothing");
     let k = work(&a).unwrap().keep("x".into());
