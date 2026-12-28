@@ -167,9 +167,20 @@ pub trait Store: Send + Sync {
 /// spec says; `None` without either. The one rule for both homes (#1508). The shell's copy
 /// for the state folder is `scripts/lib/xdg.sh`'s `state_home` (#1588).
 pub fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<PathBuf> {
+    xdg_by(var, home, fallback).map(|(dir, _)| dir)
+}
+
+/// Which of the two decided the folder of [`xdg_by`].
+pub enum By {
+    Var,
+    Home,
+}
+
+/// The folder of [`xdg_dir`], and what decided it.
+pub fn xdg_by(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<(PathBuf, By)> {
     match (var, home) {
-        (Some(s), _) if s.starts_with('/') => Some(PathBuf::from(s)),
-        (_, Some(h)) if h.starts_with('/') => Some(Path::new(h).join(fallback)),
+        (Some(s), _) if s.starts_with('/') => Some((PathBuf::from(s), By::Var)),
+        (_, Some(h)) if h.starts_with('/') => Some((Path::new(h).join(fallback), By::Home)),
         _ => None,
     }
 }
