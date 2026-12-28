@@ -56,12 +56,14 @@ the path or the branch, and the two splits are left out on a touch client.
 | Layouts… (the saves picker: restore a layout save, or save now) | `l` |
 | Accounts… (the `prefix y` picker) | `y` |
 | Detach | `d` |
+| Settings… (every setting, its value, its default and where the value comes from) | `s` |
 | Reload config | `R` |
 | Kill session, with a confirm | `Q` |
 
 The rows for plugin keys press the key they name, so rebinding a key moves its
-row and `off` drops it. `Accounts…` presses `y` in cockpit's own key table,
-where `prefix y` sends it too, so it stays whatever `prefix y` is.
+row and `off` drops it. `Accounts…` and `Settings…`
+press `y` and `s` in cockpit's own key table, so they stay whatever `prefix y`
+and `prefix s` are.
 
 ## Mouse and touch
 

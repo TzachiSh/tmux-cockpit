@@ -1400,7 +1400,7 @@ fn fit(area: Rect, n: usize, sel: usize, top: usize) -> (usize, usize, Grid) {
 /// fold glyph. The ascii tier borrows tree-view convention.
 const FOLD_MARK: [(&str, &str); 2] = [("▾", "v"), ("▸", ">")];
 
-fn fold_mark(g: &Glyphs, folded: bool) -> &'static str {
+pub(crate) fn fold_mark(g: &Glyphs, folded: bool) -> &'static str {
     let (u, a) = FOLD_MARK[usize::from(folded)];
     if g.ascii { a } else { u }
 }
