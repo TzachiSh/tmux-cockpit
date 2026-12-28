@@ -103,7 +103,7 @@ impl Again {
 mod tests {
     use crate::panel::app::{App, Tap, Tile, View};
     use crate::panel::capture::Capture;
-    use crate::panel::template::Form;
+    use crate::panel::template::tests::opened;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
@@ -125,7 +125,7 @@ mod tests {
             scroll: 0,
         };
         let mut form = |about: &str, file: &str| {
-            let mut f = Form::new("v3 now".into(), "/w".into());
+            let mut f = opened("another", "v3 now");
             (f.name, f.about) = ("t".into(), about.into());
             f.key(KeyEvent::from(KeyCode::Char('a')), false, None);
             for k in [KeyCode::Char('v'), KeyCode::Char('3'), KeyCode::Enter, KeyCode::Esc] {
@@ -163,7 +163,7 @@ mod tests {
                 KeyEvent::from(KeyCode::Esc)
             }
             "static" => {
-                let mut f = Form::new("the same".into(), "/w".into());
+                let mut f = opened("another", "the same");
                 f.name = "t".into();
                 (a.view, a.form) = (View::Form, Some(f));
                 ctrl('s')

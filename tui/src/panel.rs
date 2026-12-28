@@ -24,6 +24,7 @@ pub mod shelf;
 pub mod stream;
 pub mod template;
 pub mod view;
+pub mod words;
 
 /// How `cockpit-tui panel %N` starts.
 #[derive(Clone, Debug, PartialEq, Eq)]

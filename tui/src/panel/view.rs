@@ -6,6 +6,7 @@ use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::{Field, Form};
+use super::words::{Cell, Picks};
 use crate::buttons;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
@@ -29,6 +30,11 @@ fn tiered(g: &Glyphs, s: &str) -> String {
     s.replace(u.warn, g.warn).replace(u.ndash, g.ndash)
 }
 
+/// The columns `s` takes, per grapheme cluster, as the buffer draws it.
+pub fn width(s: &str) -> usize {
+    s.graphemes(true).map(|g| g.width()).sum()
+}
+
 /// Word wrap to `w` columns, splitting a word longer than the line. Widths are
 /// per grapheme cluster, as the buffer draws them: ❤️ is 2 columns, not 1.
 /// Each word is measured once and the line's width kept as it grows, and a
@@ -37,7 +43,6 @@ fn tiered(g: &Glyphs, s: &str) -> String {
 /// answer tens of milliseconds a frame, and one long word seconds (#352).
 pub fn wrap(text: &str, w: usize) -> Vec<String> {
     let w = w.max(4);
-    let width = |s: &str| s.graphemes(true).map(|g| g.width()).sum::<usize>();
     let mut out = Vec::new();
     for para in text.split('\n') {
         // Indentation is meaning in code and YAML: the first line keeps it.
@@ -166,6 +171,8 @@ struct Body {
     more: bool,
     /// Line ranges a tap selects or picks, in tablet mode.
     taps: Vec<((usize, usize), Tap)>,
+    /// The same for a part of one line, by its columns.
+    cells: Vec<Cell>,
     /// Confirm's yes and no, drawn big above the tap buttons in tablet mode.
     big: Vec<(String, Tap)>,
 }
@@ -590,8 +597,15 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     let split = places.count();
     for (i, e) in plan.edits.iter().enumerate() {
         if i == 0 && split > 0 {
-            b.lines
-                .extend(many(&format!("Differs each time: {}", count(split, "place")), w, "", heading));
+            b.lines.extend(many(
+                &format!(
+                    "Differs each time: {}",
+                    count(plan.edits[..split].iter().filter(|e| e.on).count(), "place")
+                ),
+                w,
+                "",
+                heading,
+            ));
         }
         if i == split {
             if i > 0 {
@@ -616,7 +630,8 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
         let rows = if e.kind == Kind::Wording {
             let old = flat(&e.old);
             let now = match flat(&e.new) {
-                _ if !e.on => "stays".to_string(),
+                _ if !e.on && plan.clash(i).is_some() => "is taken back".to_string(),
+                _ if !e.on => "stays".into(),
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
@@ -624,7 +639,11 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
             rows.extend(many(&e.why, w, "     ", meta));
             rows
         } else {
-            let was = if e.on { "was:" } else { "taken back, stays:" };
+            let was = match e.on {
+                true => "was:",
+                false if plan.clash(i).is_some() => "taken back:",
+                false => "taken back, stays:",
+            };
             let named = name(e);
             let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
             // whole, as a rule of the text can be in them: beside the name, or under it with little room
@@ -679,6 +698,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         count: false,
         more: false,
         taps: vec![],
+        cells: vec![],
         big: vec![],
     };
     // a tall tile's text sits inside its box
@@ -1070,7 +1090,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("^E", scope),
                 ("^K", pin),
                 ("^X", "delete"),
-                ("^T", "template"),
                 ("F1", "keys"),
                 ("esc", "home"),
             ]);
@@ -1119,6 +1138,34 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
+        }
+        View::Words { from, to, scroll, .. } => {
+            let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
+                return b;
+            };
+            let p = Picks::new(plan, g.place);
+            b.head.push(plain(""));
+            b.head.extend(many("Which words change from use to use?", w, "", label));
+            b.head.push(plain(""));
+            let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
+            let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
+            // both ends of a pick are on screen when there is room, the end the keys are on in any case
+            let row = |i: &usize| cells.get(*i).map_or(0, |c| c.0);
+            b.sel = Some((row(from).min(row(to)), row(from).max(row(to)) + 1));
+            b.cursor = Some(row(to));
+            if let Some(top) = scroll {
+                (b.scroll, b.sel, b.cursor) = (*top, None, None);
+            }
+            (b.lines, b.count) = (lines, true);
+            b.cells.clone_from(&cells);
+            *app.cells.borrow_mut() = cells;
+            b.footer = row_hints(
+                "",
+                &[
+                    (&format!("{}{}", g.key_sides, g.key_updown), "a word"),
+                    ("Shift+arrows", "more words"),
+                ],
+            );
         }
         View::Delete { back } => {
             let (View::Result { text, .. }, Some(f)) = (&**back, &app.fill) else {
@@ -1310,11 +1357,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 return b;
             }
             let some = |k| if f.rows.is_empty() { "" } else { k };
-            let to = match (&app.reuse, &f.from) {
-                (Some(_), _) => "changes",
-                (_, Some(_)) => "templates",
-                _ => "history",
-            };
             // an edit's ^S replaces its own file unasked, so the button names it
             let save = f
                 .saves_over()
@@ -1329,7 +1371,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("g", "for whom"),
                 (g.key_tab, "read"),
                 help,
-                ("esc", to),
+                ("esc", "templates"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1549,6 +1591,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
         View::Change => return Some(format!("Make it reusable {rule} one change")),
         View::Name => return Some(format!("Make it reusable {rule} name it")),
+        View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
         View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
         View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
@@ -1666,6 +1709,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", &left),
             quit,
         ],
+        View::Words { .. } => vec![
+            s(&format!("{lr} {}", g.key_updown), "the next word, or the row above or below"),
+            s("Shift+arrows", "take more words, or fewer"),
+            s("PgUp PgDn", "move a page"),
+            row[2].clone(),
+            help,
+            s("esc", "back, with nothing picked"),
+            s("^C", "close the panel; the changes are kept"),
+        ],
         View::Delete { .. } => vec![
             row[0].clone(),
             row[1].clone(),
@@ -1746,7 +1798,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^E", "see all projects, or this project alone"),
             s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
-            s("^T", "make a template of it"),
             s("F1", "this help"),
             s("esc", "back to home"),
             s("^C", "close the panel"),
@@ -1945,6 +1996,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
+        b.cells.iter_mut().for_each(|c| c.0 += n);
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
@@ -1964,6 +2016,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         // the line that counts the rest has a row of its own, never the cursor's
         top = first(room - 1);
     }
+    app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
@@ -2076,6 +2129,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             });
         }
         (total, room) = (0, at.height as usize);
+    }
+    for (i, (row, from, to)) in b.cells.into_iter().enumerate() {
+        if (top..last).contains(&row) {
+            hits.push(Hit {
+                at: Rect::new(inner.x + from as u16, inner.y + (head + row - top) as u16, (to - from) as u16, 1),
+                tap: Tap::Select(i),
+            });
+        }
     }
     for ((s, e), tap) in b.taps {
         let (s, e) = (s.max(top), e.min(last));

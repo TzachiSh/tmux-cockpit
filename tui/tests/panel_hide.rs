@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 4 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 5 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -68,6 +68,23 @@ fn note(a: &App) -> Option<&str> {
 fn dir(tag: &str) -> Scratch {
     let name = format!("cockpit-panel-hide-{tag}-{}", std::process::id());
     Scratch::fresh(std::env::temp_dir().join(name))
+}
+
+/// The form of a saved template with the text `text`, whose `/w` is the project's folder, to be saved
+/// under a name of its own.
+fn opened(text: &str) -> Form {
+    let place = serde_json::json!({"var": "folder"});
+    let (body, vars) = match text.strip_suffix("/w") {
+        Some(t) => (
+            serde_json::json!([t, place]),
+            serde_json::json!([{"name": "folder", "question": "Which?", "default": "/w", "folder": true}]),
+        ),
+        None => (serde_json::json!([text]), serde_json::json!([])),
+    };
+    let file = serde_json::json!({"schema_version": 1, "name": "saved", "description": "", "body": body, "vars": vars});
+    let mut f = Form::edit(&global("saved"), file.to_string()).unwrap();
+    f.name.clear();
+    f
 }
 
 fn global(name: &str) -> Id {
@@ -303,7 +320,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let d = dir("form");
     std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut a = app("bash");
-    (a.view, a.form) = (View::Form, Some(Form::new("Deploy v3 now".into(), "/w".into())));
+    (a.view, a.form) = (View::Form, Some(opened("Deploy v3 now")));
     // `~` is ^U: a place's name and question come filled in
     for c in "nmine\nabout it\nav3\n~version\n~איזו גרסה\u{200f} \"one\"?\u{200f}".chars() {
         match c {
@@ -316,7 +333,13 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     assert!(a.quit, "^C asks nothing");
     let k = work(&a).unwrap().keep("x".into());
     let (body, text) = (k.body, k.text);
-    for part in ["name: mine", "place: version", "  value: v3", "איזו גרסה \"one\"?", "Deploy v3 now"] {
+    for part in [
+        "name: mine",
+        "place: version",
+        "  value: v3",
+        "איזו גרסה \"one\"?",
+        "Deploy <<version>> now",
+    ] {
         assert!(text.contains(part), "{part} in {text}");
     }
     let mut body = body.unwrap();
@@ -324,7 +347,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 4\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -429,7 +452,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 let at = format!("{top} over {held}, {out}");
                 let mut a = app("bash");
                 if held == "form" {
-                    (a.view, a.form) = (View::Form, Some(Form::new("Deploy v3 now".into(), "/w".into())));
+                    (a.view, a.form) = (View::Form, Some(opened("Deploy v3 now")));
                     typ(&mut a, "n");
                     typ(&mut a, "mine");
                 } else {
@@ -479,7 +502,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 4\n{j}\n");
+                let body = format!("cockpit-panel-state 5\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -572,7 +595,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 4\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -663,7 +686,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 4\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -774,7 +797,7 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
         // the folder is a place, so the save asks nothing (#3109)
-        (p.view, p.form) = (View::Form, Some(Form::new(format!("{text} in /w"), "/w".into())));
+        (p.view, p.form) = (View::Form, Some(opened(&format!("{text} in /w"))));
         typ(p, if only { "gn" } else { "n" });
         typ(p, name);
         key(p, KeyCode::Enter);
@@ -839,7 +862,7 @@ fn a_template_is_for_every_project_or_for_one() {
     p.cap.repo = Repo::ready("");
     assert_eq!(list(&mut p), ["global old", "global plan"]);
     assert!(note(&p).unwrap().contains("only the global templates are listed"));
-    (p.view, p.form) = (View::Form, Some(Form::new("x".into(), "/w".into())));
+    (p.view, p.form) = (View::Form, Some(opened("x")));
     typ(&mut p, "g");
     assert!(note(&p).unwrap().starts_with("still for every project"), "{:?}", note(&p));
     assert_eq!(p.form.as_ref().unwrap().owner, Owner::Every);

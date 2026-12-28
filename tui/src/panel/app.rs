@@ -17,15 +17,16 @@ use super::reuse::{self, Reuse, spaced};
 use super::route::{Route, for_reuse, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
-use super::template::{Act, Field, Form, Id, Owner};
+use super::template::{Act, Form, Id, Owner};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -273,6 +274,16 @@ pub enum View {
         there: String,
         free: Id,
     },
+    /// Picking the words that become a place (#3164): from the first of [`App::picks`] that was lit to the
+    /// one the keys are on.
+    Words {
+        from: usize,
+        to: usize,
+        /// A tap lit it, so the next tap takes all up to its word.
+        tapped: bool,
+        /// The first line on screen after a swipe or a tap. None, it follows the keys.
+        scroll: Option<usize>,
+    },
     /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
     Delete {
         back: Box<View>,
@@ -465,8 +476,10 @@ pub enum Do {
     /// The answers to that.
     Stay,
     Gone,
-    /// On to the form, for a place made by hand.
+    /// On to picking words, for a place made by hand.
     Place,
+    /// Makes the picked words a place.
+    Pick,
 }
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
@@ -620,6 +633,10 @@ pub struct App {
     pub shelf: Option<Shelf>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
+    /// Where the last frame drew each word that can be picked.
+    pub cells: RefCell<Vec<words::Cell>>,
+    /// The first line of the body that the last frame drew.
+    pub top: Cell<usize>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
     /// "Reuse it" (#3124), from its button until the template is saved.
@@ -700,6 +717,8 @@ impl App {
             shelf: None,
             fill: None,
             wrapped: RefCell::default(),
+            cells: RefCell::default(),
+            top: Cell::default(),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1082,6 +1101,25 @@ impl App {
                 Some(f) => f.sel = i,
                 None => return,
             },
+            // the first tap picks a word, and the next one takes all up to it
+            View::Words { from, tapped, .. } => {
+                let (a, more) = (*from, *tapped);
+                // the second half of a double tap: the last word is still to come
+                if more && i == a {
+                    return;
+                }
+                let more = more && self.picks().is_some_and(|p| p.joined(a, i));
+                self.view = View::Words {
+                    from: if more { a } else { i },
+                    to: i,
+                    tapped: !more,
+                    scroll: Some(self.top.get()),
+                };
+                if more {
+                    self.wait.guard_taps(now);
+                }
+                return;
+            }
             // a tap on the picked change opens it, but not the second half of a double tap
             View::Reuse { sel, .. } if *sel == i => return self.act_on(Do::Correct, self.view.clone()),
             View::Reuse { sel, .. } => {
@@ -1256,12 +1294,19 @@ impl App {
     }
 
     /// The wheel is Up and Down, except in a text box, where those keys move the
-    /// cursor (Compose) or do nothing: a scroll is never read as an edit.
+    /// cursor (Compose) or do nothing: a scroll is never read as an edit. Where words are picked it
+    /// only scrolls.
     pub fn wheel(&mut self, up: bool) {
         if self.help.is_none() && matches!(self.view, View::Compose | View::Input { .. }) {
             return;
         }
-        self.key(KeyEvent::from(if up { KeyCode::Up } else { KeyCode::Down }));
+        let code = if up { KeyCode::Up } else { KeyCode::Down };
+        // these keys pick there
+        let read = self.scrolled(code, self.top.get());
+        if let (None, View::Words { scroll, .. }) = (self.help, &mut self.view) {
+            return *scroll = read;
+        }
+        self.key(KeyEvent::from(code));
     }
 
     /// Queues `text` for the event loop, which copies it and says so.
@@ -1413,6 +1458,7 @@ impl App {
             View::Fill => self.fill_key(k, ctrl),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Change | View::Name => self.box_key(k, ctrl),
+            View::Words { from, to, .. } => self.words_key(k, *from, *to),
             View::Taken { .. } | View::Delete { .. } => match k.code {
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
                     self.note = None;
@@ -1542,7 +1588,10 @@ impl App {
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
-        if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
+        if let View::Question { scroll: s @ Some(_), .. }
+        | View::Reuse { scroll: s @ Some(_), .. }
+        | View::Words { scroll: s @ Some(_), .. } = &mut self.view
+        {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
         }
     }
@@ -1578,7 +1627,7 @@ impl App {
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
             View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
-            View::Change | View::Name | View::Taken { .. } | View::Delete { .. } => "done",
+            View::Change | View::Name | View::Taken { .. } | View::Delete { .. } | View::Words { .. } => "done",
             _ => "open",
         }
     }
@@ -1858,7 +1907,6 @@ impl App {
                 }
                 return self.change_entry(&name, |d| Ok((history::flip_pin(d, &name)?, said)));
             }
-            KeyCode::Char('t') if ctrl => return self.open_form(),
             KeyCode::Char('e') if ctrl => return p.widen(),
             KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
             _ => {}
@@ -1888,25 +1936,6 @@ impl App {
             (Ok((_, said)), Ok(_)) => self.say(Level::Info, said),
             (Ok((_, said)), Err(why)) => self.say(Level::Warn, format!("{said}, but the history cannot be read again: {why}")),
         }
-    }
-
-    /// The template form on the selected entry's text (#2922).
-    fn open_form(&mut self) {
-        let Some(k) = self.past.as_ref().and_then(Past::selected) else {
-            return;
-        };
-        let why = match &k.entry {
-            Ok(e) if e.steps.is_empty() && !super::template::slot(&e.text) => {
-                let mut f = Form::new(e.text.clone(), e.dir.clone());
-                f.tablet = self.tablet;
-                self.form = Some(f);
-                return self.view = View::Form;
-            }
-            Ok(e) if e.steps.is_empty() => "its text has a character the panel marks a place with, so it cannot become a template",
-            Ok(_) => "steps cannot become a template: only an entry of one text can",
-            Err(_) => "an entry that cannot be read cannot become a template",
-        };
-        self.say(Level::Warn, why);
     }
 
     /// The path of the project this pane is in, or why it is not known. It never guesses, as a
@@ -2140,6 +2169,15 @@ impl App {
         self.form_did(act);
     }
 
+    /// "Reuse it" on `text`, which is on screen.
+    fn new_reuse(&self, text: &str) -> Reuse {
+        let r = Reuse::new(text, self.written_in(), self.view.clone(), self.kept || self.run.is_none());
+        match self.fixed() {
+            Some(f) => r.of(f),
+            None => r,
+        }
+    }
+
     /// The call that is out is "Reuse it", which has no run.
     pub fn asks_reuse(&self) -> bool {
         self.view == View::Busy && self.reuse.as_ref().is_some_and(|r| r.asking)
@@ -2263,7 +2301,7 @@ impl App {
     pub fn boxes(&self) -> Option<&Boxes> {
         let r = self.reuse.as_ref()?;
         match self.view {
-            View::Change => r.one.as_ref().map(|(_, b)| b),
+            View::Change => r.one.as_ref().map(|o| &o.boxes),
             View::Name => Some(&r.name),
             _ => None,
         }
@@ -2272,7 +2310,7 @@ impl App {
     fn boxes_mut(&mut self) -> Option<&mut Boxes> {
         let r = self.reuse.as_mut()?;
         match self.view {
-            View::Change => r.one.as_mut().map(|(_, b)| b),
+            View::Change => r.one.as_mut().map(|o| &mut o.boxes),
             View::Name => Some(&mut r.name),
             _ => None,
         }
@@ -2310,21 +2348,111 @@ impl App {
         }
     }
 
+    /// The words that can become a place.
+    fn picks(&self) -> Option<Picks> {
+        self.reuse.as_ref().and_then(Reuse::plan).map(|p| Picks::new(p, [""; 2]))
+    }
+
+    /// On to picking words, on the one where the text's `start` is.
+    fn pick_words(&mut self, start: usize) {
+        let Some(p) = self.picks() else { return };
+        if p.words.is_empty() {
+            return self.say(Level::Info, "every word is in a place already");
+        }
+        let at = p.find(start);
+        (self.view, self.lit) = (
+            View::Words {
+                from: at,
+                to: at,
+                tapped: false,
+                scroll: None,
+            },
+            0,
+        );
+    }
+
+    fn words_key(&mut self, k: KeyEvent, from: usize, to: usize) {
+        self.note = None;
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let Some(p) = self.picks() else { return self.leave_reuse() };
+        let (cells, last) = (self.cells.borrow().clone(), p.words.len().saturating_sub(1));
+        let far = |down| {
+            (0..self.room.max(2) - 1)
+                .try_fold(to, |i, _| words::beside(&cells, i, down).ok_or(i))
+                .unwrap_or_else(|i| i)
+        };
+        let next = match k.code {
+            KeyCode::Left => to.saturating_sub(1),
+            KeyCode::Right => (to + 1).min(last),
+            KeyCode::Up => words::beside(&cells, to, false).unwrap_or(to),
+            KeyCode::Down => words::beside(&cells, to, true).unwrap_or(to),
+            KeyCode::PageUp => far(false),
+            KeyCode::PageDown => far(true),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            KeyCode::Enter => return self.row_key(k.code, self.view.clone()),
+            KeyCode::Esc => {
+                return match self.reuse.as_ref().is_some_and(|r| r.asked() || r.unsaved()) {
+                    true => self.view = View::Reuse { sel: 0, scroll: Some(0) },
+                    false => self.leave_reuse(),
+                };
+            }
+            _ => return,
+        };
+        if !shift {
+            self.view = View::Words {
+                from: next,
+                to: next,
+                tapped: false,
+                scroll: None,
+            };
+        } else if p.joined(from, next) {
+            self.view = View::Words {
+                from,
+                to: next,
+                tapped: false,
+                scroll: None,
+            };
+        } else {
+            self.say(Level::Info, "a place is there already, so the words stop at it");
+        }
+    }
+
+    /// The picked words become a place, which opens for its name.
+    fn picked_words(&mut self) {
+        let View::Words { from, to, .. } = self.view else { return };
+        let Some(at) = self.picks().and_then(|p| p.at(from, to)) else {
+            return;
+        };
+        match self.reuse.as_mut().map(|r| r.pick(&at)) {
+            Some(Ok(())) => (self.view, self.lit) = (View::Change, 0),
+            Some(Err(why)) => self.say(Level::Warn, why),
+            None => {}
+        }
+    }
+
     /// Closes the open change as its boxes have it, or taken back.
     fn close_change(&mut self, keep: bool) {
         let Some(r) = &mut self.reuse else { return };
-        let sel = r.one.as_ref().map_or(0, |(i, _)| *i);
+        let sel = r.one.as_ref().map_or(0, |o| o.at);
+        let words = r.edit().map_or(0, |e| e.start());
+        let gone = !keep && r.one.as_ref().is_some_and(|o| o.fresh);
         match r.close(keep) {
-            Ok(()) => self.view = View::Reuse { sel, scroll: None },
+            Ok(()) if gone => self.pick_words(words),
+            Ok(()) => (self.view, self.lit) = (View::Reuse { sel, scroll: None }, 0),
             Err(why) => self.say(Level::Warn, why),
         }
     }
 
     /// Back to the changes, on the one that was open.
     fn back_to_changes(&mut self) {
+        // words that were just picked go back too, to be picked anew
+        if self.reuse.as_ref().and_then(|r| r.one.as_ref()).is_some_and(|o| o.fresh) {
+            return self.close_change(false);
+        }
         let one = self.reuse.as_mut().and_then(|r| r.one.take());
         self.view = match one {
-            Some((sel, _)) => View::Reuse { sel, scroll: None },
+            Some(o) => View::Reuse { sel: o.at, scroll: None },
             None => View::Reuse { sel: 0, scroll: Some(0) },
         };
     }
@@ -2423,24 +2551,10 @@ impl App {
                     self.form_did(act);
                 }
             }
-            Act::Leave(saved) if self.reuse.is_some() => {
-                let id = self.form.take().map(|f| f.id());
-                match saved.zip(id) {
-                    Some((said, id)) => self.left_saved(&id, said),
-                    None => self.view = View::Reuse { sel: 0, scroll: Some(0) },
-                }
-            }
             Act::Leave(saved) => {
-                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
-                self.view = View::History;
-                if edited.is_some() {
-                    self.view = View::Home { sel: 0 };
-                    self.open_shelf(edited.as_ref());
-                } else if self.past.is_none() {
-                    // a panel that came back on the form has not read the history yet
-                    self.view = View::Home { sel: 0 };
-                    self.open_history();
-                }
+                let edited = self.form.take().map(|f| f.id());
+                self.view = View::Home { sel: 0 };
+                self.open_shelf(edited.as_ref());
                 if let Some(said) = saved {
                     self.say(Level::Info, said);
                 }
@@ -2830,7 +2944,27 @@ impl App {
                 ("Save", line.into())
             }
             Do::Save => ("Save", "Saves a new template and goes back to your text.".into()),
-            Do::Place => ("Add a place", "You type the words that change. Nothing is sent.".into()),
+            Do::Place => ("Add a place", "You pick the words that change. Nothing is sent.".into()),
+            Do::Pick => {
+                let n = match view {
+                    View::Words { from, to, .. } => {
+                        let at = self.picks().and_then(|p| p.at(*from, *to));
+                        let plan = self.reuse.as_ref().and_then(Reuse::plan);
+                        at.zip(plan).map_or(1, |(at, p)| p.picks(&at).len())
+                    }
+                    _ => 1,
+                };
+                let how = if self.tablet {
+                    "Tap the first word and the last one."
+                } else {
+                    "Arrows move by word, Shift+arrows take more words."
+                };
+                let then = match n {
+                    0 | 1 => "Then you give it a name.".into(),
+                    n => format!("They are there {n} times, and each becomes this place. Then you name it."),
+                };
+                ("Make it a place", format!("{how} {then}"))
+            }
             Do::More => {
                 let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
                 ("More", format!("{}.", names.join(", ")))
@@ -2862,6 +2996,8 @@ impl App {
         // a filled template is one already
         let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
+            // nobody asked Claude, so there is no second try
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
             View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
             View::Change
                 if self
@@ -2874,6 +3010,7 @@ impl App {
             }
             View::Change => &[Do::Keep, Do::Drop],
             View::Name => &[Do::Save],
+            View::Words { .. } => &[Do::Pick],
             View::Taken { .. } => &[Do::Both, Do::Over],
             View::Delete { .. } => &[Do::Stay, Do::Gone],
             View::Reuse { .. } if self.fixed().is_some() => &[Do::Place, Do::Again],
@@ -2896,6 +3033,7 @@ impl App {
         let all = [
             (!picked).then_some(Do::Copy),
             matches!(view, View::Result { .. }).then_some(Do::Edit),
+            (matches!(view, View::Result { .. }) && !picked && (self.fill.is_none() || self.fixed().is_some())).then_some(Do::Place),
             picked.then_some(Do::Change),
             self.run.is_some().then_some(Do::Again),
             (picked || self.fixed().is_some()).then_some(Do::Send),
@@ -2953,11 +3091,7 @@ impl App {
                     let kb = reuse::SENT_MAX / 1024;
                     return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
                 }
-                let r = Reuse::new(&text, self.written_in(), self.view.clone(), self.kept || self.run.is_none());
-                self.reuse = Some(match self.fixed() {
-                    Some(f) => r.of(f),
-                    None => r,
-                });
+                self.reuse = Some(self.new_reuse(&text));
                 self.ask_reuse();
             }
             Do::Correct => {
@@ -3004,16 +3138,15 @@ impl App {
                 self.delete_template(f.id(), f.file());
             }
             Do::Place => {
-                let Some(r) = &self.reuse else { return };
-                let Some(mut f) = r.form() else { return };
-                let refused = r.named().err().filter(|_| !r.name.text(0).is_empty());
-                f.tablet = self.tablet;
-                f.type_in(Field::Value);
-                (self.form, self.form_sign, self.view) = (Some(f), "open", View::Form);
-                if let Some(why) = refused {
-                    self.say(Level::Warn, format!("your name for it is left out: {why}"));
+                if !matches!(self.view, View::Reuse { .. }) {
+                    match self.new_reuse(&text).by_hand() {
+                        Ok(r) => self.reuse = Some(r),
+                        Err(why) => return self.say(Level::Warn, why),
+                    }
                 }
+                self.pick_words(0);
             }
+            Do::Pick => self.picked_words(),
             Do::Again if matches!(self.view, View::Reuse { .. }) => self.ask_reuse(),
             Do::Prompt => {
                 self.round(self.view.clone());
