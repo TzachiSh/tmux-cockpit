@@ -5500,6 +5500,9 @@ hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit: name and describe this pane now' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = note ] && { hk session SessionStart ',"source":"compact"' > "$OWD/said.\$n" 2>&1; echo noted > "$OWD/out.\$n"; continue; }
+    [ "\$c" = stop ] && { hk sub-reconcile Stop ',"stop_hook_active":false' >/dev/null 2>&1; echo "stop:\$?" > "$OWD/out.\$n"; continue; }
     [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
     [ "\$c" = end ] && { hk sub-end SessionEnd ',"reason":"prompt_input_exit"' >/dev/null 2>&1; echo ended > "$OWD/out.\$n"; }
     [ "\$c" = end ] || { r=\$(CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name "\$c" \${d:+"\$d"} 2>/dev/null); echo "\${r/\$'\n'/+}:\$?" > "$OWD/out.\$n"; }
@@ -5516,11 +5519,11 @@ ow_say() {                    # <pane number> <the words of a line for its fifo>
     cat "$OWD/out.$1" 2>/dev/null
 }
 ow_names() { "$TMUX_REAL" -L "$OWN" list-panes -s -t t -F '#{@cockpit_role}#{@cockpit_desc}' 2>/dev/null | tr '\n' ,; }
-ow_got="$(ow_say 0 Builder 'a#[fg=red]b "#(touch ran)"') $(ow_say 1 Builder)"
+ow_got="$(ow_say 0 Builder 'a#[fg=red]b "#(touch ran)"') $(ow_say 1 Builder sells)$(ow_say 1 Builder)"
 ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/heads/other
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
-ow_got="$ow_got $(ow_say 1 Work) $(ow_names)"
+ow_got="$ow_got $(ow_say 1 Work sells) $(ow_names)"
 OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
 ow_msg="$(ow_say 1 msg send --session ${OWI}1 BUILD-er "$OWD/sum" "$OWD/body")"
 ow_msg="$ow_msg $(tail -n 1 "$OWD/said.1")|$(ow_say 0 msg list --session ${OWI}0) $(cut -f2,3 "$OWD/said.0" | tr '\t' ,)"
@@ -5537,20 +5540,48 @@ git init -q -b main "$OWD/shop"; mkdir "$OWD/else"; ow_p=${OWD##*/}
 "$TMUX_REAL" -L "$OWN" new-session -d -s shop -x 120 -y 40 -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
 "$TMUX_REAL" -L "$OWN" new-session -d -s else -x 120 -y 40 -c "$OWD/else" 'exec sleep 300' >/dev/null 2>&1
 ow_to() { ow_say "$1" msg to "$2" >/dev/null; tr '\n' ' ' < "$OWD/said.$1"; }
-ow_far="$(ow_say 2 Builder)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
+ow_far="$(ow_say 2 Builder w)|$(ow_to 0 Builder)|$(ow_to 2 Builder)|$(ow_to 0 SHOP/builder)"
 ow_far="$ow_far|$(ow_say 0 msg send --session ${OWI}0 shop/Builder "$OWD/sum" "$OWD/body") $(tail -n 1 "$OWD/said.0")"
 ow_far="$ow_far|$(TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') TMUX_PANE=%3 "$COCKPIT_TUI_BIN" msg to Builder 2>&1 |
     grep -c "2 panes have that name.*: shop/Builder (${OWI}2), $ow_p/Builder (${OWI}0)")"
-ow_far="$ow_far|$(ow_say 2 Seller)|$(ow_to 0 Seller)"
+ow_far="$ow_far|$(ow_say 2 Seller w)|$(ow_to 0 Seller)"
 is "each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices" \
-   "Builder:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller:0|${OWI}2 shop/Seller " "$ow_far"
+   "Builder+w:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller+w:0|${OWI}2 shop/Seller " "$ow_far"
 ow_say 2 end >/dev/null
+# #3112: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed
+for ow_i in 4 5 6; do "$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1; done
+ow_title() { "$TMUX_REAL" -L "$OWN" set-option -p -t "%$1" @cockpit_title "$2"; }
+ow_is() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_role}=#{@cockpit_desc}'; }
+TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %6 mine >/dev/null 2>&1
+ow_title 5 'Fix the checkout tests #(touch ran)'; ow_title 6 'use password=hunter2hunter2'
+ow_fill="$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)|$(ow_say 5 ask)$(ow_say 5 stop) $(ow_is 5)|$(ow_say 6 ask)$(ow_say 6 stop) $(ow_is 6)"
+ow_title 4 'Draw the cart'; ow_fill="$ow_fill|$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
+ow_fill="$ow_fill|$(ow_say 4 Painter 'Draws the cart') $(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
+is "a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
+   "1stop:0 W=w on other|1stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|1stop:0 mine=w on other|1stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
+# after a compaction: what the note says of the pane, d its description, n that its number is not needed
+ow_note() {
+    ow_say "$1" note >/dev/null
+    printf '%s%s%s ' "$(grep -o 'This pane is named [A-Za-z0-9]*\|The user named this pane' "$OWD/said.$1")" \
+        "$(grep -q 'Its description now' "$OWD/said.$1" && echo ' d')" "$(grep -q 'without the number' "$OWD/said.$1" && echo ' n')"
+}
+ow_fill="$(ow_note 4)|$(ow_note 5)|$(ow_note 6)"
+"$TMUX_REAL" -L "$OWN" set-option -g @cockpit_agents_glob '|claude|'
+HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TMUX="$TMUX_REAL -L $OWN" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
+ow_fill="$ow_fill|$(cat "$OWD"/state/tmux-cockpit/layouts/*.json | grep -o '"role":"[A-Za-z]*"\|"desc":"[A-Za-z][^"]*"' | LC_ALL=C sort | tr '\n' ' ')"
+is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are" \
+   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" " "$ow_fill"
+# another project has a Builder: the number stays while this one has a Builder1
+ow_fill="$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; ow_say 4 Painter w >/dev/null
+is "a name keeps its number while another pane of its project has that word, and is told to drop it when none has" \
+   "Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill|$(ow_note 5)"
+for ow_i in 4 5 6; do ow_say "$ow_i" end >/dev/null; done
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
-   "Builder+afgredb (touch ran):0 Builder2:0 010 :1 Builderafgredb (touch ran),api, ,api,|1" \
-   "$ow_got $(ow_names)|$(grep -c 'This pane has no name' "$OWD/note.0")"
+   "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
+   "$ow_got $(ow_names)"
 end_block "$OWD" -L "$OWN"
-unset ow_got ow_msg ow_far ow_p
+unset ow_got ow_msg ow_far ow_fill ow_p ow_i
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="

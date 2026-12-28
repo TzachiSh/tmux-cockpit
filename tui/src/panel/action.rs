@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel (version 2, #278).
-use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed, boundary};
+use super::app::{Action, App, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, assumed, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -327,11 +327,11 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 }
 
 /// The view a box or a list lies over: where the person goes back to. A confirm and a refused send
-/// lie over the view they came from, the basket list over the draft.
+/// lie over the view they came from, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
         View::Confirm { back, .. } | View::Refused { back, .. } => under(back),
-        View::Basket { .. } => &View::Compose,
+        View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
 }
@@ -584,7 +584,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
 fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
         // `under` gives none of the last three
-        View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } => return None,
+        View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } | View::Kinds { .. } => return None,
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Form => json!({"v": "form"}),
         View::Fill => json!({"v": "fill"}),
@@ -804,8 +804,9 @@ pub(super) fn boxed(text: &str, cur: usize) -> Result<usize, String> {
 }
 
 fn out_in(s: &str) -> Result<OutType, String> {
-    OUT_CYCLE
+    KINDS
         .into_iter()
+        .map(|k| k.out)
         .find(|o| o.as_str() == s)
         .ok_or(format!("an unknown type {s}"))
 }

@@ -97,8 +97,7 @@ request() {                   # <pane>
     [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
         printf 'tmux-review: could not create %s\n' "$sess" >&2; exit 1; }
-    pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
-    ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
+    popup_size
     # A killed launcher's popup still writes rc when closed: clear it first, so
     # the rc read below is this popup's. The popup's script makes rc before anything else, so
     # an rc left empty is a popup that ended early, and no rc is no popup run (#2768).
