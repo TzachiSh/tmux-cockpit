@@ -2,24 +2,27 @@
 //! folder, `{"schema":1,"set":{"@cockpit_panel_key":"g"}}`. `cockpit-tui settings load`, which
 //! `cockpit.tmux` runs before it reads an option, sets each value there, so a saved value wins over
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
-use super::{ALL, Change, refused, safe};
+use super::{ALL, Change, Setting, When, refused, safe};
 use crate::branch::semi_esc;
-use crate::data::{every_global, tmux_write_said};
+use crate::data::{WriteError, every_global, readonly, tmux_write_said};
+use crate::store::{Held, hold, shown};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::PathBuf;
+use std::time::Duration;
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     schema: u32,
-    set: BTreeMap<String, String>,
+    set: Values,
 }
 
 /// The option that says what the last load set.
-const MARK: &str = "@cockpit_saved";
+pub(super) const MARK: &str = "@cockpit_saved";
 const FILE_MAX: u64 = 64 * 1024;
 /// The bytes after which a tmux call takes no more values: it refuses one of about 16 KB.
 const CALL_MAX: usize = 4000;
@@ -28,22 +31,45 @@ const VALUE_MAX: usize = 1000;
 
 /// What a load set for one option, and the value before it: tmux.conf's, or None when it was unset.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
-struct Was {
+pub(super) struct Was {
     set: String,
     before: Option<String>,
 }
-type Marks = BTreeMap<String, Was>;
+pub(super) type Marks = BTreeMap<String, Was>;
+type Values = BTreeMap<String, String>;
 
-fn path() -> Option<PathBuf> {
-    let var = |n| std::env::var(n).ok();
-    let config = crate::store::xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config")?;
-    Some(config.join("tmux-cockpit/settings.json"))
+/// The variables that say where the file is.
+const PLACES: [&str; 2] = ["XDG_CONFIG_HOME", "HOME"];
+
+fn path(vars: &[String]) -> Result<PathBuf, String> {
+    let var = |i: usize| vars.get(i).map(String::as_str);
+    let config = crate::store::xdg_dir(var(0), var(1), ".config").ok_or("HOME and XDG_CONFIG_HOME name no folder")?;
+    Ok(config.join("tmux-cockpit/settings.json"))
+}
+
+/// The file that the server's load reads: a command's own shell can have another folder.
+fn servers() -> Result<PathBuf, String> {
+    path(&crate::data::passed_on(&PLACES)?)
+}
+
+/// Why nothing in a file or folder counts that another user can change, or None.
+fn others(m: &std::fs::Metadata) -> Option<&'static str> {
+    if m.uid() != crate::store::euid() {
+        Some("another user owns")
+    } else if m.mode() & 0o022 != 0 {
+        Some("other users can write")
+    } else {
+        None
+    }
 }
 
 /// The file's values, none when there is no file. Err says why nothing in it counts: a value there can be
 /// a command cockpit runs, so only a file that this user alone can write is read.
-fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let (f, m) = match crate::store::open_unfollowed(path) {
+fn read(at: &Place) -> Result<Values, String> {
+    if let Some(why) = at.open {
+        return Err(format!("{why} its folder: chmod go-w"));
+    }
+    let (f, m) = match crate::store::open_unfollowed(&at.path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err("it is a link".into()),
         opened => opened.map_err(|e| e.to_string())?,
@@ -51,11 +77,8 @@ fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
     if !m.is_file() || m.len() > FILE_MAX {
         return Err("it is not a small regular file".into());
     }
-    if m.uid() != crate::store::euid() {
-        return Err("another user owns it".into());
-    }
-    if m.mode() & 0o022 != 0 {
-        return Err("other users can write it: chmod 600".into());
+    if let Some(why) = others(&m) {
+        return Err(format!("{why} it: chmod 600"));
     }
     let mut body = String::new();
     f.take(FILE_MAX).read_to_string(&mut body).map_err(|e| e.to_string())?;
@@ -93,7 +116,7 @@ fn left_out(option: &str, v: &str) -> Option<String> {
 /// What to set, None to unset, and the marks after it. An option that still has the value the last load
 /// set keeps the value before it. Any other value came later, from tmux.conf at a reload, and is the
 /// newer one before. An option that is no longer saved gets its value from before back.
-fn plan(saved: &BTreeMap<String, String>, live: &BTreeMap<String, String>, was: &Marks) -> (Vec<(String, Option<String>)>, Marks) {
+fn plan(saved: &Values, live: &Values, was: &Marks) -> (Vec<(String, Option<String>)>, Marks) {
     let (mut set, mut marks) = (Vec::new(), Marks::new());
     let ours = |o: &String| was.get(o).filter(|w| live.get(o) == Some(&w.set));
     for (o, v) in saved {
@@ -111,24 +134,101 @@ fn plan(saved: &BTreeMap<String, String>, live: &BTreeMap<String, String>, was: 
     (set, marks)
 }
 
+/// The file's place, its folder held against another cockpit command for as long as `held` lives.
+struct Place {
+    path: PathBuf,
+    /// The path as a line shows it.
+    name: String,
+    held: Result<Option<Held>, String>,
+    /// Why the folder is open to another user, by [`others`].
+    open: Option<&'static str>,
+}
+
+/// A folder that is not there has no file either, so there is nothing to hold.
+fn place(path: PathBuf, wait: Duration) -> Result<Place, String> {
+    let dir = path.parent().unwrap_or(&path);
+    let mut open = None;
+    let held = match File::open(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        f => f
+            .and_then(|f| {
+                open = others(&f.metadata()?);
+                hold(f, libc::LOCK_EX, wait)
+            })
+            .map(Some),
+    };
+    let held = held.map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock => format!("another cockpit command held {} for {} s", shown(dir), wait.as_secs()),
+        _ => format!("cannot lock {}: {e}", shown(dir)),
+    });
+    let name = shown(&path);
+    Ok(Place { path, name, held, open })
+}
+
+/// Every global option now, and the mark of the last load.
+fn live() -> Result<(Values, Marks), String> {
+    // a newline in a value is read as \x1f
+    let live: Values = every_global()?.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect();
+    let was = live.get(MARK).map_or_else(Marks::new, |m| marks(m));
+    Ok((live, was))
+}
+
+pub(super) fn marks(mark: &str) -> Marks {
+    serde_json::from_str(mark).unwrap_or_default()
+}
+
 /// The load. Its text is the hint for the user, empty when every saved value counts.
 pub fn load() -> Result<String, String> {
-    let path = path().ok_or("HOME and XDG_CONFIG_HOME name no folder")?;
-    let name = crate::store::shown(&path);
-    let mut saved = match read(&path) {
-        Ok(saved) => saved,
+    // it runs as a job of the server, so its own environment is the server's
+    let at = place(path(&PLACES.map(|n| std::env::var(n).unwrap_or_default()))?, Duration::from_secs(1))?;
+    let left = match read(&at) {
+        Ok(saved) => apply(saved, &at.name)?,
         // it changes nothing, not even what an earlier load set
-        Err(why) => return Ok(format!("no value in {name} counts: {why}\n")),
+        Err(why) => return Ok(format!("no value in {} counts: {why}\n", at.name)),
     };
-    // a newline in a value is read as \x1f
-    let live: BTreeMap<String, String> = every_global()?.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect();
-    let was: Marks = live.get(MARK).and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
+    let left = (!left.is_empty()).then(|| format!("left out of {}: {}", at.name, left.join(" · ")));
+    // the values were whole all the same, as a write renames a new file over the old one
+    let xdg = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|x| !x.is_empty() && !x.starts_with('/'));
+    let xdg = xdg.map(|x| format!("XDG_CONFIG_HOME is no full path, {:?}, so cockpit uses ~/.config", safe(&x)));
+    let hint: Vec<String> = left.into_iter().chain(at.held.err()).chain(xdg).collect();
+    Ok(if hint.is_empty() { String::new() } else { hint.join(" · ") + "\n" })
+}
+
+/// Takes the values that do not count out of `saved`, and says why, a text each.
+fn leave_out(saved: &mut Values) -> Vec<String> {
     let mut out = Vec::new();
     saved.retain(|o, v| {
         let why = left_out(o, v);
         out.extend(why.iter().map(|why| format!("{} {why}", crate::pick::clean(o))));
         why.is_none()
     });
+    out
+}
+
+/// The two settings on one key that tmux would have with `saved` in the file and does not have now. A key
+/// that comes back may be another's by now.
+fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
+    let mut saved = saved.clone();
+    leave_out(&mut saved);
+    let said = |all: &Values| super::clashes(&|o| all.get(o).map_or("", String::as_str));
+    let mut then = live.clone();
+    for (o, v) in plan(&saved, live, was).0 {
+        match v {
+            Some(v) => then.insert(o, v),
+            None => then.remove(&o),
+        };
+    }
+    let before = said(live);
+    let new = said(&then).into_iter().find(|c| !before.contains(c));
+    new.map(|(option, wrong)| format!("nothing changed: {option} {wrong}"))
+}
+
+/// Gives tmux the values of the file `name`, and says what it left out.
+fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
+    let (live, was) = live()?;
+    let out = leave_out(&mut saved);
     let (mut set, marks) = plan(&saved, &live, &was);
     if marks != was {
         // first: an option set with no mark would pass for tmux.conf's own value
@@ -159,9 +259,204 @@ pub fn load() -> Result<String, String> {
     if !args.is_empty() {
         send(&args)?;
     }
-    Ok(if out.is_empty() {
-        String::new()
-    } else {
-        format!("left out of {name}: {}\n", out.join(" · "))
+    Ok(out)
+}
+
+/// The file's place and its values, for a change of it. `make` makes its folder first, so that there is one
+/// to hold.
+fn open(make: bool) -> Result<(Place, Values), String> {
+    if readonly() {
+        return Err("nothing changed: COCKPIT_READONLY is set".into());
+    }
+    let path = servers().map_err(|why| format!("nothing changed: {why}"))?;
+    if make && let Some(dir) = path.parent() {
+        let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+        made.map_err(|e| format!("nothing changed: cannot make {}: {e}", shown(dir)))?;
+    }
+    let at = place(path, Duration::from_secs(2))?;
+    if let Err(why) = &at.held {
+        return Err(format!("nothing changed: {why}, try again"));
+    }
+    let saved = read(&at).map_err(|why| format!("nothing changed: no value in {} counts: {why}", at.name))?;
+    Ok((at, saved))
+}
+
+/// The file first, so that a value tmux did not take now counts from the next load on. Gives what to add to
+/// the answer, mostly nothing.
+fn write(at: Place, saved: Values) -> Result<String, String> {
+    let dir = at.path.parent().unwrap_or(&at.path);
+    let mut text = serde_json::to_string_pretty(&Saved {
+        schema: 1,
+        set: saved.clone(),
     })
+    .map_err(|e| e.to_string())?;
+    text.push('\n');
+    if text.len() as u64 > FILE_MAX {
+        return Err(format!("nothing changed: {} would be too large", at.name));
+    }
+    let note = match crate::store::replace_file(dir, &dir.join(".settings.json.tmp"), &at.path, text.as_bytes()) {
+        Ok(()) => String::new(),
+        // the folder's own sync comes last, with the new file in place
+        Err((p, e)) if p == dir => format!(" The disk did not confirm the write, so a crash can undo it: {e}."),
+        Err((p, e)) => return Err(format!("nothing changed: {}: {e}", shown(&p))),
+    };
+    apply(saved, &at.name).map_err(|e| format!("saved, and it counts from the next reload on: {e}.{note}"))?;
+    Ok(note)
+}
+
+/// The plugin's own load, by the server, whose environment has its folder, and when it counts then. It
+/// takes the lock, so the caller has let go of it.
+fn reload() -> Result<&'static str, String> {
+    match tmux_write_said(&["run-shell", "exec \"${TMUX_COCKPIT_DIR:?}/cockpit.tmux\""]) {
+        Ok(_) => Ok("now"),
+        // the server runs it on
+        Err(WriteError::Late(_)) => Ok("when the reload ends, which still runs"),
+        Err(e) => Err(format!("saved, and it counts from the next reload on: {e}")),
+    }
+}
+
+const POLL: &str = "@cockpit_bg_poll";
+
+/// Whether `option` counts only after a load: its off value ended what reads it, or a load alone reads it.
+fn needs_load(s: &Setting, live: &Values) -> bool {
+    s.when == When::Reload || s.option == POLL && live.get(POLL).is_some_and(|v| v == "off")
+}
+
+/// When a change that this command made counts, `loaded` by the reload the command made itself, if any. `live` is
+/// what tmux had before it, and `then` the background check's value after it.
+fn counts(s: &Setting, loaded: Option<&str>, live: &Values, then: &str) -> String {
+    match (s.when, loaded) {
+        (When::Now, loaded) => loaded.unwrap_or("now").into(),
+        (_, Some(loaded)) if needs_load(s, live) => loaded.into(),
+        // the poller makes the timed saves, and off ended it
+        _ if s.option == "@cockpit_layout_interval" && then == "off" => "once the background check is on".into(),
+        (later, _) => later.to_string(),
+    }
+}
+
+/// Why a change was not made.
+pub enum No {
+    /// The user has to see the whole command first.
+    ShowFirst(String),
+    Because(String),
+}
+
+impl From<String> for No {
+    fn from(why: String) -> No {
+        No::Because(why)
+    }
+}
+
+/// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
+/// whole value.
+pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
+    let no = |why: String| No::Because(format!("nothing changed: {} {why}", crate::pick::clean(option)));
+    if let Some(why) = left_out(option, v) {
+        return Err(no(why));
+    }
+    let Some(s) = ALL.iter().find(|s| s.option == option) else {
+        return Err(no("is no setting of cockpit".into()));
+    };
+    if s.change == Change::AfterShowing && !seen {
+        let why = format!(
+            "nothing changed: cockpit runs {} as a command, so show it whole first: {v}",
+            s.option
+        );
+        return Err(No::ShowFirst(why));
+    }
+    let (at, mut saved) = open(true)?;
+    saved.insert(option.into(), v.into());
+    let (live, was) = live()?;
+    if let Some(why) = clash(&saved, &live, &was) {
+        return Err(No::Because(why));
+    }
+    let note = write(at, saved)?;
+    let loaded = if needs_load(s, &live) { Some(reload()?) } else { None };
+    let poll = live.get(POLL).map_or("", String::as_str);
+    let when = counts(s, loaded, &live, poll);
+    let v = if v.is_empty() { "unset".into() } else { safe(v) };
+    Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
+}
+
+/// The value `option` has without its saved one, and where that comes from.
+fn back(option: &str, live: &Values, was: &Marks) -> (String, &'static str) {
+    let now = live.get(option);
+    let v = match was.get(option) {
+        Some(w) if now == Some(&w.set) => w.before.as_ref(),
+        _ => now,
+    };
+    let default = super::ALL.iter().find(|s| s.option == option).map_or("", |s| s.default);
+    let v = v.filter(|v| !v.is_empty()).map_or(default, String::as_str);
+    (
+        if v.is_empty() { "unset".into() } else { safe(v) },
+        if v == default { "default" } else { "tmux.conf" },
+    )
+}
+
+/// `settings reset` with no option: what a reset of all would change, a line each, by tabs the option, its
+/// saved value, the one it goes back to and where that comes from.
+pub fn changed() -> Result<String, String> {
+    let at = place(servers()?, Duration::ZERO)?;
+    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
+    let (live, was) = live()?;
+    let line = |(o, v): (&String, &String)| {
+        let (then, from) = back(o, &live, &was);
+        format!("{}\t{}\t{then}\t{from}\n", crate::pick::clean(o), safe(v))
+    };
+    Ok(saved.iter().map(line).collect())
+}
+
+/// `settings reset` of the options named, all or none of them.
+pub fn reset(options: &[String]) -> Result<String, String> {
+    let (at, mut saved) = open(false)?;
+    if let Some(o) = options.iter().find(|o| !saved.contains_key(*o)) {
+        return Err(format!("nothing changed: {} has no saved value", crate::pick::clean(o)));
+    }
+    let (live, was) = live()?;
+    saved.retain(|o, _| !options.contains(o));
+    if let Some(why) = clash(&saved, &live, &was) {
+        return Err(why);
+    }
+    let poll = if options.iter().any(|o| o == POLL) {
+        back(POLL, &live, &was).0
+    } else {
+        live.get(POLL).cloned().unwrap_or_default()
+    };
+    let note = write(at, saved)?;
+    // the load gives an unset colour its default, and what else counts by a load
+    let loaded = reload()?;
+    let one = |o: &String| {
+        let (then, from) = back(o, &live, &was);
+        let s = ALL.iter().find(|s| s.option == o);
+        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), &live, &poll));
+        let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
+        let whose = if from == "default" {
+            "the default"
+        } else {
+            "the value of tmux.conf"
+        };
+        format!("{name}: back to {whose}, {then}. It counts {when}.")
+    };
+    Ok(match options {
+        [o] => format!("{}{note}\n", one(o)),
+        _ => format!(
+            "{} settings are back to the value of tmux.conf or the default.{note}\n",
+            options.len()
+        ),
+    })
+}
+
+/// Where the value `now` of `option` comes from, for the list of all settings. Empty for a plain default.
+pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> String {
+    let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
+    let set = !now.is_empty() && now != s.default;
+    match was.get(s.option) {
+        Some(w) if w.set == now => match &w.before {
+            Some(b) if !b.is_empty() && b != s.default && b != now => format!("from the screen, tmux.conf says {}", safe(b)),
+            _ => "from the screen".into(),
+        },
+        Some(w) => format!("from tmux.conf after the load, the screen says {}", or_unset(&w.set)),
+        None if set => "from tmux.conf".into(),
+        None => String::new(),
+    }
 }

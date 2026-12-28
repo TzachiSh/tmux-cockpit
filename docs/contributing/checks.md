@@ -275,6 +275,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
-| settings | `a saved setting wins over tmux.conf after a reload and a restart, and a broken file changes nothing (#3129)` | tests/run.sh |
+| settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |

@@ -38,8 +38,12 @@ pub fn slot(s: &str) -> bool {
 /// `$XDG_CONFIG_HOME/tmux-cockpit/templates`. `None` with no absolute config or home folder.
 pub fn dir() -> Option<PathBuf> {
     let var = |k| std::env::var(k).ok();
-    let root = xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config")?;
-    Some(root.join("tmux-cockpit/templates"))
+    dir_in(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref())
+}
+
+/// [`dir`] for these two variables.
+pub(crate) fn dir_in(config_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    Some(xdg_dir(config_home, home, ".config")?.join("tmux-cockpit/templates"))
 }
 
 /// Whom a template is for (#3030), which is the folder its file is in.
