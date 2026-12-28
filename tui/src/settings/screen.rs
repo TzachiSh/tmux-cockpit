@@ -1,7 +1,7 @@
 //! `cockpit-tui settings screen` (#3130): every setting in a list to search, with its value, its default
 //! and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133).
 use super::saved::{self, Undo};
-use super::{Change, Entry, Found, When};
+use super::{Change, Entry, Fix, Found, Setting, When};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
@@ -38,6 +38,11 @@ enum Act {
     Save,
     /// Saves the command that was shown.
     Sure,
+    /// Opens the diagnostic, or reads every value again for it.
+    Check,
+    /// Puts the chosen problem right.
+    Fix,
+    Next,
     /// Resets each value that the list named.
     AllOfThem,
     Back,
@@ -58,11 +63,15 @@ enum View {
     Command(String),
     /// What a reset of all changes.
     All(Vec<Undo>),
+    /// The problems, and the chosen one.
+    Check(usize),
 }
 
 /// A change that the loop makes once the screen says so.
 enum Do {
     Set(&'static str, String),
+    /// A misspelt option, the setting it means and its value.
+    Meant(String, &'static str, String),
     Reset(Vec<String>),
 }
 
@@ -226,7 +235,24 @@ impl Screen {
                         "Shows all of its text. Nothing here changes it.".into(),
                     )),
                 }
+                all.push(button(Act::Check, "Check all", "Lists what is wrong, and changes nothing.".into()));
                 self.reset_all(&mut all);
+            }
+            (View::Check(at), ..) => {
+                let f = self.wrong.get(*at);
+                if let Some(f) = f
+                    && let Some((name, line)) = fix(f)
+                {
+                    all.push(button(Act::Fix, name, line));
+                }
+                if f.is_some_and(|f| self.row_of(f).is_some()) {
+                    all.push(button(Act::Change, "Change", "Another value for this one.".into()));
+                }
+                if self.wrong.len() > 1 {
+                    all.push(button(Act::Next, "Next problem", String::new()));
+                }
+                all.push(button(Act::Check, "Check again", "Reads every value again.".into()));
+                all.push(button(Act::Back, "Back", String::new()));
             }
             (View::List, None, _) => self.reset_all(&mut all),
             (View::Whole, ..) => all.push(button(Act::Back, "Back", String::new())),
@@ -295,6 +321,43 @@ impl Screen {
 
     /// Whether the screen closes.
     fn act(&mut self, act: Act) -> bool {
+        match (act, &self.view) {
+            (Act::Check, _) => {
+                self.said = self.read().err().map(Err);
+                self.open(View::Check(0), 0);
+                return false;
+            }
+            (Act::Next, View::Check(at)) => {
+                let next = (at + 1) % self.wrong.len().max(1);
+                self.view = View::Check(next);
+                // the same button, wherever it is for this problem
+                self.lit = self.buttons().iter().position(|b| b.act == Act::Next).unwrap_or(0);
+                return false;
+            }
+            (Act::Fix, View::Check(at)) => {
+                match self.wrong.get(*at).map(|f| (f.fix, f.option.clone(), f.now.clone())) {
+                    // a command is shown whole before it is saved
+                    Some((Fix::Meant(s), _, now)) if s.change == Change::AfterShowing => {
+                        self.go_to(s.option);
+                        self.open(View::Command(now), 0);
+                    }
+                    Some((Fix::Meant(s), name, now)) => self.todo = Some(Do::Meant(name, s.option, now)),
+                    Some((Fix::Default(s), ..)) => self.todo = Some(Do::Set(s.option, s.default.into())),
+                    _ => {}
+                }
+                return false;
+            }
+            (Act::Change, View::Check(at)) => {
+                if let Some(option) = self.wrong.get(*at).and_then(|f| self.row_of(f)).map(|e| e.option) {
+                    self.go_to(option);
+                }
+            }
+            (Act::Back, _) => {
+                self.open(View::List, 0);
+                return false;
+            }
+            _ => {}
+        }
         let Some(i) = self.pick.shown.get(self.pick.sel).copied() else {
             if act == Act::ResetAll {
                 self.list_all();
@@ -308,7 +371,6 @@ impl Screen {
         let s = e.setting;
         match (act, s) {
             (Act::Close, _) => return true,
-            (Act::Back, _) => self.open(View::List, 0),
             (Act::Whole, _) => self.open(View::Whole, 0),
             (Act::ResetAll, _) => self.list_all(),
             (Act::Change, Some(s)) => {
@@ -360,27 +422,50 @@ impl Screen {
     }
 
     /// Makes the change that a button asked for, and reads every value again.
-    fn run(&mut self, area: Rect) {
+    fn run(&mut self) {
         let done = match self.todo.take() {
             None => return,
             // each button that leads here showed the whole value
             Some(Do::Set(option, v)) => saved::set(option, &v, true).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
+            Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v).map_err(|no| match no {
+                saved::No::ShowFirst(why) | saved::No::Because(why) => why,
+            }),
             Some(Do::Reset(options)) => saved::reset(&options),
         };
         self.tries += 1;
+        let checks = matches!(self.view, View::Check(_));
         if done.is_ok() {
-            self.open(View::List, 0);
+            self.open(if checks { View::Check(0) } else { View::List }, 0);
         }
         self.said = Some(done.map(|t| t.trim_end().to_string()));
-        match read() {
-            Ok((all, wrong)) => {
-                self.pick.set_rows(rows(&all), under_title(area));
-                (self.all, self.wrong) = (all, wrong);
-            }
-            Err(why) => self.said = Some(Err(why)),
+        if let Err(why) = self.read() {
+            self.said = Some(Err(why));
         }
+    }
+
+    fn read(&mut self) -> Result<(), String> {
+        let (all, wrong) = read()?;
+        // the next frame's `fit` puts the chosen row in sight
+        self.pick.set_rows(rows(&all), Rect::default());
+        (self.all, self.wrong) = (all, wrong);
+        Ok(())
+    }
+
+    /// The row of the setting that `f` names, when a button may change it.
+    fn row_of(&self, f: &Found) -> Option<&Entry> {
+        self.all
+            .iter()
+            .find(|e| e.option == f.option && e.setting.is_some_and(|s| s.change != Change::Never))
+    }
+
+    /// Chooses the row of `option` in the whole list.
+    fn go_to(&mut self, option: &str) {
+        self.pick.query.clear();
+        self.pick.shown = pick::filter(&self.pick.rows, "");
+        let at = |i: &usize| self.entry(&self.pick.rows[*i]).is_some_and(|e| e.option == option);
+        self.pick.sel = self.pick.shown.iter().position(at).unwrap_or(0);
     }
 
     fn entry(&self, row: &Row) -> Option<&Entry> {
@@ -477,7 +562,7 @@ impl Screen {
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let e = self.chosen();
         let mut info = match self.view {
-            View::All(_) => vec![],
+            View::All(_) | View::Check(_) => vec![],
             _ => self.about(th, w),
         };
         let mut main = vec![];
@@ -519,6 +604,24 @@ impl Screen {
                     let from = if u.from == "default" { "the default" } else { "from tmux.conf" };
                     let line = format!("{}: {} goes back to {}, {from}", pick::clean(name), u.saved, u.then);
                     info.extend(many(&line, w, "", value));
+                }
+            }
+            View::Check(at) => {
+                for (i, f) in self.wrong.iter().enumerate() {
+                    let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
+                    let line = format!("{cur} ! {}: {}", name_of(&f.option), super::safe(&f.now));
+                    info.push(Line::styled(th.g.trunc(&line, w), st));
+                }
+                if let Some(f) = self.wrong.get(*at) {
+                    main.extend(many(
+                        &format!("{} {}.", pick::clean(&f.option), f.wrong),
+                        w,
+                        "",
+                        Style::new().fg(th.needs),
+                    ));
+                    main.extend(many(&format!("What is right: {}.", f.right), w, "", value));
+                } else {
+                    main.push(Line::styled("Every value is one that cockpit takes.", value));
                 }
             }
             View::List | View::Whole => {}
@@ -595,6 +698,14 @@ impl Screen {
         let title = match self.view {
             View::List => self.title(),
             View::All(_) => "Reset all: what would change".into(),
+            View::Check(_) => {
+                let n = self.wrong.len();
+                let fine = super::ALL
+                    .iter()
+                    .filter(|s| !self.wrong.iter().any(|f| f.option == s.option))
+                    .count();
+                format!("Check: {n} problem{}, {fine} settings are fine", if n == 1 { "" } else { "s" })
+            }
             _ => self.chosen().map_or("", |e| e.name).into(),
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
@@ -613,7 +724,12 @@ impl Screen {
             let (info, main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
             let mut lines = vec![Line::default()];
-            lines.extend(cut(th, info, self.top, room));
+            let top = match self.view {
+                // the chosen one stays in sight over the line that says how many are left
+                View::Check(at) if info.len() > room => (at + 2).saturating_sub(room),
+                _ => self.top,
+            };
+            lines.extend(cut(th, info, top, room));
             if !main.is_empty() {
                 lines.push(Line::default());
                 lines.extend(main);
@@ -637,7 +753,7 @@ impl Screen {
 
     fn title(&self) -> String {
         let mut title = format!("Settings: {} changed", self.all.iter().filter(|e| changed(e)).count());
-        match self.all.iter().filter(|e| self.wrong(e).is_some()).count() {
+        match self.wrong.len() {
             0 => {}
             1 => title += ", 1 problem",
             n => title += &format!(", {n} problems"),
@@ -680,6 +796,8 @@ impl Screen {
         let (n, room) = self.page_room(th, area);
         let words = self.chosen().and_then(|e| e.setting).map_or(0, |s| s.allowed.words().len());
         match (&mut self.view, k.code) {
+            (View::Check(at), KeyCode::Up) => (*at, self.lit) = (at.saturating_sub(1), 0),
+            (View::Check(at), KeyCode::Down) => (*at, self.lit) = ((*at + 1).min(self.wrong.len().saturating_sub(1)), 0),
             (View::Words(at), KeyCode::Up) => *at = at.saturating_sub(1),
             (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
             (View::Box(text, cur), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
@@ -769,8 +887,29 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
     out
 }
 
+/// The plain name of `option`, or the option itself when no setting has it.
+fn name_of(option: &str) -> String {
+    super::ALL
+        .iter()
+        .find(|s| s.option == option)
+        .map_or_else(|| pick::clean(option), |s| s.name.into())
+}
+
+/// The button that puts `f` right, and what it does.
+fn fix(f: &Found) -> Option<(&'static str, String)> {
+    let named = |s: &Setting, v: &str| format!("{} to {}", s.name, s.shown(v));
+    match f.fix {
+        Fix::Default(s) => Some(("Use the default", format!("Sets {}. The others stay.", named(s, s.default)))),
+        Fix::Meant(s) => Some(("Use the right name", format!("Sets {}. The others stay.", named(s, &f.now)))),
+        Fix::None => None,
+    }
+}
+
 fn read() -> Result<(Vec<Entry>, Vec<Found>), String> {
-    Ok((super::entries()?, super::wrong(&crate::data::every_global()?)))
+    let mut wrong = super::wrong(&crate::data::every_global()?);
+    // what stops the hooks comes first
+    wrong.sort_by_key(|f| !f.fails);
+    Ok((super::entries()?, wrong))
 }
 
 pub(super) fn main() -> i32 {
@@ -817,7 +956,7 @@ pub(super) fn main() -> i32 {
             break 0;
         }
         if s.todo.is_some() {
-            s.run(area);
+            s.run();
             // a key typed meanwhile was meant for the screen before
             crate::backend::flush_input();
             continue;

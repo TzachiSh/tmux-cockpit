@@ -658,13 +658,13 @@ const AGENTS: &str = "@cockpit_agents";
 
 /// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
 /// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
-fn meant(name: &str) -> Option<&'static str> {
+fn meant(name: &str) -> Vec<&'static Setting> {
     // the bar's sign of a state, which the load writes
     if name == "@cockpit_glyph" {
-        return None;
+        return vec![];
     }
-    let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
-    (1..=2).contains(&near.0).then_some(near.1)
+    let near = ALL.iter().map(|s| apart(name, s.option)).min().filter(|n| (1..=2).contains(n));
+    ALL.iter().filter(|s| near == Some(apart(name, s.option))).collect()
 }
 
 /// How many letters to change, add or drop to make `a` of `b`.
@@ -688,7 +688,28 @@ struct Found {
     option: String,
     wrong: String,
     right: String,
+    /// The whole value it has now.
+    now: String,
+    fix: Fix,
 }
+
+/// The one change that puts a [`Found`] right.
+#[derive(Clone, Copy)]
+enum Fix {
+    /// The setting takes its default.
+    Default(&'static Setting),
+    /// The setting that a misspelt name means takes its value.
+    Meant(&'static Setting),
+    /// None that cockpit can make.
+    None,
+}
+
+impl Fix {
+    fn default_of(s: &'static Setting) -> Self {
+        if s.change == Change::Never { Fix::None } else { Fix::Default(s) }
+    }
+}
+
 /// The key `v` names, spelled as tmux binds it: `\\;` is how tmux.conf writes the key `;`.
 fn key_of(s: &Setting, v: &str) -> String {
     let k = if v.is_empty() { s.default } else { v };
@@ -731,8 +752,10 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
 fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
-    let mut add = |fails, option: &str, wrong: String, right: String| {
+    let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
         found.push(Found {
+            now: now(option).into(),
+            fix,
             fails,
             option: option.into(),
             wrong,
@@ -740,28 +763,28 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         });
     };
     // prefix b, the branch popup, has no option
-    let mut keys = vec![("cockpit's branch popup", "b".to_string(), true)];
+    let mut keys = vec![("cockpit's branch popup", "b".to_string(), true, None)];
     for s in &ALL {
         let v = now(s.option);
         if let Some((fails, wrong)) = refused(s, v) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed));
+            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
         } else if matches!(s.allowed, Allowed::Key) {
             let k = key_of(s, v);
             if k == "off" {
                 continue;
             }
             let changed = k != s.default;
-            if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+            if let Some((other, _, theirs, their)) = keys.iter().find(|(_, held, ..)| *held == k) {
                 // the changed one is named, and the later one when both are
-                let (this, other) = if changed || !theirs {
-                    (s.option, *other)
+                let (this, other, fix) = if changed || !theirs {
+                    (s.option, *other, Fix::default_of(s))
                 } else {
-                    (*other, s.option)
+                    (*other, s.option, their.map_or(Fix::None, Fix::default_of))
                 };
                 let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
-                add(false, this, wrong, "give one of them another key".into());
+                add(false, this, wrong, "give one of them another key".into(), fix);
             }
-            keys.push((s.option, k, changed));
+            keys.push((s.option, k, changed, Some(s)));
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that
@@ -773,17 +796,26 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             GLOB,
             "was set by hand, and each load overwrites it".into(),
             format!("set {AGENTS}, and reload"),
+            Fix::None,
         );
     }
     for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if let Some(near) = meant(name) {
-            add(
-                false,
-                &crate::pick::clean(name),
-                "is no setting of cockpit, so it does nothing".into(),
-                format!("the nearest is {near}"),
-            );
-        }
+        let near = meant(name);
+        let (fix, right) = match near[..] {
+            [] => continue,
+            // a value the user gave the right name is not replaced by an older one
+            [s] if ![s.default, ""].contains(&now(s.option)) => (
+                Fix::None,
+                format!("the nearest is {}, which has a value, so take this name out", s.option),
+            ),
+            [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+            _ => {
+                let names: Vec<_> = near.iter().map(|s| s.option).collect();
+                (Fix::None, format!("the nearest is {}", names.join(" or ")))
+            }
+        };
+        let wrong = "is no setting of cockpit, so it does nothing".into();
+        add(false, &crate::pick::clean(name), wrong, right, fix);
     }
     found
 }
@@ -1049,8 +1081,9 @@ mod tests {
                 !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
-            assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
+            let near: Vec<_> = meant(name).iter().map(|s| s.option).collect();
+            assert!(!whole || near.is_empty(), "{name} is taken for a misspelt {near:?}");
         }
-        assert_eq!(meant(&format!("@cockpit_{}", "panl_key")), Some("@cockpit_panel_key"));
+        assert_eq!(meant(&format!("@cockpit_{}", "panl_key"))[0].option, "@cockpit_panel_key");
     }
 }

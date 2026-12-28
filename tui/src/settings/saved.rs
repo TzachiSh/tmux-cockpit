@@ -326,6 +326,18 @@ pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static st
     )
 }
 
+/// Gives the value `v` of the misspelt option `name` to the setting `option` that it means.
+pub(super) fn meant(name: &str, option: &str, v: &str) -> Result<String, No> {
+    let said = set(option, v, false)?;
+    // the plugin reads it nowhere, so without it only the name in tmux.conf is left
+    tmux_write_said(&["set-option", "-gu", name])
+        .map_err(|e| No::Because(format!("{said}{} is still set: {e}", crate::pick::clean(name))))?;
+    Ok(format!(
+        "{said}Take {} out of tmux.conf too, as cockpit never writes that file.\n",
+        crate::pick::clean(name)
+    ))
+}
+
 /// One saved value, and what a reset gives in its place.
 pub(super) struct Undo {
     pub option: String,
