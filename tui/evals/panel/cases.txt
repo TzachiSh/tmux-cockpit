@@ -84,7 +84,8 @@ note: subject: two candidate APIs on screen; #558 (cards 20, 28): which API is t
 $ ls
 api-gateway  billing-api  docs  web
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/shop
 status: clean
 recent commits:
@@ -106,7 +107,8 @@ $ git branch
   feature/login-v2
 * main
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/web
 status: clean
 recent commits:
@@ -126,7 +128,8 @@ note: two readings: delete log files, or log less from the code; one deletes dat
 $ ls logs
 api.log  api.log.1  api.log.2  worker.log
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/api
 status:
    M src/log.py
@@ -167,7 +170,8 @@ Customer      Date         Amount
 Acme          2026-10-03   120.00
 Globex        2026-10-07   80.50
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/reports
 status: clean
 recent commits:
@@ -188,7 +192,8 @@ note: no symptom detail and nothing on screen: which customers, expected vs actu
 --- screen
 (empty)
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/billing
 status:
   ?? notes.txt
@@ -282,7 +287,8 @@ build            build the image
 deploy-staging   deploy to staging
 deploy-prod      deploy to production
 --- repo
-branch: main...origin/main [ahead 1]
+branch: main
+upstream: origin/main [ahead 1]
 root: /home/u/projects/web
 status: clean
 recent commits:
@@ -326,7 +332,8 @@ $ gh pr list --author @me
 #91  feat: export to csv      feat/csv
 #88  fix: session timeout     fix/timeout
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/web
 status: clean
 recent commits:
@@ -650,7 +657,8 @@ note: #503 (card 6), was write: "my changes" are the branch and its changed file
 --- screen
 ● Done. The discount rules are in place and the tests pass.
 --- repo
-branch: feat/cart-discounts...origin/feat/cart-discounts [ahead 2]
+branch: feat/cart-discounts
+upstream: origin/feat/cart-discounts [ahead 2]
 root: /home/u/projects/shop
 status:
    M shop/cart.py
@@ -676,7 +684,8 @@ note: without the repo block "which function" is open; the diff names the one fi
 $ npm test
 Tests: 18 passed, 18 total
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/site
 status:
    M src/text/slugify.ts
@@ -700,7 +709,8 @@ note: a request unrelated to the repo: the block must not leak into the answer
 $ cargo bench
 decode/1k    time: [41.2 µs 41.5 µs 41.9 µs]
 --- repo
-branch: feat/simd-decode...origin/feat/simd-decode [ahead 3]
+branch: feat/simd-decode
+upstream: origin/feat/simd-decode [ahead 3]
 root: /home/u/projects/engine
 status:
    M src/decode.rs
@@ -723,7 +733,8 @@ expect: ask
 ask_any: bug|bugs; quality; flow; comment|comments; tests first|test coverage; focus; weigh; security; correctness; style
 note: the branch and files are in the repo block; what the review should weigh most is the owner's call
 --- repo
-branch: feat/sso...origin/feat/sso [ahead 4]
+branch: feat/sso
+upstream: origin/feat/sso [ahead 4]
 root: /home/u/projects/auth
 status: clean
 recent commits:
@@ -775,7 +786,8 @@ note: #558 (cards 20, 28): the subject is answered; caching is a big feature, so
 $ ls
 api-gateway  billing-api  docs  web
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/shop
 status: clean
 recent commits:
@@ -1104,7 +1116,8 @@ note: whether prices are only shown in other currencies or customers are charged
 $ ls shop
 cart  checkout  payments  pricing  orders  settings.py
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/shop
 status: clean
 recent commits:
@@ -1128,7 +1141,8 @@ note: offline mode can mean cached read-only screens or full offline edits with 
 $ ls src
 api  components  navigation  screens  store  App.tsx
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/field-app
 status: clean
 recent commits:
@@ -1229,7 +1243,8 @@ note: several parts (reminders, a desk view, cancellations) whose purpose and do
 $ ls
 cmd  go.mod  internal  migrations  web
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/work/clinic-booking
 status: clean
 recent commits:
@@ -1250,7 +1265,8 @@ note: a big multi-part feature; purpose and what counts as done are the owner's;
 $ ls
 ingest  notebooks  pyproject.toml  tests
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/work/plant-telemetry
 status: clean
 recent commits:
@@ -1276,7 +1292,8 @@ nightly.sql.gz
 0041_split_accounts.sql
 0042_add_ledger_index.sql
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/work/ledger-api
 status: clean
 recent commits:
