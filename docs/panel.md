@@ -1434,7 +1434,8 @@ now and gives each reason, at most five lines. A longer one is cut with the view
 - On a menu, the first `y` only asks, as the text may answer the menu. The second puts it in the
   pane and presses no Enter, for Send now too. The box is right
   about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
-  outlast a menu closed with Esc, and then `y` is the way to put the text in.
+  outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of
+  their own reads as a menu while it is on the screen. Then `y` is the way to put the text in.
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first
   line, for `prefix =`.
 - Esc and Enter go back to the view, the draft or the steps as they were.

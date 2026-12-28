@@ -78,11 +78,12 @@ marked_read() {  # marked_read ARGS... FORMAT
 # #{pid}, and takes a test without that end for no answer.
 # Its hooks say so with needs-input. A question in the normal box ends the turn, so its state is done.
 # The screen says so where they can not: a claude without them, a menu that a slash command opened, or
-# one drawn before its hook has run. It is a lit numbered row, and a row "1. Yes" or the line of a
-# menu's keys. An earlier prompt that starts with "1." is a lit row too, but has neither.
+# one drawn before its hook has run. It is a lit numbered row, with the rows "1. Yes" and "2." or with
+# the line of a menu's keys. An earlier prompt "1. Yes, ..." is a lit row too, but mostly has no "2."
+# below it. One that has reads as a menu while it is on the screen, as the other mistake is worse.
 # With another program in front (@cockpit_lent) the state is that of the claude behind it.
 # shellcheck disable=SC2034  # read by the scripts that source this
-AGENT_MENU='#{||:#{&&:#{!:#{E:@cockpit_lent}},#{==:#{@panestate},needs-input}},#{&&:#{C/r:^[ │]*[❯>] *[0-9]+[.] },#{C/r:(^[ │]*[❯>]? *1[.] +Yes|Esc to (cancel|exit|go back)|Enter to (select|confirm))}}}'
+AGENT_MENU='#{||:#{&&:#{!:#{E:@cockpit_lent}},#{==:#{@panestate},needs-input}},#{&&:#{C/r:^[ │]*[❯>] *[0-9]+[.] },#{||:#{&&:#{C/r:^[ │]*[❯>]? *1[.] +Yes},#{C/r:^[ │]*[❯>]? *2[.] }},#{C/r:(Esc to (cancel|exit|go back)|Enter to (select|confirm))}}}}'
 AGENT_MENU="#{&&:#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{@cockpit_claude_pid},#{!:#{E:@cockpit_lent}}}},$AGENT_MENU}"
 
 # Runs tmux's <commands> on <pane> only while the claude in it is on no menu, tested in the same
