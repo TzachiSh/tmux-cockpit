@@ -642,8 +642,8 @@ pub struct App {
     shows: usize,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
-    /// The template being filled in (#2923), from the list until the way back to it: its result goes
-    /// back to it.
+    /// The template being filled in (#2923), from the list until the way back to it. One with no
+    /// places shows its text as a result.
     pub fill: Option<Fill>,
     /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
@@ -1107,10 +1107,6 @@ impl App {
                 Some(s) => s.pick.sel = i,
                 None => return,
             },
-            View::Fill => match self.fill.as_mut() {
-                Some(f) => f.sel = i,
-                None => return,
-            },
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
@@ -1136,7 +1132,7 @@ impl App {
                 self.lit = 1;
                 self.wait.guard_taps(now);
             }
-            View::Change | View::Name => {
+            View::Fill | View::Change | View::Name => {
                 let Some(b) = self.boxes_mut() else { return };
                 b.pick(i);
                 self.lit = 0;
@@ -1189,8 +1185,8 @@ impl App {
     /// The box on screen that takes text, by its view.
     fn types(&self) -> Option<std::mem::Discriminant<View>> {
         let boxed = match self.view {
-            View::Compose | View::Input { .. } | View::Fill => true,
-            View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
+            View::Compose | View::Input { .. } => true,
+            View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         };
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
@@ -1316,6 +1312,11 @@ impl App {
             let top = p.top;
             return self.wheeled = Some((std::mem::discriminant(&self.view), top));
         }
+        self.slide(code);
+    }
+
+    /// Scrolls the text on screen by `code` from where it was drawn, and leaves what is picked.
+    fn slide(&mut self, code: KeyCode) {
         let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
             return;
         };
@@ -1428,7 +1429,7 @@ impl App {
     /// drops it, unless the move itself said something.
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
         if std::mem::discriminant(&self.view) != was {
-            self.lit = 0;
+            self.lit = self.boxes().map_or(0, Boxes::lit);
             if self.said == said {
                 self.note = None;
             }
@@ -1456,9 +1457,8 @@ impl App {
     pub fn esc_asks(&self) -> bool {
         match self.view {
             View::Answer { .. } => true,
-            View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
             View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
-            View::Change => self.boxes().is_some_and(Boxes::touched),
+            View::Fill | View::Change => self.boxes().is_some_and(Boxes::touched),
             _ => false,
         }
     }
@@ -1545,9 +1545,8 @@ impl App {
             View::History => self.history_key(k, ctrl),
             View::Templates => self.shelf_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
-            View::Fill => self.fill_key(k, ctrl),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
-            View::Change | View::Name => self.box_key(k, ctrl),
+            View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
             View::Words { from, to, .. } => self.words_key(k, *from, *to),
             View::Taken { .. } | View::Delete { .. } => match k.code {
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
@@ -1605,7 +1604,7 @@ impl App {
                     self.send_anyway(verb, *back);
                 }
             }
-            About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
+            About::Delete(name) => self.delete_entry(&name),
             About::DeleteTemplate(id, seen) => self.delete_template(&id, &seen),
             About::Leave if self.view == View::Fill => self.leave_fill(),
             About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
@@ -1631,11 +1630,7 @@ impl App {
         let dropped = match &mut self.view {
             View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
-            View::Fill => match self.fill.as_mut() {
-                Some(f) => f.typed(|text, cur| put(text, cur, &pasted(s, false))),
-                None => return,
-            },
-            View::Change | View::Name => match self.boxes_mut() {
+            View::Fill | View::Change | View::Name => match self.boxes_mut() {
                 Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
             },
@@ -1967,25 +1962,14 @@ impl App {
         match k.code {
             KeyCode::Char('x') if ctrl => {
                 let Some(e) = p.selected() else { return };
-                let (name, pinned) = (e.name.clone(), if e.pinned { "the pinned " } else { "" });
+                let name = e.name.clone();
                 let how = if self.tablet {
                     "tap delete again, or ^X, to delete it, anything else keeps it"
                 } else {
                     "^X again deletes it, any other key keeps it"
                 };
-                let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
+                let ask = format!("delete \"{}\"? {how}", Past::title(e));
                 return self.ask_first(About::Delete(name), ask);
-            }
-            KeyCode::Char('k') if ctrl => {
-                let Some(e) = p.selected() else { return };
-                let (name, said) = match e.pinned {
-                    true => (e.name.clone(), "unpinned: the next write can delete it"),
-                    false => (e.name.clone(), "pinned: the count never deletes it"),
-                };
-                if !e.pinned && e.entry.is_err() {
-                    return self.say(Level::Warn, "an entry that cannot be read is not pinned");
-                }
-                return self.change_entry(&name, |d| Ok((history::flip_pin(d, &name)?, said)));
             }
             KeyCode::Char('e') if ctrl => return p.widen(),
             KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
@@ -2001,20 +1985,18 @@ impl App {
         }
     }
 
-    /// Runs `f` on the history's folder, reads it again, and says what was done or why not. `f`
-    /// gives the name to select after it.
-    fn change_entry(&mut self, name: &str, f: impl Fn(&Path) -> Result<(String, &'static str), String>) {
+    /// Deletes the entry named `name`, reads the folder again, and says what was done or why not.
+    fn delete_entry(&mut self, name: &str) {
         let Some(Ok(d)) = &self.history else { return };
-        let done = f(d);
+        let done = history::delete(d, name);
         let read = history::list(d);
-        let select = done.as_ref().map_or(name, |(n, _)| n).to_string();
         if let (Ok(kept), Some(p)) = (&read, &mut self.past) {
-            p.reload(kept.clone(), &select);
+            p.reload(kept.clone());
         }
         match (done, read) {
             (Err(why), _) => self.say(Level::Warn, format!("not done: {why}")),
-            (Ok((_, said)), Ok(_)) => self.say(Level::Info, said),
-            (Ok((_, said)), Err(why)) => self.say(Level::Warn, format!("{said}, but the history cannot be read again: {why}")),
+            (Ok(()), Ok(_)) => self.say(Level::Info, "deleted"),
+            (Ok(()), Err(why)) => self.say(Level::Warn, format!("deleted, but the history cannot be read again: {why}")),
         }
     }
 
@@ -2163,8 +2145,7 @@ impl App {
                     },
                     None => View::Fill,
                 };
-                // its text goes out from here. With places, the Enter that fills them says this
-                let stale = f.fixed().and_then(|_| f.stale(self.templates.as_deref()));
+                let stale = f.stale(self.templates.as_deref());
                 self.fill = Some(f);
                 if let Some(why) = stale {
                     self.say(Level::Warn, why);
@@ -2193,33 +2174,22 @@ impl App {
         }
     }
 
-    fn fill_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let Some(f) = &mut self.fill else {
-            return self.view = View::Home { sel: 0 };
-        };
-        self.note = None;
-        if k.code == KeyCode::Enter {
-            if let Some(empty) = f.enter() {
-                return self.say(Level::Warn, empty);
-            }
-            let (label, text) = (format!("from the template {}", f.id().name), f.text());
-            let stale = f.stale(self.templates.as_deref());
-            if self.history.is_some() && f.kept.as_ref() != Some(&text) {
-                f.kept = Some(text.clone());
-                let (repo, window) = (self.cap.repo.common(), &self.cap.name);
-                self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
-            }
-            self.view = View::Result { label, text, scroll: 0 };
-            if let Some(why) = stale {
-                self.say(Level::Warn, why);
-            }
-            return;
+    /// The filled text is about to be used. False when an empty answer is to be seen first. The history
+    /// gets it once for the same answers.
+    fn uses_fill(&mut self, by: Do) -> bool {
+        let name = (by != Do::Put).then(|| self.button(by, &View::Fill).name);
+        let Some(f) = &mut self.fill else { return false };
+        if let Some(empty) = f.gap(name) {
+            self.say(Level::Warn, empty);
+            return false;
         }
-        match f.key(k, ctrl) {
-            Ok(left_out) => self.cap_note(left_out),
-            Err(Some(words)) => self.ask_first(About::Leave, words),
-            Err(_) => self.leave_fill(),
+        let (label, text) = (format!("from the template {}", f.id().name), f.text());
+        if self.history.is_some() && f.kept.as_ref() != Some(&text) {
+            f.kept = Some(text.clone());
+            let (repo, window) = (self.cap.repo.common(), &self.cap.name);
+            self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
         }
+        true
     }
 
     fn leave_fill(&mut self) {
@@ -2378,21 +2348,21 @@ impl App {
         self.view = r.map_or(View::Home { sel: 0 }, |r| r.back);
     }
 
-    /// The boxes of the change that is open, or of the name.
+    /// The boxes on screen: of the change that is open, of the name, or of a template's answers.
     pub fn boxes(&self) -> Option<&Boxes> {
-        let r = self.reuse.as_ref()?;
         match self.view {
-            View::Change => r.one.as_ref().map(|o| &o.boxes),
-            View::Name => Some(&r.name),
+            View::Fill => self.fill.as_ref().map(|f| &f.boxes),
+            View::Change => self.reuse.as_ref()?.one.as_ref().map(|o| &o.boxes),
+            View::Name => self.reuse.as_ref().map(|r| &r.name),
             _ => None,
         }
     }
 
     fn boxes_mut(&mut self) -> Option<&mut Boxes> {
-        let r = self.reuse.as_mut()?;
         match self.view {
-            View::Change => r.one.as_mut().map(|o| &mut o.boxes),
-            View::Name => Some(&mut r.name),
+            View::Fill => self.fill.as_mut().map(|f| &mut f.boxes),
+            View::Change => self.reuse.as_mut()?.one.as_mut().map(|o| &mut o.boxes),
+            View::Name => self.reuse.as_mut().map(|r| &mut r.name),
             _ => None,
         }
     }
@@ -2405,6 +2375,7 @@ impl App {
     fn box_key(&mut self, k: KeyEvent, ctrl: bool) {
         self.note = None;
         let (n, whom, asks) = (self.buttons(&self.view).len(), self.on_whom(), self.esc_asks());
+        let fills = self.view == View::Fill;
         let Some(b) = self.boxes_mut() else {
             return self.leave_reuse();
         };
@@ -2417,8 +2388,10 @@ impl App {
                 };
                 self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
             }
+            KeyCode::Esc if fills => self.leave_fill(),
             KeyCode::Esc => self.back_to_changes(),
             KeyCode::Enter => self.row_key(k.code, self.view.clone()),
+            KeyCode::PageUp | KeyCode::PageDown => self.slide(k.code),
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if whom => self.switch_whom(),
             c if b.moved(c, n) => self.lit = b.lit(),
             _ if whom => {}
@@ -2631,26 +2604,16 @@ impl App {
         }
     }
 
-    /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, put and send each
-    /// lose a draft typed into Compose and never sent, so the first press only says so and the
-    /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
-    /// the history, or a panel that was hidden or refused. A text written from the draft itself
-    /// loses nothing: that draft was asked.
+    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where a draft typed
+    /// into Compose and never sent is, so the first press only says so and the second, `warned`, goes
+    /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
     fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
         let (drops, name) = match (&self.view, c) {
-            (View::Result { .. } | View::Steps { .. } | View::More { .. }, KeyCode::Enter) => {
-                let no_cmd = |v: &View| matches!(v, View::Steps { items, sel, .. } if items.get(*sel).is_none_or(|s| s.cmd.is_empty()));
-                let act = self.act_lit();
-                let sends = matches!(act, Some(Do::Put | Do::Send)) && !no_cmd(super::action::under(&self.view));
-                (sends || act == Some(Do::Edit), "Enter".to_string())
-            }
-            (View::Answer { .. }, KeyCode::Char(c)) => {
-                let sends = matches!(c, 'i' | 's') && self.run.as_ref().is_some_and(|r| r.ready.is_some());
-                (sends || (c == 'c' && self.answer_drafts()), c.to_string())
-            }
+            (_, KeyCode::Enter) => (self.act_lit() == Some(Do::Edit), "Enter"),
+            (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
             _ => return false,
         };
-        if !drops || warned || !self.unsent_draft() || self.draft == self.filled {
+        if !drops || warned || !self.has_draft() {
             return false;
         }
         self.ask_first(
@@ -2881,7 +2844,7 @@ impl App {
                     ("the pane", "Nothing runs until you press Enter there.")
                 };
                 let ends = if steps { "comes back here" } else { "closes this panel" };
-                let line = match self.asks_first(&acted(view)) {
+                let line = match self.asks_first(&self.acted(view)) {
                     Some(why) => format!("Asks first, as {why}."),
                     None => format!("Puts the text in {place} and {ends}. {then}"),
                 };
@@ -3062,8 +3025,7 @@ impl App {
 
     /// The buttons under `view`, the main one first, none on a view without a row.
     pub fn buttons(&self, view: &View) -> Vec<Button<Do>> {
-        // a filled template is one already
-        let one = matches!(view, View::Result { .. }) && self.fill.is_none();
+        let one = matches!(view, View::Result { .. });
         let row: &[Do] = match view {
             View::Reuse { .. } if self.edits().is_some() && !self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Place, Do::Name],
             // nobody asked Claude, so there is no second try
@@ -3090,7 +3052,7 @@ impl App {
             View::Result { .. } | View::Steps { .. } if self.changes() => &[Do::Put, Do::Send, Do::Change, Do::More],
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
-            View::Result { .. } | View::Steps { .. } => &[Do::Put, Do::Send, Do::More],
+            View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
             _ => &[],
         };
         row.iter().map(|act| self.button(*act, view)).collect()
@@ -3102,8 +3064,8 @@ impl App {
         let picked = self.picked();
         let all = [
             (!picked).then_some(Do::Copy),
-            matches!(view, View::Result { .. }).then_some(Do::Edit),
-            (matches!(view, View::Result { .. }) && !picked && (self.fill.is_none() || self.fixed().is_some())).then_some(Do::Place),
+            matches!(view, View::Result { .. } | View::Fill).then_some(Do::Edit),
+            (matches!(view, View::Result { .. }) && !picked).then_some(Do::Place),
             picked.then_some(Do::Change),
             self.run.is_some().then_some(Do::Again),
             (picked || self.fixed().is_some()).then_some(Do::Send),
@@ -3146,12 +3108,21 @@ impl App {
         self.view = View::More { sel, back };
     }
 
-    /// Does `act` on the text or the step of `here`, a result or its steps.
+    /// The text a button on `view` acts on.
+    fn acted(&self, view: &View) -> String {
+        match (view, &self.fill) {
+            (View::Fill, Some(f)) => f.text(),
+            _ => acted(view),
+        }
+    }
+
+    /// Does `act` on the text or the step of `here`: a result, its steps, or a template's answers.
     fn act_on(&mut self, act: Do, here: View) {
-        let text = acted(&here);
+        let text = self.acted(&here);
         let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
         self.view = here;
         match act {
+            Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill(act) => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
             Do::Put => self.insert(text, self.view.clone()),
             Do::Send => self.confirm(text, true, self.view.clone()),
@@ -3258,15 +3229,15 @@ impl App {
     fn edit_here(&mut self, text: String) {
         // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
         let n = text.chars().count();
-        if self.fill.is_some() && self.fixed().is_none() && n > MAX_DRAFT {
+        if self.view == View::Fill && n > MAX_DRAFT {
             return self.say(
                 Level::Warn,
-                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}; esc goes back to its answers"),
+                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}"),
             );
         }
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
-        let typed = self.fill.take().is_some_and(|f| f.touched);
+        let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
         (self.past, self.shelf) = (None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
@@ -3397,6 +3368,11 @@ impl App {
     /// A typed draft no write or fix has had back yet (#2900).
     pub fn unsent_draft(&self) -> bool {
         !self.draft.trim().is_empty() && self.draft != self.draft_asked
+    }
+
+    /// An unsent draft that is more than a copy of a text that was on screen.
+    pub fn has_draft(&self) -> bool {
+        self.unsent_draft() && self.draft != self.filled
     }
 
     /// A write or a fix has had this very draft back (#2900), as a hidden body records it.
@@ -3894,7 +3870,7 @@ impl App {
             Ok(None) => return false,
             Ok(Some(why)) => why,
             Err(why) => {
-                // the next Enter on the same answers tries again
+                // the next use of the same answers tries again
                 if let Some(f) = &mut self.fill {
                     f.kept = None;
                 }
@@ -4226,7 +4202,6 @@ impl App {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
             Some(f) if f.is_qa() => "home",
             None if self.fixed().is_some() => "templates",
-            None if self.fill.is_some() => "form",
             None if self.past.is_some() => "history",
             None => "home",
             Some(_) => "draft",
@@ -4248,7 +4223,6 @@ impl App {
             }
             "history" => self.view = View::History,
             "templates" => self.leave_fill(),
-            "form" => self.view = View::Fill,
             "home" => {
                 self.run = None;
                 self.view = View::Home { sel: 0 };
@@ -4549,7 +4523,7 @@ fn listed(code: KeyCode, sel: usize, n: usize) -> usize {
     }
 }
 
-/// The text a button on `view` acts on: the result, or the selected step's command, else its note.
+/// The text that `view` holds for its buttons: the result, or the selected step's command, else its note.
 fn acted(view: &View) -> String {
     match view {
         View::Result { text, .. } => text.clone(),

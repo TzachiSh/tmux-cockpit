@@ -178,9 +178,10 @@ A drag over the panel's text copies it too, while Claude writes as well. See
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
 a message, a corrected text, the prompt an Explain or an ask offers for the
 agent, and a [template you filled in](#filling-in-a-template). It is kept once it
-is on screen, also when you only read it and close the panel. An Explain's or an ask's answer itself is not kept.
+is on screen, also when you only read it and close the panel. The text of a template is kept when
+a button uses it. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
+**The History tile on Home** lists them. It sits after the mode tile. This project's entries come first, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
 `this project`. A project is a repo with all its worktrees. Where the pane or the
 entry has none, or git did not answer in time, it is the folder.
@@ -199,18 +200,16 @@ entry written before the panel kept the window's name shows its project alone.
 - `Enter` opens it as when it was written, so its buttons put, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
-- Putting, sending or editing it can lose a draft you typed into Compose and did not
-  send. The first `Enter` then says so, and `Enter` again goes on. Another key asks
-  anew. It is the same on any result or steps, and for `c`, `i` and `s` on an answer. A text
+- When you put or send it, a draft you typed into Compose and did not send is
+  [kept](#what-a-closed-panel-keeps) for the next open.
+- Editing it can lose such a draft. The first `Enter` then says so, and `Enter` again goes on.
+  Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
   written from that very draft does not ask. A filled [template](#templates) that
   "Edit it here" put in Compose is such a draft when you typed an answer in it.
-- `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
-  unpinned one can go at the next write.
-- `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
-  keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
-  deleted and the panel says so.
+- `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
+  deleted it in between, the panel says so.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
-  and says why beside the list and on `Enter`. It can be deleted, not pinned.
+  and says why beside the list and on `Enter`. It can be deleted.
 
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
@@ -256,8 +255,8 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
 
-A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
-never deletes it and leaves it out.
+A file that ends in `.pin.json`, from before pins went (#3193), is not listed and not deleted, and its text
+is still in it.
 
 ## Templates
 
@@ -388,28 +387,29 @@ It gives the same text every time, so it opens on that text. No model is called.
 
 ### Filling in a template
 
-`Enter` on a template shows all its questions on one screen, each with a box. No
-model is called.
+`Enter` on a template shows all its questions, each with a box, and below them the text they make.
+The text changes with each letter, and what you see is what goes out. No model is called.
 
 - A place named `folder`, `project` or `branch` fills itself with what this window has,
   and you can type over it. What the window does not have leaves the box empty. An empty
   folder says why: the pane may run on another machine, or tmux gives no folder.
-- Every other box holds the template's default. The line under a box says where its
-  answer comes from: `from this window`, `the template's default` or `typed`. A
-  default can be a path or a name of the project the template was made in.
-- `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
-  first `Enter` goes to it and names it, and the next one leaves it empty.
-- The text then opens as a written prompt does, so its buttons put,
-  send, copy and edit it. `Esc` goes back to the boxes.
+- Every other box holds the template's default. Beside each answer the screen says where it
+  comes from: `this pane`, `the template's`, `typed` or `empty`. `kept` is what the window had
+  when you began, such as the branch before a switch. The template's can be a path or a
+  name of the project it was made in. In a narrow window the answer is under its question.
+- `Tab` and the arrows go through the boxes and then the buttons. `PgUp` and `PgDn` scroll a long text.
+- "Put in pane" and "Send now" do what they do for a written prompt, and `Enter` in a box
+  presses the first. "More" has "Copy" and "Edit it here".
+- When a box is empty, the first press goes to it and names it, and the next one leaves it empty.
+  After "Send now" or a row of More, press that one again, as `Enter` in the box puts the text in the pane.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- The filled text is kept in the [History](#the-history-of-written-prompts), with
-  each question and its answer as typed, a password too, and when "Edit it here" puts that text
-  in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
-  with the same answers adds no second entry.
-- Answers you typed are kept when the panel closes, as a template's changes are. `Esc` in
-  the boxes asks before it drops them.
-- When the template was changed or deleted meanwhile, the boxes go on with the text
+- A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
+  each question and its answer as typed, a password too. The same answers add no second entry. When
+  "Edit it here" puts the text in Compose, `^S` and `^F` send it to the model as it is.
+- Answers you typed are kept when the panel closes, as a template's changes are. `Esc` asks
+  before it drops them.
+- When the template was changed or deleted meanwhile, the screen goes on with the text
   it had when you opened it, and the panel says so.
 
 ### What a template holds
@@ -1157,8 +1157,8 @@ One paid call.
 - **Home, Question and Steps keep the selection on screen.** A long question
   scrolls with its options, so the options never fall off the bottom. Its
   `N-M of T` shows what is cut, and `PgUp` reads the question from its start.
-  When that moved the selection off the screen, the first `Enter` only shows it again, and the
-  next one answers it; `PgDn` back to the bottom, or a resize that fits the whole
+  When that moved the selection off the screen or cut it off, the first `Enter` only shows it
+  again, and the next one answers it; `PgDn` back to the bottom, or a resize that fits the whole
   question, drops the scroll. A
   question with no options shows no digit hint.
 - **Tiles** drop their description under 50 columns of text and cut it with an
@@ -1197,7 +1197,8 @@ In tablet mode:
   the box you type in or the lit button. A key goes back to what is picked, and a tap
   leaves the window where it is.
 - **What acts on the picked row needs it on the screen.** Every frame records whether it
-  had all of that row, or its first lines when it is longer than the window. When it had
+  had all of that row, or its first lines when it is longer than the window. Of a long pick
+  of words, the word picked last is enough. When it had
   not, `App::shows_picked` shows it and nothing more happens, for a key as for a button. The
   next press acts, after the same wait as on a new screen. A tap on a row that is cut off
   picks it and shows it whole, no more (`Tap::Show`). `App::on_picked` names the keys that do
@@ -1325,6 +1326,7 @@ pane brings it back, for a day.
   (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
+  When a text goes to the pane while Compose holds such a draft of another text, the draft is kept too.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made
@@ -1383,7 +1385,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 5 of the panel's state file: a `cockpit-panel-state 5` line,
+It is version 6 of the panel's state file: a `cockpit-panel-state 6` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
@@ -1391,8 +1393,8 @@ keys are there only when they say something: `asked`, when a write or a fix has 
 the draft back; `kept`, when the History has the text of the run; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
-template that is filled in, its file's text and the answers, when the view is its
-boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
+template that is filled in, its file's text, what the window had for its own places and the answers,
+when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
 pub struct Line {
-    pub label: &'static str,
+    pub label: String,
     /// Shown while it is empty.
     pub hint: &'static str,
     pub text: String,
@@ -25,9 +25,9 @@ pub struct Boxes {
 
 impl Boxes {
     /// A box for each label, hint and text.
-    pub fn new(all: &[(&'static str, &'static str, &str)]) -> Self {
-        let one = |&(label, hint, text): &(&'static str, &'static str, &str)| Line {
-            label,
+    pub fn new(all: &[(&str, &'static str, &str)]) -> Self {
+        let one = |&(label, hint, text): &(&str, &'static str, &str)| Line {
+            label: label.into(),
             hint,
             text: text.into(),
             cur: text.len(),
@@ -88,17 +88,18 @@ impl Boxes {
 
     /// For a hidden panel's state, which [`Boxes::restore`] reads.
     pub fn state(&self) -> Value {
-        json!({"texts": self.all.iter().map(|l| &l.text).collect::<Vec<_>>()})
+        json!({"texts": self.all.iter().map(|l| &l.text).collect::<Vec<_>>(), "at": self.on().unwrap_or(0)})
     }
 
     /// Puts the texts of a [`Boxes::state`] in these boxes.
     pub fn restore(&mut self, v: Value) -> Result<(), String> {
         let mut o = Obj::of(v)?;
-        let texts = o.list("texts")?;
+        let (texts, at) = (o.list("texts")?, o.num("at")?);
         o.done()?;
-        if texts.len() != self.all.len() {
+        if texts.len() != self.all.len() || at >= texts.len().max(1) {
             return Err("boxes that do not fit their screen".into());
         }
+        self.at = at;
         for (l, v) in self.all.iter_mut().zip(texts) {
             l.text = sanitize(&text(v)?);
             l.cur = l.text.len();

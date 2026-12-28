@@ -195,7 +195,7 @@ pub static ALL: [Setting; 73] = [
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
-    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
+    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
@@ -210,7 +210,7 @@ pub static ALL: [Setting; 73] = [
     row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
     row(THEME, "Light or dark", "Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one.", Allowed::OneOf(&[("detect", ""), ("light", ""), ("dark", ""), ("terminal", "the terminal's own colours, and the dark set on the screens")], |v| ["detect", "light", "dark", "terminal"].contains(&v), ""), "detect", When::Drawn).of(TMUX),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number set on the settings screen counts at once.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
     row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
     row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::OneOf(&[("on", ""), ("off", ""), ("errors", "")], |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -491,14 +491,12 @@ fn there(path: &Path) -> String {
 
 /// Cockpit's folder by the one XDG rule, and which variable decides it.
 fn folder(env: &Env, var: &str, fallback: &str) -> (String, String) {
-    let (named, home) = (env.var(var), env.var("HOME"));
-    let Some(base) = crate::store::xdg_dir(named, home, fallback) else {
+    let Some((base, by)) = crate::store::xdg_by(env.var(var), env.var("HOME"), fallback) else {
         return ("none".into(), format!("neither {var} nor HOME is a full path"));
     };
-    let by = match named {
-        Some(v) if v.starts_with('/') => format!("from {var}"),
-        Some(_) => format!("from HOME, as {var} is no full path"),
-        None => format!("from HOME, as {var} is unset"),
+    let by = match by {
+        crate::store::By::Var => format!("from {var}"),
+        crate::store::By::Home => format!("from HOME, as {var} holds no full path"),
     };
     (safe(&base.join("tmux-cockpit").to_string_lossy()), by)
 }

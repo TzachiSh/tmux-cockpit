@@ -4,8 +4,9 @@
 //! prints or logs an entry's text.
 use super::action::sanitize;
 use super::app::{Run, WRITE_NOW};
+use super::boxes::Line;
 use super::envelope::{Flow, Role};
-use super::fill::{Answer, Fill};
+use super::fill::Fill;
 use super::parse::Step;
 use super::template::Row;
 use crate::board::read_small;
@@ -63,15 +64,8 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str
 
 /// The entry of the text the answers `f` make of their template, for a pane as [`entry`]'s.
 pub fn filled(f: &Fill, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str) -> Value {
-    let ask = |r: &Row| {
-        if r.question.is_empty() {
-            r.name.clone()
-        } else {
-            r.question.clone()
-        }
-    };
-    let one = |(r, a): (&Row, &Answer)| json!({"question": ask(r), "answer": a.text});
-    let answers = f.rows().iter().zip(&f.answers).map(one).collect();
+    let one = |(r, l): (&Row, &Line)| json!({"question": r.asks(), "answer": l.text});
+    let answers = f.rows().iter().zip(&f.boxes.all).map(one).collect();
     let request = format!("fill in the template {}", f.id().title());
     record(("template", None, &request), answers, wrote, dir, repo, window)
 }
@@ -139,14 +133,11 @@ pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<Option<Strin
     Ok(pruned.err().map(|why| format!("no old history entry was removed: {why}")))
 }
 
-/// When the entry named `name` was written, in ms, and whether it is pinned: `<ms>-<pid>.json` or
-/// `<ms>-<pid>.pin.json`. `None` for any other name.
-fn named(name: &str) -> Option<(u64, bool)> {
+/// When the entry named `name`, `<ms>-<pid>.json`, was written, in ms. `None` for any other name.
+fn named(name: &str) -> Option<u64> {
     let (ms, rest) = stamped(name)?;
-    let rest = rest.strip_suffix(".json")?;
-    let pid = rest.strip_suffix(".pin");
-    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
-    digits(pid.unwrap_or(rest)).then_some((ms, pid.is_some()))
+    let pid = rest.strip_suffix(".json")?;
+    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(ms)
 }
 
 /// An entry as its file holds it, its texts cleaned as a paste is.
@@ -171,7 +162,6 @@ pub struct Entry {
 pub struct Kept {
     pub name: String,
     pub ms: u64,
-    pub pinned: bool,
     pub entry: Result<Entry, String>,
 }
 
@@ -186,38 +176,17 @@ pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
         let Ok(name) = f.map_err(cannot)?.file_name().into_string() else {
             continue;
         };
-        let Some((ms, pinned)) = named(&name) else { continue };
+        let Some(ms) = named(&name) else { continue };
         let entry = read_small(&dir.join(&name), ENTRY_MAX).and_then(|b| parse(&b));
-        all.push(Kept { name, ms, pinned, entry });
+        all.push(Kept { name, ms, entry });
     }
     Ok(all)
 }
 
-/// Why an entry is not there by the name it had: a pin is in the name too.
-const ELSEWHERE: &str = "it was deleted, pinned or unpinned elsewhere, see the list";
-
-/// Pins the entry named `name`, or unpins a pinned one, by its name alone, and gives the new name.
-/// link(2) never writes over a file that has it already.
-pub fn flip_pin(dir: &Path, name: &str) -> Result<String, String> {
-    let to = match name.strip_suffix(".pin.json") {
-        Some(n) => format!("{n}.json"),
-        None => format!("{}.pin.json", name.trim_end_matches(".json")),
-    };
-    let old = dir.join(name);
-    std::fs::hard_link(&old, dir.join(&to)).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => ELSEWHERE.into(),
-        _ => format!("cannot rename {}: {e}", shown(&old)),
-    })?;
-    // the old name may be gone by now, by another panel's prune: the new one is there
-    remove_names(dir, &[name])?;
-    Ok(to)
-}
-
-/// Deletes the one entry named `name`. One that is not there is an error: another panel may have
-/// pinned it, and its text is still on disk.
+/// Deletes the one entry named `name`. One that is not there is an error: another panel deleted it.
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
     match remove_names(dir, &[name])? {
-        0 => Err(ELSEWHERE.into()),
+        0 => Err("it was deleted elsewhere, see the list".into()),
         _ => Ok(()),
     }
 }
@@ -253,17 +222,15 @@ fn parse(body: &str) -> Result<Entry, String> {
     })
 }
 
-/// Removes the oldest entries past the newest `keep`. A pinned one, `<ms>-<pid>.pin.json`, is no
-/// name it counts or removes, and neither is `own`, the entry just written, when the clock went
-/// back. A panel that ended in the middle of a write leaves its temp file, `.<entry>.new`, text
+/// Removes the oldest entries past the newest `keep`, but never `own`, the entry just written, when the
+/// clock went back. A panel that ended in the middle of a write leaves its temp file, `.<entry>.new`, text
 /// and all: one more than a day older than `own` goes too.
 fn prune(dir: &Path, keep: usize, own: &str) -> Result<(), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", shown(dir)))?;
-    let time = |n: &str| named(n).and_then(|(ms, pinned)| (!pinned).then_some(ms));
-    let now = time(own).unwrap_or(0);
-    let left = |n: &str| n.strip_prefix('.').and_then(|n| n.strip_suffix(".new")).and_then(time);
+    let now = named(own).unwrap_or(0);
+    let left = |n: &str| n.strip_prefix('.').and_then(|n| n.strip_suffix(".new")).and_then(named);
     let all: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
-    let mut names: Vec<&str> = all.iter().map(String::as_str).filter(|n| time(n).is_some()).collect();
+    let mut names: Vec<&str> = all.iter().map(String::as_str).filter(|n| named(n).is_some()).collect();
     names.sort_unstable();
     names.truncate(names.len().saturating_sub(keep));
     names.retain(|n| *n != own);
@@ -277,21 +244,19 @@ fn prune(dir: &Path, keep: usize, own: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    /// A pinned entry and the newest N are never pruned, nor is the one just written (#2920). A
+    /// The newest N are never pruned, nor is the one just written (#2920). A
     /// temp file goes once it is a day old, and no file of another name does.
     #[test]
-    fn a_prune_keeps_the_pinned_the_newest_and_its_own() {
+    fn a_prune_keeps_the_newest_and_its_own() {
         let d = std::env::temp_dir().join(format!("cockpit-history-{}", std::process::id()));
         std::fs::create_dir(&d).unwrap();
         // the clock went back: `own` is older than the two newest
         let (own, old) = ("1000090000000-7.json", "1000000000003-8.json");
         let kept = [
             own,
-            "1000000000001-7.pin.json",
             "1000090000004-7.json",
             "1000090000005-7.json",
             ".1000080000000-9.json.new",
-            ".1000000000001-9.pin.json.new",
             ".notes.json.new",
             "notes.json",
         ];

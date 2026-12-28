@@ -1085,12 +1085,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         View::History => {
             let Some(p) = &app.past else { return b };
             let scope = if p.all { "this project" } else { "see all" };
-            let pin = if p.selected().is_some_and(|k| k.pinned) { "unpin" } else { "pin" };
             b.footer = pills(&[
                 (g.key_enter, "open"),
                 (g.key_tab, "read"),
                 ("^E", scope),
-                ("^K", pin),
                 ("^X", "delete"),
                 ("F1", "keys"),
                 ("esc", "home"),
@@ -1215,7 +1213,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 let st = if here { Style::new().fg(th.accent) } else { label };
                 let from = b.lines.len();
                 let mut at = 0;
-                let t = labeled(&mut b, w, (l.label, st), |w| {
+                let t = labeled(&mut b, w, (&l.label, st), |w| {
                     if here && !app.on_whom() {
                         let (mut rows, row) = typed(g, &l.text, l.cur, w, value, cursor_style(th));
                         at = row;
@@ -1247,35 +1245,71 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Fill => {
             let Some(f) = &app.fill else { return b };
-            b.head.push(styled(th.g.trunc(&format!("fill in: {}", f.id().title()), w), heading));
+            let text = f.text();
+            if let Some(x) = app.line_warning(&text) {
+                b.head.extend(many(&tiered(g, &x), w, "", Style::new().fg(th.error)));
+            }
             if !f.about().is_empty() {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
             b.head.push(plain(""));
-            let (window, no_folder) = (app.here(), app.pane_folder().err());
-            for (i, (r, a)) in f.rows().iter().zip(&f.answers).enumerate() {
-                let here = i == f.sel;
-                let mut rows = many(&r.question, w, "", label);
-                if here {
-                    let (lines, at) = typed(g, &a.text, a.cur, w, value, cursor_style(th));
-                    b.cursor = Some(b.lines.len() + rows.len() + at);
-                    rows.extend(lines);
+            let (now, no_folder) = (app.here(), app.pane_folder().err());
+            let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i, &now)).collect();
+            let ask = f.boxes.all.iter().map(|l| l.label.width()).max().unwrap_or(0) + 2;
+            let src = from.iter().map(|s| s.width()).max().unwrap_or(0) + 2;
+            // three columns, or the answer under its question with little room
+            let beside = w >= ask + VALUE + src;
+            // on a wide window the marks stay near the answers
+            let room = if beside { (w - ask - src).min(60) } else { w };
+            for (i, l) in f.boxes.all.iter().enumerate() {
+                let here = f.boxes.on() == Some(i);
+                let st = if here { Style::new().fg(th.accent) } else { label };
+                let (mut rows, mut at) = if here {
+                    typed(g, &l.text, l.cur, room, value, cursor_style(th))
                 } else {
-                    rows.extend(many(&a.text, w, "", value));
+                    (many(&l.text, room, "", value), 0)
+                };
+                if beside {
+                    for (n, r) in rows.iter_mut().enumerate() {
+                        let asks = if n == 0 { l.label.as_str() } else { "" };
+                        let gap = " ".repeat(ask - asks.width());
+                        r.spans.insert(0, Span::styled(format!("{asks}{gap}"), st));
+                    }
+                    let gap = (ask + room + 2).saturating_sub(rows[0].width());
+                    rows[0].push_span(Span::styled(format!("{}{}", " ".repeat(gap), from[i]), meta));
+                } else {
+                    let asks = many(&format!("{} {d} {}", l.label, from[i]), w, "", st);
+                    at += asks.len();
+                    rows.splice(0..0, asks);
                 }
-                rows.push(styled(
-                    th.g.trunc(&format!("{}: {}", r.name, f.source(i, &window, no_folder.as_deref())), w),
-                    meta,
-                ));
-                rows.push(plain(""));
+                if let Some(why) = no_folder.as_ref().filter(|_| f.no_folder(i)) {
+                    rows.extend(many(why, w, "  ", meta));
+                }
+                if here {
+                    b.cursor = Some(b.lines.len() + at);
+                }
                 let t = push_tile(&mut b, rows);
                 b.taps.push((t, Tap::Select(i)));
                 if here {
                     b.sel = Some(t);
                 }
+                if !beside {
+                    b.lines.push(plain(""));
+                }
             }
-            let next = if f.answers.len() > 1 { g.key_tab } else { "" };
-            b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
+            if beside {
+                b.lines.push(plain(""));
+            }
+            b.lines.push(styled("Your prompt", heading));
+            b.lines.extend(many(&text, w, "  ", value));
+            b.count = true;
+            b.footer = pills(&[
+                ("Enter", "press"),
+                (g.key_tab, "next"),
+                ("PgUp PgDn", "scroll"),
+                ("F1", "keys"),
+                ("esc", "templates"),
+            ]);
         }
         View::ExplainAsk { sel } => {
             let what = match app.session {
@@ -1502,6 +1536,15 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Name => return Some(format!("Make it reusable {rule} name it")),
         View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
         View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
+        View::Fill => {
+            let f = app.fill.as_ref()?;
+            let n = f.rows().len();
+            return Some(format!(
+                "{} {rule} fill in {n} answer{}",
+                f.id().name,
+                if n == 1 { "" } else { "s" }
+            ));
+        }
         View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
@@ -1671,7 +1714,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             ),
             s("^C", "close the panel; the changes are kept"),
         ],
-        View::Change | View::Name => {
+        View::Fill | View::Change | View::Name => {
             let mut all = vec![
                 s(
                     &format!("{} {}", g.key_tab, g.key_updown),
@@ -1680,8 +1723,16 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 row[2].clone(),
                 s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
                 s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
+                scroll,
                 s("F1", "this help"),
-                s("esc", "back to the changes"),
+                s(
+                    "esc",
+                    if app.view == View::Fill {
+                        "back to the templates, asks when you typed"
+                    } else {
+                        "back to the changes"
+                    },
+                ),
                 s("^C", "close the panel; what you typed is kept"),
             ];
             if app.view == View::Name {
@@ -1712,7 +1763,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(ret, "open it, to insert, send, copy or edit"),
             s(g.key_tab, "read it whole, with the request and answers"),
             s("^E", "see all projects, or this project alone"),
-            s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
             s("F1", "this help"),
             s("esc", "back to home"),
@@ -1745,15 +1795,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s(&format!("esc {}", g.key_tab), "back to the history"),
             quit,
-        ],
-        View::Fill => vec![
-            s(ret, "take every answer and show the text"),
-            s(&format!("{} {}", g.key_tab, g.key_updown), "the next question, or the one before"),
-            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
-            s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
-            s("F1", "this help"),
-            s("esc", "back to the templates, asks when you typed"),
-            s("^C", "close the panel; what you typed is kept"),
         ],
         View::ExplainAsk { .. } => vec![
             move_,
@@ -1912,7 +1953,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show
     let there = last == top || first(last - top, follows) == top;
-    app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e)));
+    // of a pick of words that is longer than the window, the end the keys are on
+    let end = |s: usize, e: usize| e - s > last - top && follows.2.is_some_and(|c| (top..last).contains(&c));
+    app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e) || end(s, e)));
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
         let bare = format!(" {}-{last} of {total} ", top + 1);

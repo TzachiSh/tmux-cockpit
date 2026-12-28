@@ -175,6 +175,13 @@ pub struct Row {
     pub default: String,
 }
 
+impl Row {
+    /// What it asks: its question, or its name when it has none.
+    pub fn asks(&self) -> &str {
+        if self.question.is_empty() { &self.name } else { &self.question }
+    }
+}
+
 /// A piece of the text: as it is, or the place of a row.
 pub enum Part<'a> {
     Text(&'a str),
