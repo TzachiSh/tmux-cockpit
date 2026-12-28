@@ -26,10 +26,11 @@ The board renders and decides. It never acts. It writes one line,
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
-After `r` review or `f` panel the board comes back on the same pane. The panel's outcome is a
-note in its footer. A review leaves none: the client's status line says its outcome. A failure
+After `r` review the board comes back on the same pane. A review leaves no note: the client's
+status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
+there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
-`@cockpit_board_return off` makes every action that comes back one-way (review, panel, kill,
+`@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
 board back once to show it (#2583). The last selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
@@ -37,7 +38,7 @@ board back once to show it (#2583). The last selection, the folds and a kept fil
 
 A pane that shows a background job (the agent view, `claude attach`) runs no
 hooks of its own: the poller gives it the job's state, and the board
-draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
+draws the bound job's name, `→ <job>`, right after the pane's own name (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
@@ -97,7 +98,7 @@ Its message is cut to fit beside `· stale`, and the part drops before
 only `· stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
-window index, the title, what the agent asks (`▲`) or is doing, and its
+window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
 age. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
@@ -107,6 +108,17 @@ tmux's active pane. The selection is
 `▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
 theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
 `NO_COLOR` the band is reverse video, so the selection still shows.
+
+**How a pane is named.** `Builder · shop/web · Draws the shop page`: its name, its project and
+folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
+the panel's History, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
+description the title stands there, unless it only says the folder again. The row, the tile and the detail
+panel's title all use this order. When the room is short, a pane with a name has its description cut first,
+then the folder goes, then the project. The name stays to the last, and is cut in its middle, so `Builder1` and
+`Builder2` stay apart. In a pane with no name the title tells it from the others of its project: the project
+goes first, then the folder, and the title is cut last. With no title either, the folder stays.
+In the list the names take up to half of what they share with the message, and a message keeps at
+least 8 cells at 40 columns.
 
 **Order.** One group per tmux session. Sessions holding a `▲` or `✕` come
 first, then the rest, each band by session name. Inside a group,
@@ -148,7 +160,7 @@ header takes no digit. When the list does not fit, its frame's title says
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
@@ -163,12 +175,12 @@ match out of all of them:
 │ / test▏                                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 server        Do you want to run npm test?              +42 -7 api⑂feat/rate-limit 4m12s │
-│▎ 2 ●  1 tests         Bash: cargo test --workspace              +42 -7 api⑂feat/rate-limit 1m03s │
+│  1 ▲◆ 0 server        Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
+│▎ 2 ●  1 tests         Bash: cargo test --workspace                 +42 -7 ⑂feat/rate-limit 1m03s │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 ui             Bash: pnpm test Board                      +120 -33 ?2 new web⑂main 3m40s◂│
+│  3 ●  0 ui             Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 eval             Wrote eval/test_report.md                        +15 -4 ml⑂exp-40 2h05m │
+│  4 ✓  1 eval             Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear
 ```
@@ -191,7 +203,7 @@ way out. The title reads `0 of 13`, and `↵` still keeps the filter as typed:
 │                                                                                                  │
 │ no agent matches "terrafrom"                                                                     │
 │                                                                                                  │
-│ find reads the session, name, title, state word and last line.                                   │
+│ find reads the session, name, project, folder, title, state word and last line.                  │
 │                                                                                                  │
 │ ⌫ edits   ^U clears   esc clears                                                                 │
 ```
@@ -216,8 +228,8 @@ starts are in
 **Subagents (#313).** An agent with subagents running or failed carries a
 badge, the first of its row's extra cells, in two widths by the room the row
 has: `✦2·1✕` (running, then failed, the failed count only when there is one), then
-their total, `✦3`, which takes 3 cells at 40 columns and leaves the name its 6
-and the message its 12. Done subagents never count: an agent whose subagents
+their total, `✦3`, which takes 3 cells. The pane's own name and 8 cells of the message come first, so
+beside a long name a 40-column row has no badge. Done subagents never count: an agent whose subagents
 are all done shows no badge, and its tree still lists them. The badge is in
 the error role while a subagent has failed, else the running role. `&` is the
 badge in the ascii tier.
@@ -270,7 +282,7 @@ nothing and says `no room for its subagent tree` for 2 seconds:
 ```
 │  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
 │▎ 1 ▲  0 server             Do you want to run npm test?                            no repo 4m12s │
-│  2 ●  1 tests          Bash: cargo test --workspace                  ✦2·1✕ +42 -7 api⑂main 1m03s │
+│  2 ●  1 tests          Bash: cargo test --workspace                     ✦2·1✕ +42 -7 ⑂main 1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
 │     ├ ✓ Explore         map callers                                                     9k 1m35s │
@@ -358,7 +370,7 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 The frame is thick, in the needs or error role on a `▲` or `✕` agent and the
 accent otherwise. Its title is the row's glyph and review mark, `session:window`
-and the title. Its right end holds the state, `needs you` on a `▲`, `ended` on an
+and how the pane is named. Its right end holds the state, `needs you` on a `▲`, `ended` on an
 ended agent, and the age, which an idle agent does not have. Then five rows:
 
 - where it runs: the path and `⑂branch`, then `◆ review pending` or `↵ review
@@ -703,26 +715,23 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 
 **No mouse on the board.** It is a screen you hold for seconds, and its keys do
 all of it. With tmux's `mouse off`, capture would also take your terminal's text
-selection away while the board is open. The panel captures the mouse in tablet mode,
-and in PC mode only for the click on `x copy`, in a popup with `mouse on`: see
+selection away while the board is open. The panel captures the mouse in tablet mode: see
 [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
-`scripts/cockpit-board` is a loop. After `review`, `panel`, `kill`, `switch`, `restart`, a refused
+`scripts/cockpit-board` is a loop. After `review`, `kill`, `switch`, `restart`, a refused
 `resume` and a cancelled `layouts` it runs the board again in the same popup, as
 `cockpit-tui board --select %N`, with `--said <file>` or `--failed <file>` when the action left a
 note: the selection is back on the pane just acted on, and the footer row shows the note. `jump`,
-`q`, `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
+`panel`, `q`, `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
 `@cockpit_board_return off` end the loop. With the option off, an action that left a failure
 still runs the board once more to show it, and the next action is one-way again.
 
-The note is the action's last line. For `panel` it is what `cockpit-panel`
-would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
-label, #1407); `review` writes
+The note is the action's last line. `review` writes
 none, except when the board was opened with no client, where it runs no review and its `✕`
-note says so, as `jump` does. The review's own lines go to the board's client
+note says so, as `jump` and `panel` do. The review's own lines go to the board's client
 (#2630). `i` never leaves the board: it draws the info card in-process. `--failed` marks a
 failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
@@ -736,7 +745,7 @@ pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: not sent, text in tmux buffer cockpit-unsent-5-1798300000-4242-1: the pane now runs bash, not claude · esc dismiss
+ ✕ cockpit: the pane is gone, nothing killed · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
@@ -1067,15 +1076,14 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
-line. A pane the board's agent test counts is named by its session name, `@cockpit_title`,
+line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
 other pane by its window name (#2116), as the board's kill confirm and the panel's header
 read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
-the exit says nothing about the pane and `scripts/cockpit-panel`'s sweep keeps its hide.
-Exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
-only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
+the exit says nothing about the pane. Exit 2 for a missing or malformed pane id, or a second
+argument, with the usage on stderr only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
 `the pane` whenever the binary cannot answer: a gone pane, an unread agent list, or a hang
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
@@ -1083,7 +1091,7 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
 session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one. A send runs only as `scripts/cockpit-msg send`, which names
+receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
@@ -1107,19 +1115,17 @@ file outside the cone too. In a sparse-index repo the count and the review write
 their index copy full, as `add -N` in git before 2.56 can crash on a sparse one (#2412).
 `prefix r`'s review still diffs untracked files in
 full. The branch
-cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
-` · wt <name>` for a pane in a linked worktree (#312), the repo being the main
-checkout's. The review mark stays in the row's leading column. A cell that does
+cell is `⑂branch` (`⑂@<short sha>` on a detached HEAD), plus
+` · wt <name>` for a pane in a linked worktree (#312), unless the row names that folder already. The
+repo is the project the row names already. The review mark stays in the row's leading column. A cell that does
 not fit is dropped with every cell to its right. The cells take at most a third
-of the width the name and message share, and leave the name 6 cells and the
-message 12, so a 40-column row may show none.
+of the width the name and message share, and leave the pane's own name whole and the
+message 8 cells, so a 40-column row may show none.
 
-As the row narrows the branch cell drops the repo first, then a worktree's name
-is cut (to at least one character) and then dropped, and the branch goes last,
-whole: neither the repo nor the branch is cut to fit, past a cap of 16 cells
-each. With the detail panel open the list is narrow, so most rows show
+As the row narrows a worktree's name in the branch cell is cut first (to at least one character),
+then dropped, and the branch goes last, whole: it is not cut to fit, past a cap of 16 cells. With the detail panel open the list is narrow, so most rows show
 `⑂branch` alone. `--rows` and `--json` carry the same string as `loc`:
-`repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
+`repo⑂branch`, the repo being the project's name, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
 the branch when HEAD is detached. The branch, the sha and the worktree come from
 the HEAD and `commondir` files of the git dir `rev-parse` finds (#2467): an
 unborn HEAD names its branch, a detached one its sha cut to 7 characters, and a
@@ -1136,7 +1142,7 @@ Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
 slow repo (below), looks again. `no repo` is a folder
-with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+with no `.git` on the way up, the rule the info screen and the branch popup share.
 In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
 up, as where `.git` itself is the bare repo, and `no repo` when none is.
 

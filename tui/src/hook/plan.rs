@@ -1,4 +1,4 @@
-//! What a verb writes ([`Op`]), and `acct-note`'s writes for its line ([`note`]): no IO and no
+//! What a verb writes ([`Op`]), and what the status line keeps for the pane's account ([`note`]): no IO and no
 //! clock. [`super::apply`] makes the writes, in the hook's folders of the state folder. The sub
 //! verbs' writes come from the subagent-log plugin ([`super::plugins`]).
 
@@ -12,7 +12,7 @@ pub enum Dir {
     /// `writes/`: each session's list of the files its Edit and Write calls named (#1658).
     /// `scripts/lib/writes.sh` appends to it, and `sub-end` drops it.
     Writes,
-    /// `accounts/`: each listed account's newest status-line reading (#1603), which `acct-note`
+    /// `accounts/`: each listed account's newest status-line reading (#1603), which the status line
     /// replaces whole. Nothing sweeps it: it holds one small file per account.
     Accounts,
     /// `trace/`: a line for each dispatched call `@cockpit_trace` asks for, in `<session_id>.jsonl`
@@ -114,9 +114,8 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
     }
 }
 
-/// `acct-note` (#1603): scripts/agent-context's line `<pane> <reading>`, the reading as it wrote
-/// the pane's `@panestate_rl`, kept whole in `accounts/` in the file of the pane's account.
-/// `account` names that account, by the board's rule. Nothing for a pane id not shaped `%<n>`, a
+/// #1603: the reading the status line wrote in `pane`'s `@panestate_rl`, kept whole in `accounts/` in the file of the pane's account.
+/// `account` names that account, by the board's rule. Nothing for a
 /// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
 /// lower share than the kept one under the same reset is older, from a pane whose last answer
@@ -130,16 +129,13 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
 /// waits is tried again while the reading still closes the account, no sooner than a minute after
 /// its last try, and dropped by a reading that does not.
 pub fn note(
-    line: &[u8],
+    pane: &str,
+    reading: &str,
     now: u64,
     account: &dyn Fn(&str) -> Option<String>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
     due: &dyn Fn(&str) -> Option<Due>,
 ) -> Option<Note> {
-    let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
-    if !crate::board::is_pane_id(pane) {
-        return None;
-    }
     crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
     let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
     let was = kept(&name);
@@ -166,7 +162,7 @@ pub fn note(
     })
 }
 
-/// What [`note`] keeps for one line of agent-context's.
+/// What [`note`] keeps for one reading.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     /// The reading, written whole into the file of the pane's account.

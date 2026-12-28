@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 /// The option a hook runs to wake every board.
@@ -128,33 +129,114 @@ pub fn register_args(listed: &str, chan: &str) -> Vec<String> {
     a
 }
 
+/// `tmux wait-for <chan>`, which ends with this process.
+fn wait_cmd(argv: &[String], chan: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let me = std::process::id();
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .args(["wait-for", chan])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: prctl, getppid and _exit are async-signal-safe. A SIGKILLed
+    // board takes its waiter along; checked after the prctl, because the
+    // board may be gone already by the time the child runs it.
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() as u32 != me {
+                libc::_exit(0);
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
+static CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pane [`watch_pane`] watches is gone, once.
+pub fn pane_closed() -> bool {
+    CLOSED.swap(false, Ordering::SeqCst)
+}
+
+/// How long a panel goes on without looking for its pane when nothing asks it to.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// How long it goes on when tmux did not take its sign or gave no listing.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// What makes [`watch_pane`] look before [`LOOK`] is over.
+pub enum Look {
+    /// a pane closed
+    Wake,
+    /// the panel's sign is now this ([`crate::panel::app::App::sign`])
+    Sign(&'static str),
+}
+
+/// #3062: watches the pane `pane` of the panel in the pane `own`, for the panel's life. It tells the panel
+/// when that pane is gone, which only a listing read whole says, and keeps the panel's sign on it:
+/// each look reads the sign too and writes one that is not the last [`Look::Sign`], so a write that tmux
+/// did not take, or that the hook wrote over with an older one, is made again. cockpit.tmux wakes the channel of
+/// each open panel as any pane closes. Two wakes between two waits leave none, so it looks every [`LOOK`]
+/// too, beside the wait: a waiter killed at a time limit stays in the server.
+pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
+    let (argv, chan) = (tmux_argv(), format!("cockpit-for-{own}"));
+    if readonly() || argv.is_empty() || crate::data::refuses(&argv) {
+        return None;
+    }
+    let (ask, asked) = mpsc::channel();
+    let wake = ask.clone();
+    std::thread::spawn(move || {
+        loop {
+            if !wait_cmd(&argv, &chan).status().is_ok_and(|s| s.success()) {
+                // with the server gone, this process ends before the line
+                std::thread::sleep(LOOK);
+                log("push: tmux wait-for failed; the panel looks for its pane every 30 s only");
+            }
+            if wake.send(Look::Wake).is_err() {
+                return;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let mut sign = "";
+        loop {
+            let rows = crate::data::slot_listing("the panel's pane", "#{pane_id}\u{1f}#{@cockpit_panel}", '\u{1f}');
+            let done = rows.is_ok_and(|rows| {
+                let on = rows.iter().find_map(|r| r.strip_prefix(&pane)?.strip_prefix('\u{1f}'));
+                CLOSED.store(on.is_none(), Ordering::SeqCst);
+                on.is_none_or(|on| on == sign || write_sign(&own, &pane, sign))
+            });
+            if CLOSED.load(Ordering::SeqCst) {
+                // wakes the loop's read, as in `wait_loop`
+                unsafe { libc::raise(libc::SIGWINCH) };
+                return;
+            }
+            if let Ok(Look::Sign(now)) = asked.recv_timeout(if done { LOOK } else { RETRY }) {
+                sign = now;
+            }
+        }
+    });
+    Some(ask)
+}
+
+/// `sign` on the panel's own pane and on the pane it is for, whose border and board row show it: true when
+/// tmux took it. As any pane closes, cockpit.tmux writes the second one again from the first of each open
+/// panel, so a panel that was killed leaves none.
+fn write_sign(own: &str, pane: &str, sign: &str) -> bool {
+    let mut args = crate::data::twice_q(own, &[("@cockpit_panel_is", Some(sign))]);
+    args.push(";");
+    args.extend(crate::data::twice_q(pane, &[("@cockpit_panel", Some(sign))]));
+    crate::data::tmux_write_said(&args).is_ok()
+}
+
 /// Blocks in `tmux wait-for` until a hook signals the channel, sets the flag,
 /// and waits again. Returns once `stop_waiter()` has run.
 fn wait_loop(argv: Vec<String>, chan: String) {
-    let me = std::process::id();
     loop {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..])
-            .args(["wait-for", &chan])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: prctl, getppid and _exit are async-signal-safe. A SIGKILLed
-            // board takes its waiter along; checked after the prctl, because the
-            // board may be gone already by the time the child runs it.
-            unsafe {
-                cmd.pre_exec(move || {
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                    if libc::getppid() as u32 != me {
-                        libc::_exit(0);
-                    }
-                    Ok(())
-                });
-            }
-        }
-        let Ok(mut child) = cmd.spawn() else {
+        let Ok(mut child) = wait_cmd(&argv, &chan).spawn() else {
             return log("push: cannot run tmux wait-for; the 1 s tick only");
         };
         let pid = child.id() as i32;

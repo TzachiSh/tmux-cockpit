@@ -377,6 +377,27 @@ pub fn head_at(gitdir: &str, end: Instant) -> Result<Option<HeadAt>, NotRun> {
     Ok(Some(HeadAt { at, linked }))
 }
 
+/// The branch the folder `dir` is on, read from its repo's HEAD file with no git started, for the
+/// prompt hook (#3064). None outside a repo, for a detached HEAD, which a rebase has while it runs,
+/// for a HEAD that cannot be read, and in a reftable repo, whose HEAD file names no branch.
+pub(crate) fn branch_at(dir: &str) -> Option<String> {
+    let (_, gd) = super::activein::repo_at(dir)?;
+    let line = head_line(&gd.join("HEAD"))?;
+    let b = line.strip_prefix("ref: refs/heads/")?;
+    (!b.is_empty() && b != ".invalid").then(|| b.to_string())
+}
+
+/// The name of the project the folder `dir` is in ([`project::name`](crate::panel::project::name)), read
+/// with no git started (#3064): its repo's, whose worktrees share one git folder, else the folder's.
+pub(crate) fn project_at(dir: &str) -> String {
+    let repo = super::activein::repo_at(dir).map(|(_, gd)| {
+        // a linked worktree's git dir names the shared one, from itself, as git's get_common_dir_noenv reads it
+        let common = std::fs::read_to_string(gd.join("commondir")).map_or(gd.clone(), |c| gd.join(c.trim_end()));
+        std::fs::canonicalize(&common).unwrap_or(common).display().to_string()
+    });
+    crate::panel::project::name(repo.as_deref().unwrap_or(dir))
+}
+
 /// A reftable repo's HEAD, from git as `run` runs it (#2467): the branch gitsafe's
 /// [`branch_said`] reads from [`BRANCH`], and on its detached HEAD (exit 1 alone) the commit
 /// [`head`] reads, cut to 7. None for any other answer. Why git gave none comes back as it is.
@@ -422,10 +443,10 @@ pub fn bar_label(dir: &str, end: Instant) -> Option<String> {
 }
 
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
-/// worktree, where repo is the main checkout's (or a bare repo's) name, from the
+/// worktree, where repo is the project's name ([`crate::panel::project::name`]), from the
 /// absolute `common`; a detached HEAD is `@` and its short sha. What HEAD names and
 /// whether the worktree is linked are [`head_at`]'s (#2467).
-/// A worktree of a `--separate-git-dir` repo is named after that storage dir.
+/// A `--separate-git-dir` repo is named after that storage dir, and a bare one after its folder.
 pub fn loc_of(top: &str, common: &str, head: &HeadAt) -> String {
     if top.is_empty() {
         return String::new();
@@ -434,16 +455,10 @@ pub fn loc_of(top: &str, common: &str, head: &HeadAt) -> String {
         At::Branch(b) => b.clone(),
         At::Detached(s) => format!("@{s}"),
     };
+    let repo = crate::panel::project::name(common);
     if !head.linked {
-        return format!("{}⑂{at}", base(top));
+        return format!("{repo}⑂{at}");
     }
-    let repo = match common.trim_end_matches('/').strip_suffix("/.git") {
-        Some(main) => base(main),
-        None => {
-            let b = base(common);
-            b.strip_suffix(".git").filter(|r| !r.is_empty()).unwrap_or(b)
-        }
-    };
     format!("{repo}⑂{at}{WT}{}", base(top))
 }
 

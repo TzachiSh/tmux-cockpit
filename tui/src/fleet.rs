@@ -243,8 +243,8 @@ pub fn pane_main(args: &[String]) -> i32 {
     if name.is_empty() || name.contains(['\n', '\u{1f}']) {
         return pane_usage();
     }
-    let ids = match crate::data::panes_named(name) {
-        Ok(ids) => ids,
+    let ids: Vec<String> = match crate::data::pane_names() {
+        Ok(names) => names.into_iter().filter(|(_, n)| n == name).map(|(id, _)| id).collect(),
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: {why}"));
             return 1;
@@ -890,7 +890,9 @@ pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>, dropped: &[S
 /// what to do once a turn that started is done: `switch` or `restart` ([`hand_left`]). `Err` when
 /// tmux refused or did not answer the call, and when the gate left the pane, with why
 /// ([`draft_left`], [`hand_left`]), and for auto mode the claude of its spent mark
-/// ([`Unswitched::Left`], [`spent_claude`]).
+/// ([`Unswitched::Left`], [`spent_claude`]). #3064: an agent's name and description stay with the pane through the
+/// restart ([`KEPT`](crate::name::KEPT)), marked ahead of the respawn, so the end of the claude before
+/// does not take them off.
 pub(crate) fn gated_launch(
     pane: &str,
     by: Asker,
@@ -899,6 +901,12 @@ pub(crate) fn gated_launch(
     under: &str,
     verb: &str,
 ) -> Result<(), Unswitched> {
+    use crate::name::{KEPT, OWNED};
+    let keep = OWNED.map(|(by, _)| {
+        let (set, keep) = (format!("#{{{by}}}"), format!("set-option -pq -t {pane} {by} {KEPT}"));
+        ["if-shell", "-F", "-t", pane, &set, &keep, ";"].map(String::from)
+    });
+    args.splice(0..0, keep.concat());
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
     // auto mode, and a hand restart with no yes to the background, hold the restart to a
     // turn that is over; one a person said yes to the background for, to the @panestate its
@@ -919,10 +927,10 @@ pub(crate) fn gated_launch(
             ))
         })?;
     }
-    // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
+    // the call opens with an if-shell, and what tmux may still make of it is the restart
     let said = launch(&args).map_err(|e| {
         let e = match e {
-            crate::data::WriteError::Late(_) if gate => crate::data::WriteError::Late("respawn-pane".into()),
+            crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
@@ -1451,7 +1459,7 @@ fn auto_logged(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
 /// ([`due`](crate::data::accounts::due), #2952), as agent-state's `account-auto-all` runs it. It
 /// takes the edge first, and with none kept, or another run ahead of it, it moves nothing and exits
 /// 0, so a start made twice runs once. An error is on stderr and in the log, and puts the edge
-/// back, for `acct-note` to try again a minute on. The exit is then 5 the first time, which
+/// back, for the status line to try again a minute on. The exit is then 5 the first time, which
 /// agent-state says on the client, and 1 once a failure of the edge was said. 1 too for a name that
 /// is no account, and when the accounts or the state folder cannot be read. A run that dies after
 /// it took the edge leaves none.
@@ -1499,7 +1507,7 @@ fn accounts_auto(pane: &str, limit: bool, managed: &Path) -> Result<(), String> 
     Ok(())
 }
 
-/// #1604: auto mode at an account's closing edge. `acct-note` starts it, through agent-state's
+/// #1604: auto mode at an account's closing edge. The status line starts it, through agent-state's
 /// `account-auto-all`, when the reading it keeps closes account `name`. With `@cockpit_switch
 /// auto`, each pane the board names that account for ([`agents_on`](crate::data::agents_on)) goes
 /// through [`auto_pane`], as at a turn's end: an idle one moves, and the switch's gate refuses a

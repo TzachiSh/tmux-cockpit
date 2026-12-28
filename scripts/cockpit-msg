@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # cockpit-msg: the board's `cockpit-tui msg`, for the cockpit-events mod's send tool, for the fetch
 # line a send prints, for an agent that lists the sessions it can send to, and for one that lists
-# its unread messages (#1583, #1751, #2670, docs/mod.md "Send tool").
+# its unread messages (#1583, #1751, #2670, docs/mod.md "Send tool"). name gives this pane the name and
+# description its Claude chose, cockpit-tui name --own (#3064).
 #   cockpit-msg who
+#   cockpit-msg to <name>
 #   cockpit-msg send --session <id> <to> <summary-file> <body-file>
 #   cockpit-msg read --session <id> <msg_id>
 #   cockpit-msg list --session <id>
+#   cockpit-msg name <Name> ["<description>"]
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
 # --version within TUI_BOUND or is older than TUI_MIN, and one not asked with no timeout on PATH,
 # get one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's tui_refusal,
@@ -19,9 +22,8 @@
 # variable: a variable would reach every child of the board, and one left in a caller's environment
 # would pass a send run as the board itself. Every board that meets TUI_MIN takes send's --launcher
 # (#1898). list is newer: a board that meets TUI_MIN but has no msg list answers it with its usage
-# and exit 2, until a release with list moves TUI_MIN (#2670). who's label, its fourth field, is newer
-# too: a board that meets TUI_MIN may print the first three alone until a release with #2683 moves
-# TUI_MIN.
+# and exit 2, until a release with list moves TUI_MIN (#2670). to is newer too, and
+# the send tool runs it first, so such a board stores nothing (#3064).
 # The output and the exit are the board's.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -39,6 +41,7 @@ case ${1:-} in
 esac
 case ${1:-} in
     send|list) ;;
+    name) shift; exec "$COCKPIT_TUI_BIN" name --own "$@" ;;
     *) exec "$COCKPIT_TUI_BIN" msg "$@" ;;
 esac
 self=$(cd -P -- "${d%/*}" && pwd) || exit 1

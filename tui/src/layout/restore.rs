@@ -32,6 +32,11 @@ pub(super) struct PanePlan {
     /// `folder`.
     pub cwd: Option<String>,
     pub role: String,
+    /// An agent set `role`. A save from before #3064 does not say, and its name is the user's.
+    pub role_agent: bool,
+    /// The saved description by its one rule ([`described`](crate::name::described)), as anyone can edit
+    /// a save. None for one that breaks it.
+    pub desc: Option<String>,
     pub run: Run,
     pub fate: PaneFate,
     /// True once [`pane_fate`] chose your home folder for it, no folder being saved (#2689).
@@ -235,7 +240,7 @@ fn pane_fate(
     let fail = |why: String| Ok(PaneFate::Fail(why));
     let role_held_by = live
         .iter()
-        .find(|l| !p.role.is_empty() && l.role == p.role)
+        .find(|l| !l.role.is_empty() && crate::name::same(&l.role) == crate::name::same(&p.role))
         .map(|l| place(&l.session, l.window, l.pane));
     let mut running = None;
     if let Run::Claude { id, flags, .. } = &p.run {
@@ -998,12 +1003,14 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             made.remove(0);
             continue;
         };
+        let unnamed = name_pane(w, &win.panes[first], &new.pane);
         if new_session && new.index != at {
             if let Err(e) = write(w, &["move-window", "-s", &new.window, "-t", &target].map(String::from)) {
                 win.notes.push(e.refused_as(|s| format!("left at {}: tmux: {s}", new.index)));
             }
         }
         if await_start(w, win, first, &new.pane) {
+            win.notes.extend(unnamed);
             break (new.window, vec![(first, new.pane)]);
         }
         made.remove(0);
@@ -1015,7 +1022,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, k, starts);
         match make(w, &split, &win.session, Find::Window(wid.as_str())) {
             Ok(Some(new)) => {
+                let unnamed = name_pane(w, &win.panes[k], &new.pane);
                 if await_start(w, win, k, &new.pane) {
+                    win.notes.extend(unnamed);
                     panes.push((k, new.pane));
                     // each split halves the pane made last: tiled gives the next one room (#2406),
                     // and the saved layout below still gives the window its shape and size
@@ -1035,22 +1044,35 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     if let Err(e) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
         win.notes.push(e.refused_as(|s| format!("layout not applied: tmux: {s}")));
     }
-    for (k, id) in panes {
-        let p = &win.panes[k];
-        if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
-            continue;
-        }
-        // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
-        let role = crate::branch::semi_esc(p.role.clone());
-        if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
-            // the late line names the role and the pane too, as the refused one does
-            let role = quoted(&p.role);
-            win.notes.push(e.named_as(&format!("role {role} on {id}"), |s| {
-                format!("role {role} not set on {id}: tmux: {s}")
-            }));
-        }
-    }
     Added::Made
+}
+
+/// Gives pane `id`, just made for `p`, its saved name and description, and says why it did not. Before
+/// the wait for what runs there: a resumed claude's SessionStart takes over what an agent set (#3064).
+fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Vec<String> {
+    let desc = p
+        .desc
+        .as_ref()
+        .filter(|_| matches!(p.fate, PaneFate::Restore { .. }))
+        .and_then(|d| {
+            let e = w.describe_pane(id, d).err()?;
+            Some(e.named_as(&format!("the description of {id}"), |s| {
+                format!("the description of {id} not set: {s}")
+            }))
+        });
+    role_pane(w, p, id).into_iter().chain(desc).collect()
+}
+
+/// [`name_pane`]'s name.
+fn role_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Option<String> {
+    if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
+        return None;
+    }
+    // the late line names the role and the pane too, as the refused one does
+    let role = quoted(&p.role);
+    w.name_pane(id, &p.role, p.role_agent)
+        .err()
+        .map(|e| e.named_as(&format!("role {role} on {id}"), |s| format!("role {role} not set on {id}: {s}")))
 }
 
 /// One tmux write, and why it failed ([`WriteError`]).
@@ -1205,7 +1227,7 @@ fn late_line(e: WriteError, find: Find) -> String {
     format!("{e}, so {what} may be there: look before you restore again")
 }
 
-/// Each pane of `session` but cockpit's popups, for [`make`]: [`crate::data::pane_listing_by`]
+/// Each pane of `session` but cockpit's own, for [`make`]: [`crate::data::pane_listing_by`]
 /// of `list-panes -s`, through the world, read again while tmux cuts it, each cut a line in the
 /// log labelled `restore panes` (#2699); a row in no known shape
 /// is [`Reread::Bad`]. `-s` lists each pane of the session once, where `-a` lists a
@@ -1261,8 +1283,8 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
     }
 }
 
-/// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
-/// a JSON one's `"L"` (tmux master).
+/// A window layout's size: the `"w"` and `"h"` of the `"L"` in the JSON that tmux 3.8 writes, or of
+/// the older `<csum>,<w>x<h>,...`.
 fn layout_size(layout: &str) -> Option<(u32, u32)> {
     if layout.starts_with('{') {
         let v: Value = serde_json::from_str(layout).ok()?;
@@ -1583,6 +1605,8 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         // #2689: "" names no folder, so it is none saved, as `null` is
         cwd: text(&p["cwd"]).filter(|c| !c.is_empty()),
         role: text(&p["role"])?,
+        role_agent: p["role_agent"] == true,
+        desc: p["desc"].as_str().and_then(|d| crate::name::described(d).ok()),
         run,
         fate: PaneFate::There { missing: None },
         home: false,

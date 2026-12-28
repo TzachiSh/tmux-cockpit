@@ -283,6 +283,8 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
 fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> Option<Value> {
     let view = under(view);
     let busy_back = match &a.busy_back {
+        // the call for a form's values goes back to the form, which is the view kept
+        Some(View::Form) => Value::Null,
         Some(v) => view_out(v)?,
         None => Value::Null,
     };

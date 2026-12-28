@@ -373,7 +373,7 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read is read again ([`reread`]) and a gone pane's is not.
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
-/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane, off
+/// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane, off
 /// [`slot_listing`]. The first of `fields` is `#{pane_id}`. tmux lists a pane once per session its
 /// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
 /// a pane's id as the name of one row (#3046).
@@ -384,12 +384,12 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
     Ok(rows)
 }
 
-/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane and
+/// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane and
 /// session its window is in, as a layout save and the sessions list need it: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
 /// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
 /// the accounts' ([`agents_on`]) (#2718), `label` naming the listing in the log's line for each
-/// cut answer ([`reread`]). [`NOT_POPUP`] is the row's first field and
+/// cut answer ([`reread`]). [`NOT_OWN`] is the row's first field and
 /// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
 /// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
@@ -400,7 +400,7 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
 /// [`FIELDS`]' do: an option keeps the value it was set to. tmux 3.8 keeps none in a name, a title
 /// or a command (`clean_name` in tmux.c).
 /// `panestate::sweep`'s list of marked panes stays off it: its `-f` is the marked-pane test, not
-/// the popup test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
+/// that test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
 /// or meets `gone`'s guard, which clears only on a test read whole in the server
 /// (`panestate::guard_whole`). Its fields, the pane, its pid, `@cockpit_claude_pid` and
 /// `@cockpit_agent_cmd`, hold no newline.
@@ -419,7 +419,7 @@ pub(crate) fn pane_listing_by(
     fields: &str,
     sep: char,
 ) -> Result<Vec<String>, Reread> {
-    let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
+    let fmt = format!("{NOT_OWN}{sep}{fields}{READ_END}");
     let mut args = vec!["list-panes"];
     args.extend(scope);
     args.extend(["-F", fmt.as_str()]);
@@ -453,7 +453,7 @@ fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> 
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
 
-/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end
+/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its [`NOT_OWN`] and its end
 /// ([`ended_rows`]), a popup's left out.
 fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     let mut rows = Vec::new();
@@ -1127,6 +1127,8 @@ pub struct Pane {
     pub queued: String,
     pub pid: String,
     pub review: String,
+    /// What its open panel does, empty with none (Field::Panel)
+    pub panel: String,
     pub doing: String,
     pub said: String,
     pub asked: String,
@@ -1155,8 +1157,8 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its session's
-    /// name, else its folder's, the one [`workdir::choose`] picked at the agent's last move or
+    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its
+    /// description (#3064), else its session's title, else its folder's name, the one [`workdir::choose`] picked at the agent's last move or
     /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
@@ -1487,6 +1489,7 @@ impl Hash for Pane {
             queued,
             pid,
             review,
+            panel,
             doing,
             said,
             asked,
@@ -1515,8 +1518,8 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job,
-            agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, asked, loc, pm, win,
+            job, agent_name, model, role,
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
@@ -1602,7 +1605,7 @@ impl Pane {
         [&self.agent_name, &self.name]
             .into_iter()
             .find(|s| !s.is_empty())
-            .map_or("(no title)", |s| s.as_str())
+            .map_or(NO_TITLE, |s| s.as_str())
     }
 
     /// How a message or a title names the pane (#1407): its `session:window`, its name
@@ -1616,7 +1619,10 @@ impl Pane {
     }
 }
 
-/// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
+/// What [`Pane::label`] says for a pane with no title.
+pub const NO_TITLE: &str = "(no title)";
+
+/// The most characters of a spelled [`Label`] a start note prints (#2683).
 pub const LABEL_MAX: usize = 60;
 
 /// A pane as a person reads it (#1407): its `session:window`, its name, `""` when it has
@@ -1636,8 +1642,8 @@ impl Label {
     }
 }
 
-/// `role · title`, or `title` alone for a pane with no name (#1409): the one place a pane's
-/// name and its title are joined. The name goes first and never stands in for the title.
+/// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
+/// confirm or a title. The board's row, tile and header are `board::shown_label`'s. The name goes first and never stands in for the title.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
     if role.is_empty() {
         title.to_string()
@@ -2365,33 +2371,46 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// A pane's name, set on purpose by `scripts/tmux-rename pane` and only with `-p` (#1408).
-const ROLE: &str = "@cockpit_role";
+/// A pane's name, set on purpose by [`crate::name`] and only with `-p` (#1408).
+pub(crate) const ROLE: &str = "@cockpit_role";
 
-/// #1408: the panes whose own `@cockpit_role` is `name`, in tmux's order. Each pane's value is
-/// read with `show-options -p`, all in one tmux call: a format reads the window's value for a
-/// pane with none, and a server's ahead of the pane's own. Each answer is one line, the pane's
-/// [`option_record`]. A pane gone since the list prints nothing. The ids are [`pane_listing`]'s,
-/// so a pane in more than one session is named once (#3046). `Err` says why there is no answer.
-pub fn panes_named(name: &str) -> Result<Vec<String>, String> {
+/// #1408: each pane that has a name of its own, its `@cockpit_role`, with it, in tmux's order. Each
+/// pane's options are read with `show-options -p`, all in one tmux call: a format reads the window's
+/// value for a pane with none, and a server's ahead of the pane's own. No name argument, as in
+/// [`options_and_reads`], whose rule the answer is read by ([`records`]) with the pane's id ahead of
+/// the option's name: a line tmux cut is read again ([`reread`]) and then an error, never a pane
+/// with no name. A pane with no option of its own, or gone since the list, prints nothing. The ids
+/// are [`pane_listing`]'s, so a pane in more than one session is named once (#3046). `Err` says why
+/// there is no answer.
+pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
     let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
     let mut argv: Vec<String> = vec![];
     for id in &ids {
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        let rec = option_record(id);
-        argv.extend(["show-options", "-pq", "-t", id, "-F", rec.as_str(), ROLE].map(String::from));
+        let rec = format!("{}{READ_END}", option_record(&format!("{id} #{{option_name}}")));
+        argv.extend(["show-options", "-pq", "-t", id, "-F", rec.as_str()].map(String::from));
     }
     // no pane, no call: tmux with no command at all is new-session
     if argv.is_empty() {
         return Ok(vec![]);
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux(&argv).ok_or(UNREACHABLE)?;
-    // split, not lines: lines would take a value's trailing \r off with the newline
-    let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}')).filter(|(_, v)| *v == name);
-    Ok(named.map(|(id, _)| id.to_string()).collect())
+    let keys: Vec<String> = ids.iter().map(|id| format!("{id} {ROLE}")).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let parse = |out: &str| match records(out, &keys) {
+        // no pane has an option of its own
+        Err(RecordFault::Empty) => Ok(vec![]),
+        Err(RecordFault::Cut) => Err(Parsed::Cut(cut_words("read of the panes' names"))),
+        Err(RecordFault::Stray(line)) => Err(Parsed::Bad(format!("tmux gave a second name: {line:?}"))),
+        Ok(names) => Ok(names),
+    };
+    let (names, _) = reread(&argv, "pane names", None, parse).map_err(|e| match e {
+        Reread::Cut(why) => why,
+        e => listing_why(e),
+    })?;
+    Ok(ids.into_iter().zip(names).filter(|(_, n)| !n.is_empty()).collect())
 }
 
 thread_local! {
@@ -2419,7 +2438,7 @@ pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
 
-/// [`agents_read`]'s refusal, which `msg who` names for an empty label too (#2683).
+/// [`agents_read`]'s refusal.
 pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
@@ -2490,14 +2509,15 @@ const FIELDS: &str = concat!(
     // #460: Job the background job the poller bound a viewer pane to
     concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
-    // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
+    // (scripts/lib/statusbar.conf), which holds the order: its description (#3064), its
+    // session's title, its folder's name
     concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
     concat!("\u{1f}", clean_option!("@cockpit_job_session")),
     // #1343: Cwd the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of Subs to JobSess moves.
     concat!("\u{1f}", clean_option!("@cockpit_cwd")),
-    // #1409: Role the pane's name, which tmux-rename pane sets with -p. A format reads a
+    // #1409: Role the pane's name, which cockpit-tui name sets with -p. A format reads a
     // window's or the server's @cockpit_role too (format_find); cockpit sets neither, and a
     // name only shows, as on the tabs and borders. `cockpit-tui pane` reads -p. Last, so
     // no reader of Subs to Cwd moves.
@@ -2546,6 +2566,17 @@ const FIELDS: &str = concat!(
     // #3009: AgentCmd the command tmux named the pane by when a claude's hooks wrote what it holds.
     // Last, so no reader of Subs to ClaudePid moves.
     concat!("\u{1f}", clean_option!("@cockpit_agent_cmd")),
+    // #3064: RoleBy, 1 when an agent set Role ([`crate::name::BY`]), for a layout save. Last, so no
+    // reader of Subs to AgentCmd moves.
+    "\u{1f}#{?#{@cockpit_role_by},1,}",
+    // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
+    concat!("\u{1f}", clean_option!("@cockpit_desc")),
+    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
+    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
+    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
+    // reader of Subs to Restarting moves.
+    concat!("\u{1f}", clean_option!("@cockpit_panel")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2602,6 +2633,10 @@ pub enum Field {
     Spent,
     ClaudePid,
     AgentCmd,
+    RoleBy,
+    Desc,
+    Restarting,
+    Panel,
 }
 
 impl Field {
@@ -2611,17 +2646,13 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::AgentCmd.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Panel.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
-/// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
-/// cut would drop the row whole (#2700, #2718), and the popup test of `panestate`'s agent sum. On
-/// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
-/// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
-/// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
-/// (#2718), so the test has no shell copy.
-pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
+/// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
+/// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
+/// apart from the row, so a filter its time limit cut would drop the row whole (#2700, #2718), and
+/// the test of `panestate`'s agent sum.
+pub const NOT_OWN: &str = "#{?#{E:@cockpit_own},0,1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would
 /// read as unset; none of these ever holds one.
@@ -2888,6 +2919,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
+        panel: f[Field::Panel.i()].into(),
         queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
         ended: want_ended && ended(&raw, live, listed == Some(true)),
@@ -3263,6 +3295,10 @@ pub struct LayoutPane {
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
+    /// #3064: an agent set `role`, not the user
+    pub role_agent: bool,
+    /// #3064: its description, empty when it has none
+    pub desc: String,
     /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
     /// unset
     pub resume_dir: Option<String>,
@@ -3302,7 +3338,7 @@ impl std::fmt::Display for Unlisted {
     }
 }
 
-/// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
+/// Every pane but cockpit's own, for a layout save and `resume`, and how many it left out,
 /// off [`slot_listing`]. `Err` says tmux cut the listing at each read, or names the read that
 /// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
 /// with no @panestate would be saved as a shell.
@@ -3399,6 +3435,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         apart,
         cfg,
         role: role_of(f),
+        role_agent: !f[Field::RoleBy.i()].is_empty(),
+        desc: f[Field::Desc.i()].into(),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
     })
 }
@@ -3446,7 +3484,7 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
 }
 
 /// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
-fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
+pub(crate) fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
     claude_argv_by(|name, max| proc_file(pid, name, max))
 }
 
@@ -4024,12 +4062,19 @@ pub struct PaneDir {
     pub session: String,
     /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
     pub label: Option<Label>,
+    /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
+    pub name: String,
+    pub desc: String,
+    /// No claude runs there by its hooks: they name none, as after a SessionEnd, or one that has ended
+    /// ([`agents::claude_ended`]). False while R restarts it (Field::Restarting), as the same session
+    /// goes on.
+    pub ended: bool,
 }
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
-/// folder is the one rule's ([`pane_dir`]). Cockpit's own popups are no panes (#1248). Each
+/// folder is the one rule's ([`pane_dir`]). Cockpit's own panes are left out (#1248). Each
 /// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
@@ -4063,8 +4108,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     // #3009: the session a claude left to another agent. One only stopped behind it reads its
     // messages when it is back.
     let named = f[Field::ClaudePid.i()];
-    let lent = pane.as_ref().is_some_and(|p| p.other)
-        && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let ended =
+        f[Field::Restarting.i()].is_empty() && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let lent = ended && pane.as_ref().is_some_and(|p| p.other);
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
@@ -4076,6 +4122,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         dir,
         session: if lent { String::new() } else { unsentinel(f[Field::Sess.i()]) },
         label,
+        name: unsentinel(f[Field::Role.i()]),
+        desc: unsentinel(f[Field::Desc.i()]),
+        ended,
     })
 }
 
@@ -4123,9 +4172,8 @@ pub fn is_agent(pane: &str) -> bool {
 /// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
 /// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
 /// that is not there answers an empty line and exit 0, not an error. The reads that test the
-/// answer's own id call it (#1769), `cockpit-panel` asks through `cockpit-tui label`, and
-/// lib/workdir.sh through `cockpit-tui workdir` (#2467). The info screen tests only that the id is
-/// not empty (#2126).
+/// answer's own id call it (#1769), and lib/workdir.sh asks through `cockpit-tui workdir` (#2467).
+/// The info screen tests only that the id is not empty (#2126).
 pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
@@ -4183,7 +4231,7 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
 }
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
-/// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
+/// the status line, which files its reading under the pane's account, and `None` for a
 /// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
 /// reports once the account mod sends the pane's model requests on another account's token, so it
 /// files none rather than one under the wrong account.
@@ -4752,7 +4800,7 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
 /// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
 /// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
 /// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
-/// which `msg who` prints (#2683).
+/// which a start note's mail prints (#2683).
 fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
     read.map_err(|_| NoLabel::ListUnread)?;
     Ok(match pane {

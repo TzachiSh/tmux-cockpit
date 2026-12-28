@@ -53,14 +53,12 @@ file and the answer to a private temp file for the paste.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
   Home, the draft, the answer. On Home it closes the panel.
-- `^Z` hides the panel, so you can switch windows while it is open: the
-  popup closes and keeps where you were (the draft and its cursor, the
+- `^Z` hides the panel: its pane closes and keeps where you were (the draft and its cursor, the
   question, the result, the steps, the answer). The next `prefix + f` on the
   same pane brings it back as it was. Nothing is inserted or sent until you
   press the key. Another pane's panel starts fresh and the hidden one stays.
-  Not while Claude is working: `esc` cancels the call first. From the board,
-  `^Z` goes back to the board. A hidden panel is dropped after 24 hours, or
-  once its pane is gone.
+  Not while Claude is working: `esc` cancels the call first. A hidden panel is
+  dropped after 24 hours, or once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template form, it does nothing and the
@@ -93,7 +91,29 @@ word before it and split inside is missed. Only a closing tag such as
 written, since it cannot end a section.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
-opens it on that tile's pane. The key replaces stock `find-window`:
+goes to that tile's pane and opens it there. It is a floating pane of its own (#3062), so tmux's
+keys and clicks work while it is open:
+
+- Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
+- It is on the screen only while it is the active pane. Go to another pane of the window, with a
+  key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
+  view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
+  draws it for one moment before it is out of view again.
+- The pane's border says that its panel is open, and what its call does, and so does the pane's row on
+  the board, which has the marks alone: `▣ panel` is open, `▣ panel ●` waits for Claude,
+  `▣ panel ✓` has the answer, `▣ panel ?` has questions for you, and `▣ panel ✕` had a call that
+  failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
+- Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
+- With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
+  panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
+- When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
+  panel stays and says `closed` in its title. Nothing can be sent then, and what you typed goes to a
+  tmux buffer as the panel closes.
+- The tab shows the name that the pane had when the panel opened. A new name or title shows there
+  once the panel closes.
+- When the window's size changes, the panel takes its own size and place in it again.
+
+The key replaces stock `find-window`:
 
 ```sh
 set -g @cockpit_panel_key f    # the default; off restores stock find-window
@@ -121,16 +141,15 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 `x` on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
-In the popup, with tmux's `mouse on`, a click on `x copy` in the footer does the
-same. For any other text, see
+A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
 
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
-a message, a corrected text, and the prompt an Explain or an ask offers for the
-agent. It is kept once it is on screen, also when you only read it and close the
-panel. An Explain's or an ask's answer itself is not kept.
+a message, a corrected text, the prompt an Explain or an ask offers for the
+agent, and a [template you filled in](#filling-in-a-template). It is kept once it
+is on screen, also when you only read it and close the panel. An Explain's or an ask's answer itself is not kept.
 
 **The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
@@ -201,10 +220,10 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `dir` | the folder the pane works in |
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `window` | the window's name when the panel opened. Entries from before this field have none |
-| `flow` | `write`, `fix`, `explain` or `ask` |
+| `flow` | `write`, `fix`, `explain`, `ask` or `template` |
 | `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
-| `request` | what you typed, or the question of the Explain tile you picked |
-| `answers` | each question the panel asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
+| `request` | what you typed, the question of the Explain tile you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
+| `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
@@ -216,11 +235,12 @@ never deletes it and leaves it out.
 
 A template is a prompt with named places, for the values that differ between
 projects. `^T` on an entry of the History opens a form on its text. No model is
-called. The folder the entry was written in is proposed as the first place, when
+called until you press `p`. The folder the entry was written in is proposed as the first place, when
 the text holds it. You add the others.
 
 - `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
   its question and its default.
+- `p` [asks the model](#asking-the-model-for-the-values) for the values.
 - `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
   drops it.
 - `Tab` shows the text, each place as `<<its name>>`.
@@ -274,6 +294,30 @@ changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 
+### Asking the model for the values
+
+`p` in the form of a new template makes one `claude -p` call, which costs money. A line
+in the form says before that what goes out and to which model: `haiku`, or the model you
+picked with `^N` in Compose.
+
+- It sends the entry's text and the folder it was written in, and nothing else: no
+  screen, no file, no question or answer. The call has no tools.
+- Secrets in both are replaced by `[hidden]` first, by the panel's own rules for them. A
+  secret of a shape those rules do not know goes out as it is, as in every call of the
+  panel. Read the text first when it may hold one.
+- The values it finds join the list ticked, at most 12 for one `p`. Yours stay as they
+  are. Nothing is saved before `^S`.
+- The panel cuts the places from the entry's own text. A value that the text does not hold as a
+  whole word, one with a secret, one whose name is not allowed or is taken, and one that would take
+  every place of a value in your list are left out, and a line says how many.
+- `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
+  down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
+- A saved template does not hold the values its places stood for, so `p` does nothing
+  there and says so.
+
+Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or under
+`$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/template.txt`.
+
 ### Filling in a template
 
 `Enter` on a template shows all its questions on one screen, each with a box. No
@@ -290,8 +334,12 @@ model is called.
   send, copy and edit it. `Esc` goes back to the boxes.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- The filled text is not kept in the History. Answers you typed are kept when the
-  panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
+- The filled text is kept in the [History](#the-history-of-written-prompts), with
+  each question and its answer as typed, a password too, and when `c` puts that text
+  in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
+  with the same answers adds no second entry.
+- Answers you typed are kept when the panel closes, as an unsaved form is. `Esc` in
+  the boxes asks before it drops them.
 - When the template was changed or deleted meanwhile, the boxes go on with the text
   it had when you opened it, and the panel says so.
 
@@ -347,11 +395,8 @@ keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode takes one click, on `x copy` in the footer, and only in a popup with tmux's
-`mouse on`. To select text in the panel's popup, hold **shift** and drag: with
-`mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain drag there
-selects nothing (#3013). With `mouse off` a plain drag selects.
+The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. In PC
+mode a plain drag selects the panel's text, as in any pane.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -930,7 +975,7 @@ Explain draws it (#935, "Explain shows it" below).
   for the CI call, which is skipped with its own note. A branch read that fails
   or runs past the git budget skips it too, with `git: failed, CI left out` or
   `git: took too long, CI left out`, never the detached note: the read is
-  gitsafe's `branch_said`, as `msg who` and the branch popup read it (#2605).
+  gitsafe's `branch_said`, as the branch popup reads it (#2605).
   Nothing is printed and nothing panics. `collect` blocks for at most the two
   budgets, so the wiring calls it off the drawing thread.
 
@@ -1014,21 +1059,24 @@ when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
+The panel draws a line above and below its text and no bars beside it: tmux draws the pane's
+border, and a drag over several lines would copy the bars (#3062).
+
 At 40x12 (a phone in portrait), Steps:
 
 ```
-╭ panel · t:1 · work ──────────────────╮
-│ Steps (bash)                         │
-│                                      │
-│  1 Remove the old build              │
-│      $ rm -rf target                 │
-│ ▎2 Build again                       │
-│      $ cargo build --release         │
-│  3 Tap Allow in the app              │
-│                                      │
-│                                      │
-│                                      │
-╰ i insert  s send  ? keys  esc draft ─╯
+ panel · t:1 · work ────────────────────
+Steps (bash)
+
+ 1 Remove the old build
+     $ rm -rf target
+▎2 Build again
+     $ cargo build --release
+ 3 Tap Allow in the app
+
+
+
+ i insert  s send  ? keys  esc draft ───
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
@@ -1059,9 +1107,8 @@ in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
 Why two modes and not one layout: a touch screen needs tall tiles and taps, and
-the tiles cost rows a keyboard user has no use for. PC mode captures the mouse in one
-case, for the click on `x copy`: in a popup with `mouse on`, where tmux has the mouse
-already, so no selection is lost (#3012). With `mouse off` it would be.
+the tiles cost rows a keyboard user has no use for. PC mode leaves the mouse to tmux, so a drag
+selects.
 
 In tablet mode:
 
@@ -1123,26 +1170,26 @@ In tablet mode:
 At 40x20, a phone in portrait, a send:
 
 ```
-╭ panel · t:1 · work ──────────────────╮
-│ ╭───────────────╮ ╭────────────────╮ │
-│ │   yes, send   │ │       no       │ │
-│ ╰───────────────╯ ╰────────────────╯ │
-│ send this to t:1 · work (bash) and   │
-│ press Enter?                         │
-│                                      │
-│   rm -rf target                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│ [ keys ]                             │
-╰──────────────────────────────────────╯
+ panel · t:1 · work ────────────────────
+╭─────────────────╮ ╭──────────────────╮
+│    yes, send    │ │        no        │
+╰─────────────────╯ ╰──────────────────╯
+send this to t:1 · work (bash) and press
+Enter?
+
+  rm -rf target
+
+
+
+
+
+
+
+
+
+
+[ keys ]
+────────────────────────────────────────
 ```
 
 **Copy, in both modes.** `x` on a Result copies it, on Steps the selected
@@ -1183,8 +1230,7 @@ sends `prefix + f`.
 
 ## Hiding the panel
 
-The panel is a modal popup: while it is open tmux gives it every key, so no
-other window can be reached. `^Z` hides it instead of closing it. The popup
+`^Z` hides the panel instead of closing it. Its pane
 closes and its whole working state is kept for that pane. The next `prefix f`
 on the same pane opens it again where it was. Picked because it is free in
 every view (no box types a control character, and no view binds it), reads as
@@ -1251,8 +1297,7 @@ question open leave it out.
   note `cockpit: panel`, read from
   the binding, as the review notice reads the jump key; `@cockpit_panel_bound`
   only picks between two noted keys, and with none the message says
-  `the panel key` (#1112). Opened from the board, that is the board's note and the board
-  comes back, as after `esc`.
+  `the panel key` (#1112).
 - **The help names the same key.** The `?` list's `^Z` row says
   `hide; prefix <key> on this pane brings it back`, the key the wrapper passes as
   `COCKPIT_PANEL_KEY` (#1121). The binary draws only 1 to 16 bytes of printable
@@ -1285,6 +1330,10 @@ nothing) and passes it back:
 ```
 cockpit-tui panel %N --resume <state> --last hidden
 ```
+
+The binary deletes the file once it holds what the file brought back, for its own way out, and a file
+it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
+finds it. When it cannot, the text goes to a tmux buffer.
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
@@ -1448,9 +1497,10 @@ offered: without it `?` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
-`cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>` by its own path in
-the same popup, with the file, the pane and the client its own, never the
-viewer's. When the panel closes, the viewer opens again at line `a`. See
+`cockpit-panel --open -p <pane> -c <client> --ask <file> <a> <b>` by its own path,
+with the file, the pane and the client its own, never the
+viewer's. The viewer ends and the panel opens over the pane. With a panel open there already, it
+goes to that one and says so. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches, and the help moved from `?` to
 `h` and `F1`. A tap and a release, then a press, a drag and a release, select
