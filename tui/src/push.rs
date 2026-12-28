@@ -210,7 +210,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
             "#{pane_id}",
             "#{@cockpit_panel}",
             &mine("#{?#{E:@cockpit_ctx_on},#{E:@cockpit_ctx_pct},}"),
-            &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_label}}"),
+            &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_label_under}}"),
         ]
         .join("\u{1f}");
         loop {
@@ -258,12 +258,15 @@ fn write_sign(own: &str, pane: &str, sign: &str) -> bool {
 }
 
 /// #3084: `shown`, the gauge and the label [`watch_pane`] read of the panel's pane, on the panel's own
-/// pane `own`: true when tmux took them.
+/// pane `own`, then the session's gauge cells, which the tabs' room takes off: true when tmux took them.
 fn write_shown(own: &str, shown: &str) -> bool {
     let (ctx, label) = shown.split_once('\u{1f}').unwrap_or((shown, ""));
     let label = crate::branch::semi_esc(label.to_string());
     let sets = [("@cockpit_for_name", Some(label.as_str())), ("@cockpit_for_ctx", Some(ctx))];
-    crate::data::tmux_write_said(&crate::data::twice_q(own, &sets)).is_ok()
+    let cells = crate::panestate::cells(own);
+    let mut args = crate::data::twice_q(own, &sets);
+    args.extend([";", "if-shell", "-F", "1", &cells[" ; ".len()..]]);
+    crate::data::tmux_write_said(&args).is_ok()
 }
 
 /// Blocks in `tmux wait-for` until a hook signals the channel, sets the flag,

@@ -180,12 +180,16 @@ fn win_sums(t: &str) -> String {
     put(t, "-w", "@cockpit_win_state", "state", false) + &put(t, "-w", "@cockpit_win_review", "review", false)
 }
 
+/// The session's gauge cells on target `t`, which the panel sums too when its copy of its pane's gauge
+/// changes (crate::push, #3084).
+pub(crate) fn cells(t: &str) -> String {
+    put(t, "-", "@cockpit_ctx_all", "cells", true)
+}
+
 /// The session's sums on target `t`: its waiting and failed counts, and its gauge cells, compared
 /// as numbers, so a session with no gauge is never written.
 fn sess_sums(t: &str) -> String {
-    put(t, "-", "@cockpit_sess_nb", "snb", false)
-        + &put(t, "-", "@cockpit_sess_ne", "sne", false)
-        + &put(t, "-", "@cockpit_ctx_all", "cells", true)
+    put(t, "-", "@cockpit_sess_nb", "snb", false) + &put(t, "-", "@cockpit_sess_ne", "sne", false) + &cells(t)
 }
 
 /// The fleet's sums, global options, with `t` as the target their formats expand on.
