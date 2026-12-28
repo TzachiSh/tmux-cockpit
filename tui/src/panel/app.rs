@@ -2956,6 +2956,8 @@ impl App {
         // a filled template is one already
         let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
+            // nobody asked Claude, so there is no second try
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
             View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
             View::Change
                 if self
@@ -2969,7 +2971,6 @@ impl App {
             View::Change => &[Do::Keep, Do::Drop],
             View::Name => &[Do::Save],
             View::Words { .. } => &[Do::Pick],
-            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
             View::Taken { .. } => &[Do::Both, Do::Over],
             View::Reuse { .. } if self.fixed().is_some() => &[Do::Place, Do::Again],
             View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
