@@ -32,11 +32,11 @@ const VALUE_MAX: usize = 1000;
 /// What a load set for one option, and the value before it: tmux.conf's, or None when it was unset.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(super) struct Was {
-    set: String,
+    pub(super) set: String,
     before: Option<String>,
 }
 pub(super) type Marks = BTreeMap<String, Was>;
-pub(super) type Values = BTreeMap<String, String>;
+type Values = BTreeMap<String, String>;
 
 /// The variables that say where the file is.
 const PLACES: [&str; 2] = ["XDG_CONFIG_HOME", "HOME"];
@@ -169,26 +169,67 @@ fn place(path: PathBuf, wait: Duration) -> Result<Place, String> {
 }
 
 /// The options that [`every_global`] gave, which reads a newline in a value as \x1f.
-pub(super) fn values(read: Vec<(String, String)>) -> Values {
+fn values(read: Vec<(String, String)>) -> Values {
     read.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect()
 }
 
-/// Why nothing is written: one of `options` is not what the user `saw`, as another client changed it.
-fn moved<'a>(saw: Option<&Values>, live: &Values, mut options: impl Iterator<Item = &'a str>) -> Option<String> {
+/// What a screen showed: every option as it was read, the marks among them, and the saved values.
+pub struct Saw {
+    pub(super) live: Values,
+    pub(super) was: Marks,
+    saved: Values,
+}
+
+/// What a screen shows that read the options `set`. A file that does not count has no value to show, and
+/// [`open`] refuses a change of it.
+pub(super) fn saw(set: Vec<(String, String)>) -> Saw {
+    let saved = servers().and_then(|path| place(path, Duration::ZERO)).and_then(|at| read(&at));
+    let live = values(set);
+    Saw {
+        was: marks_in(&live),
+        saved: saved.unwrap_or_default(),
+        live,
+    }
+}
+
+/// Why nothing is written: one of `options` is not what the user [`Saw`], as another client changed it. For a
+/// `reset` that is the value it goes back to as well.
+fn moved<'a>(
+    saw: Option<&Saw>,
+    now: (&Values, &Marks, &Values),
+    mut options: impl Iterator<Item = &'a str>,
+    reset: bool,
+) -> Option<String> {
     let saw = saw?;
-    let o = options.find(|o| saw.get(*o) != live.get(*o))?;
-    let name = ALL
-        .iter()
-        .find(|s| s.option == o)
-        .map_or_else(|| crate::pick::clean(o), |s| s.name.into());
-    Some(format!("nothing changed: {name} has another value by now, so look at it first"))
+    let (live, was, saved) = now;
+    let to = |o: &str, live: &Values, was: &Marks| back(o, live.get(o).map_or("", String::as_str), was).0;
+    let (o, how) = options.find_map(|o| {
+        let how = if saw.live.get(o) != live.get(o) {
+            "has another value".into()
+        } else if saw.saved.get(o) != saved.get(o) {
+            let v = saved.get(o).map_or_else(|| "nothing".into(), |v| format!("{:?}", safe(v)));
+            format!("has {v} saved in the settings file")
+        } else if reset && to(o, &saw.live, &saw.was) != to(o, live, was) {
+            format!("goes back to {}", to(o, live, was))
+        } else {
+            return None;
+        };
+        Some((o, how))
+    })?;
+    let setting = ALL.iter().find(|s| s.option == o);
+    let name = setting.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
+    Some(format!("nothing changed: {name} {how} by now, so look at it first"))
 }
 
 /// Every global option now, and the mark of the last load.
 fn live() -> Result<(Values, Marks), String> {
     let live = values(every_global()?);
-    let was = live.get(MARK).map_or_else(Marks::new, |m| marks(m));
+    let was = marks_in(&live);
     Ok((live, was))
+}
+
+fn marks_in(live: &Values) -> Marks {
+    live.get(MARK).map_or_else(Marks::new, |m| marks(m))
 }
 
 pub(super) fn marks(mark: &str) -> Marks {
@@ -380,13 +421,13 @@ pub(super) fn not_taken(option: &str, v: &str) -> Option<String> {
 }
 
 /// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
-/// whole value. `saw` is every option as the screen showed it: see [`moved`].
-pub fn set(option: &str, v: &str, seen: bool, saw: Option<&Values>) -> Result<String, No> {
+/// whole value. `saw` is what the screen showed: see [`moved`].
+pub fn set(option: &str, v: &str, seen: bool, saw: Option<&Saw>) -> Result<String, No> {
     give(option, v, seen, saw, None)
 }
 
 /// [`set`], for the value of the misspelt option `from` when there is one.
-fn give(option: &str, v: &str, seen: bool, saw: Option<&Values>, from: Option<&str>) -> Result<String, No> {
+fn give(option: &str, v: &str, seen: bool, saw: Option<&Saw>, from: Option<&str>) -> Result<String, No> {
     if let Some(why) = not_taken(option, v) {
         return Err(No::Because(why));
     }
@@ -404,11 +445,11 @@ fn give(option: &str, v: &str, seen: bool, saw: Option<&Values>, from: Option<&s
         return Err(No::ShowFirst(why));
     }
     let (at, mut saved) = open(true)?;
-    saved.insert(option.into(), v.into());
     let (live, was) = live()?;
-    if let Some(why) = moved(saw, &live, from.into_iter().chain([option])) {
+    if let Some(why) = moved(saw, (&live, &was, &saved), from.into_iter().chain([option]), false) {
         return Err(No::Because(why));
     }
+    saved.insert(option.into(), v.into());
     if let Some(why) = clash(&saved, &live, &was) {
         return Err(No::Because(why));
     }
@@ -441,7 +482,7 @@ pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static st
 }
 
 /// Gives the value `v` of the misspelt option `name` to the setting `option` that it means. The user saw it whole.
-pub(super) fn meant(name: &str, option: &str, v: &str, saw: &Values) -> Result<String, No> {
+pub(super) fn meant(name: &str, option: &str, v: &str, saw: &Saw) -> Result<String, No> {
     let said = give(option, v, true, Some(saw), Some(name))?;
     // the plugin reads it nowhere, so without it only the name in tmux.conf is left
     tmux_write_said(&["set-option", "-gu", name])
@@ -485,13 +526,13 @@ pub fn changed() -> Result<String, String> {
 }
 
 /// `settings reset` of the options named, all or none of them. `saw` is as for [`set`].
-pub fn reset(options: &[String], saw: Option<&Values>) -> Result<String, String> {
+pub fn reset(options: &[String], saw: Option<&Saw>) -> Result<String, String> {
     let (at, mut saved) = open(false)?;
     if let Some(o) = options.iter().find(|o| !saved.contains_key(*o)) {
         return Err(format!("nothing changed: {} has no saved value", crate::pick::clean(o)));
     }
     let (live, was) = live()?;
-    if let Some(why) = moved(saw, &live, options.iter().map(String::as_str)) {
+    if let Some(why) = moved(saw, (&live, &was, &saved), options.iter().map(String::as_str), true) {
         return Err(why);
     }
     saved.retain(|o, _| !options.contains(o));

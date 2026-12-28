@@ -171,8 +171,8 @@ struct Screen {
     opened: bool,
     all: Vec<Entry>,
     wrong: Vec<Found>,
-    /// Every option as it was read for `all`, so that a button changes nothing the user did not see.
-    now: saved::Values,
+    /// What `all` was made from, so that a button changes nothing the user did not see.
+    saw: saved::Saw,
     /// Places to tap in place of keys.
     tablet: bool,
     view: View,
@@ -228,7 +228,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
 }
 
 impl Screen {
-    fn new(all: Vec<Entry>, wrong: Vec<Found>, now: saved::Values, tablet: bool) -> Self {
+    fn new(all: Vec<Entry>, wrong: Vec<Found>, saw: saved::Saw, tablet: bool) -> Self {
         let opts = Opts {
             prompt: "Find".into(),
             header: String::new(),
@@ -245,7 +245,7 @@ impl Screen {
             opened: false,
             all,
             wrong,
-            now,
+            saw,
             tablet,
             view: View::List,
             light: None,
@@ -567,11 +567,11 @@ impl Screen {
         let done = match self.todo.take() {
             None => return,
             // each button that leads here showed the whole value
-            Some(Do::Set(option, v)) => saved::set(option, &v, true, Some(&self.now)).map_err(|no| match no {
+            Some(Do::Set(option, v)) => saved::set(option, &v, true, Some(&self.saw)).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
-            Some(Do::Reset(options)) => saved::reset(&options, Some(&self.now)),
-            Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v, &self.now).map_err(|no| match no {
+            Some(Do::Reset(options)) => saved::reset(&options, Some(&self.saw)),
+            Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v, &self.saw).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
         };
@@ -595,7 +595,7 @@ impl Screen {
     fn read(&mut self) -> Result<(), String> {
         let place = self.place(self.pick.sel);
         let after = self.parent(self.pick.sel).map_or(0, |p| self.pick.sel - p);
-        (self.all, self.wrong, self.now) = read()?;
+        (self.all, self.wrong, self.saw) = read()?;
         self.list();
         self.go_back(&place);
         if self.place(self.pick.sel) != place {
@@ -1374,19 +1374,19 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
     out
 }
 
-fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Values), String> {
+fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Saw), String> {
     let now = crate::data::every_global()?;
     let mut wrong = super::wrong(&now);
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
-    let now = saved::values(now);
-    Ok((super::entries(&now)?, wrong, now))
+    let saw = saved::saw(now);
+    Ok((super::entries(&saw)?, wrong, saw))
 }
 
 pub(super) fn main() -> i32 {
     let mode = std::env::var("COCKPIT_PANEL_MODE").ok();
     let made = crate::panel::tablet_mode(mode.as_deref(), crate::panel::is_termux())
-        .and_then(|tablet| read().map(|(all, wrong, now)| Screen::new(all, wrong, now, tablet)));
+        .and_then(|tablet| read().map(|(all, wrong, saw)| Screen::new(all, wrong, saw, tablet)));
     let mut s = match made {
         Ok(s) => s,
         Err(why) => {

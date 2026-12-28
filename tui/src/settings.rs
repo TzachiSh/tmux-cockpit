@@ -623,11 +623,10 @@ fn shown(passed: &[String]) -> Vec<Entry> {
     SHOWN.iter().map(of).collect()
 }
 
-/// Every row with the options `set`: the settings, then what is only shown.
-fn entries(set: &saved::Values) -> Result<Vec<Entry>, String> {
-    let now = |o: &str| set.get(o).map_or("", String::as_str);
-    let marks = saved::marks(now(saved::MARK));
-    let mut all: Vec<Entry> = ALL.iter().map(|s| setting(s, now(s.option), &marks)).collect();
+/// Every row as `saw` has it: the settings, then what is only shown.
+fn entries(saw: &saved::Saw) -> Result<Vec<Entry>, String> {
+    let now = |o: &str| saw.live.get(o).map_or("", String::as_str);
+    let mut all: Vec<Entry> = ALL.iter().map(|s| setting(s, now(s.option), &saw.was)).collect();
     all.extend(shown(&crate::data::passed_on(&asked())?));
     Ok(all)
 }
@@ -896,13 +895,14 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             Fix::None,
         );
     }
+    let marks = saved::marks(now(saved::MARK));
     for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         let near = meant(name);
         let (fix, right) = match near[..] {
             _ if name == RETIRED.0 => (Fix::None, retired()),
             [] => continue,
             // a value the user gave the right name is not replaced by an older one
-            [s] if has_value(s, now(s.option)) => (
+            [s] if has_value(s, now(s.option)) || marks.get(s.option).is_some_and(|w| has_value(s, &w.set)) => (
                 Fix::None,
                 format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
             ),
@@ -978,7 +978,7 @@ pub fn main(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match words[..] {
         [] => crate::data::every_global()
-            .and_then(|set| entries(&saved::values(set)))
+            .and_then(|set| entries(&saved::saw(set)))
             .map(|all| text(&all)),
         ["screen"] => return screen::main(),
         ["check"] => check(),
