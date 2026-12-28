@@ -173,7 +173,7 @@ UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
 unsent_k=0 unsent_why=("the work kept for this pane could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
-kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
+kept_txt='' kept_verb='' kept_key='' kept_menu='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
 # copied text's refusal, which the way out says as the text is no longer among the unsent
 sent_ok='' copied_why='' kept_buf=''
@@ -316,7 +316,7 @@ act() {
     # a refusal the panel reopens on the same view, a box over it, and its y and c answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
-    local anyway='' key='' front='' paneless='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
+    local anyway='' key='' front='' paneless='' menu='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
@@ -443,23 +443,43 @@ act() {
             "load-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # -p brackets the paste when the program asked for it; -d drops the buffer after.
+    # -p brackets the paste when the program asked for it; -d drops the buffer after. Not on a menu
+    # (#3198), unless the box said so and the person wants the text there: that one gets no Enter.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     # a hangup from here to the rm below finds the text kept, though it may have arrived
     unsent_why[${txt##*.}]="the panel closed as the text was pasted, so it may have arrived"
-    if ! err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1); then
+    if [ -n "$anyway" ] && [ -n "$kept_menu" ]; then
+        err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1) && rc=0 || rc=3
+    else
+        off_menu "$target" "paste-buffer -p -d -b $buf -t $target"; rc=$? err=$REPLY
+    fi
+    case $rc in
+        1) menu=1 reasons=("Claude is on a menu there, which would take the text as its answer") ;;
+        2) reasons=("tmux did not say whether Claude is on a menu there") ;;
+    esac
+    if [ "${#reasons[@]}" -gt 0 ]; then
+        tmux delete-buffer -b "$buf" 2>/dev/null
+        front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+        refused "${reasons[0]}"
+        # y puts the text of a send there all the same, but no Enter goes to a menu
+        [ -z "$menu" ] || [ "$verb" = paste ] || { verb='paste'; reasons+=("y puts it in the pane and presses no Enter"); }
+        box || log "the refused send to $target: no box, so the way out keeps its text"
+        return 0
+    fi
+    if [ "$rc" -ne 0 ]; then
         tmux delete-buffer -b "$buf" 2>/dev/null
         lbl=$(label_ask "$target")
         refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # #2875: this text went, and an older copy of it went when it was set aside
-    rm -f -- "$txt"
+    # #2875: this text went, and an older copy of it went when it was set aside. A send's goes once
+    # its Enter did.
+    [ "$verb" = send ] || rm -f -- "$txt"
     last=ok
     sent_log "ok${anyway:+, sent anyway}"
     sent_ok=1
     rm -f -- "$d/back"
-    kept_txt='' kept_key='' kept_basket=''
+    kept_txt='' kept_key='' kept_basket='' kept_menu=''
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since). A send anyway takes
     # the basket its refusal kept.
@@ -476,7 +496,22 @@ act() {
     while [ "$i" -lt 20 ] && [ "$(tmux capture-pane -p -t "$target" 2>/dev/null)" = "$before" ]; do
         sleep 0.05; i=$((i + 1))
     done
-    tmux send-keys -t "$target" Enter 2>/dev/null
+    # A menu may have opened since the paste (#3198): the text is out of the panel then, so a copy goes
+    # to a buffer, as the menu may have dropped it.
+    if ! off_menu "$target" "send-keys -t $target Enter"; then
+        last="failed:the text is in the pane, but Enter was not pressed" sent_ok=''
+        unsent_why[${txt##*.}]="it was pasted, but Enter was not pressed"
+        if name=$(unsent_load "$target" "$txt") && [ -n "$name" ]; then
+            rm -f -- "$txt"
+            name=", a copy is in tmux buffer $name"
+        else
+            name=''
+        fi
+        log "send $target: Enter held back"
+        said "cockpit: pasted but not sent, as Claude is on a menu or tmux did not answer: look at $(label_ask "$target")$name"
+        return 0
+    fi
+    rm -f -- "$txt"
     # the pane by its label, never its id (#1407)
     said "cockpit: sent to $(label_ask "$target")"
     return 0
@@ -527,7 +562,7 @@ box() {
     else
         l="tmux did not answer, so cockpit can not tell what $target runs now."
     fi
-    kept_txt=$txt kept_verb=$verb kept_key=$key kept_basket=$bk
+    kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
     # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok)
     kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')"
     copied_why=''

@@ -1419,9 +1419,9 @@ note.
 ## A send the wrapper refuses
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
-another program now or another claude session, the panel opens again on the view the send came
-from, with a box over it. The box says what the pane has in front now and gives each reason, at
-most five lines. A longer one is cut with the view's usual sign. The text is not lost on any key:
+another program now or another claude session, or its Claude is on a menu (#3198), the panel opens
+again on the view the send came from, with a box over it. The box says what the pane has in front
+now and gives each reason, at most five lines. A longer one is cut with the view's usual sign. The text is not lost on any key:
 
 - `y` sends it anyway. The wrapper reads the pane again first, and sends only when the pane
   reads as the box said. For a claude its hooks named that is the same claude, session and
@@ -1431,15 +1431,21 @@ most five lines. A longer one is cut with the view's usual sign. The text is not
   confirm), the first `y` only asks and a second `y` right after it sends. Any other key in
   between calls it off, and the next `y` asks again. A send anyway from the steps comes
   back to the steps.
+- On a menu, `y` puts the text in the pane and presses no Enter, for Send now too. The box is right
+  about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
+  outlast a menu closed with Esc, and then `y` is the way to put the text in.
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first
   line, for `prefix =`.
 - Esc and Enter go back to the view, the draft or the steps as they were.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
-In tablet mode the box has three big buttons, `send`, `copy` and `back`, short enough to
-fit in 40 columns. Once armed, `send!` moves to the far end, so a double tap on `send` lands
+For an insert the box says `insert anyway` in place of `send anyway`. In tablet mode the box has
+three big buttons, `send` (or `insert`), `copy` and `back`, short enough to fit in 40 columns. Once armed, `send!` moves to the far end, so a double tap on `send` lands
 on `back`.
+
+A menu can also open after the text is in the pane and before its Enter. The Enter is then not
+pressed, the note says so, and a copy of the text is in a tmux buffer.
 
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.

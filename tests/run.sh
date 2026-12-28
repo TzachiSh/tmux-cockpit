@@ -3906,15 +3906,49 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
 pn_enter
-until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+until_cap "$PN" "$PNB" '*not sent*y*insert anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
+until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
 PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
     "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
+
+# #3198: a menu that opened after the panel did gets no text and no Enter. The stand-in is a bash named
+# claude that says "got:" of each line it is sent, in a folder with no blank, as hold.py's is.
+PNMN=$(mktmpd)
+ln -s "$(command -v bash)" "$PNMN/claude"
+printf ' Proceed?\n ❯ 1. Yes\n   2. No\n' > "$PND/menu"
+pn_line='while read -r l; do echo "got: $l"; done'
+pn_menu_send() {              # <claude's script>  Send now, up to its confirm
+    pn_go "exec $(tq "$PNMN/claude") --norc -c $(tq "$1")" 'say hi' ||
+        bad "the panel reaches its result view (a menu)" "Put in pane" "$(pn_cap)"
+    pn_enter Tab
+    until_cap "$PN" "$PNB" '*confirm*' >/dev/null
+}
+pn_texts() {                  # how often PNA shows the text, and how often it was sent
+    printf '%s-%s' "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')" \
+        "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'got:')"
+}
+pn_menu_send "$pn_line"
+cat "$PND/menu" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
+until_cap "$PN" "$PNA" '*2. No*' >/dev/null
+pn_enter
+until_cap "$PN" "$PNB" '*is on a menu*y*insert anyway*' >/dev/null
+PNC=$(pn_texts)
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#3198: Send now on a menu that opened since pastes nothing, and y then pastes with no Enter" "0-0|1-0" \
+    "$PNC|$(pn_texts)"
+pn_menu_send "read -rsn1 l; cat $(tq "$PND/menu"); $pn_line"
+pn_enter
+pn_gone "$PNB"
+is "#3198: a menu that opens between the paste and the Enter gets no Enter, and a buffer keeps the text" \
+    "0|panel says hi" "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'got:')|$(
+        "$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"

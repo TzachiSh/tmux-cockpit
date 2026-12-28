@@ -846,10 +846,11 @@ impl App {
         }
         self.view = View::Refused { lines, verb, shell, back };
         if k.code == KeyCode::Char('y') {
-            let how = if self.tablet {
-                "tap send! to send it all the same, anything else does not"
-            } else {
-                "y again sends it all the same, any other key does not"
+            let how = match (self.tablet, verb) {
+                (true, "paste") => "tap insert! to insert it all the same, anything else does not",
+                (true, _) => "tap send! to send it all the same, anything else does not",
+                (false, "paste") => "y again inserts it all the same, any other key does not",
+                (false, _) => "y again sends it all the same, any other key does not",
             };
             self.ask_first(About::SendToShell, how.into());
         }
@@ -1727,12 +1728,9 @@ impl App {
     }
 
     /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked
-    /// for it, so a multi-line one into anything else can run line one, and an open menu takes typed
-    /// text as its answer.
+    /// for it, so a multi-line one into anything else can run line one. An open menu is cockpit-panel's
+    /// to test, as it pastes (#3198): the screen this panel read is from its opening.
     fn asks_first(&self, text: &str) -> Option<&'static str> {
-        if self.session == Some(Session::WaitingChoice) {
-            return Some("Claude waits on a menu, which would take the text as its answer");
-        }
         self.line_warning(text).map(|_| "the pane may run each line at once")
     }
 
@@ -4411,7 +4409,6 @@ impl App {
     /// What the confirm says before an insert (`send` false) or a send.
     pub fn warnings(&self, text: &str, send: bool) -> Vec<String> {
         let mut w: Vec<String> = match self.session {
-            Some(Session::WaitingChoice) => vec!["⚠ Claude Code is waiting on a menu choice: typing now answers that menu".into()],
             Some(Session::Working) if send => vec!["Claude Code is still working; the prompt waits in its input".into()],
             _ => vec![],
         };

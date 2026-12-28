@@ -437,7 +437,9 @@ kept text and its kept basket. When the pane reads as the box said, the text is 
 otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
 session and program in front, and for any other pane the same command and folder. With a shell in
 front, a front tmux did not name, or a text of several lines for a program the panel's confirm
-warns about, the first `y` only arms the box. A send anyway from the
+warns about, the first `y` only arms the box. The paste and the Enter each run in one tmux command
+with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198), and a send refused on a
+menu comes back as the verb `paste`, so its `y` presses no Enter. A send anyway from the
 steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer
 of its own name now and names it in the box, on its first line. A send anyway of a copied text
 that is refused with no box says so as the panel closes. ^C closes the panel, and the way out
