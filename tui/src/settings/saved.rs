@@ -487,7 +487,7 @@ fn change(at: Place, saved: Values, live: &Values, new: &[(&Setting, &str)]) -> 
 }
 
 /// The changes of an import, all or none. `saw` is what the list was made from.
-pub(super) fn take(new: &[(&Setting, &str)], saw: &Saw) -> Result<String, String> {
+pub(super) fn take(new: &[(&'static Setting, String)], saw: &Saw) -> Result<String, String> {
     let (at, mut saved) = open(true)?;
     let (live, was) = live()?;
     // the value itself too: a key or an account can be gone since the list was made
@@ -495,9 +495,10 @@ pub(super) fn take(new: &[(&Setting, &str)], saw: &Saw) -> Result<String, String
     if let Some(why) = why.or_else(|| new.iter().find_map(|(s, v)| not_taken(s.option, v))) {
         return Err(why);
     }
-    saved.extend(new.iter().map(|(s, v)| (s.option.into(), v.to_string())));
+    saved.extend(new.iter().map(|(s, v)| (s.option.into(), v.clone())));
     no_clash(&saved, &live, &was)?;
-    change(at, saved, &live, new)
+    let new: Vec<_> = new.iter().map(|(s, v)| (*s, v.as_str())).collect();
+    change(at, saved, &live, &new)
 }
 
 /// The value `option` has without its saved one, and where that comes from.

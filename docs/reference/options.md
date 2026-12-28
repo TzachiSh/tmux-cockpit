@@ -46,7 +46,8 @@ hand:
 ### Export and import
 
 `cockpit-tui settings export <file>` writes the changed settings to a file, and `cockpit-tui settings import
-<file>` takes them from one, on another computer or after a reset (#3166). The file has the form above.
+<file>` takes them from one, on another computer or after a reset (#3166). On the settings
+screen both are under `More`. The file has the form above.
 
 - The export has each setting whose value is not its default, also one from `tmux.conf`, and each saved one. It
   never replaces a file that is there.

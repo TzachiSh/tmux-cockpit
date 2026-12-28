@@ -1,7 +1,9 @@
 //! `cockpit-tui settings screen` (#3130): every setting in a tree of groups to search, with its value, its
 //! default and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133),
-//! checks every value again and puts one problem right at a time (#3137).
-use super::saved::{self, Undo};
+//! checks every value again and puts one problem right at a time (#3137), and takes the changed ones to a file
+//! and back (#3166).
+use super::carry::{self, Offer, Out};
+use super::saved::{self, Undo, Values};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::panel::app::{edit, pasted, put};
@@ -14,6 +16,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 
 /// The list keeps this many rows, whatever the lines below it need.
@@ -115,6 +118,12 @@ enum Act {
     Make(Do),
     /// Lists what a reset of all changes.
     ResetAll,
+    /// Lists what an export writes.
+    Export,
+    /// Reads the file named and lists what its import changes.
+    Read(String),
+    /// Whether the command of the file is taken too.
+    Take(bool),
     /// Reads every value again and shows what is wrong.
     Check,
     /// Closes the screen.
@@ -139,6 +148,43 @@ enum View {
     Answer(Result<String, String>),
     /// What a reset of all changes.
     All(Vec<Undo>),
+    /// The buttons for all settings.
+    More,
+    /// What an export writes, and the box for its file.
+    Export(Out, String, usize),
+    /// The box for the file of an import.
+    Import(String, usize),
+    /// The command in the file of an import, which has a yes of its own.
+    Runs(Offer),
+    /// What the import changes.
+    Changes(Offer),
+}
+
+impl View {
+    /// The text and the cursor of a box.
+    fn typed(&self) -> Option<(&str, usize)> {
+        match self {
+            View::Box(_, text, cur, _) | View::Export(_, text, cur) | View::Import(text, cur) => Some((text, *cur)),
+            _ => None,
+        }
+    }
+
+    fn typed_mut(&mut self) -> Option<(&mut String, &mut usize)> {
+        match self {
+            View::Box(_, text, cur, _) | View::Export(_, text, cur) | View::Import(text, cur) => Some((text, cur)),
+            _ => None,
+        }
+    }
+
+    /// Whether the first button takes many settings or a command from elsewhere, so that Cancel is lit.
+    fn asks(&self) -> bool {
+        matches!(self, View::All(_) | View::Runs(_) | View::Changes(_))
+    }
+
+    /// Whether it is read to its end before the button that takes it comes.
+    fn read_first(&self) -> bool {
+        matches!(self, View::Command(..) | View::Runs(_) | View::Changes(_))
+    }
 }
 
 /// A change that the loop makes once the screen says so.
@@ -147,6 +193,8 @@ enum Do {
     /// A misspelt option, the setting it means and its value.
     Meant(String, &'static str, String),
     Reset(Vec<String>),
+    Export(Values, String),
+    Import(Vec<(&'static Setting, String)>),
 }
 
 fn cancel() -> Button<Act> {
@@ -266,6 +314,7 @@ impl Screen {
         match self.view {
             View::Both(s) | View::Words(s, _) | View::Box(s, ..) | View::Command(s, ..) => Some(s),
             View::List | View::Whole | View::Answer(_) | View::All(_) => None,
+            View::More | View::Export(..) | View::Import(..) | View::Runs(_) | View::Changes(_) => None,
         }
     }
 
@@ -292,7 +341,7 @@ impl Screen {
         let light = self.light.as_ref().filter(|(at, _)| *at == self.spot());
         light
             .and_then(|(_, name)| self.buttons().iter().position(|b| b.name == *name))
-            .unwrap_or_else(|| usize::from(matches!(self.view, View::All(_))))
+            .unwrap_or_else(|| usize::from(self.view.asks()).min(self.buttons().len().saturating_sub(1)))
     }
 
     fn light(&mut self, i: usize) {
@@ -318,7 +367,7 @@ impl Screen {
     /// Whether `←` and `→` belong to the view: they walk the tree, open a setting's whole text and close it, or
     /// move the cursor of the box. In any other view they move between the buttons, as Tab does everywhere.
     fn has_arrows(&self) -> bool {
-        matches!(self.view, View::List | View::Whole | View::Answer(_) | View::Box(..))
+        matches!(self.view, View::List | View::Whole | View::Answer(_)) || self.view.typed().is_some()
     }
 
     /// When a change of `s` made here counts. The screen runs the load itself.
@@ -364,7 +413,7 @@ impl Screen {
                     )),
                 }
                 all.push(self.check());
-                self.reset_all(&mut all);
+                all.push(more());
             }
             (View::List, None, _) => {
                 match self.chosen() {
@@ -376,7 +425,7 @@ impl Screen {
                     _ => {}
                 }
                 all.push(self.check());
-                self.reset_all(&mut all);
+                all.push(more());
             }
             (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, "Back", String::new())),
             (View::Both(_), Some(e), Some(s)) => {
@@ -416,6 +465,58 @@ impl Screen {
                 let s = if n == 1 { "" } else { "s" };
                 let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
                 all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
+                all.push(cancel());
+            }
+            (View::More, ..) => {
+                all.push(button(
+                    Act::Export,
+                    "Export",
+                    "Lists the changed settings, to write them to a file.".into(),
+                ));
+                let import = Act::Show(View::Import(FILE.into(), FILE.len()));
+                all.push(button(
+                    import,
+                    "Import",
+                    "Takes settings from a file, after a list and a question.".into(),
+                ));
+                self.reset_all(&mut all);
+                all.push(cancel());
+            }
+            (View::Export(out, text, _), ..) => {
+                if !out.set.is_empty() {
+                    let make = Act::Make(Do::Export(out.set.clone(), text.clone()));
+                    all.push(button(make, "Write it", "A file that is there is never replaced.".into()));
+                }
+                all.push(cancel());
+            }
+            (View::Import(text, _), ..) => {
+                let line = "Shows what would change. Nothing is saved before you say so.";
+                all.push(button(Act::Read(text.clone()), "Go on", line.into()));
+                all.push(cancel());
+            }
+            (View::Runs(_) | View::Changes(_), ..) if !self.read => {
+                all.push(button(Act::Back, "Cancel", "Read to its end first: PgDn shows more.".into()));
+            }
+            (View::Runs(_), ..) => {
+                all.push(button(
+                    Act::Take(true),
+                    "Take it too",
+                    "Cockpit runs it as it is. The list comes next.".into(),
+                ));
+                all.push(button(
+                    Act::Take(false),
+                    "Leave it out",
+                    "The list of the other changes comes next.".into(),
+                ));
+                all.push(cancel());
+            }
+            (View::Changes(offer), ..) => {
+                let n = offer.changes.len();
+                if n > 0 {
+                    let s = if n == 1 { "" } else { "s" };
+                    let make = Act::Make(Do::Import(offer.changes.clone()));
+                    all.push(button(make, "Import them", format!("Changes {n} setting{s} at once.")));
+                }
                 all.push(cancel());
             }
             _ => all.push(cancel()),
@@ -496,6 +597,27 @@ impl Screen {
             Act::Turn(g, depth) => self.turn(g, depth),
             Act::Show(view) => self.show(view),
             Act::ResetAll => self.list_all(),
+            Act::Export => match self.read() {
+                Ok(()) => {
+                    let name = free(FILE);
+                    let end = name.len();
+                    self.show(View::Export(carry::gather(&self.saw), name, end));
+                }
+                Err(why) => self.said = Some(Err(why)),
+            },
+            Act::Read(name) => match self.offer(&name) {
+                Ok(offer) => self.show(offer),
+                Err(why) => {
+                    self.said = Some(Err(why));
+                    self.tries += 1;
+                }
+            },
+            Act::Take(too) => {
+                if let View::Runs(mut offer) = std::mem::replace(&mut self.view, View::List) {
+                    offer.changes.retain(|c| too || !carry::runs(c));
+                    self.show(View::Changes(offer));
+                }
+            }
             Act::Check => self.check_all(),
             Act::Make(change) => self.todo = Some(change),
             Act::GoOn(s, text, from) => match saved::not_taken(s.option, &text) {
@@ -548,6 +670,18 @@ impl Screen {
         lit.is_some_and(|b| self.act(b.act))
     }
 
+    /// What the import of the file `name` shows first.
+    fn offer(&mut self, name: &str) -> Result<View, String> {
+        let file = path(name)?;
+        self.read()?;
+        let offer = carry::offer(&file, &self.saw)?;
+        Ok(if offer.changes.iter().any(carry::runs) {
+            View::Runs(offer)
+        } else {
+            View::Changes(offer)
+        })
+    }
+
     fn list_all(&mut self) {
         match self.read().and_then(|()| saved::undo()) {
             Ok(list) => self.show(View::All(list)),
@@ -564,16 +698,27 @@ impl Screen {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
             Some(Do::Reset(options)) => saved::reset(&options, Some(&self.saw)),
+            Some(Do::Export(set, name)) => path(&name).and_then(|file| carry::write(&file, set)),
+            Some(Do::Import(changes)) => saved::take(&changes, &self.saw),
             Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v, &self.saw).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
         };
         self.tries += 1;
-        match &self.view {
+        match &mut self.view {
+            // the name in the box is taken, so it gets a free one
+            View::Export(_, name, cur) if done.is_err() => {
+                *name = free(name);
+                *cur = name.len();
+            }
             // the box shows the value of now, and what it saves is no longer what the misspelt option has
-            View::Command(s, text, _) if done.is_err() => self.show(View::Box(s, text.clone(), text.len(), None)),
-            // the list of a reset of all is of the values from before
-            View::All(_) => self.show(View::List),
+            View::Command(s, text, _) if done.is_err() => {
+                let (s, text) = (*s, text.clone());
+                let end = text.len();
+                self.show(View::Box(s, text, end, None));
+            }
+            // the list is of the values from before
+            View::All(_) | View::Changes(_) => self.show(View::List),
             _ if done.is_ok() => self.show(View::List),
             _ => {}
         }
@@ -834,7 +979,7 @@ impl Screen {
     fn fit(&mut self, th: &Theme, area: Rect) {
         let w = usize::from(area.width).saturating_sub(2);
         let feet = self.feet(th, area).0.len();
-        if matches!(self.view, View::Command(..)) {
+        if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
             if !self.read && room > 0 && self.top + room >= n {
                 self.read = true;
@@ -986,7 +1131,46 @@ impl Screen {
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let e = self.entry();
         let mut info = match &self.view {
-            View::All(_) => vec![],
+            View::All(_) | View::Import(..) => vec![],
+            View::More => many("For all settings. Each one lists what it does before it does it.", w, "", value),
+            View::Export(out, ..) => {
+                let mut lines = out.lines.clone();
+                if lines.is_empty() {
+                    lines.push("No setting is changed, so there is nothing to export.".into());
+                }
+                let of = |all: &[String], st| all.iter().flat_map(|l| many(l, w, "", st)).collect::<Vec<_>>();
+                let mut all = of(&lines, value);
+                all.extend(of(&out.left, meta));
+                all
+            }
+            View::Runs(offer) => {
+                let mut all = vec![];
+                for (s, v) in offer.changes.iter().filter(|c| carry::runs(c)) {
+                    let was = carry::old(s, &self.saw);
+                    all.extend(many(
+                        &format!("The file has a command for {}, which cockpit runs. Now: {was}", s.name),
+                        w,
+                        "",
+                        meta,
+                    ));
+                    all.extend(whole(v, w, value));
+                }
+                all
+            }
+            View::Changes(offer) => {
+                let mut all = vec![];
+                if offer.changes.is_empty() {
+                    all.extend(many("There is no change to import.", w, "", value));
+                }
+                for (s, v) in &offer.changes {
+                    let line = format!("{}: {} to {}", s.name, carry::old(s, &self.saw), s.shown(v));
+                    all.extend(many(&line, w, "", value));
+                }
+                for why in &offer.left {
+                    all.extend(many(&format!("left out: {why}"), w, "", meta));
+                }
+                all
+            }
             View::Answer(said) => answer(th, said, w),
             View::Command(_, text, _) if text.is_empty() => {
                 let now = e.map_or("", |e| &e.now);
@@ -1039,7 +1223,12 @@ impl Screen {
                     info.extend(many(&line, w, "", value));
                 }
             }
+            View::Export(_, text, cur) | View::Import(text, cur) => {
+                main.extend(many("File", w, "", meta));
+                main.extend(typed(&th.g, text, *cur, w, value, cursor_style(th)).0);
+            }
             View::List | View::Whole | View::Answer(_) | View::Command(..) => {}
+            View::More | View::Runs(_) | View::Changes(_) => {}
         }
         (info, main)
     }
@@ -1113,6 +1302,11 @@ impl Screen {
             View::List => String::new(),
             View::All(_) => "Reset all: what would change".into(),
             View::Answer(_) => "What it did".into(),
+            View::More => "More".into(),
+            View::Export(..) => "Export: what goes into the file".into(),
+            View::Import(..) => "Import: from which file".into(),
+            View::Runs(_) => "Import: a command".into(),
+            View::Changes(_) => "Import: what would change".into(),
             _ => self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()),
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
@@ -1134,9 +1328,9 @@ impl Screen {
         } else {
             let (info, mut main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
-            if let View::Box(_, text, cur, _) = &self.view {
+            if let Some((text, cur)) = self.view.typed() {
                 // a text longer than its room is shown up to the cursor's line
-                let at = typed(&th.g, text, *cur, w, Style::new(), Style::new()).1;
+                let at = typed(&th.g, text, cur, w, Style::new(), Style::new()).1;
                 let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
                 let first = (at + 1).saturating_sub(most);
                 main = main.into_iter().skip(first).take(most).collect();
@@ -1197,12 +1391,15 @@ impl Screen {
         match (&mut self.view, k.code) {
             (View::Words(_, at), KeyCode::Up) => *at = at.saturating_sub(1),
             (View::Words(s, at), KeyCode::Down) => *at = (*at + 1).min(s.allowed.words().len().saturating_sub(1)),
-            (View::Box(_, text, cur, _), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
-                edit(text, cur, k, ctrl, false);
-                // an Enter after it is meant for the text
-                self.light = None;
-            }
-            (_, c) => {
+            (view, c) => {
+                if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown)
+                    && let Some((text, cur)) = view.typed_mut()
+                {
+                    edit(text, cur, k, ctrl, false);
+                    // an Enter after it is meant for the text
+                    self.light = None;
+                    return false;
+                }
                 if let Some(top) = crate::chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
                     self.top = if n > room { top } else { 0 };
                 }
@@ -1234,7 +1431,7 @@ impl Screen {
                 let was = self.lit();
                 self.light(i);
                 let makes = self.buttons().get(i).is_some_and(|b| matches!(b.act, Act::Make(_)));
-                if was != i && makes && matches!(self.view, View::All(_)) {
+                if was != i && makes && self.view.asks() {
                     // what it does is read first
                     self.wait.guard_taps(now);
                     return false;
@@ -1289,12 +1486,37 @@ impl Screen {
     }
 
     fn paste(&mut self, text: &str) {
-        if let View::Box(_, to, cur, _) = &mut self.view {
+        if let Some((to, cur)) = self.view.typed_mut() {
             self.said = None;
             put(to, cur, &pasted(text, false));
             self.light = None;
         }
     }
+}
+
+fn more() -> Button<Act> {
+    button(Act::Show(View::More), "More", "Export, import and reset all.".into())
+}
+
+/// The file that the boxes start with.
+const FILE: &str = "~/cockpit-settings.json";
+
+/// The file that `name` means. The screen has no folder that the user sees, so it is a full path.
+fn path(name: &str) -> Result<PathBuf, String> {
+    let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+    match (name.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => Ok(PathBuf::from(home).join(rest)),
+        _ if name.starts_with('/') => Ok(name.into()),
+        _ => Err(format!("give the whole path, as {FILE}")),
+    }
+}
+
+/// `name`, or with a number in it when a file has that name.
+fn free(name: &str) -> String {
+    let taken = |n: &str| path(n).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok());
+    let (stem, end) = name.strip_suffix(".json").map_or((name, ""), |s| (s, ".json"));
+    let mut others = (2..100).map(|n| format!("{stem}-{n}{end}"));
+    if !taken(name) { None } else { others.find(|n| !taken(n)) }.unwrap_or_else(|| name.into())
 }
 
 fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
@@ -1440,7 +1662,7 @@ pub(super) fn main() -> i32 {
                     leaving = true;
                     continue;
                 }
-                if !enter && matches!(s.view, View::Box(..)) && matches!(k.code, KeyCode::Char(_)) {
+                if !enter && s.view.typed().is_some() && matches!(k.code, KeyCode::Char(_)) {
                     s.wait.typed(s.shown());
                 }
                 closes
@@ -1448,7 +1670,7 @@ pub(super) fn main() -> i32 {
             Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
             Ok(Event::Paste(text)) if !leaving => {
                 s.paste(&text);
-                if matches!(s.view, View::Box(..)) {
+                if s.view.typed().is_some() {
                     s.wait.typed(s.shown());
                 }
                 false

@@ -5643,6 +5643,7 @@ sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
