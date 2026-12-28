@@ -21,6 +21,8 @@ pub enum About {
     DeleteTemplate(Id, String),
     /// Esc leaves a changed template form (#2922).
     FormLeave,
+    /// The button takes back a change with something typed in it (#3164).
+    TakeBack,
     /// `^S` saves a template with no places, and `a` adds one (#3109).
     FormStatic,
     /// `^S` saves a template with a secret in it.
@@ -30,7 +32,7 @@ pub enum About {
 }
 
 impl About {
-    /// `enter`: the question came from a Save button, which Enter presses again.
+    /// `enter`: the question came from a button, which Enter presses again.
     fn yes(&self, k: KeyEvent, enter: bool) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let is = |c| k.code == KeyCode::Char(c);
@@ -40,7 +42,8 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
-            About::FormStatic | About::FormSecret | About::FormReplace(_) if enter => k.code == KeyCode::Enter,
+            About::TakeBack => k.code == KeyCode::Enter,
+            About::FormStatic | About::FormSecret if enter => k.code == KeyCode::Enter,
             About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
@@ -75,7 +78,7 @@ pub enum Press {
 
 impl Again {
     pub fn new(about: About, words: String, view: &View) -> Self {
-        let enter = *view == View::Name;
+        let enter = matches!(view, View::Name);
         let view = std::mem::discriminant(view);
         Self { about, words, view, enter }
     }
