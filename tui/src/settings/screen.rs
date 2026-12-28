@@ -462,6 +462,7 @@ impl Screen {
             name: "Close",
             line: String::new(),
             paid: false,
+            opens: false,
         }]
     }
 
@@ -526,7 +527,7 @@ impl Screen {
         };
         f.render_widget(Paragraph::new(lines), below);
         if self.tablet {
-            let (row, _) = buttons::draw(th, &self.close(), 0, w, 1);
+            let (row, _) = buttons::draw(th, &self.close(), 0, w, 0, 1);
             f.render_widget(Paragraph::new(row), foot(g.footer));
         }
     }
@@ -542,7 +543,7 @@ impl Screen {
                 return false;
             }
             let at = foot(pick::geo(area, &self.pick).footer);
-            let (_, places) = buttons::draw(th, &self.close(), 0, usize::from(at.width), 1);
+            let (_, places) = buttons::draw(th, &self.close(), 0, usize::from(at.width), 0, 1);
             if m.row == at.y && places.iter().any(|(r, _)| (at.x + r.x..at.x + r.x + r.width).contains(&m.column)) {
                 return true;
             }
