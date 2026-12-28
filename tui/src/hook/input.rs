@@ -132,7 +132,7 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize) -> V
 /// Whether a payload [`read`] gave stopped at its bound `max`, the one rule for the trace and the
 /// verbs. The read never takes more, so one of `max` bytes may have had more behind it, unless it
 /// is one whole JSON value, as [`read`] takes it: then its close is in, and nothing of it is
-/// cut (#2340). So in that mode a payload is cut only when its value is still open at `max`.
+/// cut (#2340). So a payload is cut only when its value is still open at `max`.
 pub fn cut(payload: &[u8], max: usize) -> bool {
     payload.len() >= max && close_of(payload) != Close::At(payload.len())
 }
