@@ -72,7 +72,8 @@ fn panel(args: &[String]) {
     {
         // #2875: a send cockpit-panel refused, back on its text
         a.reopened = true;
-        a.refused_file(std::path::Path::new(f), why, unix_now());
+        let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
+        a.refused_file(std::path::Path::new(f), why, unix_now(), std::path::Path::new(&held));
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         match action::read_state(std::path::Path::new(f), pane) {
@@ -107,62 +108,8 @@ fn panel(args: &[String]) {
     if let Ok(own) = std::env::var("TMUX_PANE") {
         a.watch = cockpit_tui::push::watch_pane(pane.into(), own);
     }
-    view::run(&mut a);
-    // borrowed, as the view's body is read below for the .back file
-    let Some(act) = a.action.as_ref() else { return keep_draft(&a) };
-    // The text needs a file beside the action line; stdout has nowhere to put it.
-    let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
-        out::err_line(format_args!(
-            "cockpit-tui: {} needs COCKPIT_ACTION to carry its text; nothing was sent",
-            act.verb
-        ));
-        std::process::exit(1);
-    };
-    let f = std::path::Path::new(&f);
-    // #2900: from here on a hangup keeps what the action does not take with it
-    let left = action::left(&a);
-    action::keep_set(left.as_ref().map(|w| w.keep(f.into())));
-    if let Some(r) = &a.resume
-        && let Err(e) = action::write_state(f, pane, &a.cap.cmd, r)
-    {
-        // the action still goes: only the way back to the steps is lost
-        out::err_line(format_args!("cockpit-tui: cannot write the steps to resume: {e}"));
-    }
-    // before the action line: cockpit-panel clears the basket only when this says
-    // the send carried it, and only after the paste lands
-    if let Some(b) = &a.sent_basket
-        && let Err(e) = action::write_basket(f, b)
-    {
-        out::err_line(format_args!("cockpit-tui: the basket will not be cleared after the send: {e}"));
-    }
-    // #2875: the view the send came from, for cockpit-panel to reopen on if it refuses the send
-    match action::hide_body(&a, unix_now()) {
-        Some(b) => {
-            if let Err(e) = action::write_back(f, &b) {
-                out::err_line(format_args!("cockpit-tui: a refused send could not come back: {e}"));
-            }
-        }
-        None => out::err_line("cockpit-tui: a refused send could not come back: too much to keep"),
-    }
-    if let Err(e) = action::write_action(f, pane, &a.cap.cmd, act) {
-        out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
-        // #2900: its text is kept as a draft, unless the same folder refuses that too
-        if !act.text.is_empty() {
-            let draft = left.map(|w| format!("\n\n{}", w.text())).unwrap_or_default();
-            action::keep_set(Some(action::Keep {
-                path: f.to_path_buf(),
-                body: None,
-                text: act.text.clone() + &draft,
-                words: String::new(),
-            }));
-            if let Some(Err(e)) = action::keep_once() {
-                out::err_line(format_args!("cockpit-tui: the text could not be kept either, so it is lost: {e}"));
-            }
-        }
-        std::process::exit(1);
-    }
-    if let Some(Err(e)) = action::keep_once() {
-        out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));
+    if !view::run(&mut a) {
+        keep_draft(&a);
     }
 }
 

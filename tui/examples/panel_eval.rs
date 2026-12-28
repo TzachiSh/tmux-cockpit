@@ -87,7 +87,7 @@ use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request};
 use cockpit_tui::panel::route::route;
 use cockpit_tui::panel::stream::{Events, Spent, spent};
 use cockpit_tui::refs::{Ref, RefError};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -2759,7 +2759,7 @@ fn landed(list: Changes) -> Looks {
 }
 
 /// The App the panel is for case `c` on `path`, with its call started: for a write
-/// the Compose box and its ^S, for an Explain (#1405) the question box Explain opens
+/// the Compose box and its Enter, for an Explain (#1405) the question box Explain opens
 /// and its Enter, any `--- changes` list landed before it (#1613). The work folder
 /// is `path`, from `source` (#1387): the envelope marks it not confirmed on an
 /// agent's window when `source` is a guess.
@@ -2797,7 +2797,7 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
     match c.flow {
         CaseFlow::Write => {
             (a.draft, a.cur) = (c.request.clone(), c.request.len());
-            a.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+            a.key(KeyEvent::from(KeyCode::Enter));
             if let Some(r) = a.run.as_mut() {
                 // each question the panel asked used one of its rounds
                 r.rounds = c.turns.iter().filter(|t| t.role == Role::Assistant).count();
@@ -2813,7 +2813,7 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
                 cur,
                 back,
             };
-            a.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            a.key(KeyEvent::from(KeyCode::Enter));
         }
     }
     a
@@ -5372,7 +5372,7 @@ mod tests {
     }
 
     /// A refs case runs in a folder of its own holding the files, so the panel's
-    /// own ^S renders them: mentions for claude, bare refs for another window.
+    /// own write renders them: mentions for claude, bare refs for another window.
     #[test]
     fn the_rig_sends_refs_as_the_panel_does() {
         pinned_config();

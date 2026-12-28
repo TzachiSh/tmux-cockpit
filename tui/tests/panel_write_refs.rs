@@ -1,4 +1,4 @@
-//! A Write carries the prompt basket (#365 child 5, PR 5): ^S with refs in the
+//! A Write carries the prompt basket (#365 child 5, PR 5): a write with refs in the
 //! basket sends them in a `<refs>` block, in the form the pane's agent reads
 //! (owner's D4), a whole file marked and, while the write explores, a ref
 //! outside the folder it may read marked as not read. The basket rides along
@@ -11,7 +11,7 @@ use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::refs::Ref;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use std::path::{Path, PathBuf};
 
 struct Dir(PathBuf);
@@ -72,8 +72,18 @@ fn a_ref_under_a_denied_folder_is_noted_not_read() {
     std::fs::write(d.0.join("repo/x/.env/key"), "K=v\n").unwrap();
     let mut a = compose(&d, false);
     a.basket = vec![r(&d, "repo/x/.env/key", None)];
-    ctrl(&mut a, 'r');
-    ctrl(&mut a, 's');
+    // More's third row, "Read the project files first", then back to the box
+    let keys = [
+        KeyCode::Tab,
+        KeyCode::Enter,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Esc,
+        KeyCode::Enter,
+    ];
+    keys.map(|k| a.key(KeyEvent::from(k)));
+    assert!(a.explore);
     let p = prompt(&a);
     assert!(p.lines().any(|l| l.contains("x/.env/key") && l.contains("not read")), "{p}");
 }
@@ -90,10 +100,6 @@ fn compose(d: &Dir, claude: bool) -> App {
         a.key(KeyEvent::from(KeyCode::Char(c)));
     }
     a
-}
-
-fn ctrl(a: &mut App, c: char) {
-    a.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
 }
 
 fn prompt(a: &App) -> String {
