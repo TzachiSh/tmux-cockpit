@@ -34,6 +34,8 @@ pub const TAP_GUARD_MS: u64 = 300;
 ///   [`Wait::no_input`] when the poll found nothing,
 /// - asks [`Wait::takes_enter`] before an Enter and [`Wait::takes_tap`] before a tap, and
 /// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
+///
+/// A loop that leaves out `frame`, `takes_enter` or `takes_tap` has no protection, and nothing shows it.
 pub struct Wait<S> {
     /// What the last frame showed.
     seen: Option<S>,

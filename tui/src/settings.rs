@@ -760,6 +760,36 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     }
 }
 
+/// Whether tmux knows no key `v` of `option`.
+fn refused_key(option: &str, v: &str) -> bool {
+    ALL.iter().any(|s| s.option == option && refused(s, v).is_some())
+}
+
+/// The settings on a key that another one has, with `now` the value of each option, and what is wrong.
+fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
+    // prefix b, the branch popup, has no option
+    let mut keys = vec![("cockpit's branch popup", "b".to_string(), true)];
+    let mut found = Vec::new();
+    for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
+        let k = key_of(s, now(s.option));
+        if k == "off" {
+            continue;
+        }
+        let changed = k != s.default;
+        if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+            // the changed one is named, and the later one when both are
+            let (this, other) = if changed || !theirs {
+                (s.option, *other)
+            } else {
+                (*other, s.option)
+            };
+            found.push((this, format!("is on {k:?}, as {other} is, so only one of them works")));
+        }
+        keys.push((s.option, k, changed));
+    }
+    found
+}
+
 /// What is wrong in `set`, every global option with its value.
 fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
@@ -772,29 +802,15 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             right,
         });
     };
-    // prefix b, the branch popup, has no option
-    let mut keys = vec![("cockpit's branch popup", "b".to_string(), true)];
     for s in &ALL {
-        let v = now(s.option);
-        if let Some((fails, wrong)) = refused(s, v) {
+        if let Some((fails, wrong)) = refused(s, now(s.option)) {
             add(fails, s.option, wrong, format!("use {}", s.allowed));
-        } else if matches!(s.allowed, Allowed::Key) {
-            let k = key_of(s, v);
-            if k == "off" {
-                continue;
-            }
-            let changed = k != s.default;
-            if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
-                // the changed one is named, and the later one when both are
-                let (this, other) = if changed || !theirs {
-                    (s.option, *other)
-                } else {
-                    (*other, s.option)
-                };
-                let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
-                add(false, this, wrong, "give one of them another key".into());
-            }
-            keys.push((s.option, k, changed));
+        }
+    }
+    for (option, wrong) in clashes(&now) {
+        // a key that tmux does not know is named already
+        if !refused_key(option, now(option)) {
+            add(false, option, wrong, "give one of them another key".into());
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that

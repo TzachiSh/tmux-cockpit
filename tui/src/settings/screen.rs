@@ -1,7 +1,7 @@
 //! `cockpit-tui settings screen` (#3130): every setting in a list to search, with its value, its default
 //! and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133).
 use super::saved::{self, Undo};
-use super::{Change, Entry, Found, When};
+use super::{Change, Entry, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
@@ -161,11 +161,6 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
     }
 }
 
-/// When a change made here counts. The screen runs the load itself.
-fn counts(when: When) -> String {
-    saved::counts(when, "at once")
-}
-
 impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, tablet: bool) -> Self {
         let opts = Opts {
@@ -205,10 +200,21 @@ impl Screen {
         (self.view, self.lit, self.top, self.read) = (view, lit, 0, false);
     }
 
+    /// When a change of `s` made here counts. The screen runs the load itself.
+    fn counts(&self, s: &Setting) -> String {
+        let poll = self
+            .all
+            .iter()
+            .find(|e| e.option == saved::POLL)
+            .and_then(|e| e.raw.as_deref())
+            .unwrap_or("");
+        saved::counts(s, Some("at once"), poll, poll)
+    }
+
     fn buttons(&self) -> Vec<Button<Act>> {
         let e = self.chosen();
         let s = e.and_then(|e| e.setting);
-        let when = s.map(|s| counts(s.when)).unwrap_or_default();
+        let when = s.map(|s| self.counts(s)).unwrap_or_default();
         let back = || button(Act::Back, "Cancel", "Nothing changes.".into());
         let mut all = vec![];
         match (&self.view, e, s) {
@@ -410,7 +416,7 @@ impl Screen {
         if let Some(s) = e.setting {
             let when = match s.change {
                 Change::Never => "Only shown: it goes in tmux.conf.".into(),
-                _ => format!("A change here counts {}.", counts(s.when)),
+                _ => format!("A change here counts {}.", self.counts(s)),
             };
             out.extend(many(&format!("Allowed: {}. {when}", s.allowed), w, "", meta));
         }
