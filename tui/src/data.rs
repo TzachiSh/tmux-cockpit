@@ -1639,8 +1639,8 @@ impl Label {
     }
 }
 
-/// `role · title`, or `title` alone for a pane with no name (#1409): the one place a pane's
-/// name and its title are joined. The name goes first and never stands in for the title.
+/// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
+/// confirm or a title. The board's row, tile and header are `board::shown_label`'s. The name goes first and never stands in for the title.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
     if role.is_empty() {
         title.to_string()

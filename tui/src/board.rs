@@ -554,7 +554,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
     ];
     if title_w > 0 {
         top.push(Span::styled(sep, Style::new().fg(th.faint)));
-        top.push(Span::styled(shown_label(p, g, title_w), Style::new().fg(title_c)));
+        top.push(Span::styled(shown_label(p, g, title_w).0, Style::new().fg(title_c)));
         top.push(Span::raw(" "));
     }
 
@@ -2403,8 +2403,9 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// rev-parse has not answered, [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
 /// its limit, or [`facts::GIT_UNWAITED`] (#2459) when its wait failed, has none. A blank
 /// stat ([`facts::GIT_PENDING`], a first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
-/// filled on the fetch thread by `data::fleet`: nothing here forks.
-pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
+/// filled on the fetch thread by `data::fleet`: nothing here forks. `folder` is whether the row's
+/// label shows the pane's folder.
+pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen, folder: bool) -> Vec<Span<'static>> {
     let g = &th.g;
     let stat = facts::stat_text(&p.loc, &p.pm);
     let stat_c = match stat.as_str() {
@@ -2431,7 +2432,7 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     } else {
         return out;
     };
-    if let Some(cell) = loc_cell(p, g, left) {
+    if let Some(cell) = loc_cell(p, g, left, folder) {
         out.push(Span::styled(format!(" {cell}"), Style::new().fg(th.label)));
     }
     out
@@ -2439,18 +2440,20 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
 
 /// The row's branch cell (#253, #312) in `left` cells, its leading space counted: the first
 /// of these that fits. `⑂branch`, plus ` · wt name` in a linked worktree whose name is not the
-/// folder the row shows already ([`place_of`]); the name cut to at least one character; then
+/// folder the row's label shows (`folder`, [`shown_label`]); the name cut to at least one character; then
 /// `⑂branch` alone. None when not even that fits, or when the pane's `loc` names no branch. The
 /// branch and the worktree name are each cut to 16 cells first, and none is cut further but the
 /// worktree name. The repo is the row's project (#3064), so the cell does not say it again.
-fn loc_cell(p: &Pane, g: &Glyphs, left: usize) -> Option<String> {
+fn loc_cell(p: &Pane, g: &Glyphs, left: usize, folder: bool) -> Option<String> {
     let fits = |t: &str| t.width() < left;
     let br = facts::branch(&p.loc);
     if br.is_empty() {
         return None;
     }
     let cell = format!("{}{}", branch_mark(g, br), g.trunc(br, 16));
-    let wt = Some(facts::worktree(&p.loc)).filter(|w| *w != place_of(p).1).unwrap_or_default();
+    let wt = Some(facts::worktree(&p.loc))
+        .filter(|w| !folder || *w != place_of(p).1)
+        .unwrap_or_default();
     let sep = format!(" {} wt ", g.dot);
     let full = if wt.is_empty() {
         cell.clone()
@@ -2485,15 +2488,19 @@ fn place_of(p: &Pane) -> (String, String) {
 }
 
 /// The pane as the board names it, in `w` cells (#3064): `name · project/folder · description`,
-/// for the row, the tile and the header. When it is too wide the description is cut first, then
-/// it goes, then the folder, then the project. The name stays to the last, and is cut in its middle,
-/// so that two names that differ only at the end stay apart. A pane with no name starts with
-/// its project. With no description, the title of [`Pane::full_label`] stands there, unless it
-/// says only the folder or the project again, or that there is none.
+/// for the row, the tile and the header, and whether the folder is in it. With no description, the
+/// title of [`Pane::full_label`] stands there, unless it says only the folder or the project
+/// again, or that there is none.
+///
+/// When it is too wide, a pane with a name has the description cut first, then it goes, then the
+/// folder, then the project. The name stays to the last, and is cut in its middle, so that two
+/// names that differ only at the end stay apart. In a pane with none the title tells it from the
+/// others of its project, so the project goes first, then the folder, and the title is cut last.
+/// With no title either, the folder stays to the last.
 ///
 /// #460: a viewer pane bound to a background job has `→ <job>` right after its name and no
 /// description, so a bind to the wrong job is plain to see.
-fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> String {
+fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> (String, bool) {
     let sep = format!(" {} ", g.dot);
     let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(&sep);
     let job = if p.job.is_empty() {
@@ -2511,31 +2518,42 @@ fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> String {
     } else {
         format!("{project}/{folder}")
     };
+    if name.is_empty() {
+        let near = if folder.is_empty() { &project } else { &folder };
+        return [(join(&[&whole, &desc]), true), (join(&[near, &desc]), true)]
+            .into_iter()
+            .find(|(s, _)| s.width() <= w)
+            .unwrap_or_else(|| match desc.is_empty() {
+                true => (g.trunc_middle(near, w), near.width() <= w),
+                false => (g.trunc(&desc, w), false),
+            });
+    }
     let head = join(&[&name, &whole]);
-    let room = w.saturating_sub(if head.is_empty() { 0 } else { head.width() + sep.width() });
+    let room = w.saturating_sub(head.width() + sep.width());
     // a cut keeps at least one character beside the ellipsis
     let desc = if desc.width() <= room || room > g.ellipsis.width() {
         g.trunc(&desc, room)
     } else {
         String::new()
     };
-    [join(&[&head, &desc]), join(&[&name, &project])]
+    [(join(&[&head, &desc]), true), (join(&[&name, &project]), false)]
         .into_iter()
-        .find(|s| s.width() <= w)
+        .find(|(s, _)| s.width() <= w)
         .unwrap_or_else(|| {
             // the job is cut at its end, as a title is, while the pane's own name fits beside it
             let room = w.saturating_sub(if p.role.is_empty() { 0 } else { p.role.width() + sep.width() });
-            match [&p.role, &project].into_iter().find(|s| !s.is_empty()) {
-                _ if !job.is_empty() && room > g.arrow.width() + 1 + g.ellipsis.width() => join(&[&p.role, &g.trunc(&job, room)]),
-                Some(s) => g.trunc_middle(s, w),
-                None => String::new(),
-            }
+            let short = if !job.is_empty() && room > g.arrow.width() + 1 + g.ellipsis.width() {
+                join(&[&p.role, &g.trunc(&job, room)])
+            } else {
+                g.trunc_middle(&name, w)
+            };
+            (short, false)
         })
 }
 
 /// The width the rows' name column asks for: the widest [`shown_label`] in the fleet.
 fn label_w(ps: &[Pane], g: &Glyphs) -> usize {
-    ps.iter().map(|p| shown_label(p, g, usize::MAX).width()).max().unwrap_or(0)
+    ps.iter().map(|p| shown_label(p, g, usize::MAX).0.width()).max().unwrap_or(0)
 }
 
 /// The mark before a branch name: ascii's is `@`, which a detached HEAD's
@@ -2600,12 +2618,20 @@ fn agent_row(
     };
     let own = own.min(flex0.saturating_sub(MSG_MIN));
     // the cells take a third of what the name and message would share, and nothing of either's least
-    let extra = row_extra(p, th, (flex0 / 3).min(flex0.saturating_sub(own + MSG_MIN)) as u16, seen);
-    let extra_w: usize = extra.iter().map(|s| s.content.width()).sum();
-    let flex = flex0.saturating_sub(extra_w);
-    // #3064: as wide as the widest row asks, up to half of what name and message share
-    let name_w = lw.min(flex / 2).min(flex.saturating_sub(MSG_MIN)).max(own);
-    let msg_w = flex.saturating_sub(name_w);
+    let extra_room = (flex0 / 3).min(flex0.saturating_sub(own + MSG_MIN)) as u16;
+    let fill = |folder: bool| {
+        let extra = row_extra(p, th, extra_room, seen, folder);
+        let flex = flex0.saturating_sub(extra.iter().map(|s| s.content.width()).sum());
+        // #3064: as wide as the widest row asks, up to half of what name and message share
+        let name_w = lw.min(flex / 2).min(flex.saturating_sub(MSG_MIN)).max(own);
+        (extra, flex.saturating_sub(name_w), name_w, shown_label(p, g, name_w))
+    };
+    // a label with no room for the folder leaves the worktree's name to the branch cell
+    let mut row = fill(true);
+    if !row.3.1 {
+        row = fill(false);
+    }
+    let (extra, msg_w, name_w, (label, _)) = row;
     let msg = match p.state {
         _ if p.ended => ENDED.to_string(),
         State::Unknown => g.trunc(pane_word(p), msg_w),
@@ -2655,10 +2681,7 @@ fn agent_row(
             format!("{:>ww$} ", g.trunc(window(p), ww)),
             band(Style::new().fg(th.label), sel, th),
         ),
-        Span::styled(
-            pad(shown_label(p, g, name_w), name_w + 1),
-            band(Style::new().fg(name_c).add_modifier(dim), sel, th),
-        ),
+        Span::styled(pad(label, name_w + 1), band(Style::new().fg(name_c).add_modifier(dim), sel, th)),
         Span::styled(pad(msg, msg_w), band(Style::new().fg(text_c).add_modifier(dim), sel, th)),
     ];
     spans.extend(extra.into_iter().map(|s| {
@@ -3093,7 +3116,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     let (rv, rv_c) = th.review_mark(&p.review);
     let room = (area.width as usize).saturating_sub(2 + right.width() + 1 + 1 + gl.width() + rv.width() + 1);
     let wher = format!("{} {} ", crate::pick::clean(&p.wher), g.dot);
-    let name = g.trunc(&format!("{wher}{}", shown_label(p, g, room.saturating_sub(wher.width()))), room);
+    let name = g.trunc(&format!("{wher}{}", shown_label(p, g, room.saturating_sub(wher.width())).0), room);
     let block = Block::bordered()
         .border_set(g.thick)
         .border_style(Style::new().fg(urgent_c.unwrap_or(th.accent)))
