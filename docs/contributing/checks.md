@@ -133,6 +133,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | Auto mode switches an idle pane once, though tmux loses the first start | `#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once` | tests/run.sh |
 | 6 | Auto mode leaves a closed account at a turn's end, once, though tmux loses the first start | `#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once` | tests/run.sh |
 | 6 | Auto mode leaves a billed account at its plan limit, and keeps the session | `#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude` | tests/run.sh |
+| 6 | A token of another account than the pane's is refused after its first answer | `a token of another account is refused after its first answer (#3088)` | mods/cockpit-events/tests/account.test.ts |
+| 6 | A right token stays, and a new login in its account's folder asks again whose it is | `a token whose account is right is asked about once, and again after a new login (#3088)` | mods/cockpit-events/tests/account.test.ts |
+| 6 | Whose token it is goes by the organization, and a value that cannot be compared refuses nothing and is logged | `#3088: a token of another account is refused by its organization` | tests/run.sh |
 | 6 | A billed account's plan limit closes it, and a short throttle does not | `a plan limit closes the account until its retry-after` | mods/cockpit-events/tests/account.test.ts |
 | 6 | The draft mark's `auto` and `retry` requests start auto mode only on a pane whose turn is over, and `retry` only on its own claude's spent mark | none yet |  |
 | 6 | Auto mode restarts no claude whose turn ended in an error, as its background work may still run | `#2838: auto mode restarts no claude whose turn ended in an error, and marks the pane spent` | tests/run.sh |

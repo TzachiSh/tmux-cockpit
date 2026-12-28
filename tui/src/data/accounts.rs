@@ -694,7 +694,7 @@ pub(crate) fn account_config(home: &Path, name: &str, dir: &Path) -> PathBuf {
 
 /// #1817: the login a global config names: its `oauthAccount`'s `emailAddress`, and its
 /// `organizationUuid` when that is a string.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Hash)]
 pub(crate) struct Login {
     pub(crate) email: String,
     pub(crate) org: Option<String>,
@@ -706,6 +706,37 @@ impl Login {
     /// side, is not, as one email can hold a login in each organization.
     pub(crate) fn same(&self, other: &Login) -> bool {
         self.email == other.email && self.org.is_some() && self.org == other.org
+    }
+
+    /// #3088: a word that changes when the login does, and holds nothing of it. Another build of
+    /// the board may give another word for the same login, which only asks once more.
+    pub(crate) fn mark(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        self.hash(&mut h);
+        format!("{:016x}", h.finish())
+    }
+}
+
+/// #3088: whose a setup-token is, by the organization its answer named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// The login's organization. Two accounts of one organization read the same.
+    Same,
+    /// Another organization's.
+    Other,
+    /// Either side is no UUID, so nothing is known: the API's docs do not show the header's form.
+    Unknown,
+}
+
+/// The one rule of whose token was answered (#3088, #3089): `named`, the organization the answer
+/// named, against `own`, the one of the login in the account's folder, without regard to case.
+pub(crate) fn whose(own: Option<&str>, named: Option<&str>) -> Whose {
+    let id = |s: Option<&str>| s.map(str::to_ascii_lowercase).filter(|s| crate::board::is_session_id(s));
+    match (id(own), id(named)) {
+        (Some(a), Some(b)) if a == b => Whose::Same,
+        (Some(_), Some(_)) => Whose::Other,
+        _ => Whose::Unknown,
     }
 }
 
