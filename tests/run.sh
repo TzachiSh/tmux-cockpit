@@ -1966,9 +1966,20 @@ is "#3009: a sweep whose /proc has another process by the pane's pid ends no sta
     "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}|#{@cockpit_claude_pid}')"
 gn_under "$(gn display -p '#{pid}')"
 is "#2711: a sweep ends the state of a pane whose mark names another start, and leaves a live one's" \
-    "rc=0||||0|2|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+    "rc=0||||1|2|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
-        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn display -p -t b: '#{@panestate}')|$(gn_done)"
+        gn show -gv @cockpit_fleet_nb_in | grep -cxF "$(gn display -p '#{S:#{?#{m/r:^[bd]$,#{session_name}},#{session_id} ,}}')")|$(gn show -gqv @cockpit_fleet_nb)|$(gn display -p -t b: '#{@panestate}')|$(gn_done)"
+# Two sessions of one group share a's window: its agent waits and goes on, then b's starts to wait.
+gn_away() {
+    gn run-shell -t "$1:" "$(tq "$COCKPIT_TUI_BIN") state $2 #{pane_id}"
+    gn display -p -t a: '#{E:@cockpit_away}'; gn display -p -t a2: '#{E:@cockpit_away}'
+}
+for s in a c d e; do gn set -pu -t "$s:" @panestate; done
+gn source-file "$DIR/scripts/lib/statusbar.conf" \; set -g @cockpit_agents_glob '|sleep|' \; \
+    new-session -d -t a -s a2 >/dev/null 2>&1
+gn_away a needs-input >/dev/null; gn_sweep >/dev/null
+is "#3097: each session of a group says that an agent waits elsewhere, and not when none does" \
+    "-w-w" "$(gn_away a running | tr -d '\n')-$(gn_away b needs-input | paste -sd-)"
 gn kill-server >/dev/null 2>&1
 fi
 
@@ -5576,7 +5587,7 @@ cqreset() {
     [ -z "$3" ] || a+=(\; set -p -t "$CQP" @panestate_msg "$3")
     [ -z "$4" ] || a+=(\; set -p -t "$CQP" @panestate_ask "$4")
     [ -z "${5:-}" ] || a+=(\; set -p -t "$CQP" @panestate_since "$5")
-    for k in review snb sne nb ne fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
+    for k in review nb ne nb_in ne_in fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
     a+=(\; set -g @cockpit_fmt_state '#{?#{@panestate},#{@panestate},idle}')
     cqt "${a[@]}"
 }

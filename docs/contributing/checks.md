@@ -137,6 +137,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
+| 7 | Needs-you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
 | 7 | Needs-you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
