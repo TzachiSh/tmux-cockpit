@@ -2199,8 +2199,9 @@ impl App {
         };
         let mut sent = vec!["your words".to_string()];
         if flow.sends_screen() {
-            let (lines, hidden) = (self.screen_lines(), self.screen_hidden);
-            sent.push(format!("this pane's screen ({lines} lines, {hidden} secrets hidden)"));
+            let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+            let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
+            sent.push(format!("this pane's screen ({lines}, {hidden} hidden)"));
         }
         if flow.sends_repo() && self.cap.repo.try_get().is_some_and(|r| !r.is_empty()) {
             sent.push("the git state".into());
