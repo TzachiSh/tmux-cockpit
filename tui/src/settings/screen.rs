@@ -823,10 +823,11 @@ pub(super) fn main() -> i32 {
             continue;
         }
         if let Some(wait) = s.wait.looks_for(ms()) {
+            let unread = crate::backend::wake_unread();
             match event::poll(std::time::Duration::from_millis(wait)) {
                 Ok(true) => {}
                 Ok(false) => {
-                    s.wait.no_input(ms(), crate::backend::drop_unread);
+                    s.wait.no_input(ms(), unread);
                     continue;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -845,7 +846,7 @@ pub(super) fn main() -> i32 {
                     leaving = true;
                     continue;
                 }
-                if !enter {
+                if !enter && matches!(s.view, View::Box(..)) && matches!(k.code, KeyCode::Char(_)) {
                     s.wait.typed(s.shown());
                 }
                 closes
@@ -853,7 +854,9 @@ pub(super) fn main() -> i32 {
             Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
             Ok(Event::Paste(text)) if !leaving => {
                 s.paste(&text);
-                s.wait.typed(s.shown());
+                if matches!(s.view, View::Box(..)) {
+                    s.wait.typed(s.shown());
+                }
                 false
             }
             Ok(_) => false,

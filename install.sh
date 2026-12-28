@@ -707,7 +707,7 @@ fi
 else
     printf 'dry-run: skipping the symlink step\n'
 fi
-kept="${XDG_CONFIG_HOME:-${HOME:-}/.config}/tmux-cockpit/settings.json"
+cockpit_saved_file; kept=$REPLY
 if [ "$uninstall" -eq 1 ] && [ "$links" -eq 1 ] && [ -e "$kept" ]; then
     printf 'kept     %s (your saved settings, yours to delete)\n' "$kept"
 fi
