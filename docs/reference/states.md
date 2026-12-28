@@ -211,7 +211,7 @@ context figure and neither window unsets the option. The minute is part of the v
 figures that stay the same are written once a minute at most.
 
 It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
-status line and the pane border show for the pane (#2091). The name is the payload's
+status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
@@ -1261,9 +1261,8 @@ the same environment, so cockpit cannot tell it apart, and the note asks it not 
 
 `@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
 names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane is the
-way to name a pane by hand, as a `set-option` over an agent's name leaves the mark. The menu's Name this pane
-takes the mark off with the write, and an empty name there clears both, so the agent may name the
-pane again. The name and its mark live as long as that claude:
+way to name a pane by hand: it takes the mark off with the write, which a `set-option` over an agent's
+name does not. An empty name there clears both, so the agent may name the pane again. The name and its mark live as long as that claude:
 
 - `/clear`, `/resume` in the same process and a compaction keep them.
 - A restart by R or an account switch sets the mark to `kept` before the respawn, and the claude that
@@ -1278,7 +1277,7 @@ After a restart whose claude never starts, the name stays until another claude s
 The description is what the claude does now, in `@cockpit_desc`, with a mark of its own,
 `@cockpit_desc_by`, as the name may be the user's. It lives as an agent's name does. Its text has one
 rule, `described` in `tui/src/name.rs`, which the command, the start note and a layout restore go
-through: letters and digits of any language, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
+through: letters and digits of any language with their marks, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
 to 60 columns. Any other character is taken out, so no tmux style, format or job is in it. A text with
 no word left, or a longer one, is refused, and the old description stays. A restore leaves such a one
 out.

@@ -1155,8 +1155,8 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its session's
-    /// name, else its folder's, the one [`workdir::choose`] picked at the agent's last move or
+    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its
+    /// description (#3064), else its session's title, else its folder's name, the one [`workdir::choose`] picked at the agent's last move or
     /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
@@ -2503,7 +2503,8 @@ const FIELDS: &str = concat!(
     // #460: Job the background job the poller bound a viewer pane to
     concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
-    // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
+    // (scripts/lib/statusbar.conf), which holds the order: its description (#3064), its
+    // session's title, its folder's name
     concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
     concat!("\u{1f}", clean_option!("@cockpit_job_session")),
