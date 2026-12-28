@@ -5,7 +5,7 @@
 //! pane whose screen shows a job marker binds. The bind rule: the marker names one background job
 //! by its sessionId, and nothing else binds.
 
-mod tick;
+pub(crate) mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::{E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, all_digits};

@@ -4,22 +4,21 @@
 //! and `post-tool`, PreToolUse's and PostToolUse's running (#2112), its `needs-input`,
 //! PermissionRequest's ask and state (#2112), its `error`, PostToolUseFailure's running and
 //! StopFailure's error (#2112), its `notify`, a Notification's needs-input or idle (#2112),
-//! agent-context's `acct-note`,
-//! which keeps each account's newest reading (#1603), the session's id, folder and transcript as
+//! agent-context's `statusline`, the status line with its writes, and `job-mark` ([`statusline`],
+//! #1627), the session's id, folder and transcript as
 //! pane options: agent-state's `session` and, for Stop's id, `sub-reconcile` ([`session`], #1624),
-//! and `launch`, which agent-state and agent-context run before they write on the pane (#1992,
-//! #2091). `--abi` alone is what the config load asks.
+//! and `launch`, which agent-state runs before it writes on the pane (#1992). `--abi` alone is what the config load asks.
 //!
-//! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
+//! Every verb but a background worker's status line first asks how the claude above the hook was started (`gate`): a
 //! nested claude's hook does nothing and exits 4 (#1750, #1992). A walk that faults fails the verb,
 //! and `sub-reconcile` still runs review-gate's concession and rewake cap first ([`edge`], #2112).
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's and session's
-//! (#2672), shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, session's
+//! (#2672) and statusline's, shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
 //! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
-//! to stdout but `--abi`'s number and the line a plugin plans ([`dispatch::sub`]).
+//! to stdout but `--abi`'s number, the line a plugin plans ([`dispatch::sub`]) and the status line.
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
 //! environment once, the writes are planned with no IO, and [`apply`] makes them, the only file
@@ -33,7 +32,7 @@
 //! ([`plugin::Switch`]). `sub-idle`'s TeammateIdle also runs the pane-state plugin, whose state the
 //! dispatcher sends as one guarded tmux call on the pane (#2112). A call also appends one line to
 //! the hook's `trace/` folder when `@cockpit_trace` asks for it ([`trace`]). A verb in a tmux pane
-//! reads both with one tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also
+//! reads both with one tmux call. The status line keeps its account's reading by [`plan::note`], whose edge also
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
 use crate::data::accounts::due::{self, Due};
@@ -51,6 +50,7 @@ mod plugin;
 mod plugins;
 mod review;
 mod session;
+mod statusline;
 pub mod subs;
 mod trace;
 
@@ -69,8 +69,9 @@ pub(crate) use review::queued;
 /// (#2672), and was 10 until `acct-note` kept a closing edge in `accounts/<name>.due` (#2952). It was
 /// 11 until the session plugin wrote `@cockpit_sandboxed` on the pane (#3043), and 12 until it kept
 /// or took off the name an agent gave the pane, and said it in the start note (#3064). It was 13 until
-/// it did so with the pane's description too, and a prompt after a branch change said so (#3064).
-pub const ABI: u32 = 14;
+/// it did so with the pane's description too, and a prompt after a branch change said so (#3064). It was
+/// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627).
+pub const ABI: u32 = 15;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,15 +82,15 @@ pub enum Exit {
     /// (#2119, #2112). A plugin's state call is not such a write ([`Exit::Failed`]).
     Done,
     /// The work failed: `--abi`, when it cannot write its number, with nothing on stderr. And with
-    /// why on stderr: every verb, `acct-note` too, whose TMUX_PANE is set, not empty, and no
-    /// pane id, before any tmux call or write (#2358); every verb but `acct-note`, when the walk
+    /// why on stderr: every verb whose TMUX_PANE is set, not empty, and no
+    /// pane id, before any tmux call or write (#2358), which `statusline` says after its line; every verb, when the walk
     /// to the claude above the hook cannot read a process on its way (#1750, #1992); a `sub-*`
     /// verb whose payload names another event, `session` whose payload names none of its events
     /// (#2112), or a `sub-*` verb or `session` whose read of
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
     /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
     /// tmux refused or did not answer, after its files and its line are written (#2112), and
-    /// `acct-note` with a state folder and a clock before 1970 (#2351), and `acct-note` at a
+    /// `statusline` with a clock before 1970 (#2351), and `statusline` at a
     /// closing edge whose `@cockpit_switch`
     /// [`is_auto`](crate::data::accounts::is_auto) refuses or tmux does not answer, whose
     /// `run-shell` tmux refuses, or whose start did not come (#1604, #2952), once for each edge.
@@ -177,21 +178,23 @@ impl Verb {
     }
 }
 
-/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
-/// which keeps a pane's reading for its account (#1603), or
+/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `statusline`
+/// and `job-mark` ([`statusline`]), or
 /// `launch`, the gate alone, which agent-state runs before it writes on the pane (#1992). None
 /// takes an argument: the pane comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
-    AcctNote,
+    Statusline,
+    JobMark,
     Launch,
 }
 
 impl Call {
     fn of(name: &str) -> Option<Call> {
         match name {
-            "acct-note" => Some(Call::AcctNote),
+            "statusline" => Some(Call::Statusline),
+            "job-mark" => Some(Call::JobMark),
             "launch" => Some(Call::Launch),
             _ => Verb::of(name).map(Call::Sub),
         }
@@ -269,11 +272,11 @@ fn refuse(why: &str) -> Exit {
 
 /// Whether the hook may act for the claude above it ([`crate::data::launch`], #1750, #1992).
 /// True lets the verb run, and a nested claude's hook is false and ends in [`Exit::Nested`]. A
-/// walk that cannot read a process is why, which fails the verb ([`edge`]). `acct-note` is
-/// agent-context's, the status line's, no hook's, and asks nothing. `launch` is the walk, a
-/// function for the test.
+/// walk that cannot read a process is why, which fails the verb ([`edge`]). A background worker's
+/// status line asks nothing. `launch` is the walk, a function for the test.
 fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
-    if matches!(c, Call::AcctNote) {
+    // a worker's run writes on no pane, and has none above it to ask of
+    if matches!(c, Call::Statusline | Call::JobMark) && statusline::worker() {
         return Ok(true);
     }
     acts(launch())
@@ -318,21 +321,19 @@ fn hook_read(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<
 /// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
 /// its trace line counts its time from the edge's start, so the payload read is in it. The session
 /// plugin writes the pane's options only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside
-/// tmux reaches no server (#2069). `acct-note` plans its writes and makes them in the hook's
-/// folders ([`files`]). A sub verb's payload, and `session`'s, ends at the close of its JSON value,
-/// on one line or several (#2340, #2112), under the verb's [`input::bounds`]. acct-note's is
-/// agent-context's line, a pane id and a reading, which no JSON parse takes. A sub verb's planned
+/// tmux reaches no server (#2069). `statusline` is [`status_line`]. A sub verb's payload, and `session`'s, ends at the close of its JSON value,
+/// on one line or several (#2340, #2112), under the verb's [`input::bounds`]. A sub verb's planned
 /// line goes to `out`.
 fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault> {
     let start = Instant::now();
-    let (wait, max, end) = match (c, &fault) {
+    let (wait, max) = match (c, &fault) {
         (Call::Sub(v @ Verb::SubReconcile), Some(_)) => input::bounds(Some(v)),
         (_, Some(why)) => return Err(why.clone().into()),
         (Call::Launch, None) => return Ok(()),
         (Call::Sub(v), None) => input::bounds(Some(v)),
-        (Call::AcctNote, None) => input::bounds(None),
+        (Call::Statusline | Call::JobMark, None) => input::bounds(None),
     };
-    let payload = input::read(input::stdin(), wait, max, end);
+    let payload = input::read(input::stdin(), wait, max);
     if let Some(why) = fault {
         let armed = env::read().map_err(Fault::from).and_then(|env| {
             let ev = event::read(Verb::SubReconcile, &payload)?;
@@ -346,44 +347,82 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault
         }
         .into());
     }
-    let env = env::read()?;
     match c {
         Call::Sub(v) => {
+            let env = env::read()?;
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
             dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), false, hook_read, out)
         }
-        Call::AcctNote => {
-            let mut edge = None;
-            files(&env, clock(), |root, now| {
-                let kept = |n: &str| crate::data::accounts::reading(root, n);
-                let waits = |n: &str| due::read(root, n);
-                let Some(n) = plan::note(&payload, now, &crate::data::note_account_at, &kept, &waits) else {
-                    return Ok(Vec::new());
-                };
-                match n.edge {
-                    plan::Edge::None => {}
-                    plan::Edge::Drop => {
-                        due::take(root, &n.name);
-                    }
-                    // Before the reading, which uses the edge up. An edge that cannot be kept
-                    // keeps no reading either, so the next one makes the edge again. It is
-                    // unsaid, as any write that cannot happen is ([`apply`]).
-                    plan::Edge::Try(told) => {
-                        let mine = Due::new(now, told);
-                        if due::write(root, &n.name, mine).is_err() {
-                            return Ok(Vec::new());
-                        }
-                        edge = Some((root.to_path_buf(), n.name, mine));
-                    }
-                }
-                Ok(vec![n.op])
-            })?;
-            edge.map_or(Ok(()), |(root, name, mine)| auto_edge(&root, &name, mine))
-                .map_err(Fault::from)
+        Call::Statusline => status_line(&payload, out),
+        Call::JobMark => {
+            if let Some(m) = statusline::mark(&payload).filter(|_| statusline::worker()) {
+                say(out, &m);
+            }
+            Ok(())
         }
         Call::Launch => Ok(()),
     }
+}
+
+/// Writes `line` to `out`. Nobody reads the status line of a run that was cancelled.
+fn say(out: &mut dyn Write, line: &str) {
+    let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+}
+
+/// The status line of `payload` ([`statusline`]): its writes on the pane, the account's reading, then
+/// the line, which a failed write does not hold back. A run with no pane and no worker's prints nothing,
+/// and bad input is no error.
+fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
+    let time = clock();
+    let Some(seen) = statusline::read(payload, now(time)?.as_secs()) else {
+        return Ok(());
+    };
+    if statusline::worker() {
+        say(out, &seen.worker_line(statusline::mark(payload).as_deref()));
+        return Ok(());
+    }
+    let done = env::read().map(|env| {
+        let Some(pane) = env.pane() else { return (false, Ok(())) };
+        let kept = seen.write(pane).map_or(Ok(()), |rl| keep(&env, pane, rl, time));
+        (true, kept)
+    });
+    let (drawn, kept) = done.unwrap_or_else(|why| (true, Err(why)));
+    if drawn {
+        say(out, &seen.line());
+    }
+    kept.map_err(Fault::from)
+}
+
+/// Keeps the reading `rl` of `pane` for its account ([`plan::note`], #1603), and starts auto mode when
+/// it closes that account.
+fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<(), String> {
+    let mut edge = None;
+    files(env, time, |root, now| {
+        let kept = |n: &str| crate::data::accounts::reading(root, n);
+        let waits = |n: &str| due::read(root, n);
+        let Some(n) = plan::note(pane, rl, now, &crate::data::note_account_at, &kept, &waits) else {
+            return Ok(Vec::new());
+        };
+        match n.edge {
+            plan::Edge::None => {}
+            plan::Edge::Drop => {
+                due::take(root, &n.name);
+            }
+            // Before the reading, which uses the edge up. An edge that cannot be kept
+            // keeps no reading either, so the next one makes the edge again. It is
+            // unsaid, as any write that cannot happen is ([`apply`]).
+            plan::Edge::Try(told) => {
+                let mine = Due::new(now, told);
+                if due::write(root, &n.name, mine).is_err() {
+                    return Ok(Vec::new());
+                }
+                edge = Some((root.to_path_buf(), n.name, mine));
+            }
+        }
+        Ok(vec![n.op])
+    })?;
+    edge.map_or(Ok(()), |(root, name, mine)| auto_edge(&root, &name, mine))
 }
 
 /// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`
@@ -424,7 +463,7 @@ fn auto_start(root: &std::path::Path, name: &str) -> Result<(), String> {
 
 /// The writes `ops` plans from the state folder and `clock`, made in the hook's folders. No
 /// state folder writes nothing, and a clock before 1970 is the verb's error before any write
-/// ([`now`], #2351). `acct-note` also asks tmux for the
+/// ([`now`], #2351). The status line also asks tmux for the
 /// pane's account, by the board's rule ([`crate::data::note_account_at`], none for a pane the
 /// account mod bills to another account, #1817), and then reads that
 /// account's file: one it cannot read keeps it from writing. The state folder before it is two
@@ -450,8 +489,8 @@ fn clock() -> Option<Duration> {
 }
 
 /// The call's time since the unix epoch from `clock` ([`clock`]), or the verb's error for a
-/// clock before 1970: a dispatched verb's ([`dispatch::sub`], #2112) and `acct-note`'s
-/// ([`files`], #2351). The trace line's `at` needs its second, so no line can name this fault,
+/// clock before 1970: a dispatched verb's ([`dispatch::sub`], #2112) and the status line's
+/// (#2351). The trace line's `at` needs its second, so no line can name this fault,
 /// and a value in its place would be a fallback.
 fn now(clock: Option<Duration>) -> Result<Duration, String> {
     clock.ok_or_else(|| "the clock is before 1970, so the hook writes nothing".to_string())
