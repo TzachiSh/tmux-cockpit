@@ -5566,7 +5566,7 @@ cqreset() {
     [ -z "$3" ] || a+=(\; set -p -t "$CQP" @panestate_msg "$3")
     [ -z "$4" ] || a+=(\; set -p -t "$CQP" @panestate_ask "$4")
     [ -z "${5:-}" ] || a+=(\; set -p -t "$CQP" @panestate_since "$5")
-    for k in review snb sne nb ne fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
+    for k in review nb ne nb_in ne_in fleet cells; do a+=(\; set -g "@cockpit_fmt_$k" ''); done
     a+=(\; set -g @cockpit_fmt_state '#{?#{@panestate},#{@panestate},idle}')
     cqt "${a[@]}"
 }
