@@ -5720,9 +5720,10 @@ ow_say 7 stop >/dev/null; ow_say 4 Painter w >/dev/null
 ow_fill="$(ow_t 7)"; ow_title 7 'Pack the box'; ow_fill="$ow_fill $(ow_t 7)|$(ow_t 4) $(ow_t 4 '' "$(ow_was Painter)")"; ow_say 4 Drawer w >/dev/null
 ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Painter)")|$(ow_t 7 '' "$(ow_was 'my_\"job\"')") $(ow_t 7 '' ',"cut":')"
 ow_fill="$ow_fill|$(ow_t 6 SessionStart ',"source":"clear"') $(ow_t 6 SessionStart ',"source":"resume"')"
-# a /clear gives a new id and cockpit's title is still known, then a new session has the same title from the user
+# a /clear gives a new id, with the title or without, and cockpit's title is still known, then a new session has the same title from the user
 ow_v=a; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"clear\"$(ow_was Drawer)")"; ow_say 4 Cutter w >/dev/null
 ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Drawer)")"
+ow_v=e; ow_fill="$ow_fill $(ow_t 4 SessionStart ',"source":"clear"')"; ow_say 4 Carver w >/dev/null; ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Cutter)")"
 ow_v=b; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"startup\"$(ow_was Cutter)") $(ow_t 4 '' "$(ow_was Cutter)")"
 ow_say 4 Sewer w >/dev/null; ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Cutter)")"; ow_v=
 ow_line() { TMUX=$ow_sock TMUX_PANE=%6 HOME="$OWD" XDG_STATE_HOME="$OWD/state" feed "{\"session_id\":\"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b66\",\"session_name\":\"$1\"}" "$DIR/scripts/agent-context" >/dev/null 2>&1
@@ -5730,7 +5731,7 @@ ow_line() { TMUX=$ow_sock TMUX_PANE=%6 HOME="$OWD" XDG_STATE_HOME="$OWD/state" f
 ow_sock=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0')
 ow_fill="$ow_fill|$(ow_line mine)$(ow_line 'Mi ne'),$(ow_line 'Fix it')"
 is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane" \
-   "- W|Painter - Drawer|-! -|- mine|- Cutter|- - -|,Fix it" "$ow_fill"
+   "- W|Painter - Drawer|-! -|- mine|- Cutter - Carver|- - -|,Fix it" "$ow_fill"
 # #3151, the other way: 4 has the name Cutter, by its --name. Title and pane after each /rename
 ow_v=b; ow_r() { printf '%s=%s ' "$(ow_t 4 "${2:-}" "${3:-}$(ow_was "$1")")" "$(ow_is 4 | cut -d= -f1)"; }
 ow_fill="$(ow_r 'login\u0020bug')$(ow_say 4 Painter w)$(ow_r 'login\u0020bug')"

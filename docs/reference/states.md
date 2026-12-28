@@ -1363,7 +1363,8 @@ name cockpit gave, or for a title the user gave a sum of it and one of the pane'
   of the two typed names wins. When both came between two prompts, the one from `/rename` does.
 - At a resume and a fork a new title is an old one. A fork's stays and names no pane. A resumed session's names the
   pane, unless it has a name the user gave or one that a restart or a layout restore kept. Then both stay.
-- A `/clear` and a fork give the session a new id, under which the hook writes the option again.
+- A `/clear` and a fork give the session a new id, under which the hook writes the option again, also when the
+  payload of the `/clear` has no title.
 - A payload that was cut before its end, or a title that is no string, does not tell. Nothing is printed.
 
 A name the agent gave and one you typed go at the next prompt. One of cockpit's own waits until
