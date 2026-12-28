@@ -36,6 +36,7 @@ hand:
 - Nothing in the file counts, and the load says why, when it is no JSON, has a newer schema, is a link, belongs to
   another user or can be written by others (`chmod 600`). The options stay as they are, and cockpit never
   overwrites it.
+- An `XDG_CONFIG_HOME` that is no full path does not count. `~/.config` is read, and the load says so.
 - With `cockpit-tui` missing, or silent for 2 seconds, `tmux.conf` counts and the load says so.
 
 ## Every setting

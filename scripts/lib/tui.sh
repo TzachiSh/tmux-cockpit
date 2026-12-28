@@ -357,3 +357,16 @@ tui_failed() {
         stale_fix
     fi
 }
+
+# The file of the saved settings (#3129), in the folder that `store::xdg_dir` of cockpit-tui takes: an
+# XDG_CONFIG_HOME that is no full path does not count, and cockpit-tui says so at the load.
+cockpit_saved_file() {        # -> REPLY, cockpit_xdg_wrong (1 or empty)
+    # shellcheck disable=SC2034 # cockpit.tmux reads it
+    cockpit_xdg_wrong=
+    case "${XDG_CONFIG_HOME:-}" in
+        /*) REPLY=$XDG_CONFIG_HOME ;;
+        '') REPLY=${HOME:-}/.config ;;
+        *)  REPLY=${HOME:-}/.config; cockpit_xdg_wrong=1 ;;
+    esac
+    REPLY+=/tmux-cockpit/settings.json
+}
