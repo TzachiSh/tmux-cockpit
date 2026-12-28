@@ -2177,7 +2177,7 @@ pub fn run(app: &mut App) -> bool {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    let mut pace = Pace::default();
+    let (mut pace, mut keyed) = (Pace::default(), false);
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2239,8 +2239,9 @@ pub fn run(app: &mut App) -> bool {
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then_some(100);
         let unread = crate::backend::wake_unread();
-        // it came while the last one was handled and drawn, however long that took
-        let waited = matches!(event::poll(Duration::ZERO), Ok(true));
+        // it came while the last key was handled and drawn, however long that took. A frame that no key
+        // asked for, such as a tick's, says nothing of the one that came during it
+        let waited = std::mem::take(&mut keyed) && matches!(event::poll(Duration::ZERO), Ok(true));
         let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
         let ev = if let Some(wait) = wait {
             match event::poll(Duration::from_millis(wait)) {
@@ -2259,6 +2260,7 @@ pub fn run(app: &mut App) -> bool {
                 let now = ms();
                 let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
                 app.key_at(k, now, pace.near(k.code, now, waited || after));
+                keyed = true;
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
             Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
