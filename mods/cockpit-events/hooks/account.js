@@ -386,7 +386,8 @@ function orgOf(r) {
 // (#3088), or undefined when nothing was asked. The cockpit compares it with the account's login,
 // and logs whether it could: once for each organization, token file and login, so a new login in the
 // folder asks again. Answers that come together share one ask. The ask writes the pane's mark too, on
-// or refused, so an answer waits for one call. A token that is another account's is refused from the
+// or refused, so an answer waits for one call; the next request's refusal writes refused again, for a
+// write that tmux did not take. A token that is another account's is refused from the
 // next request on, as after a 401, until the file or the login changes. This answer goes on to
 // Claude Code, as it is paid for.
 async function foreign($, pane, name, r, p) {
@@ -403,7 +404,6 @@ async function foreign($, pane, name, r, p) {
   const said = await ask
   if (said === true) told.set(`${pane} said`, `on ${name}`)
   if (!said?.wrong) return false
-  told.set(`${pane} said`, `refused ${name} ${said.wrong}`)
   wrong.set(p.mark, said.wrong)
   try {
     const marks = (await $.store.get(MARKS_KEY)) ?? {}

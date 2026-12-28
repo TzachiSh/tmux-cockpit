@@ -788,7 +788,8 @@ for (const store of [undefined, 'set'] as const) {
       expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
       expect(w.sent).toHaveLength(1)
       expect(w.asked).toEqual([['token', '2', ORG]])
-      expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
+      // the ask's own mark, and the refusal's
+      expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why), w.mark('refused', '2', why)])
     })
 }
 
@@ -812,7 +813,8 @@ test('a token whose account is right is asked about once, and again after a new 
     w.w.wrong = undefined
     expect(await w.ask()).toEqual({ status: 200 })
     expect(w.asked).toHaveLength(3)
-    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2'), w.mark('refused', '2', why), w.mark('on', '2')])
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2'),
+      w.mark('refused', '2', why), w.mark('refused', '2', why), w.mark('on', '2')])
   })
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
