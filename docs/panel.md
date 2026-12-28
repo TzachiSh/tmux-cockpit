@@ -235,11 +235,12 @@ never deletes it and leaves it out.
 
 A template is a prompt with named places, for the values that differ between
 projects. `^T` on an entry of the History opens a form on its text. No model is
-called. The folder the entry was written in is proposed as the first place, when
+called until you press `p`. The folder the entry was written in is proposed as the first place, when
 the text holds it. You add the others.
 
 - `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
   its question and its default.
+- `p` [asks the model](#asking-the-model-for-the-values) for the values.
 - `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
   drops it.
 - `Tab` shows the text, each place as `<<its name>>`.
@@ -292,6 +293,30 @@ the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
 changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
+
+### Asking the model for the values
+
+`p` in the form of a new template makes one `claude -p` call, which costs money. A line
+in the form says before that what goes out and to which model: `haiku`, or the model you
+picked with `^N` in Compose.
+
+- It sends the entry's text and the folder it was written in, and nothing else: no
+  screen, no file, no question or answer. The call has no tools.
+- Secrets in both are replaced by `[hidden]` first, by the panel's own rules for them. A
+  secret of a shape those rules do not know goes out as it is, as in every call of the
+  panel. Read the text first when it may hold one.
+- The values it finds join the list ticked, at most 12 for one `p`. Yours stay as they
+  are. Nothing is saved before `^S`.
+- The panel cuts the places from the entry's own text. A value that the text does not hold as a
+  whole word, one with a secret, one whose name is not allowed or is taken, and one that would take
+  every place of a value in your list are left out, and a line says how many.
+- `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
+  down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
+- A saved template does not hold the values its places stood for, so `p` does nothing
+  there and says so.
+
+Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or under
+`$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/template.txt`.
 
 ### Filling in a template
 
