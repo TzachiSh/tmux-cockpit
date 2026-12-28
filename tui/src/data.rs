@@ -1602,7 +1602,7 @@ impl Pane {
         [&self.agent_name, &self.name]
             .into_iter()
             .find(|s| !s.is_empty())
-            .map_or("(no title)", |s| s.as_str())
+            .map_or(NO_TITLE, |s| s.as_str())
     }
 
     /// How a message or a title names the pane (#1407): its `session:window`, its name
@@ -1615,6 +1615,9 @@ impl Pane {
         }
     }
 }
+
+/// What [`Pane::label`] says for a pane with no title.
+pub const NO_TITLE: &str = "(no title)";
 
 /// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
 pub const LABEL_MAX: usize = 60;

@@ -38,7 +38,7 @@ board back once to show it (#2583). The last selection, the folds and a kept fil
 
 A pane that shows a background job (the agent view, `claude attach`) runs no
 hooks of its own: the poller gives it the job's state, and the board
-draws the bound job's name in place of its title (#460). `@cockpit_bg_poll off`
+draws the bound job's name, `→ <job>`, right after the pane's own name (#460). `@cockpit_bg_poll off`
 turns the poller off; [docs/reference/states.md](reference/states.md) has the
 bind rule.
 
@@ -98,7 +98,7 @@ Its message is cut to fit beside `· stale`, and the part drops before
 only `· stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
-window index, the title, what the agent asks (`▲`) or is doing, and its
+window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
 age. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
@@ -108,6 +108,15 @@ tmux's active pane. The selection is
 `▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
 theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
 `NO_COLOR` the band is reverse video, so the selection still shows.
+
+**How a pane is named.** `Builder · shop/web · Draws the shop page`: its name, its project and
+folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
+the panel's History, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
+description the title stands there, unless it only says the folder again. The row, the tile and the detail
+panel's title all use this order. When the room is short the description is cut first, then the folder goes, then the
+project. The name stays to the last, and is cut in its middle, so `Builder1` and `Builder2` stay apart.
+In the list the names take up to half of what they share with the message, and a message keeps at
+least 8 cells at 40 columns.
 
 **Order.** One group per tmux session. Sessions holding a `▲` or `✕` come
 first, then the rest, each band by session name. Inside a group,
@@ -149,7 +158,7 @@ header takes no digit. When the list does not fit, its frame's title says
 
 **Find.** `/` opens a field at the top of the list, above a rule, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
@@ -192,7 +201,7 @@ way out. The title reads `0 of 13`, and `↵` still keeps the filter as typed:
 │                                                                                                  │
 │ no agent matches "terrafrom"                                                                     │
 │                                                                                                  │
-│ find reads the session, name, title, state word and last line.                                   │
+│ find reads the session, name, project, folder, title, state word and last line.                  │
 │                                                                                                  │
 │ ⌫ edits   ^U clears   esc clears                                                                 │
 ```
@@ -359,7 +368,7 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 The frame is thick, in the needs or error role on a `▲` or `✕` agent and the
 accent otherwise. Its title is the row's glyph and review mark, `session:window`
-and the title. Its right end holds the state, `needs you` on a `▲`, `ended` on an
+and how the pane is named. Its right end holds the state, `needs you` on a `▲`, `ended` on an
 ended agent, and the age, which an idle agent does not have. Then five rows:
 
 - where it runs: the path and `⑂branch`, then `◆ review pending` or `↵ review
@@ -1104,19 +1113,17 @@ file outside the cone too. In a sparse-index repo the count and the review write
 their index copy full, as `add -N` in git before 2.56 can crash on a sparse one (#2412).
 `prefix r`'s review still diffs untracked files in
 full. The branch
-cell is `repo⑂branch` (`repo⑂@<short sha>` on a detached HEAD), plus
-` · wt <name>` for a pane in a linked worktree (#312), the repo being the main
-checkout's. The review mark stays in the row's leading column. A cell that does
+cell is `⑂branch` (`⑂@<short sha>` on a detached HEAD), plus
+` · wt <name>` for a pane in a linked worktree (#312) whose name is not the pane's folder. The
+repo is the project the row names already. The review mark stays in the row's leading column. A cell that does
 not fit is dropped with every cell to its right. The cells take at most a third
-of the width the name and message share, and leave the name 6 cells and the
-message 12, so a 40-column row may show none.
+of the width the name and message share, and leave the pane's own name whole and the
+message 8 cells, so a 40-column row may show none.
 
-As the row narrows the branch cell drops the repo first, then a worktree's name
-is cut (to at least one character) and then dropped, and the branch goes last,
-whole: neither the repo nor the branch is cut to fit, past a cap of 16 cells
-each. With the detail panel open the list is narrow, so most rows show
+As the row narrows a worktree's name in the branch cell is cut first (to at least one character),
+then dropped, and the branch goes last, whole: it is not cut to fit, past a cap of 16 cells. With the detail panel open the list is narrow, so most rows show
 `⑂branch` alone. `--rows` and `--json` carry the same string as `loc`:
-`repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
+`repo⑂branch`, the repo being the project's name, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
 the branch when HEAD is detached. The branch, the sha and the worktree come from
 the HEAD and `commondir` files of the git dir `rev-parse` finds (#2467): an
 unborn HEAD names its branch, a detached one its sha cut to 7 characters, and a
