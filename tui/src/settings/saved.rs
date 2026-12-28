@@ -70,7 +70,7 @@ fn read(path: &Path) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Why the load leaves `v` out, or None when it counts.
-fn left_out(option: &str, v: &str, fits: &impl Fn(&super::Setting, &str) -> bool) -> Option<String> {
+fn left_out(option: &str, v: &str) -> Option<String> {
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
         return Some("is no setting of cockpit".into());
     };
@@ -87,7 +87,7 @@ fn left_out(option: &str, v: &str, fits: &impl Fn(&super::Setting, &str) -> bool
     if v.is_empty() && !s.default.is_empty() {
         return Some(format!("is empty, use {}", s.allowed));
     }
-    (!fits(s, v)).then(|| format!("is {:?}, use {}", safe(v), s.allowed))
+    refused(s, v).map(|_| format!("is {:?}, use {}", safe(v), s.allowed))
 }
 
 /// What to set, None to unset, and the marks after it. An option that still has the value the last load
@@ -124,9 +124,8 @@ pub fn load() -> Result<String, String> {
     let live: BTreeMap<String, String> = every_global()?.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect();
     let was: Marks = live.get(MARK).and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
     let mut out = Vec::new();
-    let fits = |s: &super::Setting, v: &str| refused(s, v, &super::tmux_refuses, &super::no_pool).is_none();
     saved.retain(|o, v| {
-        let why = left_out(o, v, &fits);
+        let why = left_out(o, v);
         out.extend(why.iter().map(|why| format!("{} {why}", crate::pick::clean(o))));
         why.is_none()
     });

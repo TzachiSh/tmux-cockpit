@@ -44,6 +44,8 @@ pub enum Allowed {
     Key,
     /// Accounts, judged with the folders on this computer.
     Accounts,
+    /// A colour, in words: tmux judges it for the bar, and a screen takes only `#rrggbb`.
+    Colour(&'static str),
 }
 
 /// One setting: a global tmux option.
@@ -81,14 +83,9 @@ const SHARE: Allowed = Allowed::Rule(
     |v| crate::data::warn_line(v, 0).is_ok(),
     "nothing warns",
 );
-const SIZE: Allowed = Allowed::Rule("columns or rows, as 100, or a share, as 70%", size, "no popup opens");
+const SIZE: Allowed = Allowed::Rule("columns or rows from 3, as 100, or a share from 3% to 100%", size, "no popup opens");
 /// What a wrong word of the hooks' own options does: agents' states stop too.
 const NO_HOOK: &str = "no hook of cockpit works";
-const COLOUR: Allowed = Allowed::Rule(
-    "#rrggbb",
-    |v| v.starts_with('#') && crate::theme::hex(v).is_some(),
-    "the screens draw the default",
-);
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
 const HOOK: When = When::Next("hook call");
@@ -98,7 +95,11 @@ const fn key(option: &'static str, name: &'static str, about: &'static str, defa
 }
 
 const fn colour(option: &'static str, name: &'static str, about: &'static str, default: &'static str, when: When) -> Setting {
-    row(option, name, about, COLOUR, default, when).of(COLOURS)
+    let allowed = match when {
+        When::Now => "#rrggbb, or another colour of tmux, as red or default",
+        _ => "#rrggbb",
+    };
+    row(option, name, about, Allowed::Colour(allowed), default, when).of(COLOURS)
 }
 
 const fn row(
@@ -221,7 +222,7 @@ impl Display for Allowed {
         match self {
             Allowed::Words([rest @ .., last]) => write!(f, "{} or {last}", rest.join(", ")),
             Allowed::Words([]) => Ok(()),
-            Allowed::Rule(words, ..) => f.write_str(words),
+            Allowed::Rule(words, ..) | Allowed::Colour(words) => f.write_str(words),
             Allowed::Key => f.write_str("a tmux key name, or off"),
             Allowed::Accounts => f.write_str("names of accounts, with spaces between"),
         }
@@ -294,9 +295,11 @@ fn kept(v: &str) -> bool {
     crate::store::keep_count("", "", v, 1).is_ok()
 }
 
-/// A popup's size, as `popup_cells` in scripts/lib/fmt.sh takes it: a whole number, or one with a `%`.
+/// A popup's size, as `popup_cells` in scripts/lib/fmt.sh takes it: a whole number from 3, or a share from 3% to 100%.
 fn size(v: &str) -> bool {
-    crate::data::agents::all_digits(v.strip_suffix('%').unwrap_or(v))
+    let n = v.strip_suffix('%').unwrap_or(v);
+    let most = if n == v { u64::MAX } else { 100 };
+    crate::data::agents::all_digits(n) && n.parse::<u64>().is_ok_and(|n| (3..=most).contains(&n))
 }
 
 /// The agents list as `cockpit.tmux` takes it: the names between `^(` and `)$`, none for a list it refuses.
@@ -320,29 +323,15 @@ fn tag(v: &str) -> bool {
 const GLOB: &str = "@cockpit_agents_glob";
 const AGENTS: &str = "@cockpit_agents";
 
-/// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
-const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
-    cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-    layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
-    sandboxed session spent started subs transcript";
-/// The files that write most of cockpit's own options. A name in them is cockpit's.
-const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
-/// How the names begin that cockpit makes while it runs.
-const MADE: [&str; 5] = ["fmt_", "fleet_", "poll_pid_", "bar_set_", "bar_had_"];
-
-/// Whether `name`, an option with no setting, is one that cockpit writes itself.
-fn own(name: &str) -> bool {
-    let Some(n) = name.strip_prefix("@cockpit_") else { return false };
-    let end = |c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-';
-    let written = |t: &str| {
-        t.match_indices(name)
-            .any(|(i, _)| t[i + name.len()..].chars().next().is_none_or(end))
-    };
-    let bound = n.strip_suffix("_bound").map(|k| format!("@cockpit_{k}_key"));
-    bound.is_some_and(|k| ALL.iter().any(|s| s.option == k))
-        || MADE.iter().any(|m| n.starts_with(m))
-        || OWN.split_whitespace().any(|o| o == n)
-        || WRITERS.iter().any(|t| written(t))
+/// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
+/// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
+fn meant(name: &str) -> Option<&'static str> {
+    // the bar's sign of a state, which the load writes
+    if name == "@cockpit_glyph" {
+        return None;
+    }
+    let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
+    (1..=2).contains(&near.0).then_some(near.1)
 }
 
 /// How many letters to change, add or drop to make `a` of `b`.
@@ -374,14 +363,14 @@ fn key_of(s: &Setting, v: &str) -> String {
 }
 
 /// What is wrong with `v` as a value of `s`, and whether it stops every hook. None when its reader takes
-/// it. `refuses` asks tmux about a key, and `pool` the accounts.
-fn refused(s: &Setting, v: &str, refuses: &impl Fn(&str) -> bool, pool: &impl Fn(&str) -> Option<String>) -> Option<(bool, String)> {
+/// it.
+fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     let is = |then: &str| format!("is {:?}, so {then}", safe(v));
     let default = format!("it counts as {}", s.default);
     match s.allowed {
         Allowed::Key => {
             let k = key_of(s, v);
-            (k != "off" && k != s.default && refuses(&k)).then(|| (false, is("no key opens it")))
+            (k != "off" && k != s.default && tmux_refuses(&k)).then(|| (false, is("no key opens it")))
         }
         _ if v.is_empty() => None,
         Allowed::Words(words) => (!words.contains(&v)).then(|| (false, is(&default))),
@@ -389,13 +378,24 @@ fn refused(s: &Setting, v: &str, refuses: &impl Fn(&str) -> bool, pool: &impl Fn
             let what = if then.is_empty() { default.as_str() } else { then };
             (!takes(v)).then(|| (what == NO_HOOK, is(what)))
         }
-        Allowed::Accounts => pool(v).map(|why| (false, format!("is refused, so no account is switched: {why}"))),
+        Allowed::Accounts => no_pool(v).map(|why| (false, format!("is refused, so no account is switched: {why}"))),
+        Allowed::Colour(_) => {
+            let bar = s.when != SCREEN && !tmux_draws(v);
+            let screens = s.when != When::Now && crate::theme::hex(v).is_none();
+            let then = match (bar, screens) {
+                (true, true) => "the bar has no colour there and the screens draw the default",
+                (true, false) => "the bar has no colour there",
+                (false, true) if s.when == SCREEN => "the screens draw the default",
+                (false, true) => "the screens draw the default, and the bar alone has it",
+                (false, false) => return None,
+            };
+            Some((false, is(then)))
+        }
     }
 }
 
-/// What is wrong in `set`, every global option with its value. `refuses` is whether tmux knows no key of that
-/// name, and `pool` why the accounts of a `@cockpit_pool` cannot be used.
-fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn(&str) -> Option<String>) -> Vec<Found> {
+/// What is wrong in `set`, every global option with its value.
+fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
     let mut add = |fails, option: &str, wrong: String, right: String| {
@@ -410,7 +410,7 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
     let mut keys = vec![("cockpit's branch popup", "b".to_string())];
     for s in &ALL {
         let v = now(s.option);
-        if let Some((fails, wrong)) = refused(s, v, &refuses, &pool) {
+        if let Some((fails, wrong)) = refused(s, v) {
             add(fails, s.option, wrong, format!("use {}", s.allowed));
         } else if matches!(s.allowed, Allowed::Key) {
             let k = key_of(s, v);
@@ -424,9 +424,10 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
             keys.push((s.option, k));
         }
     }
-    // each load writes both, so another list in its place was set by hand
+    // each load writes both, so another list in its place was set by hand. With none made yet, the load that
+    // writes them is still to come after an update
     let (glob, made) = (now(GLOB), now("@cockpit_agents_made"));
-    if !glob.is_empty() && glob != made {
+    if !glob.is_empty() && !made.is_empty() && glob != made {
         add(
             false,
             GLOB,
@@ -435,12 +436,10 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
         );
     }
     for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if name != GLOB && !ALL.iter().any(|s| s.option == name) && !own(name) {
-            let near = ALL.iter().min_by_key(|s| apart(name, s.option)).map_or("", |s| s.option);
-            let shown = crate::pick::clean(name);
+        if let Some(near) = meant(name) {
             add(
                 false,
-                &shown,
+                &crate::pick::clean(name),
                 "is no setting of cockpit, so it does nothing".into(),
                 format!("the nearest is {near}"),
             );
@@ -456,6 +455,18 @@ fn tmux_refuses(k: &str) -> bool {
     crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
 }
 
+/// Whether tmux knows the colour `v`.
+fn tmux_draws(v: &str) -> bool {
+    let hex = v
+        .strip_prefix('#')
+        .is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    // a name goes into a format, so only plain letters do
+    let plain = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ');
+    let known =
+        || crate::data::tmux_said(&["display-message", "-p", &format!("#{{c:#{{l:{v}}}}}")]).map_or(true, |rgb| !rgb.trim().is_empty());
+    hex || ["default", "terminal"].contains(&v) || plain && known()
+}
+
 /// Why `v` names no accounts of this computer.
 fn no_pool(v: &str) -> Option<String> {
     crate::data::accounts::pool(v, &crate::data::accounts::listed()).err()
@@ -468,7 +479,7 @@ fn check() -> Result<String, String> {
         let level = if f.fails { "fail" } else { "warn" };
         format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
     };
-    Ok(wrong(&set, tmux_refuses, no_pool).into_iter().map(line).collect())
+    Ok(wrong(&set).into_iter().map(line).collect())
 }
 
 /// `cockpit-tui settings`: 0 with the table on stdout. `settings check`: 0 with a line for each wrong value, two
@@ -505,6 +516,31 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
+    const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
+        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
+        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
+        sandboxed session spent started subs transcript";
+    /// The files that write most of cockpit's own options. A name in them is cockpit's.
+    const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
+    /// How the names begin that cockpit makes while it runs.
+    const MADE: [&str; 5] = ["fmt_", "fleet_", "poll_pid_", "bar_set_", "bar_had_"];
+
+    /// Whether `name`, an option with no setting, is one that cockpit writes itself.
+    fn own(name: &str) -> bool {
+        let Some(n) = name.strip_prefix("@cockpit_") else { return false };
+        let end = |c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-';
+        let written = |t: &str| {
+            t.match_indices(name)
+                .any(|(i, _)| t[i + name.len()..].chars().next().is_none_or(end))
+        };
+        let bound = n.strip_suffix("_bound").map(|k| format!("@cockpit_{k}_key"));
+        bound.is_some_and(|k| ALL.iter().any(|s| s.option == k))
+            || MADE.iter().any(|m| n.starts_with(m))
+            || OWN.split_whitespace().any(|o| o == n)
+            || WRITERS.iter().any(|t| written(t))
+    }
 
     #[test]
     fn each_default_is_the_one_its_reader_uses() {
@@ -657,7 +693,8 @@ mod tests {
                 !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
+            assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
         }
-        assert!(["panl_key", "board"].iter().all(|n| !own(&format!("@cockpit_{n}"))));
+        assert_eq!(meant(&format!("@cockpit_{}", "panl_key")), Some("@cockpit_panel_key"));
     }
 }
