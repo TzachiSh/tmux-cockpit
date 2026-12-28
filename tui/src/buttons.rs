@@ -244,17 +244,18 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
 }
 
 /// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its
-/// room in each, so no name moves with the light.
+/// room in each, so no width changes with the light.
 fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
     let mark = if lit { th.g.lit } else { " " };
     if let [top, mid, low] = rows {
         let (g, inner) = (&th.g.round, w - 2);
         let frame = Style::new().fg(if lit { th.accent } else { th.faint });
         let st = if lit { th.lit() } else { Style::new().fg(th.value) };
+        let text = if lit { format!(" {mark} {name} ") } else { format!("  {name}  ") };
         let edge = |l: &str, m: &str, r: &str| Span::styled(format!("{l}{}{r}", m.repeat(inner)), frame);
         top.spans.push(edge(g.top_left, g.horizontal_top, g.top_right));
         mid.spans.push(Span::styled(g.vertical_left, frame));
-        mid.spans.push(Span::styled(format!("{:<inner$}", format!(" {mark} {name} ")), st));
+        mid.spans.push(Span::styled(format!("{text:<inner$}"), st));
         mid.spans.push(Span::styled(g.vertical_right, frame));
         low.spans.push(edge(g.bottom_left, g.horizontal_bottom, g.bottom_right));
     } else if let [row] = rows {
