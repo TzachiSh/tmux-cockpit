@@ -64,15 +64,6 @@ fn panel(args: &[String]) {
     a.tablet = tablet;
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
-    // other panes' hidden panels the wrapper dropped: their panes are gone
-    if let Ok(gone) = std::env::var("COCKPIT_PANEL_DROPPED") {
-        // counted, not named: a gone pane has no label, and its id tells a person nothing (#1407)
-        match gone.split(' ').filter(|p| cockpit_tui::board::is_pane_id(p)).count() {
-            0 => {}
-            1 => a.say(app::Level::Info, "dropped the work kept for a pane that is gone"),
-            n => a.say(app::Level::Info, format!("dropped the work kept for {n} panes that are gone")),
-        }
-    }
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());
@@ -109,6 +100,9 @@ fn panel(args: &[String]) {
                 }
             }
         }
+    }
+    if let Ok(gone) = std::env::var("COCKPIT_PANEL_DROPPED") {
+        a.gone_panes(&gone);
     }
     if let Ok(own) = std::env::var("TMUX_PANE") {
         cockpit_tui::push::watch_pane(pane.into(), &own);
