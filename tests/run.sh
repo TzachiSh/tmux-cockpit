@@ -1087,6 +1087,16 @@ until_cap "$MO" o '*#(touch $MIMK)*'; mimenu=$?
 sleep 1
 is "the move menu lists a session named #(touch ...) as written, and opening it runs nothing" "0|no" \
     "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
+# #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
+# one. The sign at the cut says that an agent waits past it, or that one failed.
+"$TMUX_REAL" -L "$MO" send-keys -t o q
+"$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
+for _ in 1 2 3 4; do "$TMUX_REAL" -L "$MI" new-window -d -t t: 'exec sleep 300' >/dev/null 2>&1; done
+"$TMUX_REAL" -L "$MI" select-window -t 't:^' \; set -w -t 't:$' @cockpit_win_state needs-input >/dev/null 2>&1
+until_cap "$MO" o '*▲>*'; miwait=$?
+"$TMUX_REAL" -L "$MI" set -w -t 't:$' @cockpit_win_state error >/dev/null 2>&1
+until_cap "$MO" o '*✕>*'
+is "#3101: where tmux cuts the tab row, its sign says that an agent past it waits, or failed" "0|0" "$miwait|$?"
 "$TMUX_REAL" -L "$MO" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$MI" kill-server >/dev/null 2>&1
 fi
 echo "== agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310) =="
