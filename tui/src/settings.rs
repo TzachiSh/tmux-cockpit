@@ -536,6 +536,12 @@ struct Entry {
     hides: Option<String>,
 }
 
+/// Whether [`safe`] hides a part of `v`.
+fn hides(v: &str) -> bool {
+    let shown = safe(v);
+    shown != v && shown.contains(crate::panel::redact::HIDDEN)
+}
+
 fn or_unset(v: &str) -> String {
     if v.is_empty() { "unset".to_string() } else { safe(v) }
 }
@@ -874,25 +880,29 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             Fix::None,
         );
     }
+    let marks = saved::marks(now(saved::MARK));
     for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         let near = meant(name);
         let (fix, right) = match near[..] {
             _ if name == RETIRED.0 => (Fix::None, retired()),
             [] => continue,
             // a value the user gave the right name is not replaced by an older one
-            [s] if has_value(s, now(s.option)) => (
+            [s] if has_value(s, now(s.option)) || marks.get(s.option).is_some_and(|w| has_value(s, &w.set)) => (
                 Fix::None,
                 format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
             ),
             // no screen shows it whole, and what is saved has to be read first
-            [s] if safe(v) != *v => (
+            [s] if hides(v) => (
                 Fix::None,
                 format!(
                     "the nearest is {}. The value holds a secret, so correct the name in tmux.conf",
                     s.option
                 ),
             ),
-            [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+            [s] if s.change != Change::Never => match saved::left_out(s.option, v) {
+                None => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+                Some(why) => (Fix::None, format!("the nearest is {}, and the value {why}", s.option)),
+            },
             _ => {
                 let names: Vec<_> = near.iter().map(|s| s.option).collect();
                 (Fix::None, format!("the nearest is {}", names.join(" or ")))
@@ -956,7 +966,7 @@ pub fn main(args: &[String]) -> i32 {
         ["screen"] => return screen::main(),
         ["check"] => check(),
         ["load"] => saved::load(),
-        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4) {
+        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4, None) {
             Err(saved::No::ShowFirst(why)) => {
                 crate::out::err_line(why);
                 return 3;
@@ -965,7 +975,7 @@ pub fn main(args: &[String]) -> i32 {
             Ok(said) => Ok(said),
         },
         ["reset"] => saved::changed(),
-        ["reset", ..] => saved::reset(&args[1..]),
+        ["reset", ..] => saved::reset(&args[1..], None),
         _ => {
             crate::out::err_line(
                 "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value> or reset [<option>...]",
