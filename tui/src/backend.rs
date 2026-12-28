@@ -234,6 +234,31 @@ pub fn flush_input() {
     unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
 }
 
+/// Whether keys wait to be read, and has crossterm look at them. 0.29 leaves some behind a resize, and
+/// all past the first 1024 bytes, and is told of them again only when the next key comes, or when the
+/// terminal's settings are set, here to what they are. A system that does not tell it then still gets
+/// the right answer.
+pub fn wake_unread() -> bool {
+    let (_keep, fd) = input_fd();
+    let mut p = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd that lives through the call, which does not block.
+    let some = unsafe { libc::poll(&mut p, 1, 0) } == 1 && p.revents & libc::POLLIN != 0;
+    if some {
+        // SAFETY: termios is plain data, set only to what tcgetattr has just filled in.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut t) == 0 {
+                libc::tcsetattr(fd, libc::TCSANOW, &t);
+            }
+        }
+    }
+    some
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watch {
     HungUp,
