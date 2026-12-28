@@ -151,33 +151,6 @@ if [ -d "$HDIR" ]; then
     find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' -o -name '*.unsent' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
-    # This server's other panes: one that is gone can never be brought back, so its text goes to a
-    # tmux buffer (#3082), and its files go once tmux took it. When tmux did not, they stay for the
-    # next open, and after a load with no answer no other is tried. A listing tmux did not give
-    # whole says nothing about a pane, so each hide stays (#3008).
-    slow=''
-    if panes=$(marked_read list-panes -a -F '#{pane_id}'); then
-        for s in "$HDIR/$spid-"*.state; do
-            n=${s##*/"$spid"-}; n=${n%.state}
-            case "$n" in ''|*[!0-9]*) continue ;; esac
-            ! printf '%s\n' "$panes" "$PANE" | grep -qxF -- "%$n" || continue
-            t=${s%.state}.text name=''
-            if [ -s "$t" ]; then
-                [ -z "$slow" ] || continue
-                name=$(unsent_load "%$n" "$t"); rc=$?
-                # 124 for timeout's TERM, 137 for its KILL
-                case $rc in 124 | 137) slow=1 ;; esac
-                if [ "$rc" -ne 0 ] || [ -z "$name" ]; then
-                    log "the kept text of %$n, a pane that is gone: tmux did not take it ($rc); it stays for the next open"
-                    continue
-                fi
-                log "the kept text of %$n, a pane that is gone: now in tmux buffer $name"
-            fi
-            rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "$t" && dropped="$dropped %$n${name:+=$name}"
-        done
-    else
-        log "tmux did not list its panes; each hidden panel stays"
-    fi
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
 # one another user can create first, and its text would be pasted. Taken only when it is a
@@ -615,6 +588,35 @@ taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
 tui_glyphs   # #293: the binary reads only the env
 # #623: as it is; the binary keeps only the CLI's effort words, medium for the rest
 effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
+# This server's other panes: one that is gone can never be brought back, so its text goes to a
+# tmux buffer (#3082), and its files go once tmux took it. When tmux did not, they stay for the
+# next open, and after a load with no answer no other is tried. It runs after each read that can end
+# the open, as only the panel's note names the buffer. A listing tmux did not give
+# whole says nothing about a pane, so each hide stays (#3008).
+slow=''
+if [ ! -d "$HDIR" ]; then :
+elif panes=$(marked_read list-panes -a -F '#{pane_id}'); then
+    for s in "$HDIR/$spid-"*.state; do
+        n=${s##*/"$spid"-}; n=${n%.state}
+        case "$n" in ''|*[!0-9]*) continue ;; esac
+        ! printf '%s\n' "$panes" "$PANE" | grep -qxF -- "%$n" || continue
+        t=${s%.state}.text name=''
+        if [ -s "$t" ]; then
+            [ -z "$slow" ] || continue
+            name=$(unsent_load "%$n" "$t"); rc=$?
+            # 124 for timeout's TERM, 137 for its KILL
+            case $rc in 124 | 137) slow=1 ;; esac
+            if [ "$rc" -ne 0 ] || [ -z "$name" ]; then
+                log "the kept text of %$n, a pane that is gone: tmux did not take it ($rc); it stays for the next open"
+                continue
+            fi
+            log "the kept text of %$n, a pane that is gone: now in tmux buffer $name"
+        fi
+        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "$t" && dropped="$dropped %$n${name:+=$name}"
+    done
+else
+    log "tmux did not list its panes; each hidden panel stays"
+fi
 # The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
