@@ -178,8 +178,8 @@ pub enum Look {
 /// #3062: watches the pane `pane` of the panel in the pane `own`, for the panel's life. It tells the panel
 /// when that pane is gone, which only a listing read whole says, and keeps the panel's sign on it:
 /// each look reads the sign too and writes one that is not the last [`Look::Sign`], so a write that tmux
-/// did not take, or that the hook wrote over with an older one, is made again. It reads the pane's label and
-/// its context gauge too and copies each change to the panel's pane, whose tab shows them while the panel is
+/// did not take, or that the hook wrote over with an older one, is made again. It reads the pane's name, its
+/// label and its context gauge too and copies each change to the panel's pane, whose tab shows them while the panel is
 /// in front (#3084). cockpit.tmux wakes the channel of
 /// each open panel as any pane closes. Two wakes between two waits leave none, so it looks every [`LOOK`]
 /// too, beside the wait: a waiter killed at a time limit stays in the server.
@@ -210,6 +210,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
             "#{pane_id}",
             "#{@cockpit_panel}",
             &mine("#{?#{E:@cockpit_ctx_on},#{E:@cockpit_ctx_pct},}"),
+            &mine("#{s/[\n\t\u{1f}]/ /:#{@cockpit_role}}"),
             &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_label_under}}"),
         ]
         .join("\u{1f}");
@@ -257,12 +258,17 @@ fn write_sign(own: &str, pane: &str, sign: &str) -> bool {
     crate::data::tmux_write_said(&args).is_ok()
 }
 
-/// #3084: `shown`, the gauge and the label [`watch_pane`] read of the panel's pane, on the panel's own
+/// #3084: `shown`, the gauge, the name and the label [`watch_pane`] read of the panel's pane, on the panel's own
 /// pane `own`, then the session's gauge cells, which the tabs' room takes off: true when tmux took them.
 fn write_shown(own: &str, shown: &str) -> bool {
-    let (ctx, label) = shown.split_once('\u{1f}').unwrap_or((shown, ""));
-    let label = crate::branch::semi_esc(label.to_string());
-    let sets = [("@cockpit_for_name", Some(label.as_str())), ("@cockpit_for_ctx", Some(ctx))];
+    let (ctx, names) = shown.split_once('\u{1f}').unwrap_or((shown, ""));
+    let (role, label) = names.split_once('\u{1f}').unwrap_or(("", names));
+    let [role, label] = [role, label].map(|n| crate::branch::semi_esc(n.to_string()));
+    let sets = [
+        ("@cockpit_for_role", Some(role.as_str())),
+        ("@cockpit_for_name", Some(label.as_str())),
+        ("@cockpit_for_ctx", Some(ctx)),
+    ];
     let cells = crate::panestate::cells(own);
     let mut args = crate::data::twice_q(own, &sets);
     args.extend([";", "if-shell", "-F", "1", &cells[" ; ".len()..]]);

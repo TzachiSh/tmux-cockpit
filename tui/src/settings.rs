@@ -531,6 +531,8 @@ struct Entry {
     raw: Option<String>,
     /// For a saved value, the one it goes back to and where that comes from.
     back: Option<(String, &'static str)>,
+    /// The value of tmux.conf that a saved one hides now.
+    hides: Option<String>,
 }
 
 fn or_unset(v: &str) -> String {
@@ -564,6 +566,10 @@ fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
             .filter(|v| safe(v) == **v)
             .map(str::to_string),
         back: marks.contains_key(s.option).then(|| saved::back(s.option, now, marks)),
+        hides: match from {
+            saved::Source::Screen(conf) => conf,
+            _ => None,
+        },
     }
 }
 
@@ -600,6 +606,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             setting: None,
             raw: None,
             back: None,
+            hides: None,
         }
     };
     SHOWN.iter().map(of).collect()
@@ -953,7 +960,7 @@ mod tests {
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
+        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by titled \
         sandboxed session spent started subs transcript";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
