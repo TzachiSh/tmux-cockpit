@@ -1191,8 +1191,8 @@ impl App {
         Seen {
             view: std::mem::discriminant(&self.view),
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
-            // a double tap never answers the question its first tap asked
-            asked: self.again().map(|_| self.asks),
+            // a double tap never answers the question its first tap asked, also one asked anew on its screen
+            asked: (self.again().is_some() || matches!(self.view, View::Taken { .. })).then_some(self.asks),
             form: self.form.as_ref().map(Form::shape),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
             help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
@@ -2373,6 +2373,7 @@ impl App {
                 let (id, free) = (f.id(), f.id().free(dir));
                 let again = matches!(self.view, View::Taken { .. });
                 (self.view, self.lit) = (View::Taken { id, there, free }, 0);
+                self.asks += 1;
                 if again {
                     self.say(Level::Warn, "nothing is saved: the file was changed meanwhile, so this asks again");
                 }
