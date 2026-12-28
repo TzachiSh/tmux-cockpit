@@ -4,6 +4,7 @@ use super::again::About;
 use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
 use super::envelope::{Flow, OutType};
 use super::request::Call;
+use super::template::{Field, SAME_TEXT};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -977,10 +978,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             }
             if f.answers.is_empty() {
-                b.lines = many("it has no places: Enter shows its text", w, "", meta);
+                let how = if app.tablet { "" } else { "Enter shows it. " };
+                b.lines = many(&format!("{SAME_TEXT}. {how}To add a place, go back and edit it."), w, "", meta);
             }
             let next = if f.answers.len() > 1 { g.key_tab } else { "" };
-            b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
+            let enter = if f.answers.is_empty() { "show it" } else { "fill" };
+            b.footer = pills(&[(g.key_enter, enter), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
         }
         View::Form => {
             let Some(f) = &app.form else { return b };
@@ -990,6 +993,11 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 let at;
                 (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
                 (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
+                if *field == Field::Value {
+                    b.lines.push(plain(""));
+                    b.lines.extend(read(app, &f.marked(), w, meta));
+                    b.more = true;
+                }
                 b.footer = pills(&[(g.key_enter, "next"), ("F1", "keys"), ("esc", "back")]);
                 return b;
             }
@@ -1020,7 +1028,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.head.push(plain(""));
             if f.rows.is_empty() {
-                b.lines = many("no values yet: a adds one from the text, p asks for them", w, "", meta);
+                // the question says it already
+                if !asked(&About::FormStatic) {
+                    b.lines = many(&f.none_yet(), w, "", meta);
+                    b.lines.push(plain(""));
+                }
+                b.lines.extend(read(app, &f.marked(), w, value));
+                b.more = true;
             }
             for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
                 let here = i == f.sel;
@@ -1048,6 +1062,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     b.sel = Some(t);
                 }
             }
+            if asked(&About::FormStatic) {
+                b.footer = pills(&[("a", "add a place"), ("^S", "save as it is"), ("esc", "back")]);
+                return b;
+            }
             let some = |k| if f.rows.is_empty() { "" } else { k };
             // an edit's ^S replaces its own file unasked, so the button names it
             let save = f
@@ -1055,7 +1073,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 .map(|_| format!("save over {}", th.g.trunc(&format!("{}.json", f.name), 24)));
             b.footer = pills(&[
                 ("^S", save.as_deref().unwrap_or("save")),
-                ("a", "add a value"),
+                ("a", "add a place"),
                 (if f.from.is_none() { "p" } else { "" }, "find values"),
                 (some("space"), "on or off"),
                 (some(g.key_enter), "edit"),
@@ -1504,21 +1522,26 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&format!("esc {}", g.key_tab), "back to the form"),
             s("^C", "close the panel; what is not saved is kept"),
         ],
-        View::Form => vec![
-            s(g.key_updown, "move"),
-            s("space", "make it a place, or leave it as text"),
-            s(ret, "edit its name, question and default"),
-            s("a", "add a value from the text"),
-            s("p", "ask the model for the values of a new template"),
-            s("d", "drop it from the list"),
-            s("n", "name the template, and say what it is for"),
-            s("g", "for every project, or only for this pane's"),
-            s(g.key_tab, "read the text with its places"),
-            s("^S", "save it; asks before it replaces one"),
-            help,
-            s("esc", "back to the list, asks when changed"),
-            s("^C", "close the panel; what is not saved is kept"),
-        ],
+        View::Form => {
+            let new = app.form.as_ref().is_some_and(|f| f.from.is_none());
+            let mut keys = vec![
+                s(g.key_updown, "move"),
+                s("space", "make it a place, or leave it as text"),
+                s(ret, "edit its name, question and default"),
+                s("a", "add a place: words of the text"),
+                s("p", "ask the model for the values"),
+                s("d", "drop it from the list"),
+                s("n", "name the template, and say what it is for"),
+                s("g", "for every project, or only for this pane's"),
+                s(g.key_tab, "read the text with its places"),
+                s("^S", "save it; asks with no places, or to replace one"),
+                help,
+                s("esc", "back to the list, asks when changed"),
+                s("^C", "close the panel; what is not saved is kept"),
+            ];
+            keys.retain(|(k, _)| new || k != "p");
+            keys
+        }
         View::ExplainAsk { .. } => vec![
             move_,
             s(ret, "ask the selected question"),

@@ -905,7 +905,7 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        if self.again.take().is_some_and(|q| q.about.spends()) {
+        if self.again.take().is_some_and(|q| q.about.spends(KeyEvent::from(KeyCode::Null))) {
             return;
         }
         match &mut self.view {
@@ -1198,13 +1198,9 @@ impl App {
             }
             About::FormLeave if self.view == View::Fill => self.leave_fill(),
             About::FormLeave => self.form_did(Act::Leave(None)),
-            About::FormSecret | About::FormReplace(_) => {
-                let over = match &about {
-                    About::FormReplace(seen) => Some(seen.as_str()),
-                    _ => None,
-                };
+            About::FormStatic | About::FormSecret | About::FormReplace(_) => {
                 if let Some(f) = &mut self.form {
-                    let act = f.save(self.templates.as_deref(), true, over);
+                    let act = f.save(self.templates.as_deref(), Some(&about));
                     self.form_did(act);
                 }
             }

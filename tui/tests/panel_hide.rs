@@ -693,7 +693,8 @@ fn a_template_is_for_every_project_or_for_one() {
             .collect::<Vec<_>>()
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
-        (p.view, p.form) = (View::Form, Some(Form::new(text.into(), "/w".into())));
+        // the folder is a place, so the save asks nothing (#3109)
+        (p.view, p.form) = (View::Form, Some(Form::new(format!("{text} in /w"), "/w".into())));
         typ(p, if only { "gn" } else { "n" });
         typ(p, name);
         key(p, KeyCode::Enter);
@@ -721,7 +722,7 @@ fn a_template_is_for_every_project_or_for_one() {
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     key(&mut q, KeyCode::Enter);
-    assert_eq!(result(&q), "for all");
+    assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
@@ -729,7 +730,7 @@ fn a_template_is_for_every_project_or_for_one() {
         key(&mut p, KeyCode::Enter);
         let mut back = round(&mut p, "owner-fill");
         key(&mut back, KeyCode::Enter);
-        assert_eq!(result(&back), own, "{at:?}");
+        assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
     }
     // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);
