@@ -186,8 +186,9 @@ struct Screen {
 /// A row by the group it stands in and its own name, as its number changes with the values.
 type Place = (&'static str, String);
 
-/// What a second Enter or tap must not answer unread: the view, the changes tried and the help.
-type Seen = (std::mem::Discriminant<View>, usize, bool);
+/// What a second Enter or tap must not answer unread: the view, whether its command was read to the end, the
+/// changes tried and the help.
+type Seen = (std::mem::Discriminant<View>, bool, usize, bool);
 
 /// A variable that is set is no change of a setting, and its source says that it is set.
 fn changed(e: &Entry) -> bool {
@@ -249,7 +250,7 @@ impl Screen {
     }
 
     fn shown(&self) -> Seen {
-        (std::mem::discriminant(&self.view), self.tries, self.pick.help.is_some())
+        (std::mem::discriminant(&self.view), self.read, self.tries, self.pick.help.is_some())
     }
 
     /// The setting that is chosen.
@@ -262,6 +263,21 @@ impl Screen {
 
     fn show(&mut self, view: View, lit: usize) {
         (self.view, self.lit, self.top, self.read) = (view, lit, 0, false);
+    }
+
+    /// To the list, or from a command to the box with its text.
+    fn back(&mut self) {
+        let to = match &self.view {
+            View::Command(text) => View::Box(text.clone(), text.len()),
+            _ => View::List,
+        };
+        self.show(to, 0);
+    }
+
+    /// Whether `←` and `→` belong to the view: they walk the tree, open a setting's whole text and close it, or
+    /// move the cursor of the box. In any other view they move between the buttons, as Tab does everywhere.
+    fn has_arrows(&self) -> bool {
+        matches!(self.view, View::List | View::Whole | View::Box(..))
     }
 
     /// When a change of `s` made here counts. The screen runs the load itself.
@@ -336,7 +352,7 @@ impl Screen {
                 all.push(cancel());
             }
             (View::Command(_), ..) if !self.read => {
-                all.push(button(Act::Back, "Cancel", "Read to its end first: PgDn shows more.".into()));
+                all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
             }
             (View::Command(_), ..) => all.extend(self.sure(&when)),
             (View::All(list), ..) => {
@@ -355,8 +371,18 @@ impl Screen {
 
     /// The buttons of a command that was read to its end.
     fn sure(&self, when: &str) -> [Button<Act>; 2] {
-        let line = format!("Cockpit runs it as it is. It counts {when}.");
-        [button(Act::Sure, "Save this command", line), cancel()]
+        let save = match &self.view {
+            View::Command(text) if text.is_empty() => button(Act::Sure, "Unset it", format!("It counts {when}.")),
+            _ => button(
+                Act::Sure,
+                "Save this command",
+                format!("Cockpit runs it as it is. It counts {when}."),
+            ),
+        };
+        [
+            save,
+            button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()),
+        ]
     }
 
     fn reset(&self, e: &Entry) -> Option<Button<Act>> {
@@ -386,7 +412,7 @@ impl Screen {
     fn act(&mut self, act: Act) -> bool {
         match (act, self.chosen()) {
             (Act::Close, _) => return true,
-            (Act::Back, _) => self.show(View::List, 0),
+            (Act::Back, _) => self.back(),
             (Act::ResetAll, _) => self.list_all(),
             (Act::Turn, Some(Node::Group(g, depth))) => self.turn(g, depth),
             _ => {}
@@ -396,9 +422,8 @@ impl Screen {
         match (act, s) {
             (Act::Whole, _) => self.show(View::Whole, 0),
             (Act::Change, Some(s)) => {
-                let hidden = e.back.as_ref().is_some_and(|(_, from)| *from != "default");
                 let words = s.allowed.words();
-                let view = if hidden && matches!(self.view, View::List) {
+                let view = if e.hides.is_some() && matches!(self.view, View::List) {
                     View::Both
                 } else if words.is_empty() {
                     let text = e.raw.clone().unwrap_or_default();
@@ -419,10 +444,16 @@ impl Screen {
                 View::Words(at) => {
                     self.todo = s.allowed.words().get(*at).map(|(w, _)| Do::Set(s.option, w.to_string()));
                 }
-                View::Box(text, _) if s.change == Change::AfterShowing && !text.is_empty() => {
-                    let text = text.clone();
-                    self.show(View::Command(text), 0);
-                }
+                View::Box(text, _) if s.change == Change::AfterShowing => match saved::not_taken(s.option, text) {
+                    Some(why) => {
+                        self.said = Some(Err(why));
+                        self.tries += 1;
+                    }
+                    None => {
+                        let text = text.clone();
+                        self.show(View::Command(text), 0);
+                    }
+                },
                 View::Box(text, _) | View::Command(text) => self.todo = Some(Do::Set(s.option, text.clone())),
                 _ => {}
             },
@@ -457,15 +488,20 @@ impl Screen {
         if done.is_ok() {
             self.show(View::List, 0);
         }
-        self.said = Some(done.map(|t| t.trim_end().to_string()));
+        let done = done.map(|t| t.trim_end().to_string());
         match read() {
             Ok((all, wrong)) => {
                 let place = self.place(self.pick.sel);
                 (self.all, self.wrong) = (all, wrong);
                 self.list();
                 self.go_back(&place);
+                self.said = Some(done);
             }
-            Err(why) => self.said = Some(Err(why)),
+            // the change was made or refused all the same
+            Err(why) => {
+                let first = done.unwrap_or_else(|no| no);
+                self.said = Some(Err(format!("{first} The list still shows the values from before: {why}.")));
+            }
         }
     }
 
@@ -704,9 +740,8 @@ impl Screen {
     fn fit(&mut self, th: &Theme, area: Rect) {
         let w = usize::from(area.width).saturating_sub(2);
         let feet = self.feet(th, area).0.len();
-        if let View::Command(text) = &self.view {
-            let n = whole(text, w, Style::new()).len();
-            let room = self.page_room(th, area).1;
+        if matches!(self.view, View::Command(_)) {
+            let (n, room) = self.page_room(th, area);
             if !self.read && room > 0 && self.top + room >= n {
                 self.read = true;
                 self.top = n.saturating_sub(room);
@@ -857,6 +892,15 @@ impl Screen {
         let e = self.entry();
         let mut info = match &self.view {
             View::All(_) => vec![],
+            View::Command(text) if text.is_empty() => {
+                let now = e.map_or("", |e| &e.now);
+                many(
+                    &format!("Nothing is typed, so this takes the command out. Now: {now}"),
+                    w,
+                    "",
+                    value,
+                )
+            }
             View::Command(text) => whole(text, w, value),
             _ => self.about(th, w),
         };
@@ -864,7 +908,7 @@ impl Screen {
         match &self.view {
             View::Both => {
                 if let Some(e) = e
-                    && let (Some((conf, _)), Some(s)) = (&e.back, e.setting)
+                    && let (Some(conf), Some(s)) = (&e.hides, e.setting)
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
@@ -1033,7 +1077,9 @@ impl Screen {
         }
         self.said = None;
         let buttons = self.buttons();
-        if let Some(lit) = buttons::moved(k.code, self.lit, buttons.len().max(1)) {
+        if !(matches!(k.code, KeyCode::Left | KeyCode::Right) && self.has_arrows())
+            && let Some(lit) = buttons::moved(k.code, self.lit, buttons.len().max(1))
+        {
             self.lit = lit;
             return false;
         }
@@ -1050,7 +1096,7 @@ impl Screen {
             return closes;
         }
         if k.code == KeyCode::Esc || (k.code == KeyCode::Left && matches!(self.view, View::Whole)) {
-            self.show(View::List, 0);
+            self.back();
             return false;
         }
         let (n, room) = self.page_room(th, area);

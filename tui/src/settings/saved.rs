@@ -356,15 +356,22 @@ impl From<String> for No {
     }
 }
 
+/// The line that says why `v` is no value to save for `option`, or None.
+pub(super) fn not_taken(option: &str, v: &str) -> Option<String> {
+    left_out(option, v).map(|why| format!("nothing changed: {} {why}", crate::pick::clean(option)))
+}
+
 /// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
 /// whole value.
 pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
-    let no = |why: String| No::Because(format!("nothing changed: {} {why}", crate::pick::clean(option)));
-    if let Some(why) = left_out(option, v) {
-        return Err(no(why));
+    if let Some(why) = not_taken(option, v) {
+        return Err(No::Because(why));
     }
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
-        return Err(no("is no setting of cockpit".into()));
+        return Err(No::Because(format!(
+            "nothing changed: {} is no setting of cockpit",
+            crate::pick::clean(option)
+        )));
     };
     if s.change == Change::AfterShowing && !seen {
         let why = format!(

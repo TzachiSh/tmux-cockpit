@@ -5606,30 +5606,39 @@ ss_start() {
 }
 ss_start
 attach_client "$SSO" 100 34 "$SST" s
-sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
-sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 12*'
-sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 12*Menu *'
-sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" s '*of 106*'
+sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 38*'
+sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
+sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
+is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
+sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 106*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
     grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 # the first Enter opens the box, and the ones held after it change nothing
+sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
-until_cap "$SSO" s '*Save ]*Cancel ]*'; sleep 1
+until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
 is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
-sso send-keys C-u 35 Enter; until_cap "$SSO" s '*Warn at, 5 hours: 35%*'
+sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35%*'
 ss_start
 is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv @cockpit_warn_5h)"
 "$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
-attach_client "$SSO" 100 34 "$SST" s
-sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*'
-sso send-keys _warn_5h; until_cap "$SSO" s '*of 106*'
-sso send-keys Tab Enter; until_cap "$SSO" s '*back to the value of tmux.conf, 20%*'
+attach_client "$SSO" 40 24 "$SST" s
+sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 106*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
+# the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
+sso send-keys C-u cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
+sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
+sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
+is "Save comes at the end of a command, and an Enter sent before it was seen saves nothing" "1," \
+    "$(sso capture-pane -p | grep -c 'Save this command'),$(sst show -gqv @cockpit_editor)"
 end_block "$SSD" -L "$SST" -L "$SSO"
 unset SST SSO SSP SSD ss_c; unset -f sst sso ss_start
 fi

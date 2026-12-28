@@ -531,6 +531,8 @@ struct Entry {
     raw: Option<String>,
     /// For a saved value, the one it goes back to and where that comes from.
     back: Option<(String, &'static str)>,
+    /// The value of tmux.conf that a saved one hides now.
+    hides: Option<String>,
 }
 
 fn or_unset(v: &str) -> String {
@@ -564,6 +566,10 @@ fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
             .filter(|v| safe(v) == **v)
             .map(str::to_string),
         back: marks.contains_key(s.option).then(|| saved::back(s.option, now, marks)),
+        hides: match from {
+            saved::Source::Screen(conf) => conf,
+            _ => None,
+        },
     }
 }
 
@@ -600,6 +606,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             setting: None,
             raw: None,
             back: None,
+            hides: None,
         }
     };
     SHOWN.iter().map(of).collect()
