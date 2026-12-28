@@ -69,7 +69,7 @@ Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
 
 | option | values |
 |---|---|
-| `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone |
+| `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone. After a change, a reload puts back what each option held before cockpit set it, but for one you set since (#3114). When an older cockpit drew the bar, or a first load was killed midway, there is no record of the old values, and `off` needs a tmux restart |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
 | `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. The state glyphs are the same in every tier: the shape carries the state |
 | `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
@@ -239,7 +239,7 @@ tmux works a name out when the window's active pane prints, so a load shows in a
 - A window you named, with `rename-window` or `new-window -n`, keeps its name, as tmux
   names no such window. `set -wu automatic-rename` gives it back to tmux.
 - A format of your own is left alone.
-- With `@cockpit_statusbar off` cockpit sets none, and a load takes its own out.
+- With `@cockpit_statusbar off` cockpit sets none, and a load puts back the one from before.
 
 A pane given a name with the menu's Name this pane (`@cockpit_role`)
 shows it before the title, `name · title`, on its window's tab while it is the

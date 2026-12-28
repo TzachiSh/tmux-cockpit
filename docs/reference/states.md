@@ -282,24 +282,24 @@ One option, read by every format:
 set -g @cockpit_agents "^(claude|codex|aider|cursor|opencode|gemini|crush)$"
 ```
 
-`cockpit.tmux` sets that default if you have not, so there is nothing to do
+That is the list when you set none, so there is nothing to do
 unless you run a CLI it does not know. Then set your own **before** the
-`run-shell` line and everything follows.
+`run-shell` line and everything follows, from the next reload on.
 
 Under the hood the formats match a derived **glob list**
 (`@cockpit_agents_glob`, `|claude|codex|…|`), not the regex: tmux recompiles a
 `#{m/r:}` regex on every evaluation, measured at 32 to 36 µs per test, 25 tests
 per config, and switching to glob matching cut the whole status redraw by
-2 to 3×, with byte-identical rendering. A simple `^(a|b|c)$` value converts
-automatically. Anything fancier gets a message asking you to set
-`@cockpit_agents_glob` yourself rather than being silently ignored. The one
+2 to 3×, with byte-identical rendering. Each load makes the glob list from
+`@cockpit_agents` and overwrites it, so set only the option (#3114): a
+glob list from your config is replaced, and the load says so. A plain
+`^(a|b|c)$` value converts. Anything fancier gets a message, and cockpit's own
+list counts. The one
 semantic difference: a `pane_current_command` containing a literal `*` would
 false-match under glob. No real process name does. Every match is `#{m/i:}`,
 so an entry matches the command in any case (#508).
 
-Do not set either option to the empty string. tmux treats an empty pattern as
-matching every command, which would paint every pane in the session as an
-agent.
+An empty `@cockpit_agents` counts as unset.
 
 ## Stale state
 
