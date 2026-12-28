@@ -3515,6 +3515,14 @@ KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
     "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
 $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+# #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
+kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
+"$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
+until_out shown kb_side; kbs=$(kb_side); "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+until_out out kb_side; kbs="$kbs $(kb_side)"; "$TMUX_REAL" -L "$KB" select-pane -t "$KBF"
+until_out shown kb_side
+is "#3062: an open panel is in view only while it is the active pane" "shown out shown" "$kbs $(kb_side)"
+unset -f kb_side
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi

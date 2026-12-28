@@ -439,9 +439,14 @@ if [ -n "$pk" ]; then
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
 fi
 
-# tmux shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
-tmux set-hook -g 'window-resized[9]' "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},\
-resize-pane -t #{pane_id} $PANEL_SIZE ; move-pane -t #{pane_id} $PANEL_PLACE ;,}}'"
+# An open panel is in view only while it is the active pane, or a jump to an agent that waits would
+# land under it (#3062): behind another pane it lies past the window's right edge, and runs on. tmux
+# shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
+place="move-pane -t #{pane_id} #{?pane_active,$PANEL_PLACE,-X 100% -Y 0} ;"
+for h in "window-pane-changed $place" "window-resized resize-pane -t #{pane_id} $PANEL_SIZE ; $place"; do
+    tmux set-hook -g "${h%% *}[9]" \
+        "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},${h#* },}}'"
+done
 
 # The board is wider than $PW: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)

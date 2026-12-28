@@ -96,10 +96,14 @@ goes to that tile's pane and opens it there. It is a floating pane of its own (#
 keys and clicks work while it is open:
 
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
-- A click on the pane behind it puts the keys there. The panel stays on top.
+- It is on the screen only while it is the active pane. Go to another pane of the window, with a
+  key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
+  view and runs on. `prefix + f` on its pane brings it back.
 - Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
+- The tab shows the name that the pane had when the panel opened. A new name or title shows there
+  once the panel closes.
 - When the window's size changes, the panel takes its own size and place in it again.
 
 The key replaces stock `find-window`:
