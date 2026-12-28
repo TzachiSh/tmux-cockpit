@@ -133,6 +133,23 @@ impl Id {
         self.owner.dir(templates).join(format!("{}.json", self.name))
     }
 
+    /// Its name with the first number after it that no template has: `weekly-note-2`.
+    pub fn free(&self, templates: &Path) -> Self {
+        let numbered = |n: usize| {
+            let end = format!("-{n}");
+            let name: String = self.name.chars().take(NAME_MAX - end.len()).collect();
+            Self {
+                owner: self.owner.clone(),
+                name: name + &end,
+            }
+        };
+        let mut n = 2;
+        while std::fs::symlink_metadata(numbered(n).file(templates)).is_ok() {
+            n += 1;
+        }
+        numbered(n)
+    }
+
     /// Its name and whom it is for.
     pub fn title(&self) -> String {
         format!("{} for {}", clean(&self.name), self.owner.whom())
