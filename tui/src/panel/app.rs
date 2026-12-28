@@ -197,6 +197,8 @@ pub enum Tap {
     Button(usize),
     Pick(usize),
     Select(usize),
+    /// An entry that is cut off at the window's edge: it is selected and shown whole, no more.
+    Show(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,6 +493,8 @@ pub struct Seen {
     asked: Option<usize>,
     /// The empty answers of a template it was told of.
     gaps: usize,
+    /// A row that a press only showed is to be read first.
+    shows: usize,
     help: bool,
     /// The card of a window that is too small is drawn in the body's place.
     tiny: bool,
@@ -632,8 +636,10 @@ pub struct App {
     pub top: Cell<usize>,
     /// The view the wheel or a tap was on, and the first line on screen since then.
     wheeled: Option<(std::mem::Discriminant<View>, usize)>,
-    /// The last frame had the picked row, or its screen has none.
+    /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
+    /// How often a press only showed a row.
+    shows: usize,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
@@ -715,6 +721,7 @@ impl App {
             top: Cell::default(),
             wheeled: None,
             seen: Cell::new(true),
+            shows: 0,
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1068,16 +1075,19 @@ impl App {
                 }
                 return self.key(KeyEvent::from(KeyCode::Enter));
             }
-            Tap::Pick(i) | Tap::Select(i) => i,
+            Tap::Pick(i) | Tap::Select(i) | Tap::Show(i) => i,
         };
+        let whole = !matches!(t, Tap::Show(_));
         if self.help.is_some() {
             return;
         }
         if self.again.take().is_some_and(|q| q.about.spends()) {
             return;
         }
-        // what is tapped is on the screen and stays where it is, for a second tap on it
-        if self.list().is_none() {
+        // what is tapped stays where it is, for a second tap on it, unless some of it is cut off
+        if !whole {
+            self.follow();
+        } else if self.list().is_none() {
             self.window(self.top.get());
         }
         let was = match &self.view {
@@ -1120,7 +1130,7 @@ impl App {
                 return;
             }
             // a tap on the picked change opens it, but not the second half of a double tap
-            View::Reuse { sel, .. } if *sel == i => return self.act_on(Do::Correct, self.view.clone()),
+            View::Reuse { sel, .. } if *sel == i && whole => return self.act_on(Do::Correct, self.view.clone()),
             View::Reuse { sel, .. } => {
                 *sel = i;
                 self.lit = 1;
@@ -1130,7 +1140,7 @@ impl App {
                 let Some(b) = self.boxes_mut() else { return };
                 b.pick(i);
                 self.lit = 0;
-                if self.on_whom() {
+                if whole && self.on_whom() {
                     self.switch_whom();
                 }
             }
@@ -1236,6 +1246,7 @@ impl App {
             // a double tap never answers the question its first tap asked, also one asked anew on its screen
             asked: (self.again().is_some() || matches!(self.view, View::Taken { .. })).then_some(self.asks),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
+            shows: self.shows,
             help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
             tiny: self.tiny,
             tablet: self.tablet,
@@ -1348,17 +1359,23 @@ impl App {
         }
     }
 
-    /// The one rule for what acts on the picked row (#3176): it does so only when the last frame had that
-    /// row. Else it is shown, true, and nothing more happens.
+    /// The one rule for what acts on the picked row (#3176): it does so only when the last frame had all of
+    /// that row. Else it is shown, true, and nothing more happens.
     fn shows_picked(&mut self, k: &KeyEvent) -> bool {
         if self.seen.get() || !self.on_picked(k) {
             return false;
         }
+        self.follow();
+        true
+    }
+
+    /// Shows the picked row whole. As on a new screen, what comes too fast after it is not taken.
+    fn follow(&mut self) {
         self.unwheel();
         if let View::Question { scroll, .. } | View::Reuse { scroll, .. } = &mut self.view {
             *scroll = None;
         }
-        true
+        self.shows += 1;
     }
 
     /// Whether `k` acts on the picked row. A key not named here does, so a new one is safe by itself.
@@ -1374,12 +1391,13 @@ impl App {
             (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
             (_, KeyCode::Tab) => list,
             (_, KeyCode::Char('c')) if ctrl => false,
+            (_, KeyCode::Char('n' | 'p' | 'u')) if list => false,
             // letters filter a list. Elsewhere a digit names its own row
             (_, KeyCode::Char(_) | KeyCode::Backspace) if list && !ctrl => false,
             (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
             (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
-            (View::Question { .. }, KeyCode::Char('o' | 'g')) => false,
+            (View::Question { .. }, KeyCode::Char('o' | 'g') | KeyCode::Backspace) => false,
             (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
             _ => true,
         }
