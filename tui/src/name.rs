@@ -163,7 +163,20 @@ pub(crate) fn restored(pane: &str, name: &str, agents: bool) -> Result<(), Write
         return Err(WriteError::Refused(format!("the name {held} is taken by {}", label(id))));
     }
     // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
-    put_back(pane, ROLE, &crate::branch::semi_esc(name.to_string()), agents.then_some(BY))
+    put_back(pane, ROLE, &crate::branch::semi_esc(name.to_string()), agents.then_some(BY))?;
+    windows_look();
+    Ok(())
+}
+
+/// Has tmux work out the names of the windows it names itself, by the format cockpit.tmux sets: it
+/// looks only after a window's active pane has printed, and a pane named from outside may be idle. An
+/// `automatic-rename` that is set again to what it was marks each one, and changes no option. A call
+/// that fails leaves the old name until the pane prints, and the pane has its name all the same.
+fn windows_look() {
+    let on = data::tmux_said(&["show-options", "-gv", "automatic-rename"]).unwrap_or_default();
+    if matches!(on.trim_end(), "on" | "off") {
+        let _ = data::tmux_write_said(&["set-option", "-g", "automatic-rename", on.trim_end()]);
+    }
 }
 
 /// The same of its saved description, by [`described`].
@@ -195,7 +208,7 @@ fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), 
 fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE, ";", "set-option", "-pqu", "-t", pane, BY])
-            .map(drop)
+            .map(|_| windows_look())
             .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
     }
     if let Some(why) = refused(name) {
@@ -211,7 +224,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     let mut args = data::twice_q(pane, &[(BY, None)]);
     args.extend([";", "set-option", "-p", "-t", pane, ROLE, name]);
     data::tmux_write_said(&args)
-        .map(drop)
+        .map(|_| windows_look())
         .map_err(|e| format!("could not name {} {name}: {e}", label(pane)))
 }
 

@@ -63,7 +63,7 @@ Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
 
 | option | values |
 |---|---|
-| `@cockpit_statusbar` | `off` leaves your status line and borders alone |
+| `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
 | `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. The state glyphs are the same in every tier: the shape carries the state |
 | `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
@@ -221,12 +221,22 @@ tmux tells no hook that a pane's command changed. Behind a shell the bar shows n
 
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
-agents but Claude leave it at the host name. Cockpit never renames a window. A
-name too long for its tab is cut at the end, so it keeps its start.
+agents but Claude leave it at the host name. A name too long for its tab is cut at
+the end, so it keeps its start.
+
+tmux names a window after the pane's own name (`@cockpit_role`), as `Builder`, and as
+it did before when the pane has none (#3064). The plugin sets tmux's
+`automatic-rename-format` for it. With a panel in front, the name is that of the pane under it.
+
+- A window you named, with `rename-window` or `new-window -n`, keeps its name, as tmux
+  names no such window. `set -w automatic-rename on` gives it back to tmux.
+- A format of your own is left alone.
+- With `@cockpit_statusbar off` cockpit sets none, and a load takes its own out.
 
 A pane given a name with the menu's Name this pane (`@cockpit_role`)
 shows it before the title, `name · title`, on its window's tab while it is the
-window's active pane and on its border, a shell's pane too. The name never takes
+window's active pane and on its border, a shell's pane too. A shell whose window has
+the same name shows it once. The name never takes
 the title's place, and the two are cut together. The tab and the border read it
 as a tmux format, which also reads a window's or the server's `@cockpit_role`.
 Cockpit sets neither.
