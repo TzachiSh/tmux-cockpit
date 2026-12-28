@@ -98,7 +98,8 @@ keys and clicks work while it is open:
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
 - It is on the screen only while it is the active pane. Go to another pane of the window, with a
   key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
-  view and runs on. `prefix + f` on its pane brings it back.
+  view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
+  draws it for one moment before it is out of view again.
 - Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
