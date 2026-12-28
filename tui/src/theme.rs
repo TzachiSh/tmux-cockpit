@@ -19,7 +19,7 @@ pub struct Theme {
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
-    /// frames, rules and separators only: never text (@thm_faint, 3:1)
+    /// frames, rules, separators and the fill of small buttons: never text (@thm_faint, 3:1)
     pub faint: Color,
     /// the selected list row's band (@thm_sel); its text stays `value`
     pub sel: Color,
