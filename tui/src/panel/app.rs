@@ -1931,9 +1931,7 @@ impl App {
         let act = match a.map(|out| parse::values(&out)) {
             Err(f) => {
                 let line = self.failed(&f);
-                // its own limit is no COCKPIT_PANEL_TIMEOUT, which a timeout's advice names
-                let advice = hint(&f).filter(|_| !matches!(f, Fail::Timeout));
-                let advice = advice.map(|h| format!("; {}", h.replace("r retries", "p asks again")));
+                let advice = hint(&f).map(|h| format!("; {}", h.replace("r retries", "p asks again")));
                 Act::Warn(line + &advice.unwrap_or_default())
             }
             Ok(None) => Act::Warn("claude's answer cannot be read, so nothing was added: p asks again".into()),
@@ -2472,22 +2470,24 @@ impl App {
         }
     }
 
-    /// [`hint`], but for an exploring call's own caps: a write's are fixed, an Explain's move
-    /// only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises neither. A write's
+    /// [`hint`], but for a call with caps of its own: a write's that explores and an ask's are fixed, an
+    /// Explain's move only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises none. A write's
     /// esc leads back to the draft from any view a call starts on, and ^R is there; an
-    /// Explain has no toggle, so its hint offers r alone.
+    /// Explain has no toggle, so its hint offers r alone. An ask's esc leads back to the question (#3125).
     fn fail_hint(&self, f: &Fail) -> Option<String> {
-        let exploring = self.run.as_ref().map(|r| &r.flow).filter(|flow| self.explores(flow));
-        if let Some(flow) = exploring
+        let capped = |flow: &&Flow| matches!(flow, Flow::Ask(_)) || self.explores(flow);
+        if let Some(flow) = self.run.as_ref().map(|r| &r.flow).filter(capped)
             && matches!(f, Fail::Timeout | Fail::Budget { .. })
         {
             // the line above names the cap; this says what to do about it
             return Some(match flow {
                 Flow::Explain => "reading the folder caps each call: r retries".into(),
+                Flow::Ask(_) => "no setting changes a question's limits: r retries, or esc and ask for less at once".into(),
                 _ => "explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into(),
             });
         }
-        hint(f).map(String::from)
+        let timeout = matches!(f, Fail::Timeout).then_some("r retries; COCKPIT_PANEL_TIMEOUT=<seconds> gives it longer");
+        timeout.or_else(|| hint(f)).map(String::from)
     }
 
     /// A typed draft no write or fix has had back yet (#2900).
@@ -3794,11 +3794,11 @@ fn line_hazard(n: usize, cmd: &str) -> bool {
     n > 1 && !bracketed_ok(cmd)
 }
 
-/// What to do about a failure the panel knows; claude's own words stay on the line above.
+/// What to do about a failure the panel knows; claude's own words stay on the line above. None at a limit:
+/// what helps then depends on whose limit it is ([`App::fail_hint`]).
 pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
-        Fail::Timeout => return Some("r retries; COCKPIT_PANEL_TIMEOUT=<seconds> gives it longer"),
-        Fail::Budget { .. } => return None,
+        Fail::Timeout | Fail::Budget { .. } => return None,
         Fail::Failed(t) => t.to_ascii_lowercase(),
     };
     let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));
