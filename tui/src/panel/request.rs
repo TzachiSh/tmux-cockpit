@@ -113,6 +113,9 @@ pub fn claude_path() -> String {
         .unwrap_or_else(|| "claude".into())
 }
 
+/// A panel call's time limit with no `COCKPIT_PANEL_TIMEOUT`.
+pub(crate) const TIMEOUT_SECS: u64 = 120;
+
 impl Call {
     pub fn from_env() -> Call {
         let secs = std::env::var("COCKPIT_PANEL_TIMEOUT")
@@ -123,7 +126,7 @@ impl Call {
         let cache = crate::store::xdg_dir(var("XDG_CACHE_HOME").as_deref(), var("HOME").as_deref(), ".cache");
         Call {
             claude: claude_path(),
-            timeout: Duration::from_secs(secs.unwrap_or(120)),
+            timeout: Duration::from_secs(secs.unwrap_or(TIMEOUT_SECS)),
             dir: cache.map(|c| c.join("tmux-cockpit/panel")),
             effort: Effort::from_env(),
         }
