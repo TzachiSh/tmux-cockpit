@@ -2131,7 +2131,33 @@ fn transient(e: &std::io::Error) -> bool {
 
 /// Two keys closer than this are not typed by a person. In a paste that comes with no marks, each Enter
 /// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
-pub const NEAR_MS: u64 = 10;
+const NEAR_MS: u64 = 10;
+/// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
+/// soon after letters that came [`NEAR_MS`] apart still belongs to them.
+const SPLIT_MS: u64 = 200;
+
+/// When the last keys were read, to tell a paste that comes with no marks from typing.
+#[derive(Default)]
+pub struct Pace {
+    key: u64,
+    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
+    burst: u64,
+}
+
+impl Pace {
+    /// Whether the key `k`, read at `now`, came with others. `beside`: one waits right before or after it.
+    pub fn near(&mut self, k: KeyCode, now: u64, beside: bool) -> bool {
+        let near = beside || now < self.key + NEAR_MS;
+        let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
+        match k {
+            KeyCode::Enter => self.burst = 0,
+            KeyCode::Char(_) if near => self.burst = now,
+            _ => {}
+        }
+        self.key = now;
+        near || late
+    }
+}
 
 /// The panel's event loop. True: it left with an action, which cockpit-panel has.
 pub fn run(app: &mut App) -> bool {
@@ -2176,8 +2202,7 @@ pub fn run(app: &mut App) -> bool {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    // when the last key was read, none yet
-    let mut key_was = 0;
+    let mut pace = Pace::default();
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2258,9 +2283,7 @@ pub fn run(app: &mut App) -> bool {
             Ok(Some(Event::Key(k))) => {
                 let now = ms();
                 let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                let near = waited || after || now < key_was + NEAR_MS;
-                key_was = now;
-                app.key_at(k, now, near);
+                app.key_at(k, now, pace.near(k.code, now, waited || after));
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
             Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),

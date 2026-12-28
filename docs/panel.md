@@ -42,7 +42,7 @@ file and the answer to a private temp file for the paste.
   `⌫`, `^W` and `^U` delete before it.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
-  before or after it is a new line, or a space in a one-line box. One you hold after that presses nothing.
+  before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. One you hold after that presses nothing.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.

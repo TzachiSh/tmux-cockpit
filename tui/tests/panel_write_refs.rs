@@ -1,4 +1,4 @@
-//! A Write carries the prompt basket (#365 child 5, PR 5): ^S with refs in the
+//! A Write carries the prompt basket (#365 child 5, PR 5): a write with refs in the
 //! basket sends them in a `<refs>` block, in the form the pane's agent reads
 //! (owner's D4), a whole file marked and, while the write explores, a ref
 //! outside the folder it may read marked as not read. The basket rides along

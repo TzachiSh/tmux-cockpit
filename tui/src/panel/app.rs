@@ -604,6 +604,8 @@ pub struct App {
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Vec<PathBuf>,
+    /// The last key or tap asked for the settings popup.
+    popped: bool,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
@@ -773,6 +775,7 @@ impl App {
             reopened: false,
             closed: false,
             unhid: vec![],
+            popped: false,
             watch: None,
             quit: false,
             last_step: None,
@@ -1220,7 +1223,7 @@ impl App {
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
     /// then keeps it for longer.
     ///
-    /// `near`: another key came with it, closer than a person types ([`super::view::NEAR_MS`]). An Enter
+    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]). An Enter
     /// is then a line's end of a paste that the terminal did not mark, so it presses nothing. The line it
     /// makes starts the wait again, so an Enter that is still held after it does not press either.
     pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
@@ -1229,7 +1232,7 @@ impl App {
         if enter && near && !self.quit && self.types().is_some() {
             if lines || self.wait.over() {
                 self.paste("\n");
-                (self.lit, self.lines) = (0, true);
+                self.lines = true;
             }
             return self.wait.start(now);
         }
@@ -1304,8 +1307,13 @@ impl App {
         done.is_ok()
     }
 
-    /// After an Enter or a tap at `now` that may have closed the panel.
+    /// After an Enter or a tap at `now` that may have closed the panel, or opened a popup over it.
     fn shuts(&mut self, now: u64) {
+        if std::mem::take(&mut self.popped) {
+            // one that is held, or tapped twice, opens one popup
+            self.wait.start(now);
+            self.wait.guard_taps(now);
+        }
         if self.quit {
             self.wait.start(now);
             if self.action.is_some() {
@@ -1718,7 +1726,10 @@ impl App {
             return;
         }
         let dropped = match &mut self.view {
-            View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
+            View::Compose => {
+                self.lit = 0;
+                put(&mut self.draft, &mut self.cur, &pasted(s, true))
+            }
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
             View::Fill | View::Change | View::Name => match self.boxes_mut() {
                 Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
@@ -1787,11 +1798,16 @@ impl App {
 
     /// What the panel says of itself on its pane's border and the board's row (#3062, `@cockpit_panel`).
     pub fn sign(&self) -> &'static str {
-        match &self.view {
+        // More says what the screen it is for says
+        let mut view = &self.view;
+        while let View::More { back, .. } = view {
+            view = back;
+        }
+        match view {
             _ if self.req.is_some() || self.building.is_some() => "running",
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
-            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::Reuse { .. } => "done",
             View::Change | View::Name | View::Taken { .. } | View::Delete { .. } | View::Words { .. } => "done",
             _ => "open",
         }
@@ -3289,6 +3305,7 @@ impl App {
                 Do::Model => return self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
                 Do::Touch => return self.flip_mode(),
                 Do::Settings => {
+                    self.popped = true;
                     if let Err(why) = crate::settings::over_this_pane() {
                         self.say(Level::Warn, format!("the settings did not open: {why}"));
                     }
