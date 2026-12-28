@@ -46,8 +46,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own. | columns or rows, as 100, or a share, as 70% | at the next popup |
-| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. | columns or rows, as 100, or a share, as 70% | at the next popup |
+| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
@@ -103,9 +103,9 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb | at once |
+| `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, menus and popups. | #rrggbb | at once |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, menus and popups. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you. | #rrggbb | at once on the bar, and on a screen when it opens again |
@@ -115,9 +115,9 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_sel` | `#3a4252` | **Selected row.** Behind the selected row of a list. | #rrggbb | at the next opening of a screen |
 | `@thm_faint` | `#717885` | **Lines.** Frames and lines, never text. | #rrggbb | at the next opening of a screen |
-| `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb | at once |
+| `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb | at once |
+| `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
