@@ -236,8 +236,8 @@ projects. `^T` on an entry of the History opens a form on its text. No model is
 called until you press `p`. The folder the entry was written in is proposed as the first place, when
 the text holds it. You add the others.
 
-- `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
-  its question and its default.
+- `a` adds a place: type the words as the text has them, which is shown under the box. `Enter`
+  then goes on to its name, its question and its default.
 - `p` [asks the model](#asking-the-model-for-the-values) for the values.
 - `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
   drops it.
@@ -250,8 +250,11 @@ the text holds it. You add the others.
   [History](#the-history-of-written-prompts). When it is not known, because git has not
   answered yet, failed or was too slow, or the pane may run on another machine, the line
   stays as it was and the panel says why.
-- `^S` saves it. When the line's project, or every project, has a template of that name
-  already, it asks, and only a second `^S` replaces it. If that file changed in between,
+- `^S` saves it. With no places it gives the same text every time, so the form says that and
+  asks first. `a` then adds a place, a second `^S` saves it as it is, and any other key only
+  goes back to the form.
+- When the line's project, or every project, has a template of that name
+  already, `^S` asks, and only a second `^S` replaces it. If that file changed in between,
   it asks again.
 - `Esc` goes back to the History, and asks first when you changed something.
 
@@ -268,7 +271,8 @@ key acts on the row you chose, never on the other one.
 - `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
-  for. The text around the places is not editable there. No model is called.
+  for. The text around the places is not editable there. No model is called. `a` adds a place
+  there too, also to a template saved with none.
 - `^S` in that form replaces the template's own file without asking, and the
   button names the file. If the file changed or went since the form opened on it,
   `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
@@ -311,8 +315,8 @@ picked with `^N` in Compose.
   out, and a line says how many.
 - `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
   down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
-- A saved template does not hold the values its places stood for, so `p` does nothing
-  there and says so.
+- It works only before the first save, so an edit of a saved template does not offer it. `a`
+  adds a place there.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/template.txt`.
