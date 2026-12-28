@@ -5493,7 +5493,7 @@ for se_o in 'panel_mode phone' 'trace yes' 'switch Auto' 'warn_5h 300' 'panel_ke
 is "each wrong value is named, the misspelt name with the nearest one, and a wrong trace word fails" \
     "fail trace,warn board_key,warn panel_key,warn panel_mode,warn panl_key,warn statusbar,warn switch,warn warn_5h, 1" \
     "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
-$(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
+$(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key, which has a value')"
 # the popup's size is judged in bash and in the table
 is "and a popup size is wrong for the check just when bash refuses it" "" "$(
     . "$DIR/scripts/lib/fmt.sh"
@@ -5593,7 +5593,7 @@ end_block "$KED" -L "$KEP"
 unset KEP KED KEF KEE ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
-echo "== the menu's Settings row opens every setting, typing finds one, and Enter changes and resets it (#3130, #3133) =="
+echo "== the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137) =="
 if need_tmux "the settings screen"; then :; else
 SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SSP="cockpit-ssp-$$"; SOCKS="$SOCKS $SST $SSO $SSP"; SSD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SSD/state"
 sst() { "$TMUX_REAL" -L "$SST" "$@"; }
@@ -5635,9 +5635,19 @@ sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
+sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_switch Auto
+sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Problems 3*'
+is "Check all names each problem and changes nothing" "3 problems,yes" \
+    "$(sso capture-pane -p | grep -o '3 problems'),$(sst show -gqv @cockpit_trace)"
+sso send-keys Down; until_cap "$SSO" o '*▸ Use the default*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Check again*'
+is "Check all from a problem keeps its button lit" 1 "$(sso capture-pane -p | grep -c '▸ Check again')"
+sso send-keys Down; sleep 1; sso send-keys Enter; until_cap "$SSO" o '*▾ Problems 2*'
+is "and an Enter fixes the first one alone" "errors,g,Auto" \
+    "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
 sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
