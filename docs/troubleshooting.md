@@ -50,8 +50,8 @@ shows no agent writes no such line.
 
 **The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
-absorbs that. If it still looks wrong, `COCKPIT_GLYPHS=ascii` swaps the glyphs
-and the borders for a tier that is byte-stable across fonts.
+absorbs that. If it still looks wrong, `set -g @cockpit_icons ascii` swaps the
+glyphs and the borders of the screens for a tier that is byte-stable across fonts.
 
 **Screenshots and benchmarks.** `COCKPIT_READONLY=1` makes the binary skip every
 `set-option`, so watching the fleet does not mutate it.

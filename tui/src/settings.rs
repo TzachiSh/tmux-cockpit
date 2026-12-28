@@ -159,7 +159,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 68] = [
+pub static ALL: [Setting; 67] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -175,8 +175,7 @@ pub static ALL: [Setting; 68] = [
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
     row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
-    row("@cockpit_icons", "Icons on the borders", "The signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Now).of(LOOK),
-    row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
+    row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
     row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS).unit("columns"),
@@ -684,11 +683,14 @@ fn tag(v: &str) -> bool {
 const GLOB: &str = "@cockpit_agents_glob";
 const AGENTS: &str = "@cockpit_agents";
 
+/// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
+const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
+
 /// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
 /// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
 fn meant(name: &str) -> Option<&'static str> {
-    // the bar's sign of a state and the width of its branch, which the load writes
-    if ["@cockpit_glyph", "@cockpit_branch_len"].contains(&name) {
+    // the width of the branch on the bar, which the load writes
+    if name == "@cockpit_branch_len" {
         return None;
     }
     let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
@@ -829,7 +831,10 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         );
     }
     for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if let Some(near) = meant(name) {
+        if name == RETIRED.0 {
+            let right = format!("set {} in its place", RETIRED.1);
+            add(false, name, "does nothing any more".into(), right);
+        } else if let Some(near) = meant(name) {
             add(
                 false,
                 &crate::pick::clean(name),
@@ -1019,11 +1024,8 @@ mod tests {
             ),
             (
                 "@cockpit_icons",
-                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons"))),
-            ),
-            (
-                "@cockpit_glyphs",
-                theme.contains(&format!("_ => Self::{}(),", default("@cockpit_glyphs"))),
+                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons")))
+                    && theme.contains(&format!("_ => Self::{}(),", default("@cockpit_icons"))),
             ),
         ] {
             assert!(written, "{o}");
@@ -1157,7 +1159,7 @@ mod tests {
             let whole = !rest[..end].ends_with(['_', '-']) && end > 0;
             let name = &text[i..i + 9 + end];
             assert!(
-                !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
+                !whole || [GLOB, RETIRED.0].contains(&name) || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
             assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
