@@ -42,6 +42,9 @@ pub enum Change {
 pub enum Allowed {
     /// These words. The reader takes any other for the default and says nothing, so the words are the rule.
     Words(&'static [&'static str]),
+    /// One of these words, each with what it means when that needs saying. The rest as [`Allowed::Rule`]: its
+    /// reader's own rule, and what happens with another word.
+    OneOf(&'static [(&'static str, &'static str)], fn(&str) -> bool, &'static str),
     /// In words, the rule its reader uses, and what happens with a value it refuses, empty when the
     /// default counts.
     Rule(&'static str, fn(&str) -> bool, &'static str),
@@ -80,8 +83,8 @@ const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
-const SWITCH: Allowed = Allowed::Rule(
-    "on, off, or observe (off, but the trace says what it would do)",
+const SWITCH: Allowed = Allowed::OneOf(
+    &[("on", ""), ("off", ""), ("observe", "off, but the trace says what it would do")],
     |v| crate::hook::plugin::switch("", v).is_ok(),
     NO_HOOK,
 );
@@ -97,6 +100,7 @@ const NO_HOOK: &str = "no hook of cockpit works";
 const NO_CALL: &str = "the panel asks no model";
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
+const CHECK: When = When::Next("check of the poller");
 const HOOK: When = When::Next("hook call");
 
 const fn key(option: &'static str, name: &'static str, about: &'static str, default: &'static str) -> Setting {
@@ -157,7 +161,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub const ALL: [Setting; 70] = [
+pub static ALL: [Setting; 70] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -185,23 +189,23 @@ pub const ALL: [Setting; 70] = [
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::Rule("auto, pc or tablet", |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
-    row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", Allowed::Rule("low, medium, high, xhigh or max", |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another. Auto is haiku or sonnet, by the kind of call.", Allowed::Rule("auto, haiku, sonnet or opus", |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and the values of a template have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
-    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
+    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
     row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
     row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
 
-    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS).unit("minutes"),
+    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND).unit("seconds"),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
     row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
-    row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::Rule("on, off or errors", |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
+    row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::OneOf(&[("on", ""), ("off", ""), ("errors", "")], |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_session", "Hook: session", "Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_subagent-log", "Hook: subagents", "Keeps the list of a session's subagents, which the board shows.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -243,11 +247,36 @@ pub fn default(option: &str) -> &'static str {
     ALL.iter().find(|s| s.option == option).map_or("", |s| s.default)
 }
 
+impl Allowed {
+    /// The words to pick from, each with what it means. None when it takes a text.
+    fn words(&self) -> Vec<(&'static str, &'static str)> {
+        match self {
+            Allowed::Words(words) => words.iter().map(|w| (*w, "")).collect(),
+            Allowed::OneOf(words, ..) => words.to_vec(),
+            _ => vec![],
+        }
+    }
+}
+
 impl Display for Allowed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Allowed::Words([rest @ .., last]) => write!(f, "{} or {last}", rest.join(", ")),
             Allowed::Words([]) => Ok(()),
+            Allowed::OneOf(words, ..) => {
+                for (i, (word, means)) in words.iter().enumerate() {
+                    let gap = match words.len() - i {
+                        _ if i == 0 => "",
+                        1 => " or ",
+                        _ => ", ",
+                    };
+                    write!(f, "{gap}{word}")?;
+                    if !means.is_empty() {
+                        write!(f, " ({means})")?;
+                    }
+                }
+                Ok(())
+            }
             Allowed::Rule(words, ..) | Allowed::Colour(words) => f.write_str(words),
             Allowed::Key => f.write_str("a tmux key name, or off"),
             Allowed::Accounts => f.write_str("names of accounts, with spaces between"),
@@ -498,13 +527,21 @@ struct Entry {
     about: &'static str,
     /// The allowed values, and when a change counts.
     rule: String,
+    /// None for what is no setting.
+    setting: Option<&'static Setting>,
+    /// The value that counts, whole, or None when [`safe`] hides a part of it.
+    raw: Option<String>,
+    /// For a saved value, the one it goes back to and where that comes from.
+    back: Option<(String, &'static str)>,
+    /// The value of tmux.conf that a saved one hides now.
+    hides: Option<String>,
 }
 
 fn or_unset(v: &str) -> String {
     if v.is_empty() { "unset".to_string() } else { safe(v) }
 }
 
-fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
+fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
     let changed = !now.is_empty() && now != s.default;
     let from = saved::source(s, now, marks);
     let mut was = vec![from.said()];
@@ -526,6 +563,15 @@ fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
         was: was.join(", "),
         about: s.about,
         rule: format!("Allowed: {}. A change counts {}.{change}", s.allowed, s.when),
+        setting: Some(s),
+        raw: Some(if changed { now } else { s.default })
+            .filter(|v| safe(v) == **v)
+            .map(str::to_string),
+        back: marks.contains_key(s.option).then(|| saved::back(s.option, now, marks)),
+        hides: match from {
+            saved::Source::Screen(conf) => conf,
+            _ => None,
+        },
     }
 }
 
@@ -559,6 +605,10 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             },
             about: s.about,
             rule: String::new(),
+            setting: None,
+            raw: None,
+            back: None,
+            hides: None,
         }
     };
     SHOWN.iter().map(of).collect()
@@ -687,7 +737,7 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
         }
         _ if v.is_empty() => None,
         Allowed::Words(words) => (!words.contains(&v)).then(|| (false, is(&default))),
-        Allowed::Rule(_, takes, then) => {
+        Allowed::Rule(_, takes, then) | Allowed::OneOf(_, takes, then) => {
             let what = if then.is_empty() { default.as_str() } else { then };
             (!takes(v)).then(|| (what == NO_HOOK, is(what)))
         }
@@ -714,13 +764,20 @@ pub(crate) fn no(option: &str, v: &str) -> String {
     format!("{option} {}", why.unwrap_or_else(|| "is wrong".into()))
 }
 
+fn on_one_key(other: &str, k: &str) -> String {
+    format!("is on {k:?}, as {other} is, so only one of them works")
+}
+
 /// Whether tmux knows no key `v` of `option`.
 fn refused_key(option: &str, v: &str) -> bool {
     ALL.iter().any(|s| s.option == option && refused(s, v).is_some())
 }
 
-/// The settings on a key that another one has, with `now` the value of each option, and what is wrong.
-fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
+/// Two settings on one key: the one to name, the other and the key.
+type Clash = (&'static str, &'static str, String);
+
+/// Each two settings on one key, with `now` the value of each option.
+fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     let mut keys: Vec<(&str, String, bool)> = Vec::new();
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
@@ -729,14 +786,14 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
             continue;
         }
         let changed = k != s.default;
-        if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+        for (other, _, theirs) in keys.iter().filter(|(_, held, _)| *held == k) {
             // the changed one is named, and the later one when both are
             let (this, other) = if changed || !theirs {
                 (s.option, *other)
             } else {
                 (*other, s.option)
             };
-            found.push((this, format!("is on {k:?}, as {other} is, so only one of them works")));
+            found.push((this, other, k.clone()));
         }
         keys.push((s.option, k, changed));
     }
@@ -760,9 +817,12 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             add(fails, s.option, wrong, format!("use {}", s.allowed));
         }
     }
-    for (option, wrong) in clashes(&now) {
+    let mut named = Vec::new();
+    for (option, other, k) in clashes(&now) {
+        let wrong = on_one_key(other, &k);
         // a key that tmux does not know is named already
-        if !refused_key(option, now(option)) {
+        if !named.contains(&option) && !refused_key(option, now(option)) {
+            named.push(option);
             add(false, option, wrong, "give one of them another key".into());
         }
     }
@@ -876,7 +936,7 @@ mod tests {
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
+        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by titled \
         sandboxed session spent started subs transcript";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];

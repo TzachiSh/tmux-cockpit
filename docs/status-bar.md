@@ -191,6 +191,11 @@ If you used the plugin's catppuccin setup, delete all of it:
 
 ## Tab labels
 
+A pane with a name of its own (`@cockpit_role`), from its Claude or from the menu's Name this pane, shows that
+name alone on its window's tab, a shell's pane too: `2 PanelBuilder ●`. What it does now is on its border, at
+the top. With the panel in front, the tab keeps the name of the pane under it. The rest of this part is about a pane
+with no name.
+
 For an agent pane the tab shows the **session's name**, not the window name: the
 `@cockpit_title` cockpit's status line writes from Claude Code's `session_name`
 ([reference/states.md](reference/states.md#context-fill-and-usage-the-statusline)).
@@ -202,7 +207,7 @@ tabs all reading `claude`:
 ```
 
 A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
-place of the session's name, after the pane's name
+place of the session's name. The border, the board and the agents popup do so for a pane with a name too, after it
 ([reference/states.md](reference/states.md#a-pane-an-agent-named)).
 
 An agent with neither shows its **folder's name**: `@cockpit_folder`,
@@ -228,7 +233,7 @@ tmux tells no hook that a pane's command changed. Behind a shell the bar shows n
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
 agents but Claude leave it at the host name. A name too long for its tab is cut at
-the end, so it keeps its start. The agents popup and the messages say the program of a pane beside
+the end, so it keeps its start. Each tab but the current one gets an equal share of the row. The agents popup and the messages say the program of a pane beside
 the active one, in a window tmux names after that one.
 
 tmux names a window after the pane's own name (`@cockpit_role`), as `Builder`, and as
@@ -241,11 +246,8 @@ tmux works a name out when the window's active pane prints, so a load shows in a
 - A format of your own is left alone.
 - With `@cockpit_statusbar off` cockpit sets none, and a load puts back the one from before.
 
-A pane given a name with the menu's Name this pane (`@cockpit_role`)
-shows it before the title, `name · title`, on its window's tab while it is the
-window's active pane and on its border, a shell's pane too. A shell whose window has
-the same name shows it once. The name never takes
-the title's place, and the two are cut together. The tab and the border read it
+The border of a pane with a name shows it before the title, `name · title`, a shell's pane too. The name never
+takes the title's place there, and the two are cut together. The tab and the border read it
 as a tmux format, which also reads a window's or the server's `@cockpit_role`.
 Cockpit sets neither.
 
