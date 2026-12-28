@@ -4,7 +4,7 @@ mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, work, write_text};
-use cockpit_tui::panel::app::{App, Tile, View};
+use cockpit_tui::panel::app::{App, Do, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::template::{Form, Id, Owner};
@@ -112,6 +112,28 @@ fn round(a: &mut App, tag: &str) -> App {
     b
 }
 
+/// A button of the row on a result, or of its More, and Enter on it (#3117).
+fn act(a: &mut App, what: Do) {
+    let tabs = |n: Option<usize>, lit: usize, a: &mut App| {
+        let n = n.unwrap_or_else(|| panic!("{what:?} is not there"));
+        (lit..n).for_each(|_| key(a, KeyCode::Tab));
+        key(a, KeyCode::Enter);
+    };
+    let row = a.buttons(&a.view);
+    let n = row.iter().position(|b| b.act == what);
+    if n.is_none() {
+        let (more, lit) = (row.iter().position(|b| b.act == Do::More), a.lit);
+        let held = a.more(&a.view).iter().position(|b| b.act == what);
+        tabs(more, lit, a);
+        return tabs(held, 0, a);
+    }
+    // round to the first, then on: a Tab also ends a question
+    while a.lit != 0 {
+        key(a, KeyCode::BackTab);
+    }
+    tabs(n, 0, a);
+}
+
 /// Another kind of text, from the list Tab opens over Compose (#3108).
 fn pick(a: &mut App, out: OutType) {
     key(a, KeyCode::Tab);
@@ -124,7 +146,7 @@ fn pick(a: &mut App, out: OutType) {
 }
 
 /// #3108: Tab changes no kind by itself, a picked one holds for one text, and on a Claude pane
-/// `p` on what it gave writes the same words as a prompt.
+/// the main button on what it gave writes the same words as a prompt.
 #[test]
 fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     let mut a = app("claude");
@@ -139,7 +161,18 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     a.reply(Ok("<command lang=\"bash\">grep -rn it .</command>".into()));
     assert!(matches!(a.view, View::Steps { .. }) && a.picked(), "{:?}", a.view);
     assert_eq!(a.out, OutType::Prompt, "the next text is a prompt again");
-    key(&mut a, KeyCode::Char('p'));
+    a.frame(1000);
+    // the last one was read late: no look before it found the queue empty
+    for (look, held) in [(1748, 1749), (2497, 2498), (3247, 9000)] {
+        a.no_key(look);
+        a.key_at(KeyEvent::from(KeyCode::Enter), held);
+        assert!(
+            matches!(a.view, View::Steps { .. }),
+            "an Enter pressed while waiting, or held, spends nothing"
+        );
+    }
+    a.no_key(9750);
+    a.key_at(KeyEvent::from(KeyCode::Enter), 9751);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
@@ -195,22 +228,26 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     key(&mut e, KeyCode::Char('3'));
     key(&mut e, KeyCode::Char('1'));
     e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
-    for a in [&mut b, &mut e] {
-        // each asks for itself: the warning for one key is no yes to the next
-        for c in ['c', 'i', 's', 'c'] {
-            key(a, KeyCode::Char(c));
-            assert_eq!((a.draft.as_str(), a.quit), ("my words", false), "{c}");
-            assert!(
-                note(a).is_some_and(|n| n.ends_with(&format!("{c} again goes on"))),
-                "{c}: {:?}",
-                a.again()
-            );
-        }
-        key(a, KeyCode::Char('c'));
+    // each asks for itself: the warning for one act is no yes to the next
+    let asks = |a: &mut App, by: &str, press: &mut dyn FnMut(&mut App)| {
+        press(a);
+        assert_eq!((a.draft.as_str(), a.quit), ("my words", false), "{by}");
+        let want = format!("{by} again goes on");
+        assert!(note(a).is_some_and(|n| n.ends_with(&want)), "{by}: {:?}", a.again());
+    };
+    for c in ['c', 'i', 's', 'c'] {
+        asks(&mut e, &c.to_string(), &mut |a| key(a, KeyCode::Char(c)));
+    }
+    key(&mut e, KeyCode::Char('c'));
+    for d in [Do::Put, Do::Send, Do::Edit] {
+        asks(&mut b, "Enter", &mut |a| act(a, d));
+    }
+    key(&mut b, KeyCode::Enter);
+    for a in [&b, &e] {
         assert_eq!((a.draft.as_str(), &a.view), ("theirs", &View::Compose));
     }
     let mut w = replied("my words", "<text>theirs</text>");
-    key(&mut w, KeyCode::Char('c'));
+    act(&mut w, Do::Edit);
     assert_eq!(w.draft, "theirs");
 }
 
@@ -595,7 +632,7 @@ fn a_template_is_filled_in_for_another_project() {
     let filled = "פרוס <<check>>$(x) גרסה ב /new עם make<<check>>$(x) גרסה";
     assert!(matches!(&b.view, View::Result { text, .. } if text == filled), "{:?}", b.view);
     // under the send's question too, the answers are kept on their result
-    key(&mut b, KeyCode::Char('s'));
+    act(&mut b, Do::Send);
     let kept = work(&b).unwrap();
     assert!(
         matches!(b.view, View::Confirm { .. }) && kept.words().0 == "filled template",
@@ -624,7 +661,7 @@ fn a_template_is_filled_in_for_another_project() {
         *j.pointer_mut(at).unwrap() = odd;
         assert!(read(&j).is_err(), "{at}");
     }
-    // #3010: in Compose the typed answers are an unsent draft, so the next text's `c` asks first
+    // #3010: in Compose the typed answers are an unsent draft, so an edit of the next text asks first
     std::fs::write(&file, t.to_string()).unwrap();
     // #2922: the filled text goes into the history, once for the same answers. A write that failed
     // is tried again, and one whose prune failed is not
@@ -642,14 +679,14 @@ fn a_template_is_filled_in_for_another_project() {
     let kept = cockpit_tui::panel::history::list(&history).unwrap();
     let e = kept[0].entry.as_ref().unwrap();
     assert_eq!((kept.len(), e.text.as_str(), e.answers.len()), (1, filled, 3), "{e:?}");
-    key(&mut a, KeyCode::Char('c'));
+    act(&mut a, Do::Edit);
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
     open(&mut a, Tile::Templates);
     key(&mut a, KeyCode::Enter);
-    key(&mut a, KeyCode::Char('c'));
+    act(&mut a, Do::Edit);
     assert!(
-        note(&a).unwrap().ends_with("c again goes on") && a.draft == filled,
+        note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
         "{:?}",
         note(&a)
     );
