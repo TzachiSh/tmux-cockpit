@@ -415,7 +415,7 @@ pub struct Work<'a> {
     reuse: Option<&'a Reuse>,
     /// The answers typed for a template (#2923), and the view they are shown on.
     fill: Option<(&'a Fill, &'a View)>,
-    /// A draft no write or fix has had back (#2900).
+    /// The words in the box, also when a model had them (#3192).
     draft: &'a str,
     /// The run without the turn of a call that failed or is out: its text is in the box it went
     /// out from.
@@ -441,7 +441,13 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
     let fill = app.fill.as_ref().filter(|f| f.boxes.touched());
     let fill = fill.zip(from.filter(|v| matches!(v, View::Fill)));
-    let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
+    // steps made from them that went to the pane have used them
+    let used = app.draft_is_asked() && matches!(from, Some(View::Steps { done, .. }) if done.contains(&true));
+    let draft = if used || app.draft.trim().is_empty() {
+        ""
+    } else {
+        app.draft.as_str()
+    };
     let shown = match from.map(under_box) {
         Some(View::Compose) => app.compose_back.as_ref(),
         v => v,
@@ -466,11 +472,13 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     (!none).then_some(w)
 }
 
-/// What a panel that ends with an action keeps for the next one: a draft that is not the text it was
-/// about. From Compose the action was about the draft itself.
+/// What a panel that ends with an action keeps for the next one: the words in the box, unless the text it
+/// was about was made from them. From Compose the action was about the words themselves.
 pub fn left(app: &App) -> Option<Work<'_>> {
     let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
-    (app.has_draft() && !used).then_some(Work {
+    let made = matches!(app.run.as_ref().map(|r| &r.flow), Some(Flow::Write { draft, .. } | Flow::Fix { draft }) if *draft == app.draft);
+    let held = !app.draft.trim().is_empty() && !app.draft_is_filled();
+    (held && !used && !made).then_some(Work {
         app,
         typed: None,
         reuse: None,
@@ -527,11 +535,11 @@ impl Work<'_> {
 
     /// What it is, and how each part of it is dropped in the next panel.
     pub fn words(&self) -> (String, String) {
-        // ^U empties the text on screen, so a draft under another view goes only from Compose
+        // ^U empties the text on screen, so words under another view go only from the box
         let (alone, beside) = if self.view() == View::Compose {
             ("^U Esc", "^U")
         } else {
-            ("^U in Compose", "^U in Compose")
+            ("^U in the box", "^U in the box")
         };
         let edits = self.reuse.is_some_and(|r| r.from.is_some());
         let parts = [
@@ -544,7 +552,7 @@ impl Work<'_> {
             (edits, "changed template", "Esc until the list", "Esc until the list"),
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
-            (!self.draft.is_empty(), "draft", alone, beside),
+            (!self.draft.is_empty(), "words", alone, beside),
             (self.talk.is_some(), "conversation", "Esc until the box", "Esc until the box"),
         ];
         let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();

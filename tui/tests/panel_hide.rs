@@ -217,7 +217,7 @@ fn replied(draft: &str, reply: &str) -> App {
 }
 
 /// #2900: a write that fails leaves its draft the person's unsent text; one whose text came back
-/// does not.
+/// does not. The words are kept for the next panel both ways, until a text made from them goes to the pane.
 #[test]
 fn a_failed_call_leaves_the_draft_unsent() {
     let mut a = app("bash");
@@ -226,8 +226,13 @@ fn a_failed_call_leaves_the_draft_unsent() {
     assert_eq!(a.view, View::Busy);
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
     assert!(a.unsent_draft(), "a failed write leaves the draft unsent");
-    let b = replied("list the files", "<text>ls</text>");
+    let mut b = replied("list the files", "<text>ls</text>");
     assert!(!b.unsent_draft(), "a write whose text came back has had it");
+    for x in [&a, &b] {
+        assert_eq!(work(x).expect("words kept").text(), "list the files");
+    }
+    act(&mut b, Do::Put);
+    assert!(b.action.is_some() && left(&b).is_none(), "the text went to the pane");
 }
 
 /// Each key that would lose a draft typed and never sent only says so at its first press, on an
@@ -521,16 +526,16 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
                 let ((words, how), k) = (w.words(), w.keep("x".into()));
                 let want = match (held, *top) {
-                    ("draft", _) => "draft and conversation",
+                    ("draft", _) => "words and conversation",
                     ("answer", "typed") => "typed line and conversation",
                     ("answer", _) => "conversation",
                     ("form", _) => "changed template",
-                    (_, "typed") => "typed line, draft and conversation",
-                    _ => "draft and conversation",
+                    (_, "typed") => "typed line, words and conversation",
+                    _ => "words and conversation",
                 };
-                // ^U is named for a draft only where it is the text on screen
+                // ^U is named for the words only where it is the text on screen
                 assert_eq!(
-                    how.contains("^U in Compose drops the draft"),
+                    how.contains("^U in the box drops the words"),
                     held.ends_with("older draft"),
                     "{at}: {how}"
                 );
@@ -566,7 +571,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
                 assert_eq!(
                     work(&b).map(|w| w.words().0),
-                    held.ends_with("draft").then(|| "draft".into()),
+                    held.ends_with("draft").then(|| "words".into()),
                     "{at}"
                 );
             }

@@ -769,7 +769,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "draft")]);
+            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
         View::Busy if app.asks_reuse() => {
             b.head.push(plain(""));
@@ -1564,7 +1564,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
             s(ret, "write this kind, for one text"),
             help,
-            s("esc", "back to the draft, the kind as it was"),
+            s("esc", "back to the box, the kind as it was"),
             s("^C", "close the panel; what you typed is kept"),
         ],
         View::Busy => vec![
@@ -1695,7 +1695,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("d Del", "remove the selected ref from the pane's basket"),
             s("D", "empty the basket"),
             help,
-            s("esc", "back to the draft"),
+            s("esc", "back to the box"),
             quit,
         ],
         View::History => vec![
@@ -1761,7 +1761,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             ];
             // the answer can go to the agent as a draft (#365 child 5, #1571)
             if app.answer_drafts() {
-                v.insert(0, s("c", "a draft for the agent: its prompt, or the Q and A"));
+                v.insert(0, s("c", "words for the agent, in the box: its prompt, or the Q and A"));
             }
             v
         }

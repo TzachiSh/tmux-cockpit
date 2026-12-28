@@ -48,7 +48,7 @@ file and the answer to a private temp file for the paste.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
-  - "Templates" lists your [saved prompts with places](#templates) and says how many there are.
+  - "Templates" lists your [saved prompts with places](#templates) and says how many there are, once they are counted.
   - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
   - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
@@ -87,7 +87,7 @@ file and the answer to a private temp file for the paste.
   the 3 questions, but a change is still sent when none are left. If Claude asks
   something first, `esc` goes back to the box with your words, and from there to the
   text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
-  without a call, "Edit it here" under More puts the text in Compose.
+  without a call, "Edit it here" under More puts the text in the box.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
@@ -95,10 +95,10 @@ file and the answer to a private temp file for the paste.
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
-  the box, the draft, the answer. In the box the panel opened on it closes the panel and keeps your words.
+  the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
 - To do something else, go to another pane or window: the panel stays open, and a
-  call goes on. To close it, `^C` or `Esc` in the box. What you typed and did not
-  send, and an answer you talked about, [come back](#what-a-closed-panel-keeps) at the next
+  call goes on. To close it, `^C` or `Esc` in the box. The words in the
+  box, also when Claude has written from them, and an answer you talked about, [come back](#what-a-closed-panel-keeps) at the next
   `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
@@ -146,7 +146,7 @@ keys and clicks work while it is open:
   failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
 - Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
-  panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
+  panel's border and tmux's `prefix + x` close the panel alone. Your words are kept.
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
   panel stays and says `closed` in its title. Nothing can be sent then, and what you typed goes to a
   tmux buffer as the panel closes.
@@ -1329,7 +1329,7 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model
+- **Kept with the work:** your words, with the cursor at its end, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, and the model the call went to and why. With no model picked, the option as it is now
@@ -1340,26 +1340,27 @@ pane brings it back, for a day.
   [History](#the-history-of-written-prompts). The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc in the box, q, ^C, the panel
-  closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
+  closed or killed from outside, and a terminal that hangs up all keep the words in the box, the text of a one-line box
   (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
-  When a text goes to the pane while Compose holds such a draft of another text, the draft is kept too.
+  The words go when you delete them, or when a text made from them goes to the pane. A text made from
+  something else leaves them kept.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
-  help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
-  and else on the answer or the question that came after it. Behind a draft that `c` made
+  help or a window too small. The next panel opens on the typed line, the changes to a template or your words,
+  and else on the answer or the question that came after it. Behind words that `c` made
   from an answer is that answer, where `Esc` goes. A call that failed, timed
-  out or was cancelled leaves its draft kept, and a line sent from a one-line box is back in its
+  out or was cancelled leaves its words kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and how each
-  part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
+  part is dropped, `cockpit: words kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For changes to a saved template it says
   `changed template kept` and `Esc until the list drops it`, for those to a text `reusable text kept` and
   `Esc until its text drops it`, for a template with answers typed `filled template kept` and
   `Esc to the list drops it`, for an answer `conversation kept` and
-  `Esc until the box drops it`, and for both a draft and an answer `draft and conversation kept`
-  and `^U drops the draft, Esc until the box drops the conversation`. An older draft that is not
-  the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
+  `Esc until the box drops it`, and for both words and an answer `words and conversation kept`
+  and `^U drops the words, Esc until the box drops the conversation`. Words that are not
+  the text on screen go with `^U in the box`, and the text of a one-line box is a `typed line`. When a call was out it
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after

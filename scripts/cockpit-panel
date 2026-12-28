@@ -219,7 +219,7 @@ keep_work() {
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1))
         mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
-            unsent_why[unsent_k]="a draft, a template or a conversation the panel could not keep for its next open"
+            unsent_why[unsent_k]="your words, a template or a conversation the panel could not keep for its next open"
     fi
 }
 panel_rm() {

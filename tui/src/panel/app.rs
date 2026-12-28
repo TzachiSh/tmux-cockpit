@@ -510,6 +510,9 @@ pub enum Do {
     Ask,
 }
 
+/// How many templates and earlier prompts there are, or why that is not known.
+type Counts = (Result<usize, String>, Result<usize, String>);
+
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
 
 /// What a frame showed that a tap or an Enter must not answer unread. Two frames that differ here
@@ -595,7 +598,9 @@ pub struct App {
     popped: bool,
     /// How many templates and earlier prompts there are, once git told the project: what the rows under
     /// the box say.
-    counts: Option<(Result<usize, String>, Result<usize, String>)>,
+    counts: Option<Counts>,
+    /// Counting them, on a thread of its own: a folder may be slow.
+    counting: Option<std::sync::mpsc::Receiver<Counts>>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
@@ -767,6 +772,7 @@ impl App {
             unhid: vec![],
             popped: false,
             counts: None,
+            counting: None,
             watch: None,
             quit: false,
             last_step: None,
@@ -850,7 +856,7 @@ impl App {
             Err(e) => {
                 let f = back.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
+                self.say(Level::Warn, format!("your words could not come back, c still copies them: {e}"));
                 // the one that was kept beside the send, as text
                 self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
             }
@@ -991,7 +997,7 @@ impl App {
         // a draft or a typed line alone is on screen with its keys; the rest says what it is and what drops it
         if let Some((what, how)) = work(self)
             .map(|w| w.words())
-            .filter(|(what, _)| what != "draft" && what != "typed line")
+            .filter(|(what, _)| what != "words" && what != "typed line")
         {
             back.push_str(&format!(", with the {what}; {how}"));
         }
@@ -1345,7 +1351,7 @@ impl App {
         // the history's list sorts by the repo, which git may still be reading
         let sorts = self.past.as_ref().filter(|_| self.view == View::History);
         let sorts = sorts.is_some_and(|p| self.cap.repo.try_get().is_none() || p.repo() != self.cap.repo.common());
-        let counts = self.view == View::Compose && self.counts.is_none();
+        let counts = self.view == View::Compose && (self.counts.is_none() || self.counting.is_some());
         let lists = self.view == View::Templates && self.shelf.as_ref().is_some_and(|s| s.waits);
         out || sorts || lists || counts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
@@ -2660,7 +2666,7 @@ impl App {
         }
         self.ask_first(
             About::Draft(c),
-            format!("the unsent draft in Compose would be lost: {name} again goes on"),
+            format!("your words in the box would be lost: {name} again goes on"),
         );
         true
     }
@@ -2747,7 +2753,7 @@ impl App {
             } else {
                 self.basket.push(rf.clone());
                 if let Err(e) = crate::basket::add(&self.pane, rf) {
-                    let why = format!("the ref is in this draft's basket, not the pane's: {e}");
+                    let why = format!("the ref goes with these words only, not in the pane's basket: {e}");
                     self.say(Level::Warn, why);
                 }
             }
@@ -2784,7 +2790,12 @@ impl App {
             }
             _ => {
                 self.lit = 0;
+                let had = !self.draft.is_empty();
                 let n = edit(&mut self.draft, &mut self.cur, k, ctrl, true);
+                // the kind goes with the text it was for
+                if had && self.draft.is_empty() {
+                    self.out = usual(&self.cap);
+                }
                 self.cap_note(n)
             }
         }
@@ -3417,7 +3428,7 @@ impl App {
         if self.view == View::Fill && n > MAX_DRAFT {
             return self.say(
                 Level::Warn,
-                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}"),
+                format!("not edited: the box holds {MAX_DRAFT} characters and this text has {n}"),
             );
         }
         // the history may not have the answers typed into a template, as its write can fail and old
@@ -3543,7 +3554,7 @@ impl App {
             return Some(match flow {
                 Flow::Explain => "reading the folder caps each call: r retries".into(),
                 Flow::Ask(_) => "no setting changes a question's limits: r retries, or esc and ask for less at once".into(),
-                _ => "explore caps each call: r retries, or esc back to the draft, where More turns it off".into(),
+                _ => "explore caps each call: r retries, or esc back to the box, where More turns it off".into(),
             });
         }
         let timeout = matches!(f, Fail::Timeout).then_some("r retries; a higher @cockpit_panel_timeout gives the next panel longer");
@@ -3557,7 +3568,12 @@ impl App {
 
     /// An unsent draft that is more than a copy of a text that was on screen.
     pub fn has_draft(&self) -> bool {
-        self.unsent_draft() && self.draft != self.filled
+        self.unsent_draft() && !self.draft_is_filled()
+    }
+
+    /// The box holds a text as an edit filled it in.
+    pub fn draft_is_filled(&self) -> bool {
+        self.draft == self.filled
     }
 
     /// A write or a fix has had this very draft back (#2900), as a hidden body records it.
@@ -3594,7 +3610,7 @@ impl App {
             role: Role::User,
             text: question.into(),
         }];
-        // the tile started it, unless a hidden panel came back on the questions
+        // the row under the box started it, unless a hidden panel came back on the questions
         self.look_ahead();
         self.start(Flow::Explain, turns, vec![(true, shown.into())], ROUNDS_EXPLAIN, back);
     }
@@ -3904,21 +3920,26 @@ impl App {
     }
 
     /// Counts what the rows under the box open, by the names of the files alone. It waits for git, which
-    /// tells whose templates these are, so no first frame waits for it.
+    /// tells whose templates these are. No frame waits for it, and a row has no number until it is there.
     fn count_rows(&mut self) {
         if self.view != View::Compose || !self.git_ended() {
             return;
         }
-        let templates = match &self.templates {
-            Some(d) => shelf::count(d, self.project().ok().as_deref()),
-            None => Err("no folder".into()),
-        };
-        let earlier = match &self.history {
-            Some(Ok(d)) => history::count(d),
-            Some(Err(why)) => Err(why.clone()),
-            None => Ok(0),
-        };
-        self.counts = Some((templates, earlier));
+        let (templates, history, project) = (self.templates.clone(), self.history.clone(), self.project().ok());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.counting = Some(rx);
+        std::thread::spawn(move || {
+            let templates = match templates {
+                Some(d) => shelf::count(&d, project.as_deref()),
+                None => Err("no folder".into()),
+            };
+            let earlier = match history {
+                Some(Ok(d)) => history::count(&d),
+                Some(Err(why)) => Err(why),
+                None => Ok(0),
+            };
+            let _ = tx.send((templates, earlier));
+        });
     }
 
     /// Takes a finished call's answer, if one has arrived.
@@ -3929,7 +3950,9 @@ impl App {
                 p.here(&dir, repo.as_deref());
             }
         }
-        if self.counts.is_none() {
+        if let Some(n) = self.counting.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            (self.counts, self.counting) = (Some(n), None);
+        } else if self.counts.is_none() && self.counting.is_none() {
             self.count_rows();
         }
         // the project's own templates join the list once git told the project
