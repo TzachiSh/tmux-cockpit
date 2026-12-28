@@ -428,7 +428,7 @@ pub const SHOWN: [Shown; 38] = [
     env("REVDIFF_EXCLUDE", "none", "Files that revdiff leaves out of a review."),
     env("CLAUDE_CONFIG_DIR", "~/.claude", "The folder of Claude Code's config and login."),
 
-    Shown { kind: Kind::Folder("XDG_STATE_HOME", ".local/state"), name: "State folder", about: "Where cockpit keeps its log, the saved layouts and what else it writes by itself. XDG_STATE_HOME moves it." },
+    Shown { kind: Kind::Folder("XDG_STATE_HOME", ".local/state"), name: "State folder", about: "Where cockpit keeps its log, the saved layouts, the reviews, the panel's last prompts, the accounts' readings and the hooks' notes on each session. XDG_STATE_HOME moves it." },
     Shown { kind: Kind::Folder("XDG_CONFIG_HOME", ".config"), name: "Settings folder", about: "Where cockpit keeps what you set: the settings of this screen, the ask rules, the panel's prompts and templates, and the account tokens. XDG_CONFIG_HOME moves it." },
     Shown { kind: Kind::Loaded("config_files"), name: "tmux config", about: "The files tmux looks for at its start, there or not." },
     file("Ask rules", rules, "The rules that answer some of Claude's questions, once you accepted them."),
