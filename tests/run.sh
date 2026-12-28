@@ -5648,6 +5648,17 @@ is "Check all from a problem keeps its button lit" 1 "$(sso capture-pane -p | gr
 sso send-keys Down; sleep 1; sso send-keys Enter; until_cap "$SSO" o '*▾ Problems 2*'
 is "and an Enter fixes the first one alone" "errors,g,Auto" \
     "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
+# another client takes a setting out of its group while its words are open: they stay about that setting
+sst set -g @cockpit_panel_effort high
+sleep 1; sso send-keys Tab Enter; sleep 1
+sso send-keys Down Down Down Right; until_cap "$SSO" o '*▾ Changed by you*Panel effort*'
+sso send-keys Down Down; until_cap "$SSO" o '*▎*Panel effort*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▎ high*'
+sso send-keys Up Up; until_cap "$SSO" o '*▎ low*'; sst set -gu @cockpit_panel_effort; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*has another value by now*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
+is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
+    "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
 sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'

@@ -117,26 +117,24 @@ enum Act {
     ResetAll,
     /// Reads every value again and shows what is wrong.
     Check,
-    /// Shows the command of the misspelt option named, before the setting that it means takes it.
-    ShowMeant(&'static Setting, String, String),
     /// Closes the screen.
     Close,
     Back,
 }
 
-/// What is open.
+/// What is open. A view about a setting holds it: the chosen row can be another one after a read.
 enum View {
     List,
     /// A row's text alone.
     Whole,
     /// The value of tmux.conf that the saved one hides, beside it.
-    Both,
+    Both(&'static Setting),
     /// The words of a setting, and the chosen one.
-    Words(usize),
-    /// A box, and its cursor.
-    Box(String, usize, Option<String>),
+    Words(&'static Setting, usize),
+    /// A box, its cursor, and the misspelt option as in a command.
+    Box(&'static Setting, String, usize, Option<String>),
     /// A command, before it is saved, and the misspelt option that has it now, if one does.
-    Command(String, Option<String>),
+    Command(&'static Setting, String, Option<String>),
     /// What a button said, whole.
     Answer(Result<String, String>),
     /// What a reset of all changes.
@@ -175,8 +173,8 @@ struct Screen {
     /// Places to tap in place of keys.
     tablet: bool,
     view: View,
-    /// The button that was lit, and where: see [`Screen::lit`].
-    light: Option<(Spot, usize)>,
+    /// The name of the button that was lit, and where: see [`Screen::lit`].
+    light: Option<(Spot, &'static str)>,
     /// The first line of a text that is longer than its room.
     top: usize,
     /// Whether the last line of the command was on screen: before that it cannot be saved.
@@ -192,7 +190,7 @@ struct Screen {
 /// A row by the group it stands in and its own name, as its number changes with the values.
 type Place = (&'static str, String);
 
-/// The view and the row that buttons belong to.
+/// The view and the row, or the setting it holds, that buttons belong to.
 type Spot = (std::mem::Discriminant<View>, Place);
 
 /// What a second Enter or tap must not answer unread: the view, whether its command was read to the end, the
@@ -263,11 +261,19 @@ impl Screen {
         (std::mem::discriminant(&self.view), self.read, self.tries, self.pick.help.is_some())
     }
 
-    /// The setting that is chosen.
+    /// The setting that the open view is about.
+    fn held(&self) -> Option<&'static Setting> {
+        match self.view {
+            View::Both(s) | View::Words(s, _) | View::Box(s, ..) | View::Command(s, ..) => Some(s),
+            View::List | View::Whole | View::Answer(_) | View::All(_) => None,
+        }
+    }
+
+    /// The setting of the open view, as it was read last. The list and a row's text are about the chosen row.
     fn entry(&self) -> Option<&Entry> {
-        match self.chosen()? {
-            Node::Setting(i, _) => self.all.get(i),
-            _ => None,
+        match (&self.view, self.chosen()) {
+            (View::List | View::Whole, Some(Node::Setting(i, _))) => self.all.get(i),
+            _ => self.held().and_then(|s| self.all.iter().find(|e| e.option == s.option)),
         }
     }
 
@@ -276,21 +282,21 @@ impl Screen {
     }
 
     fn spot(&self) -> Spot {
-        (std::mem::discriminant(&self.view), self.place(self.pick.sel))
+        let place = self.held().map_or_else(|| self.place(self.pick.sel), |s| ("", s.name.into()));
+        (std::mem::discriminant(&self.view), place)
     }
 
-    /// The lit button. A light belongs to the view and the row it was set on: anywhere else the first button is
-    /// lit, or Cancel where the first one changes many settings. It is never past the last button.
+    /// The lit button. A light belongs to the view and the row it was set on: anywhere else, and when its
+    /// button is gone, the first button is lit, or Cancel where the first one changes many settings.
     fn lit(&self) -> usize {
-        let lit = match &self.light {
-            Some((at, i)) if *at == self.spot() => *i,
-            _ => usize::from(matches!(self.view, View::All(_))),
-        };
-        lit.min(self.buttons().len().saturating_sub(1))
+        let light = self.light.as_ref().filter(|(at, _)| *at == self.spot());
+        light
+            .and_then(|(_, name)| self.buttons().iter().position(|b| b.name == *name))
+            .unwrap_or_else(|| usize::from(matches!(self.view, View::All(_))))
     }
 
     fn light(&mut self, i: usize) {
-        self.light = Some((self.spot(), i));
+        self.light = self.buttons().get(i).map(|b| (self.spot(), b.name));
     }
 
     /// Forgets the light of a row that was left, so it is not there again on the way back.
@@ -303,7 +309,7 @@ impl Screen {
     /// To the list, or from a command to the box with its text.
     fn back(&mut self) {
         let to = match &self.view {
-            View::Command(text, from) => View::Box(text.clone(), text.len(), from.clone()),
+            View::Command(s, text, from) => View::Box(s, text.clone(), text.len(), from.clone()),
             _ => View::List,
         };
         self.show(to);
@@ -373,7 +379,7 @@ impl Screen {
                 self.reset_all(&mut all);
             }
             (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, "Back", String::new())),
-            (View::Both, Some(e), Some(s)) => {
+            (View::Both(_), Some(e), Some(s)) => {
                 all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
                 all.extend(self.reset(e).map(|b| Button {
                     name: "Use the one from tmux.conf",
@@ -381,14 +387,14 @@ impl Screen {
                 }));
                 all.push(button(Act::Show(self.change(e, s)), "Change", "Another value, saved here.".into()));
             }
-            (View::Words(at), _, Some(s)) => {
+            (View::Words(_, at), _, Some(s)) => {
                 all.extend(s.allowed.words().get(*at).map(|(word, _)| {
                     let line = format!("Saves {word}. It counts {when}.");
                     button(Act::Make(Do::Set(s.option, word.to_string())), "Use it", line)
                 }));
                 all.push(cancel());
             }
-            (View::Box(text, _, from), _, Some(s)) if s.change == Change::AfterShowing => {
+            (View::Box(_, text, _, from), _, Some(s)) if s.change == Change::AfterShowing => {
                 all.push(button(
                     Act::GoOn(s, text.clone(), from.clone()),
                     "Go on",
@@ -396,7 +402,7 @@ impl Screen {
                 ));
                 all.push(cancel());
             }
-            (View::Box(text, ..), _, Some(s)) => {
+            (View::Box(_, text, ..), _, Some(s)) => {
                 let make = Act::Make(Do::Set(s.option, text.clone()));
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
                 all.push(cancel());
@@ -404,7 +410,7 @@ impl Screen {
             (View::Command(..), ..) if !self.read => {
                 all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
             }
-            (View::Command(text, from), _, Some(s)) => all.extend(self.sure(s, text, from.as_ref())),
+            (View::Command(s, text, from), ..) => all.extend(self.sure(s, text, from.as_ref())),
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
@@ -444,16 +450,16 @@ impl Screen {
     }
 
     /// Where Change leads.
-    fn change(&self, e: &Entry, s: &Setting) -> View {
+    fn change(&self, e: &Entry, s: &'static Setting) -> View {
         let words = s.allowed.words();
         if e.hides.is_some() && matches!(self.view, View::List) {
-            View::Both
+            View::Both(s)
         } else if words.is_empty() {
             let text = e.raw.clone().unwrap_or_default();
             let end = text.len();
-            View::Box(text, end, None)
+            View::Box(s, text, end, None)
         } else {
-            View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
+            View::Words(s, words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
         }
     }
 
@@ -491,14 +497,13 @@ impl Screen {
             Act::Show(view) => self.show(view),
             Act::ResetAll => self.list_all(),
             Act::Check => self.check_all(),
-            Act::ShowMeant(s, from, command) => self.show_meant(s, from, command),
             Act::Make(change) => self.todo = Some(change),
             Act::GoOn(s, text, from) => match saved::not_taken(s.option, &text) {
                 Some(why) => {
                     self.said = Some(Err(why));
                     self.tries += 1;
                 }
-                None => self.show(View::Command(text, from)),
+                None => self.show(View::Command(s, text, from)),
             },
         }
         false
@@ -527,17 +532,6 @@ impl Screen {
     fn light_check(&mut self) {
         let at = self.buttons().iter().position(|b| matches!(b.act, Act::Check));
         self.light(at.unwrap_or(0));
-    }
-
-    /// Shows the command of a misspelt option on the row of the setting it means, before it is saved.
-    fn show_meant(&mut self, s: &'static Setting, from: String, command: String) {
-        let inner = TREE.iter().flat_map(|g| g.inside.iter().map(move |i| (g, i)));
-        match inner.into_iter().find(|(_, i)| i.name == s.group) {
-            Some((g, i)) => self.go_into(&[g.name, i.name]),
-            None => self.go_into(&[s.group]),
-        }
-        self.go_back(&(s.group, s.name.into()));
-        self.show(View::Command(command, Some(from)));
     }
 
     /// The whole tree again, with these groups open.
@@ -575,9 +569,13 @@ impl Screen {
             }),
         };
         self.tries += 1;
-        // the list of a reset of all is of the values from before
-        if done.is_ok() || matches!(self.view, View::All(_)) {
-            self.show(View::List);
+        match &self.view {
+            // the box shows the value of now, and what it saves is no longer what the misspelt option has
+            View::Command(s, text, _) if done.is_err() => self.show(View::Box(s, text.clone(), text.len(), None)),
+            // the list of a reset of all is of the values from before
+            View::All(_) => self.show(View::List),
+            _ if done.is_ok() => self.show(View::List),
+            _ => {}
         }
         let done = done.map(|t| t.trim_end().to_string());
         self.said = Some(match self.read() {
@@ -590,22 +588,12 @@ impl Screen {
         });
     }
 
-    /// Reads every value again. The light stays on its row, or goes to the next one when that is gone.
+    /// Reads every value again. A chosen row that is gone gives way to its group, never to another setting.
     fn read(&mut self) -> Result<(), String> {
         let place = self.place(self.pick.sel);
-        let after = self.parent(self.pick.sel).map_or(0, |p| self.pick.sel - p);
         (self.all, self.wrong, self.saw) = read()?;
         self.list();
         self.go_back(&place);
-        if self.place(self.pick.sel) != place {
-            let (group, is) = (self.pick.sel, |s: &Self, at| {
-                s.parent(at) == Some(s.pick.sel) && !s.nodes[at].only_read()
-            });
-            self.pick.sel = [group + after, group + after.saturating_sub(1)]
-                .into_iter()
-                .find(|&at| at < self.nodes.len() && is(self, at))
-                .unwrap_or(group);
-        }
         Ok(())
     }
 
@@ -800,19 +788,19 @@ impl Screen {
         false
     }
 
-    /// What the chosen row is, in lines of `w`.
+    /// What the setting of the open view is, or else the chosen row, in lines of `w`.
     fn about(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
         let (value, meta, needs) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.needs));
-        let e = match self.chosen() {
-            Some(Node::Group(g, _)) => return many(&format!("{}: {}", g.name, g.about), w, "", value),
-            Some(Node::Stray(i, _)) => {
+        let e = match (self.entry(), self.chosen()) {
+            (Some(e), _) => e,
+            (_, Some(Node::Group(g, _))) => return many(&format!("{}: {}", g.name, g.about), w, "", value),
+            (_, Some(Node::Stray(i, _))) => {
                 let f = &self.wrong[i];
                 let mut out = many(&format!("! {} {}: {}.", f.option, f.wrong, f.right), w, "", needs);
                 out.extend(many(&format!("Now: {}", super::or_unset(&f.now)), w, "", value));
                 return out;
             }
-            Some(Node::Setting(i, _)) => &self.all[i],
-            Some(Node::Found(..) | Node::Gap) | None => return vec![],
+            _ => return vec![],
         };
         let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
         if let Some(f) = self.wrong(e) {
@@ -967,9 +955,8 @@ impl Screen {
         };
         let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
         let (mut lines, mut at) = draw(&self.buttons(), self.lit());
-        if let View::Command(text, from) = &self.view
+        if let View::Command(s, text, from) = &self.view
             && !self.read
-            && let Some(s) = self.entry().and_then(|e| e.setting)
         {
             // Save takes no row of the text when it comes
             let more = draw(&self.sure(s, text, from.as_ref()), 0).0.len();
@@ -1001,7 +988,7 @@ impl Screen {
         let mut info = match &self.view {
             View::All(_) => vec![],
             View::Answer(said) => answer(th, said, w),
-            View::Command(text, _) if text.is_empty() => {
+            View::Command(_, text, _) if text.is_empty() => {
                 let now = e.map_or("", |e| &e.now);
                 many(
                     &format!("Nothing is typed, so this takes the command out. Now: {now}"),
@@ -1010,14 +997,14 @@ impl Screen {
                     value,
                 )
             }
-            View::Command(text, _) => whole(text, w, value),
+            View::Command(_, text, _) => whole(text, w, value),
             _ => self.about(th, w),
         };
         let mut main = vec![];
         match &self.view {
-            View::Both => {
+            View::Both(s) => {
                 if let Some(e) = e
-                    && let (Some(conf), Some(s)) = (&e.hides, e.setting)
+                    && let Some(conf) = &e.hides
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
@@ -1025,18 +1012,17 @@ impl Screen {
                     main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
                 }
             }
-            View::Words(at) => {
-                let s = e.and_then(|e| e.setting);
-                for (i, (word, means)) in s.map(|s| s.allowed.words()).unwrap_or_default().iter().enumerate() {
+            View::Words(s, at) => {
+                for (i, (word, means)) in s.allowed.words().iter().enumerate() {
                     let now = e.is_some_and(|e| e.raw.as_deref() == Some(*word)).then_some("now");
-                    let default = s.is_some_and(|s| s.default == *word).then_some("the default");
+                    let default = (s.default == *word).then_some("the default");
                     let notes: Vec<&str> = [*means].into_iter().filter(|m| !m.is_empty()).chain(now).chain(default).collect();
                     let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
                     let line = format!("{cur} {word:<9}{}", notes.join(", "));
                     main.push(Line::styled(th.g.trunc(line.trim_end(), w), st));
                 }
             }
-            View::Box(text, cur, _) => {
+            View::Box(_, text, cur, _) => {
                 if e.is_some_and(|e| e.raw.is_none()) {
                     info.extend(many("A part of the value now is hidden, so the box starts empty.", w, "", meta));
                 }
@@ -1127,7 +1113,7 @@ impl Screen {
             View::List => String::new(),
             View::All(_) => "Reset all: what would change".into(),
             View::Answer(_) => "What it did".into(),
-            _ => self.place(self.pick.sel).1,
+            _ => self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()),
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
         if matches!(self.view, View::List) {
@@ -1148,7 +1134,7 @@ impl Screen {
         } else {
             let (info, mut main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
-            if let View::Box(text, cur, _) = &self.view {
+            if let View::Box(_, text, cur, _) = &self.view {
                 // a text longer than its room is shown up to the cursor's line
                 let at = typed(&th.g, text, *cur, w, Style::new(), Style::new()).1;
                 let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
@@ -1208,11 +1194,10 @@ impl Screen {
             return false;
         }
         let (n, room) = self.page_room(th, area);
-        let words = self.entry().and_then(|e| e.setting).map_or(0, |s| s.allowed.words().len());
         match (&mut self.view, k.code) {
-            (View::Words(at), KeyCode::Up) => *at = at.saturating_sub(1),
-            (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
-            (View::Box(text, cur, _), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
+            (View::Words(_, at), KeyCode::Up) => *at = at.saturating_sub(1),
+            (View::Words(s, at), KeyCode::Down) => *at = (*at + 1).min(s.allowed.words().len().saturating_sub(1)),
+            (View::Box(_, text, cur, _), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
                 edit(text, cur, k, ctrl, false);
                 // an Enter after it is meant for the text
                 self.light = None;
@@ -1274,7 +1259,7 @@ impl Screen {
             let (_, main) = self.page(th, usize::from(area.width).saturating_sub(2));
             let (n, room) = self.page_room(th, area);
             let first = area.y + 2 + n.min(room) as u16 + 1;
-            if let View::Words(at) = &mut self.view
+            if let View::Words(_, at) = &mut self.view
                 && (first..first + main.len() as u16).contains(&m.row)
             {
                 *at = usize::from(m.row - first);
@@ -1304,7 +1289,7 @@ impl Screen {
     }
 
     fn paste(&mut self, text: &str) {
-        if let View::Box(to, cur, _) = &mut self.view {
+        if let View::Box(_, to, cur, _) = &mut self.view {
             self.said = None;
             put(to, cur, &pasted(text, false));
             self.light = None;
@@ -1337,7 +1322,7 @@ fn fix(f: &Found) -> Option<Button<Act>> {
             Some(button(make, "Use the default", line(s, s.default)))
         }
         Fix::Meant(s) if s.change == Change::AfterShowing => {
-            let show = Act::ShowMeant(s, f.option.clone(), f.now.clone());
+            let show = Act::Show(View::Command(s, f.now.clone(), Some(f.option.clone())));
             let what = format!("Shows the whole command before {} takes it.", s.name);
             Some(button(show, "Use the right name", what))
         }
