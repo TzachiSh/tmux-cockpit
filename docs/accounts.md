@@ -415,7 +415,7 @@ the marks too (#2969). The other claude's `SessionEnd` drops them as well, with 
 claude name. A pane keeps one `loaded` mark, so the mod of the claude in front writes it again at its
 next model request, with a prompt or in a turn that goes on, and that claude's switch goes through the
 mod. A `/clear`, `/resume` or compact keeps the process, and the bill holds. Once the bill is gone, the
-tile and auto mode go by the pane's login account, and `acct-note` files the status line's reading
+tile and auto mode go by the pane's login account, and the status line files its reading
 under it again, where a pane with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process

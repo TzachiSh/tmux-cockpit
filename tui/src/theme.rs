@@ -176,6 +176,8 @@ pub struct Glyphs {
     /// #301: an agent whose process is gone; the board's, never a hook state
     pub ended: &'static str,
     pub review_pending: &'static str,
+    /// an open panel
+    pub panel: &'static str,
     pub review_sent: &'static str,
     /// #313: the subagent badge on a list row; nerd-font's nf-oct-workflow in the nerd tier
     pub sub: &'static str,
@@ -276,6 +278,7 @@ impl Glyphs {
             ended: "◌",
             review_pending: "◆",
             review_sent: "↵",
+            panel: "▣",
             // U+2726, one cell, never followed by U+FE0F
             sub: "\u{2726}",
             active: "▎",
@@ -343,6 +346,7 @@ impl Glyphs {
             ended: "~",
             review_pending: "#",
             review_sent: "<",
+            panel: "P",
             sub: "&",
             active: ">",
             enter: "<",

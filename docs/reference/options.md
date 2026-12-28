@@ -12,7 +12,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 |--------|---------|------|
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
 | `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
-| `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, panel, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
+| `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/accounts.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
@@ -20,7 +20,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate` or `writes`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
-| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
+| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
 | `@cockpit_panel_effort` | `medium` | the panel's `claude -p --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Read by `scripts/cockpit-panel` at each open, so setting it needs no reload, and handed to the binary as `COCKPIT_PANEL_EFFORT`. It also picks how much a local Explain reads. Which levels a model takes depends on the model |
 | `@cockpit_panel_history_keep` | `50` | how many of the newest [written prompts](../panel.md#the-history-of-written-prompts) the panel keeps. Read when the panel opens. A value that is not a whole number of 1 or more deletes nothing, and the panel says so |
 | `@cockpit_md_view` | `on` | `cockpit-tui view` shows markdown rendered, and code and other text files numbered, and highlighted when the language is known. With `off`, a clicked file and the file browser's `↵` go to the editor instead, for every file. Read by `scripts/tmux-open-path` at the click |
@@ -41,8 +41,13 @@ already makes, and each board pulls its next tick forward. See "Push wakeups" in
 
 Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_title`,
-`@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
+`@cockpit_role` (a pane's own name, which `cockpit-tui name` writes),
+`@cockpit_role_by` (the claude that set it, unset for a name the user set, #3064),
+`@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
+it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
+`@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
+panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
@@ -51,7 +56,8 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 `@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
 `cockpit-tui panes` finds it, #2746),
 `@cockpit_restarted` (the process `cockpit-tui resume restart` started in the pane, which the
-next `SessionStart` reads for its start note and unsets, #2671),
+next `SessionStart` reads for its start note and unsets, #2671; until then a name still means the pane's
+session, #3064),
 `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
@@ -76,14 +82,13 @@ describes.
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |
 | `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
-| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note of a resumed or cleared session names as the command that lists its mail (#2672). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
+| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note names as the command that lists the mail (#2672) and that names the pane (#3064). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
 | `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the `claude` binary cockpit runs: the panel's call, the accounts and restart commands, the agents lookup of the board and the info screen, and the poller's read. Unset or empty is `claude` on `PATH`. The poller reads it from the tmux server's environment |
 | `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
 | `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps. `low` has none, `medium` 0.15 USD and 90 s, `high` and up 0.50 USD and 300 s. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
-| `COCKPIT_PANEL_NOTES` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the folder the panel wrapper writes its last line to instead of a `display-message`, a success in the file `said`, a failure in `failed` (#2613). Unset (`prefix f`), the message goes to the status line |
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label. Anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log, as does one whose `label` exits 3, the agent list unread |
 | `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it. The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |

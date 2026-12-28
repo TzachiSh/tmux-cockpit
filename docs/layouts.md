@@ -425,7 +425,9 @@ on top.
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
   `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
   name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
-  pane's index, folder, `@cockpit_role` (cleaned as the board shows it) and what it runs,
+  pane's index, folder, `@cockpit_role` (cleaned as the board shows it), whether an agent set it (`role_agent`, #3064),
+  its description (`desc`, #3064)
+  and what it runs,
   by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
@@ -513,7 +515,7 @@ on top.
   - anything else `null`, a shell to a restore.
 
   No pane contents, and of the environment only the names in a wrapper's note. Cockpit's own
-  popups are left out, by the first field of the listing's rows, not a `-f` filter (#1248,
+  panes, such as its popups, are left out, by the first field of the listing's rows, not a `-f` filter (#1248,
   #2718).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
   permission mode, but not every launch flag. Two of the cases where it does not restore the
@@ -725,8 +727,10 @@ on top.
   session, `cockpit.tmux` names it to the first client, and with no session `tm` offers it
   ([tm and layout saves](#tm-and-layout-saves)).
   `layout list` and the saves picker list every save, the `exit` ones too.
-- **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
-  tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One tmux per save.** tmux 3.8 writes `#{window_layout}` as JSON (`{"V":2,...}`): a save is for
+  the tmux that wrote it. The save keeps only the panes it lists in that text: a pane of cockpit's own is
+  taken out, floating or tiled, and a tiled one's space goes to the pane beside it. When it was the active pane, the pane active before it is saved as the active one
+  (#3062).
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
   `args`, `args_fault` or `left_out` in a Claude pane's `run`). A save of another schema
   cannot be read: `layout list` says so on its line, and a save does not take it for the newest
@@ -936,7 +940,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   refused, and the line names the pane and its claude first: `<session>:<window>.<pane>, claude
   <id>: whether it runs cannot be told: <why>` (#2718).
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
-  pane <name>` keeps one owner.
+  pane <name>` keeps one owner. The two are compared as Name this pane does, without regard to
+  case, spaces, `-` and `_`.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
   tmux's `no server running on` or `error connecting to … (No such file or directory)`):
   starting one loads the user's tmux.conf first, which can make sessions of its own.
@@ -1036,7 +1041,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
-  (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
+  (the splits go on), `role "<name>" not set on %N: tmux: …`, or `: the name <name> is taken by <that pane>` for one taken since the restore looked (#3064), and a new session whose saved
   layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
   2 s, its note is `tmux did not answer <command> in 2 s; it may still do it` in place of tmux's
   words, as tmux may still make it (#2695), and a pane's line says what may be there, as above.

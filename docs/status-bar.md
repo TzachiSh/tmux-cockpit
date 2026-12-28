@@ -34,6 +34,8 @@ happening.
   - the path;
   - the branch;
   - on a split window, `[z]` (`[u]` while zoomed).
+- **On its left, after the corner, it shows the pane's name and description** when it has one of
+  them (#3064), in what the path and the branch leave, and nothing under 8 columns.
 - **A floating pane's border ends in `[x]`,** active or not, and a click on it closes that pane
   (#3011). An idle shell, or a pane whose program has ended, closes at once. Anything else asks
   first, as the menu's [Kill pane](pickers-and-menus.md#prefix--a-the-menu) does. On a narrow pane
@@ -43,6 +45,8 @@ happening.
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
   name when it has one.
+- **`▣ panel` says that the pane's panel is open,** with what its call does
+  ([the panel](panel.md)).
 - **Kill pane and Close window are menu rows,** each with a confirm that names every
   agent it ends ([The menu](pickers-and-menus.md#prefix--a-the-menu)).
 
@@ -101,7 +105,7 @@ own light or dark set:
   own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: error is magenta, so it
   never shares yellow with running.
-- The board, the panel and the pickers run in popups, which cannot ask the
+- The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): light when its terminal reports a
   light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
@@ -193,7 +197,11 @@ tabs all reading `claude`:
  Color scheme for code … ●     Openvpn setup with voi… ○     build ○
 ```
 
-An agent with no session name yet shows its **folder's name**: `@cockpit_folder`,
+A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
+place of the session's name, after the pane's name
+([reference/states.md](reference/states.md#a-pane-an-agent-named)).
+
+An agent with neither shows its **folder's name**: `@cockpit_folder`,
 which the session hook publishes from the folder `cockpit-tui workdir` names, else
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a

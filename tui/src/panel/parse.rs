@@ -233,6 +233,35 @@ pub fn fix(out: &str) -> Reply {
     question(o).unwrap_or_else(|| Reply::Text(unesc(o)))
 }
 
+/// A value the model proposes for a template: its text, a name and a question.
+pub struct Value {
+    pub text: String,
+    pub name: String,
+    pub question: String,
+}
+
+/// The template form's `p` (#2922): the values, none for `<none/>`, or `None` for a reply that is
+/// neither. A field that is missing is empty.
+pub fn values(out: &str) -> Option<Vec<Value>> {
+    let o = unfence(out.trim());
+    let (mut all, mut at) = (vec![], 0);
+    while let Some(t) = find_open(o, at, "value", "", false, false) {
+        let Some((b, next)) = body(o, &t, "value", false) else { break };
+        let field = |name| {
+            let t = find_open(b, 0, name, "", false, false);
+            t.and_then(|t| body(b, &t, name, false))
+                .map_or(String::new(), |(f, _)| unesc(f.trim()))
+        };
+        all.push(Value {
+            text: field("text"),
+            name: field("name"),
+            question: field("question"),
+        });
+        at = next;
+    }
+    (!all.is_empty() || find_open(o, 0, "none", "", false, true).is_some()).then_some(all)
+}
+
 /// Explain: a question, or the answer with any `<prompt>` for the agent split out.
 pub fn explain(out: &str) -> Reply {
     let o = unfence(out.trim());

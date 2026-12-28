@@ -635,6 +635,18 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             ]);
             b.footer = pills(&pill);
         }
+        View::Busy if app.asks_values() => {
+            let model = app.values_model();
+            let spin = g.spin[(tick as usize) % g.spin.len()];
+            let what = format!("{spin} finding the values {d} {model} {d} {}s", tick / 10);
+            b.lines.extend(many(&what, w, "", Style::new().fg(th.running)));
+            b.lines.push(plain(""));
+            let hidden = app.form.as_ref().map_or(0, |f| f.sent().1);
+            b.lines
+                .extend(many(&format!("sent: the text and its folder, {hidden} hidden"), w, "", meta));
+            b.lines.push(styled(format!("times out at {} s", app.timeout.as_secs()), meta));
+            b.footer = pills(&[help, ("esc", "cancel")]);
+        }
         View::Busy => {
             let frames = g.spin;
             let (model, why) = run.map_or(("", ""), |r| (r.model.as_str(), r.why.as_str()));
@@ -974,9 +986,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // the footer has no room for every key
             let how = if app.tablet { "" } else { "  (g switches)" };
             b.head.push(styled(th.g.trunc(&format!("for: {}{how}", f.owner.whom()), w), meta));
+            // said before the first p: a call sends text away and costs money
+            if f.from.is_none() {
+                let p = format!("p sends the text and its folder to {}, known secrets hidden", app.values_model());
+                b.head.extend(many(&p, w, "", meta));
+            }
             b.head.push(plain(""));
             if f.rows.is_empty() {
-                b.lines = many("no values yet: a adds one from the text", w, "", meta);
+                b.lines = many("no values yet: a adds one from the text, p asks for them", w, "", meta);
             }
             for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
                 let here = i == f.sel;
@@ -1012,6 +1029,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[
                 ("^S", save.as_deref().unwrap_or("save")),
                 ("a", "add a value"),
+                (if f.from.is_none() { "p" } else { "" }, "find values"),
                 (some("space"), "on or off"),
                 (some(g.key_enter), "edit"),
                 (some("d"), "drop"),
@@ -1427,6 +1445,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("space", "make it a place, or leave it as text"),
             s(ret, "edit its name, question and default"),
             s("a", "add a value from the text"),
+            s("p", "ask the model for the values of a new template"),
             s("d", "drop it from the list"),
             s("n", "name the template, and say what it is for"),
             s("g", "for every project, or only for this pane's"),
@@ -1526,7 +1545,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
-    let w = area.width.saturating_sub(4) as usize;
+    // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
+    let w = area.width as usize;
     let all = (area.height as usize).saturating_sub(2);
     // the buttons go first: the big pair 3 rows tall only while the body keeps half the rows
     let pad = |b: &Body| {
@@ -1596,15 +1616,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         .label
         .as_ref()
         .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
-    let (title, ind) = titles(th, &name, ind, (area.width as usize).saturating_sub(2));
+    let name = if app.closed { format!("{name} {d} closed") } else { name };
+    let (title, ind) = titles(th, &name, ind, w);
     let mut block = Block::new()
-        .borders(Borders::ALL)
+        .borders(Borders::TOP | Borders::BOTTOM)
         .border_set(th.g.round)
         .border_style(Style::new().fg(th.label))
         .title(Line::from(Span::styled(title, Style::new().fg(th.accent))));
     let mut copy = None;
     if !app.tablet {
-        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), (area.width as usize).saturating_sub(2), 2);
+        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
         copy = copy_hint(&foot, area).filter(|_| app.click);
         block = block.title_bottom(foot);
     }
@@ -1613,11 +1634,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
-    };
     let (tops, top_hits) = up;
     let high = Rect {
         height: (tops.len() as u16).min(inner.height),
@@ -1716,7 +1732,7 @@ fn copy_hint(foot: &Line, area: Rect) -> Option<Hit> {
         .position(|s| s[0].content == "x" && s[1].content == " copy ")?;
     let left: usize = foot.spans[..i].iter().map(Span::width).sum();
     Some(Hit {
-        at: Rect::new(area.x + 1 + left as u16, area.bottom() - 1, "x copy".len() as u16, 1),
+        at: Rect::new(area.x + left as u16, area.bottom() - 1, "x copy".len() as u16, 1),
         tap: Tap::Key(KeyEvent::from(KeyCode::Char('x'))),
     })
 }
@@ -1796,15 +1812,26 @@ pub fn run(app: &mut App) {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
+    let mut sign = "";
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         app.launch(&call);
         app.poll();
+        if sign != app.sign() {
+            sign = app.sign();
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Sign(sign));
+            }
+        }
+        if crate::push::pane_closed() {
+            app.pane_closed();
+        }
         // held in memory as it is after each event, written only by a hangup or the exit
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
+        app.unhid_held();
         if app.quit {
             break;
         }

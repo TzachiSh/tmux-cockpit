@@ -3,8 +3,9 @@
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
-//! new session's inbox to the old one's (#2676). A SessionStart of resume or clear plans the start
-//! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672). It names one
+//! new session's inbox to the old one's (#2676). A SessionStart plans the start
+//! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
+//! prompt after a branch change the reminder ([`crate::msg::Reminder`], #3064). It names one
 //! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
@@ -90,13 +91,33 @@ impl Plugin for Session {
         // new process is one the hook names and the pane's @cockpit_claude_pid does not. An unread
         // CLAUDE_PID names none, and is never taken for a new one. #2671: a new process in a pane
         // `resume restart` marked was restarted in place by cockpit.
+        // #3064: each start says the pane's name too, a compaction's as well, since the note before
+        // it is no longer in the context. A claude -p gets none, as it names no pane.
         let note = match &ev.body {
-            Body::SessionStart(e) if matches!(e.source, Some("resume" | "clear")) => {
+            Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear" | "compact" | "fork")) => {
                 let new_process = e.source == Some("resume") && matches!(&seen.claude, Some(Some(p)) if *p != had.pid);
+                let named = cx
+                    .claude_pid
+                    .filter(|p| !crate::name::prints(p))
+                    .map(|_| session::named(&seen, &had));
                 seen.sid.as_deref().and_then(crate::msg::sid_hex).map(|me| crate::msg::Note {
                     me,
                     new_process,
                     by_cockpit: new_process && had.restarted == Some(true),
+                    mail: matches!(e.source, Some("resume" | "clear")),
+                    named,
+                    desc: session::desc(&seen, &had),
+                })
+            }
+            _ => None,
+        };
+        // #3064: a prompt on another branch than the description's says so once
+        let remind = match &ev.body {
+            Body::UserPromptSubmit(_) if session::desc(&seen, &had).is_some() => {
+                session::moved(&seen, &had).map(|(was, now)| crate::msg::Reminder {
+                    named: session::named(&seen, &had),
+                    was,
+                    now,
                 })
             }
             _ => None,
@@ -105,6 +126,9 @@ impl Plugin for Session {
             files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             note,
+            // its write, once the line is out
+            calls: u32::from(remind.is_some()),
+            remind,
             ..Effects::default()
         })
     }

@@ -92,8 +92,8 @@ in cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
 (`$XDG_STATE_HOME`, else `~/.local/state`), or `COCKPIT_LOG` when it is set,
 by `tui_log` in `scripts/lib/xdg.sh` (#2699). Under Claude Code's env scrub a
 hook names it only once `scrub_state` took the tmux server's folder
-(`hook_log` in `scripts/lib/hook.sh`): agent-context's hooks take none, so they
-log only to a `COCKPIT_LOG` already in their environment. Each line starts with
+(`hook_log` in `scripts/lib/hook.sh`): agent-context takes none, so its verb
+logs only to a `COCKPIT_LOG` already in their environment. Each line starts with
 the time in microseconds since 1970, which `date -d @$((<stamp> / 1000000))`
 reads. The lines:
 - `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
@@ -115,7 +115,8 @@ reads. The lines:
   `server read` (a save's read of the server's start and kept count), `last
   read` (`layout last`'s read of the last save's record), `session listing` (a
   restore's list of sessions), `restore panes` (a restore's list of the panes of
-  the session it writes to) and `buffer listing` (the login window's check of
+  the session it writes to), `named panes` and `pane names` (the panes, then each one's own
+  name, for Name this pane and the pane verb) and `buffer listing` (the login window's check of
   tmux's paste buffers, #2785). A read not named here leaves no line when cut,
   as the heal's list of gone panes and the folder read at a session's end do.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
@@ -146,7 +147,7 @@ changing. A hook whose cockpit-tui never ran writes no line: a binary that is
 missing, older than the plugin or on another hook ABI is said on the tmux
 client alone. A hook that Claude Code's timeout killed writes none either
 (#2711), and neither does a session or sub verb that found no tmux server, as
-it had no work. acct-note's read of the account options keeps no kind, so it
+it had no work. The status line's read of the account options keeps no kind, so it
 still writes `failed` there. A state write that a cut leaves unknown after
 three calls, each checked by its mark
 ([A busy tmux server](#a-busy-tmux-server), below), fails the verb, which
@@ -264,7 +265,7 @@ then says the resume closed its pane at once. The load hint's one-shot in `cockp
 the rest of the hook and left the restore undecided, so every automatic save skipped until the
 next session change (#2774). A cut in the one-shot's `if-shell -F` test shows no line, but
 both sets land and the one-shot goes, so the user is not told of the save, which the saves
-picker still lists. `scripts/agent-context` carries `-q` on each set of
+picker still lists. The status line (`tui/src/hook/statusline.rs`) carries `-q` on each set of
 `@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
 set, so a cut name ends only that set and the retest writes (#747). `put` in
 `tui/src/panestate.rs` carries `-q` on every set and unset of a window's, a session's and the
@@ -345,8 +346,6 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
   roles again without the client's theme, so that board draws dark.
-- `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
-  one call.
 
 **A busy or paused tmux server cuts the pane listing.**
 A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout

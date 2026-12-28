@@ -1,5 +1,5 @@
 // The send tool (hooks/send.js, #1583): what it registers at the start, which sends it refuses
-// before scripts/cockpit-msg runs, what it hands cockpit-msg, the wake it sends from the three
+// before scripts/cockpit-msg runs, what it hands cockpit-msg, the wake it sends from the four
 // lines a send prints, and how each failure reads to the model. Each hook a test registers stands
 // for the engine beneath the mod: the session's id, its store, its start, the tool's registration,
 // the process run and the delivery to the receiver.
@@ -21,13 +21,15 @@ const MSG_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00'
 // The board's fetch line names cockpit-msg's path as one shell word, and its read (#1751,
 // docs/reference/states.md).
 const FETCH = `'/opt/cockpit plug/scripts/cockpit-msg' read --session ${TO} ${MSG_ID}`
+// The sender as the board says it: its name and always its id (#3064).
+const FROM = `Scout (${ME_HEX})`
 const LINE =
-  `Message from ${ME_HEX}: the tests pass. To read it, run the shell command \`${FETCH}\`.`
+  `Message from ${FROM}: the tests pass. To read it, run the shell command \`${FETCH}\`.`
 const NOT_STORED = 'The message was not stored.'
 const SCHEMA = {
   type: 'object',
   properties: {
-    to: { type: 'string', description: "The receiver's session id, as cockpit-msg who lists it." },
+    to: { type: 'string', description: "The receiver's name, or its session id, as cockpit-msg who lists them." },
     summary_file: { type: 'string', description: 'The absolute path of the summary file.' },
     body_file: { type: 'string', description: 'The absolute path of the body file.' },
   },
@@ -47,11 +49,9 @@ const DESCRIBED = new RegExp(
     ) +
     '`[^`]*/\\.\\./\\.\\./scripts/cockpit-msg`' +
     esc(
-      ' with the one argument `who`. Each line it prints is a session id, its branch, ' +
-        'its folder and its label, split by tabs, and an older board leaves the label out. ' +
-        'The label is the name cockpit gives the pane in its messages. It only helps you find ' +
-        'a session, and two panes can share one, so it is no address. Give `to` as the ' +
-        'session id that opens a line. Write the summary, one line, and the body to two files ' +
+      ' with the one argument `who`. Each line it prints is a name, what that session does ' +
+        'now, its project, its folder and its session id, split by tabs. Give `to` as the name, ' +
+        'or as the session id when the name is empty. Write the summary, one line, and the body to two files ' +
         "first. The board refuses a summary it cannot take, and the tool's error names why. A " +
         'session woken 3 times since its person last typed, or one that keeps no wake count, is ' +
         'not sent to.',
@@ -60,7 +60,7 @@ const DESCRIBED = new RegExp(
 )
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-const STORED: Ran = { exitCode: 0, stdout: `${MSG_ID}\nthe tests pass\n${FETCH}\n`, stderr: '' }
+const STORED: Ran = { exitCode: 0, stdout: `${MSG_ID}\nthe tests pass\n${FETCH}\n${FROM}\n`, stderr: '' }
 // How the world beneath answers, read at each call, so a test may change it between two sends:
 // the store's values, a session id or a store that cannot be read, cockpit-msg's run or a run
 // that cannot start, and the delivery: queued, not delivered, or a send that throws. `hold` keeps
@@ -75,6 +75,7 @@ type How = {
   id: 'ok' | 'unreadable'
   store: 'ok' | 'unreadable'
   ran: Ran | 'throw'
+  found: Ran | 'throw'
   sent: 'yes' | 'no' | 'throw'
 }
 
@@ -88,6 +89,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
     id: 'ok',
     store: 'ok',
     ran: STORED,
+    found: { exitCode: 0, stdout: `${TO}\n`, stderr: '' },
     sent: 'yes',
     ...more,
   }
@@ -97,6 +99,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
   const registered: unknown[] = []
   const runs: { argv: readonly string[]; timeoutMs: number | undefined }[] = []
   const sends: { to: string; text: string }[] = []
+  const asked: string[] = []
   on('session.id', () => {
     if (how.id === 'unreadable') throw new Error('no session id here')
     return { value: ME }
@@ -124,6 +127,11 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
     return { value: { tool: `mcp__cockpit-events__${e.name}` } }
   })
   on('process.run', (_, e) => {
+    if (e.argv[1] === 'to') {
+      asked.push(e.argv[2] ?? '')
+      if (how.found === 'throw') throw new Error('cockpit-msg cannot start')
+      return { value: { ...how.found, isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
     if (how.ran === 'throw') throw new Error('cockpit-msg cannot start')
     return { value: { ...how.ran, isStdoutTruncated: false, isStderrTruncated: false } }
@@ -146,7 +154,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
       body_file: BODY,
       ...input,
     } as never)
-  return { how, registered, runs, sends, started, send, reached, letGo: () => letGo() }
+  return { how, registered, runs, sends, asked, started, send, reached, letGo: () => letGo() }
 }
 
 test('session start registers the send tool, with how to list who can receive', async ($, on) => {
@@ -245,13 +253,31 @@ test('a send below the limit gives cockpit-msg send, the sender, the receiver an
     expect(w.runs[0]?.timeoutMs).toBe(10000)
   })
 
-test('a send that went through wakes the receiver with exactly the line from its three lines',
+test('a send that went through wakes the receiver with exactly the line from its four lines',
   async ($, on) => {
     const w = world($, on)
     expect(await w.send()).toEqual({
       result: `Sent ${MSG_ID} to ${TO}. Its notice is queued there.`,
     })
     expect(w.sends).toEqual([{ to: TO_DASHED, text: LINE }])
+  })
+
+test('a name is asked for its session once, and the count, the send and the wake take that id',
+  async ($, on) => {
+    const w = world($, on)
+    expect(await w.send({ to: 'builder' })).toEqual({
+      result: `Sent ${MSG_ID} to builder (${TO}). Its notice is queued there.`,
+    })
+    expect(w.asked).toEqual(['builder'])
+    expect(w.runs[0]?.argv.slice(1)).toEqual(['send', '--session', ME_HEX, TO, SUM, BODY])
+    expect(w.sends).toEqual([{ to: TO_DASHED, text: LINE }])
+    const no = 'cockpit-tui: msg: 2 panes have that name'
+    w.how.found = { exitCode: 1, stdout: '', stderr: no + '\n' }
+    expect(await w.send({ to: 'builder' })).toEqual({
+      deny: `Not sent: cockpit-msg exited 1: ${no}. ${NOT_STORED}`,
+    })
+    expect(w.runs).toHaveLength(1)
+    expect(w.sends).toHaveLength(1)
   })
 
 test("a non-zero exit is the tool's error with its code and first line, and no notice goes out",
@@ -274,20 +300,20 @@ test("a non-zero exit with nothing on stderr is the tool's error, and the messag
   })
 
 // "Exit 0 is done" (docs/reference/states.md, "Messages between sessions"): the message is stored.
-test("an exit 0 without the three lines of a send is the tool's error, and the message is stored",
+test("an exit 0 without the four lines of a send is the tool's error, and the message is stored",
   async ($, on) => {
     const w = world($, on)
     const outs = [
       `${MSG_ID}\n`,
       STORED.stdout + 'one more\n',
-      `${MSG_ID}\n\n${FETCH}\n`,
+      `${MSG_ID}\n\n${FETCH}\n${FROM}\n`,
       STORED.stdout.slice(0, -1),
     ]
     for (const stdout of outs) {
       w.how.ran = { exitCode: 0, stdout, stderr: '' }
       expect(await w.send()).toEqual({
         deny:
-          'cockpit-msg exited 0 without the three lines of a send. Exit 0 is done: the message ' +
+          'cockpit-msg exited 0 without the four lines of a send. Exit 0 is done: the message ' +
           'is stored, but no notice went out. Do not send it again.',
       })
     }
@@ -351,11 +377,12 @@ test('a failure that names no reason says so', async () => {
     served = hook
     return { catch: (handler: Hook) => void (caught = handler) }
   }, '/cockpit-msg')
+  const found = { exitCode: 0, stdout: `${TO}\n`, stderr: '' }
   const bare = (run: () => Promise<unknown>, send: () => Promise<unknown>) => ({
     plugin: { root: '/mod' },
     session: { id: async () => ME, send },
     store: { get: async () => 2 },
-    process: { run },
+    process: { run: (argv: string[]) => (argv[1] === 'to' ? Promise.resolve(found) : run()) },
   })
   const e = { tool: TOOL, tool_use_id: 'toolu_bare', to: TO, summary_file: SUM, body_file: BODY }
   const none = 'the failure named no reason'

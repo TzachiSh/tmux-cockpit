@@ -98,8 +98,8 @@ file and starts in its folder. With none of them found the status line says so.
 `q` or `esc` in a viewer opened from the browser goes back to the browser, in the
 viewed file's folder with that file selected. Its footer says `q back`. `esc` in
 the browser then closes the popup. `e` in the viewer ends the popup as before,
-with the editor open. `?` opens the ask panel and then the viewer again, whose
-`q` goes back to the browser too. When the file's folder is gone by then, the
+with the editor open. `?` ends it too, and opens the ask panel over the pane. When the file's folder
+is gone as the viewer closes, the
 browser comes back in the folder it started in. A `cockpit-tui` without
 `--select` still reopens the folder, on its first row.
 
@@ -421,10 +421,22 @@ arguments do not show, as in `fish --command=...`.
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
 refused, since tmux reads them in a target. The status line of the client you opened the menu
-on says a refusal, as it does for a session or a window. An empty name clears it. The name goes to
+on says a refusal, as it does for a session or a window. A name another pane holds is refused,
+and the line names that pane: `API`, `a-pi` and `a_pi` are the same name as `api`. An empty name clears it. The name goes to
 the pane that is current when you press Enter. No pane has a name by default, and none is
 numbered. `cockpit-tui pane <name>` finds it again.
 The board, the pane's border and its window's tab then show the name before the title.
+
+A Claude can name its own pane too (#3064): cockpit tells it at its start to run
+`<plugin>/scripts/cockpit-msg name <Name> "<description>"`, with a role such as `Builder1` or its work, such as
+`DockerInstall`. Such a name goes when that Claude ends. A name you typed is never replaced by one,
+and an empty name typed here lets the agent name the pane again. The description says what it does
+now, and the tab, the border and the board show it after the name, in place of the session's name. The
+agent can describe a pane you named too. In Claude Code's default
+permission mode the command asks you first. To let it run without a question, add the rule
+`Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
+full path. Cockpit does not change your permission settings. Run `install.sh --hooks` once more to
+get the note after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch

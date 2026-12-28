@@ -2,7 +2,7 @@
 # key-popup, the popup keys' one launcher: opens SCRIPT in a popup on the client that pressed
 # the key, on the pane it was pressed in (#2566).
 #   key-popup CLIENT PANE CLIENT_WIDTH CLIENT_HEIGHT WIDTH HEIGHT FROM TITLE SCRIPT [VAR=VALUE]...
-# The key runs it with run-shell -b, which expands '#{client_name}' and '#{pane_id}' at the
+# The key runs it with run-shell -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the
 # press. display-popup expands no format in its command (#38), so a popup key used to leave both
 # in tmux options for the popup to read back, and two presses raced for them. Here nothing is
 # stored: the popup's command carries them as words. TITLE goes to display-popup's -T, which
@@ -38,18 +38,16 @@ is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; 
 cw=$3 ch=$4 w=$5 h=$6 from=$7 title=$8 script=$9
 shift 9
 # Each script's words are built here, the one place that builds them. cockpit-board takes the
-# client alone, as -c, and cockpit-panel the pane and the client, for their outcome line (#2619,
-# #2667). tmux-branch takes the client as --client, since its -c is the pane's command: renaming
+# client alone, as -c, for its outcome line (#2619). tmux-branch takes the client as --client, since its -c is the pane's command: renaming
 # that flag would put a rename inside this change. cockpit-info takes the pane alone, and its
 # popup still opens on the client with -c. cockpit-agents lists every pane and takes neither.
 case ${script##*/} in
     cockpit-board) words=("$script" -c "$client") ;;
-    cockpit-panel) words=("$script" -p "$pane" -c "$client") ;;
     tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
     cockpit-info) words=("$script" -p "$pane") ;;
     cockpit-agents) words=("$script") ;;
-    *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or\
- cockpit-agents, not $script"
+    *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-agents,\
+ not $script"
        exit 0 ;;
 esac
 # The popup's size in cells, as tmux reads -w and -h (#2627). tmux opens nothing under 3 cells

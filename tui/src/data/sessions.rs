@@ -263,7 +263,7 @@ pub fn now() -> u64 {
 }
 
 /// The sessions off the one pane listing ([`super::slot_listing`], #2718), which leaves out
-/// cockpit's own popup, a pane on tmux next-3.9, and reads a listing tmux's time limit cut again.
+/// cockpit's own pane, and reads a listing tmux's time limit cut again.
 /// `Err` says why there is none ([`super::listing_why`]): no server, or a listing cut at each
 /// read, is not "no sessions".
 pub fn fetch() -> Result<Vec<Sess>, String> {

@@ -12,7 +12,7 @@ use super::past::Past;
 use super::project::Project;
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
-use super::route::{Route, route};
+use super::route::{Route, for_values, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
@@ -26,6 +26,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
+/// The limit of the template form's `p` (#2922).
+const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
+/// A `p` that comes sooner than this after one pressed during that call is the same key held down:
+/// a terminal repeats a key and does not say when it is let go.
+const HELD: Duration = Duration::from_secs(1);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
 pub const OUT_CYCLE: [OutType; 7] = [
     OutType::Auto,
@@ -102,6 +107,13 @@ pub const QUICK: [(&str, &str); 4] = [
         "(no question) What is on this screen and what should I do next?",
     ),
 ];
+
+/// cockpit-panel puts back a state that is still there as it ends (#3008), so one that is done goes.
+fn drop_state(f: &Path) {
+    if let Err(e) = std::fs::remove_file(f) {
+        crate::out::err_line(format_args!("cockpit-tui: cannot delete {}: {e}", f.display()));
+    }
+}
 
 /// A folder as a note draws it: control characters out (a kept one is a file's text), on
 /// one line, cut at 200 characters, `?` for none, as cockpit-panel writes it.
@@ -329,6 +341,8 @@ impl Run {
     }
 }
 
+const CLOSED: &str = "this pane has closed: nothing can be sent, x copies an answer";
+
 /// What a frame showed that a tap must not answer unread: the view, the question that is
 /// open by its number, the form's shape, the empty answers it was told of, and the help.
 type Seen = (
@@ -365,6 +379,10 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
+    /// When a `p` last came during the template form's call or right after it ([`HELD`]).
+    held: Option<Instant>,
+    /// The sign of the template form: how its call ended, until the next key there.
+    form_sign: &'static str,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -380,6 +398,12 @@ pub struct App {
     /// Opened again by the wrapper after an action: keys typed during the
     /// handover were meant for a screen not yet drawn.
     pub reopened: bool,
+    /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
+    pub closed: bool,
+    /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
+    pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
+    /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
+    unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// ^Z: out with no action, and the whole state in `<action>.state` (#278).
@@ -466,7 +490,7 @@ pub struct App {
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
     /// back to it.
     pub fill: Option<Fill>,
-    /// The entry of a text just written, until [`App::keep_written`] writes it.
+    /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
     /// pane again before each call, off the UI thread. A fixture's is false.
@@ -511,6 +535,8 @@ impl App {
             pending: false,
             req: None,
             started: None,
+            held: None,
+            form_sign: "open",
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -537,6 +563,9 @@ impl App {
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
+            closed: false,
+            unhid: None,
+            watch: None,
             quit: false,
             last_step: None,
             room: 0,
@@ -662,6 +691,9 @@ impl App {
     /// The refused text goes out after all: cockpit-panel reads the pane again first. A send from
     /// the steps keeps them, as any step's send does.
     fn send_anyway(&mut self, verb: &'static str, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.refused_out("anyway", back);
     }
@@ -684,7 +716,10 @@ impl App {
         let was = std::fs::read_to_string(&wd).ok();
         let pane = self.pane.clone();
         match super::action::read_hidden(state, &pane, now) {
-            Ok(h) => self.unhide_in(h, was.as_deref()),
+            Ok(h) => {
+                self.unhide_in(h, was.as_deref());
+                self.unhid = Some(state.into());
+            }
             Err(e) => {
                 let f = state.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
@@ -698,7 +733,16 @@ impl App {
                     ""
                 };
                 self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
+                drop_state(state);
             }
+        }
+    }
+
+    /// #3008: the state [`App::unhide_file`] read goes, once [`keep_set`](super::action::keep_set)
+    /// holds what it brought back.
+    pub fn unhid_held(&mut self) {
+        if let Some(f) = self.unhid.take() {
+            drop_state(&f);
         }
     }
 
@@ -1072,6 +1116,8 @@ impl App {
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
+                } else if k.code == KeyCode::Char('p') && self.asks_values() {
+                    self.held = Some(Instant::now());
                 }
             }
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
@@ -1182,11 +1228,11 @@ impl App {
             *top = (*top).min(self.bottom);
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
-            p.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            p.area = Rect::new(0, 0, w, room as u16);
             p.pick.clamp(p.area);
         }
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
-            s.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            s.area = Rect::new(0, 0, w, room as u16);
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
@@ -1250,6 +1296,29 @@ impl App {
         self.exit();
     }
 
+    /// What the panel says of itself on its pane's border and the board's row (#3062, `@cockpit_panel`).
+    pub fn sign(&self) -> &'static str {
+        match &self.view {
+            _ if self.req.is_some() || self.building.is_some() => "running",
+            View::Form => self.form_sign,
+            View::Error { .. } => "error",
+            View::Question { .. } => "asks",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } => "done",
+            _ => "open",
+        }
+    }
+
+    /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
+    /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
+    pub fn pane_closed(&mut self) {
+        let empty = matches!(self.view, View::Home { .. } | View::Compose) && super::action::work(self).is_none();
+        if empty && self.req.is_none() {
+            return self.exit();
+        }
+        self.closed = true;
+        self.say(Level::Warn, CLOSED);
+    }
+
     fn exit(&mut self) {
         if let Some(mut r) = self.req.take() {
             r.cancel();
@@ -1269,6 +1338,9 @@ impl App {
     }
 
     fn confirm(&mut self, text: String, send: bool, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         let warn = self.warnings(&text, send);
         self.view = View::Confirm {
             text,
@@ -1279,8 +1351,21 @@ impl App {
         };
     }
 
+    /// True once the panel's pane is gone: the send's view `back` stays and says why, as a send ends the
+    /// panel, and an answer in it with it.
+    fn stays_closed(&mut self, back: &View) -> bool {
+        if self.closed {
+            self.view = back.clone();
+            self.say(Level::Warn, CLOSED);
+        }
+        self.closed
+    }
+
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
@@ -1684,6 +1769,11 @@ impl App {
             }
             let (label, text) = (format!("from the template {}", f.id().name), f.text());
             let stale = f.stale(self.templates.as_deref());
+            if self.history.is_some() && f.kept.as_ref() != Some(&text) {
+                f.kept = Some(text.clone());
+                let (repo, window) = (self.cap.repo.common(), &self.cap.name);
+                self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
+            }
             self.view = View::Result { label, text, scroll: 0 };
             if let Some(why) = stale {
                 self.say(Level::Warn, why);
@@ -1707,13 +1797,54 @@ impl App {
         let Some(f) = &mut self.form else {
             return self.view = View::History;
         };
+        // it would pay for a second call, and take the answer's note away
+        let held = self.held.take().is_some_and(|t| t.elapsed() < HELD);
+        if held && !ctrl && k.code == KeyCode::Char('p') && f.typing.is_none() {
+            return self.held = Some(Instant::now());
+        }
         self.note = None;
+        self.form_sign = "open";
         if let Some(top) = f.whole {
             let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
             return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
         }
         let act = f.key(k, ctrl, self.templates.as_deref());
         self.form_did(act);
+    }
+
+    /// The call that is out is the template form's, which has no run.
+    pub fn asks_values(&self) -> bool {
+        self.view == View::Busy && self.busy_back == Some(View::Form)
+    }
+
+    /// The model the template form's `p` asks.
+    pub fn values_model(&self) -> String {
+        for_values(MODELS[self.model]).model
+    }
+
+    /// The answer to the template form's `p`, or why there is none: either way back on the form.
+    fn values_reply(&mut self, a: Result<String, Fail>) {
+        // the prompt's own warning, which came as the call began
+        let warned = self.note.take();
+        self.view = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
+        let act = match a.map(|out| parse::values(&out)) {
+            Err(f) => {
+                let line = self.failed(&f);
+                // its own limit is no COCKPIT_PANEL_TIMEOUT, which a timeout's advice names
+                let advice = hint(&f).filter(|_| !matches!(f, Fail::Timeout));
+                let advice = advice.map(|h| format!("; {}", h.replace("r retries", "p asks again")));
+                Act::Warn(line + &advice.unwrap_or_default())
+            }
+            Ok(None) => Act::Warn("claude's answer cannot be read, so nothing was added: p asks again".into()),
+            Ok(Some(found)) => self.form.as_mut().map_or(Act::Stay, |f| f.propose(found)),
+        };
+        self.form_sign = if matches!(act, Act::Warn(_)) { "error" } else { "done" };
+        self.form_did(act);
+        if warned.is_some()
+            && let Some(said) = std::mem::replace(&mut self.note, warned)
+        {
+            self.say_too(said.level, said.text);
+        }
     }
 
     fn form_did(&mut self, act: Act) {
@@ -1728,6 +1859,10 @@ impl App {
                     let act = f.only(project);
                     self.form_did(act);
                 }
+            }
+            Act::Values => {
+                (self.view, self.busy_back) = (View::Busy, Some(View::Form));
+                (self.pending, self.building, self.list_wait) = (true, None, false);
             }
             Act::Leave(saved) => {
                 let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
@@ -1904,7 +2039,7 @@ impl App {
             KeyCode::Char('r') if ctrl => self.toggle_explore(),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
-                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w).saturating_sub(4));
+                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w));
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
             KeyCode::Tab => {
@@ -2285,6 +2420,21 @@ impl App {
         if !self.pending {
             return;
         }
+        if self.asks_values() {
+            self.pending = false;
+            let Some(f) = &self.form else { return };
+            let (system, note) = prompts::template_noted();
+            let p = Profile {
+                timeout: Some(VALUES_TIMEOUT),
+                ..Profile::TEXT
+            };
+            self.req = Some(Request::spawn_with(call, &p, &system, &f.sent().0, &self.values_model()));
+            (self.started, self.timeout) = (Some(Instant::now()), VALUES_TIMEOUT);
+            if let Some(n) = note {
+                self.say(Level::Warn, n);
+            }
+            return;
+        }
         if self.list_wait {
             if self.list_out() {
                 return;
@@ -2451,7 +2601,17 @@ impl App {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
             Err(why) => Err(format!("not kept in the history: {why}")),
         };
-        let Err(why) = kept else { return false };
+        let why = match kept {
+            Ok(None) => return false,
+            Ok(Some(why)) => why,
+            Err(why) => {
+                // the next Enter on the same answers tries again
+                if let Some(f) = &mut self.fill {
+                    f.kept = None;
+                }
+                why
+            }
+        };
         self.say_too(Level::Warn, why);
         true
     }
@@ -2480,24 +2640,29 @@ impl App {
         self.busy(back);
     }
 
+    /// Logs why a call failed, and gives it as a line to show.
+    fn failed(&self, f: &Fail) -> String {
+        crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
+        if matches!(f, Fail::Timeout) && !self.timeout.is_zero() {
+            return format!("claude took longer than {} s", self.timeout.as_secs());
+        }
+        let t = f.to_string();
+        let cut = if t.chars().count() > 160 { "..." } else { "" };
+        format!("claude failed: {}{cut}", t.chars().take(160).collect::<String>())
+    }
+
     /// The answer from claude, or why there is none.
     pub fn reply(&mut self, a: Result<String, Fail>) {
         self.req = None;
         self.started = None;
+        if self.asks_values() {
+            return self.values_reply(a);
+        }
         let out = match a {
             Ok(o) => o,
             Err(f) => {
-                crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
-                let line = match f {
-                    Fail::Timeout if !self.timeout.is_zero() => format!("claude took longer than {} s", self.timeout.as_secs()),
-                    _ => {
-                        let t = f.to_string();
-                        let cut = if t.chars().count() > 160 { "..." } else { "" };
-                        format!("claude failed: {}{cut}", t.chars().take(160).collect::<String>())
-                    }
-                };
                 self.view = View::Error {
-                    line,
+                    line: self.failed(&f),
                     hint: self.fail_hint(&f),
                 };
                 return;
@@ -2953,7 +3118,7 @@ impl App {
                     back,
                 };
             }
-            // a filled text is in no history, so a cut one would lose the answers
+            // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
             KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
                 let n = text.chars().count();
                 self.say(
@@ -2963,7 +3128,8 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
-                // answers typed into a template are in no history: the draft made of them is unsent text
+                // the history may not have the answers typed into a template, as its write can fail and old
+                // entries go: the draft made of them is unsent text
                 let typed = self.fill.take().is_some_and(|f| f.touched);
                 (self.past, self.shelf) = (None, None);
                 (self.draft, self.cur) = (String::new(), 0);

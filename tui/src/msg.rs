@@ -1,9 +1,8 @@
-//! `cockpit-tui msg send|read|list|who` (#1575, epic #1573): one agent session's message to
+//! `cockpit-tui msg send|read|list|who|to` (#1575, epic #1573): one agent session's message to
 //! another, kept in a private store under XDG state, a session's unread messages (#2670), and the
 //! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
-use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said, in_no_repo, said_why};
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -15,7 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
        cockpit-tui msg read --session <id> <msg_id>
        cockpit-tui msg list --launcher <path> --session <id>
-       cockpit-tui msg who";
+       cockpit-tui msg who
+       cockpit-tui msg to <name>";
 /// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
 /// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
 /// state folder from the tmux server under Claude Code's env scrub (#1751).
@@ -26,24 +26,12 @@ const SUMMARY_MAX: usize = 200;
 /// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
 /// constant.
 const SUMMARY_READ: u64 = 202;
-/// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
-/// no branch reads as one of these.
-const DETACHED: &str = "(no branch)";
-const NO_REPO: &str = "(no repo)";
-const NO_FOLDER: &str = "(no folder)";
-const GIT_FAILED: &str = "(git failed)";
 /// The most links [`chain`] follows, so a loop of links or a long chain cannot hold up a list or
 /// a read (#2676). A pane's /clears past it leave their oldest folders out of the walk.
 const LINKS_MAX: usize = 16;
 /// What [`chain`] reads of a link: a session id, its newline, and one byte more to tell a longer
 /// file.
 const LINK_READ: u64 = 38;
-/// Who's stderr line when a pane's label field is empty, in [`crate::data::AGENTS_UNREAD`]'s words
-/// (#2683).
-fn unlabeled_line() -> String {
-    format!("cockpit-tui: msg: who leaves a label empty: {}", crate::data::AGENTS_UNREAD)
-}
-
 /// What a command reads from outside, and the line it says on stderr without ending. [`main`]
 /// hands it the real ones, a test its own.
 trait World {
@@ -51,15 +39,12 @@ trait World {
     /// Every pane's id, session and work folder off the one pane listing, or why there is none:
     /// tmux failed the call, or cut the listing at each read (#2718).
     fn panes(&self) -> Result<Vec<PaneDir>, String>;
-    /// git `args` in `dir`, with git's own words when it fails.
-    fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
     /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
     /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
-    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683)
-    /// and on each folder whose git failed (#2944), and the walk's on a link past its bound (#2676).
+    /// A line on stderr that ends nothing: the walk's on a link past its bound (#2676).
     fn note(&self, line: &str);
 }
 
@@ -72,10 +57,6 @@ impl World for Os {
 
     fn panes(&self) -> Result<Vec<PaneDir>, String> {
         crate::data::pane_dirs()
-    }
-
-    fn git(&self, dir: &str, args: &[&str]) -> Said {
-        crate::data::gitsafe::git_said(dir, args)
     }
 
     fn now(&self) -> SystemTime {
@@ -127,6 +108,7 @@ enum Cmd {
         session: String,
     },
     Who,
+    To(String),
 }
 
 /// `cockpit-tui msg ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
@@ -170,6 +152,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             session: session.into(),
         }),
         ["who"] => Ok(Cmd::Who),
+        ["to", to] => Ok(Cmd::To(to.into())),
         _ => Err(Fail::Usage),
     }
 }
@@ -186,7 +169,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
             let me = caller(w, &session)?;
             let (id, lines) = send(w, &me, &to, &launcher, &summary, &body)?;
             let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
-            said.map_err(|e| format!("message {id} is stored, but its three lines could not be printed: {e}"))?;
+            said.map_err(|e| format!("message {id} is stored, but its four lines could not be printed: {e}"))?;
         }
         Cmd::Read { session, id } => {
             let me = caller(w, &session)?;
@@ -197,80 +180,94 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
             list(w, &me, &launcher, out)?;
         }
         Cmd::Who => who(w, out)?,
+        Cmd::To(to) => {
+            let said = writeln!(out, "{}", receiver(&listed_panes(w)?, &to)?).and_then(|()| out.flush());
+            said.map_err(|e| format!("cannot print the session: {e}"))?;
+        }
     }
     Ok(())
 }
 
-/// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
-/// list of the panes, in its order. The list is written once every line is known, so a refusal
-/// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
-/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled_line`]
-/// line on stderr says why, however many such panes (#2683). A folder whose git failed is
-/// [`GIT_FAILED`], and one stderr line for each such pane says why, so it hides no other session
-/// (#2944).
+/// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one list of
+/// the panes, in its order. It starts no git.
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
-    let (mut list, mut unlabeled, mut failed) = (String::new(), false, Vec::new());
-    for (sid, p) in receivers(&panes) {
-        // git -C runs only in a folder: an empty one would read the cwd's repo
-        let branch = if crate::data::workdir::holds(&p.dir) {
-            branch_of(&p.dir, w.git(&p.dir, &BRANCH)).unwrap_or_else(|why| {
-                failed.push(why);
-                GIT_FAILED.to_string()
-            })
-        } else {
-            NO_FOLDER.to_string()
-        };
-        // `cockpit-tui label`'s spelling, its dot always `·`
-        let label = p.label.as_ref().map(|l| l.spelled("·"));
-        unlabeled |= label.is_none();
-        list.push_str(&who_line(&sid, &branch, &p.dir, label.as_deref().unwrap_or("")));
-    }
+    let list: String = receivers(&panes).map(|(sid, p)| who_line(&sid, p)).collect();
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the list: {e}"))?;
-    if unlabeled {
-        w.note(&unlabeled_line());
-    }
-    for why in failed {
-        w.note(&format!("cockpit-tui: msg: {why}"));
-    }
-    Ok(())
+    said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
-/// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
-/// detached HEAD is [`DETACHED`], a folder [`in_no_repo`] [`NO_REPO`], and any other failure an
-/// `Err` with its line.
-fn branch_of(dir: &str, said: Said) -> Result<String, String> {
-    match branch_said(said) {
-        Ok(OnBranch::Named(b)) => Ok(b),
-        Ok(OnBranch::Detached) => Ok(DETACHED.into()),
-        Err((code, _)) if in_no_repo(dir, code) => Ok(NO_REPO.into()),
-        Err((code, err)) => {
-            let (clean, why) = (crate::pick::clean, said_why(code, &err));
-            Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
-        }
-    }
-}
-
-/// One line of who, `<session>\t<branch>\t<folder>\t<label>`. The session is the address, and the
-/// label, how a message names the pane, only helps a reader find it: two panes can share one. The
-/// label comes last, so a board older than it prints the same first three fields.
-/// [`crate::pick::clean`] makes a tab in a field a space and drops a newline and any other
-/// character [`crate::pick::breaks_line`] names, so no field can start another field or another
-/// line. The label keeps its first [`crate::data::LABEL_MAX`] characters.
-fn who_line(sid: &str, branch: &str, dir: &str, label: &str) -> String {
+/// One line of who (#3064): `<name>\t<description>\t<project>\t<folder>\t<session>`. The name or
+/// the session is the address. [`crate::pick::clean`] makes a tab in a field a space and drops a newline
+/// and any other character [`crate::pick::breaks_line`] names, so no field can start another field or
+/// another line. A folder that is not on disk has no project.
+fn who_line(sid: &str, p: &PaneDir) -> String {
     let clean = crate::pick::clean;
-    let label = one_line(label);
-    format!("{}\t{}\t{}\t{label}\n", clean(sid), clean(branch), clean(dir))
+    let project = match crate::data::workdir::holds(&p.dir) {
+        true => crate::data::fleet::project_at(&p.dir),
+        false => String::new(),
+    };
+    let desc = crate::name::described(&p.desc).unwrap_or_default();
+    format!("{}\t{desc}\t{project}\t{}\t{sid}\n", spoken(p).unwrap_or(""), clean(&p.dir))
+}
+
+/// The name of `p` where a message says it, by the check a summary has: a user can set any text by
+/// hand. None for a pane with no name and for one that fails.
+fn spoken(p: &PaneDir) -> Option<&str> {
+    Some(p.name.as_str()).filter(|n| !n.is_empty() && n.len() <= SUMMARY_MAX && unfit(n).is_none())
+}
+
+/// The session `to` names (#3064): one of the [`receivers`]' ids, which wins over a name of that form, else
+/// the session of the one pane with that name, compared as two names are ([`crate::name::same`]).
+/// `Err` is the line that says why not, with the names that can receive. A name whose claude has
+/// ended is refused, as the session a new one there runs can be another. Its id is not: a message to
+/// it is listed when the session is resumed ([`start_note`]).
+fn receiver(panes: &[PaneDir], to: &str) -> Result<String, String> {
+    if receivers(panes).any(|(s, _)| s == to) {
+        return Ok(to.into());
+    }
+    let want = crate::name::same(to);
+    let held: Vec<&PaneDir> = panes
+        .iter()
+        .filter(|p| !want.is_empty() && crate::name::same(&p.name) == want)
+        .collect();
+    let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(|(s, _)| s);
+    let why = match held[..] {
+        [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
+        [p] => match sid_hex(&p.session) {
+            None => format!(
+                "the pane with that name, {}, publishes no session. If its Claude is starting, try again in a moment",
+                p.id
+            ),
+            Some(s) if p.ended => format!(
+                "no Claude runs now in the pane with that name, {}. If it is restarting, try again in a moment. A message to \
+                 its session id, {s}, waits until that session is resumed",
+                p.id
+            ),
+            Some(s) if receivers(panes).filter(|(o, _)| *o == s).count() > 1 => {
+                format!("two panes run the session of that name, {s}, so a message could wake the other one")
+            }
+            Some(s) => return Ok(s),
+        },
+        _ => format!(
+            "{} panes have that name: give a session id, {}",
+            held.len(),
+            ids().collect::<Vec<_>>().join(" or ")
+        ),
+    };
+    let names: Vec<&str> = receivers(panes).filter(|(_, p)| !p.ended).filter_map(|(_, p)| spoken(p)).collect();
+    Err(match names[..] {
+        [] => format!("{why}. No pane that can receive has a name"),
+        _ => format!("{why}. The names that can receive: {}", names.join(", ")),
+    })
 }
 
 /// `s` as a one-line list keeps a field of a pane's label: [`crate::pick::clean`]'s, cut to its first
-/// [`crate::data::LABEL_MAX`] characters. who prints a label so (#2683), and a start note a sender's
-/// name (#2672).
+/// [`crate::data::LABEL_MAX`] characters. A start note prints a sender's name so (#2672).
 fn one_line(s: &str) -> String {
     crate::pick::clean(s).chars().take(crate::data::LABEL_MAX).collect()
 }
@@ -334,8 +331,8 @@ fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
 }
 
 /// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
-/// that session's id, in the list's order. who prints each, send takes a `<to>` only when it is
-/// one of them, and list a `--session` likewise.
+/// that session's id, in the list's order. who prints each, send takes a `<to>` that names
+/// one of them ([`receiver`]), and list a `--session` likewise.
 fn receivers(panes: &[PaneDir]) -> impl Iterator<Item = (String, &PaneDir)> {
     panes.iter().filter_map(|p| sid_hex(&p.session).map(|s| (s, p)))
 }
@@ -350,9 +347,10 @@ pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<Path
 /// needs no folder runs first, so a send refused by one makes none. The launcher's path is one of
 /// them, so a send that could not print its fetch line stores nothing (#1583, #1751).
 fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
-    if !receivers(&listed_panes(w)?).any(|(s, _)| s == to) {
-        return Err("no pane of this tmux server publishes the session given as <to>".into());
-    }
+    let panes = listed_panes(w)?;
+    let to = &receiver(&panes, to)?;
+    let pane = w.var("TMUX_PANE");
+    let name = panes.iter().find(|p| Some(&p.id) == pane.as_ref()).and_then(spoken);
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
     let body = read_given(body, "body", u64::MAX)?;
     let word = launcher_word(w, launcher)?;
@@ -370,7 +368,7 @@ fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body:
         &id,
         [txt.as_bytes(), body.as_slice(), envelope(&id, me, to, &ts).as_bytes()],
     )?;
-    let lines = sent_lines(&id, &line, &word, to);
+    let lines = sent_lines(&id, &line, &word, to, me, name);
     Ok((id, lines))
 }
 
@@ -462,10 +460,12 @@ fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
     }
 }
 
-/// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
-/// the [`fetch`] line.
-fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str) -> String {
-    format!("{id}\n{summary}\n{}\n", fetch(launcher, to, id))
+/// What a send prints once the message is stored (#1583): the msg_id, the summary as stored,
+/// the [`fetch`] line, and the sender `me` as the notice says it: its `name`, when it has one, and always
+/// its id, as a name can move to another session (#3064).
+fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str, me: &str, name: Option<&str>) -> String {
+    let from = name.map_or_else(|| me.to_string(), |n| format!("{n} ({me})"));
+    format!("{id}\n{summary}\n{}\n{from}\n", fetch(launcher, to, id))
 }
 
 /// The command that prints the body of message `id` for its receiver `to`, the launcher's read,
@@ -757,12 +757,50 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 /// names no process are not, so their note says nothing of the process. The session plugin plans
 /// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in. #2671:
 /// `by_cockpit` when that new process runs in a pane `cockpit-tui resume restart` marked
-/// `@cockpit_restarted`.
+/// `@cockpit_restarted`. `mail` is whether it lists the unread mail, as a resume's and a /clear's
+/// does. #3064: `named` is the pane's name, none for a `claude -p`, which names no pane, and
+/// `desc` its description.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
     pub new_process: bool,
     pub by_cockpit: bool,
+    pub mail: bool,
+    pub named: Option<crate::name::Named>,
+    pub desc: Option<String>,
+}
+
+/// #3064: what a prompt is told once after the branch changed since the pane's description was written:
+/// the pane's name, for the command, and the marks of the two branches
+/// ([`branch_mark`](crate::name::branch_mark)).
+#[derive(Debug, PartialEq)]
+pub struct Reminder {
+    pub named: crate::name::Named,
+    pub was: String,
+    pub now: String,
+}
+
+impl Reminder {
+    /// The line as the hook prints it for Claude Code, a UserPromptSubmit's `additionalContext`.
+    /// `launcher` is as [`start_note`]'s.
+    pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
+        let cmd = launcher_word(
+            &Os,
+            launcher.ok_or("COCKPIT_MSG is not set, so the branch reminder cannot name cockpit-msg")?,
+        )?;
+        let text = self.named.remind(&cmd);
+        Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
+    }
+
+    /// Keeps on `pane` that the change was said, while the description is still the one of `was`.
+    pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
+        let opt = crate::name::DESC_BRANCH;
+        let when = format!("#{{==:#{{{opt}}},{}}}", self.was);
+        let set = crate::data::twice_q(pane, &[(opt, Some(&self.now))]).join(" ");
+        crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, &when, &set])
+            .map(drop)
+            .map_err(|e| format!("the branch reminder will be said again: {e}"))
+    }
 }
 
 /// What the start note of a new claude process says of it (#2672).
@@ -783,15 +821,19 @@ const SENDERS_MAX: usize = 3;
 /// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
 /// the session and that the earlier one's background shells and sub-agents are not running in it,
 /// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671),
-/// then the unread mail ([`waiting`]). Any other note is the time and the mail, and there is none with
-/// nothing unread. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
+/// then the unread mail ([`waiting`]). Any other note is the time and the mail. Last comes the
+/// pane's name and how to set one ([`Named::words`](crate::name::Named::words), #3064). A note with
+/// none of these is not made. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
 /// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
 /// refusal of the mail's, the second part is the refusal, and the note says the process sentences
 /// alone, when it has them, as they need no mail.
 pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
-    let mail = launcher
-        .ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string())
-        .and_then(|l| unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")));
+    let launcher = launcher.ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string());
+    let mail = match &launcher {
+        Err(why) => Err(why.clone()),
+        Ok(_) if !note.mail => Ok(Default::default()),
+        Ok(l) => unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")),
+    };
     let mut text = format!("Cockpit, {}:", crate::panel::changes::utc(now));
     let mut said = false;
     if note.new_process {
@@ -810,6 +852,13 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
             said = true;
         }
     });
+    if let Some(named) = &note.named
+        && let Ok(cmd) = launcher.and_then(|l| launcher_word(&Os, l))
+    {
+        text.push(' ');
+        text.push_str(&named.words(&cmd, note.desc.as_deref()));
+        said = true;
+    }
     let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     (line, listed)
 }
