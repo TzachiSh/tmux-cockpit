@@ -138,6 +138,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `mouse` | `on` | **Mouse.** Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it. | on or off | at once |
 | `status` | `on` | **tmux's bar.** The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does. | on, off, 2, 3, 4 or 5 | at once |
 | `automatic-rename` | `on` | **Windows named by their pane.** A window shows the name of its active pane. One that you named by hand keeps its name. | on or off | at once |
+| `theme` | `detect` | **Light or dark.** Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one. | detect, light, dark or terminal (the terminal's own colours, and the dark set on the screens) | at once on the bar and the borders, and on a screen when it opens again |
 
 ### Hooks and background
 
