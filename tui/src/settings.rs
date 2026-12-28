@@ -288,7 +288,7 @@ impl Display for When {
         match self {
             When::Now => f.write_str("at once"),
             When::Reload => f.write_str("after a reload"),
-            When::Drawn => f.write_str("at once on the bar, and on a screen when it opens again"),
+            When::Drawn => f.write_str("at once on the bar and the borders, and on a screen when it opens again"),
             When::Next(what) => write!(f, "at the next {what}"),
         }
     }
@@ -688,15 +688,25 @@ const AGENTS: &str = "@cockpit_agents";
 /// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
 const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
 
-/// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
-/// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
-fn meant(name: &str) -> Option<&'static str> {
+/// What to do about the retired name.
+fn retired() -> String {
+    format!("set {} in its place", RETIRED.1)
+}
+
+/// Whether `s`, whose value is `now`, has one of the user's.
+fn has_value(s: &Setting, now: &str) -> bool {
+    ![s.default, ""].contains(&now)
+}
+
+/// The settings whose names are nearest to `name`, which is no setting, when that is up to two letters away. A
+/// name farther away may be one that an older cockpit wrote, which stays on the server until tmux restarts.
+fn meant(name: &str) -> Vec<&'static Setting> {
     // the width of the branch on the bar, which the load writes
     if name == "@cockpit_branch_len" {
-        return None;
+        return vec![];
     }
-    let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
-    (1..=2).contains(&near.0).then_some(near.1)
+    let near = ALL.iter().map(|s| apart(name, s.option)).min().filter(|n| (1..=2).contains(n));
+    ALL.iter().filter(|s| near == Some(apart(name, s.option))).collect()
 }
 
 /// How many letters to change, add or drop to make `a` of `b`.
@@ -720,7 +730,28 @@ struct Found {
     option: String,
     wrong: String,
     right: String,
+    /// The whole value it has now.
+    now: String,
+    fix: Fix,
 }
+
+/// The one change that puts a [`Found`] right.
+#[derive(Clone, Copy)]
+enum Fix {
+    /// The setting takes its default.
+    Default(&'static Setting),
+    /// The setting that a misspelt name means takes its value.
+    Meant(&'static Setting),
+    /// None that cockpit can make.
+    None,
+}
+
+impl Fix {
+    fn default_of(s: &'static Setting) -> Self {
+        if s.change == Change::Never { Fix::None } else { Fix::Default(s) }
+    }
+}
+
 /// The key `v` names, spelled as tmux binds it: `\\;` is how tmux.conf writes the key `;`.
 fn key_of(s: &Setting, v: &str) -> String {
     let k = if v.is_empty() { s.default } else { v };
@@ -806,8 +837,10 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
 fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
-    let mut add = |fails, option: &str, wrong: String, right: String| {
+    let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
         found.push(Found {
+            now: now(option).into(),
+            fix,
             fails,
             option: option.into(),
             wrong,
@@ -816,7 +849,7 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed));
+            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
         }
     }
     let mut named = Vec::new();
@@ -825,7 +858,8 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         // a key that tmux does not know is named already
         if !named.contains(&option) && !refused_key(option, now(option)) {
             named.push(option);
-            add(false, option, wrong, "give one of them another key".into());
+            let fix = ALL.iter().find(|s| s.option == option).map_or(Fix::None, Fix::default_of);
+            add(false, option, wrong, "give one of them another key".into(), fix);
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that
@@ -837,20 +871,43 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             GLOB,
             "was set by hand, and each load overwrites it".into(),
             format!("set {AGENTS}, and reload"),
+            Fix::None,
         );
     }
-    for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if name == RETIRED.0 {
-            let right = format!("set {} in its place", RETIRED.1);
-            add(false, name, "does nothing any more".into(), right);
-        } else if let Some(near) = meant(name) {
-            add(
-                false,
-                &crate::pick::clean(name),
-                "is no setting of cockpit, so it does nothing".into(),
-                format!("the nearest is {near}"),
-            );
-        }
+    for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
+        let near = meant(name);
+        let (fix, right) = match near[..] {
+            _ if name == RETIRED.0 => (Fix::None, retired()),
+            [] => continue,
+            // a value the user gave the right name is not replaced by an older one
+            [s] if has_value(s, now(s.option)) => (
+                Fix::None,
+                format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
+            ),
+            // no screen shows it whole, and what is saved has to be read first
+            [s] if safe(v) != *v => (
+                Fix::None,
+                format!(
+                    "the nearest is {}. The value holds a secret, so correct the name in tmux.conf",
+                    s.option
+                ),
+            ),
+            [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+            _ => {
+                let names: Vec<_> = near.iter().map(|s| s.option).collect();
+                (Fix::None, format!("the nearest is {}", names.join(" or ")))
+            }
+        };
+        let right = match fix {
+            Fix::None => format!("{right}. tmux keeps the old one until it restarts"),
+            _ => right,
+        };
+        let wrong = if name == RETIRED.0 {
+            "does nothing any more"
+        } else {
+            "is no setting of cockpit, so it does nothing"
+        };
+        add(false, &crate::pick::clean(name), wrong.into(), right, fix);
     }
     found
 }
@@ -1171,8 +1228,9 @@ mod tests {
                 !whole || [GLOB, RETIRED.0].contains(&name) || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
-            assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
+            let near: Vec<_> = meant(name).iter().map(|s| s.option).collect();
+            assert!(!whole || near.is_empty(), "{name} is taken for a misspelt {near:?}");
         }
-        assert_eq!(meant(&format!("@cockpit_{}", "panl_key")), Some("@cockpit_panel_key"));
+        assert_eq!(meant(&format!("@cockpit_{}", "panl_key"))[0].option, "@cockpit_panel_key");
     }
 }
