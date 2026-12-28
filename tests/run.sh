@@ -4056,15 +4056,6 @@ printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_A
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
-# #2838: auto mode's restart reads the pane's claude by its process name in /proc, which exec -a
-# leaves as the command's own, so a pane auto mode restarts runs python3 through a link named
-# claude, as the account mod blocks' panes do: its process is then named claude too. python3 runs
-# as itself under any name, where a multicall coreutils (uutils, as Ubuntu 26.04 ships) refuses a
-# link named claude to sleep or tail, and it reaps no child it did not start, so a sleep the pane's
-# shell started before the exec stays a zombie once stopped. The pane no longer ends with the
-# suite: end_block kills its server, as for the account mod block.
-ln -s "$(command -v python3)" "$aswd/claude"
-aswpane="exec -a claude $(tq "$aswd/claude") -c 'import time; time.sleep(14400)'"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/2"
 # The folder reaches each pane's shell in the server's environment, never in its command string.
@@ -4117,7 +4108,7 @@ is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" 
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
-"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $aswpane" \; \
+"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
     set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
@@ -4134,9 +4125,9 @@ until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_cu
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
 # <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, which runs
-# nowhere, running ASW_CMD when set, else aswpane. For `<0|1> own` both name the pane's own claude.
+# nowhere. For `<0|1> own` both name the pane's own claude.
 asw_mark() {
-    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; $SUITE_PANE" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
         set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
@@ -4178,7 +4169,14 @@ aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under
 is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
     "kept|$aswleft it holds unsent or queued text$aswrule" \
     "$(asw_draft '1 own')"
-# The draft gate left auto mode's spent mark on the pane. The hand switch below starts from a pane
+# #2838: a turn that fails lists no background work, so auto mode restarts nothing after one, though
+# the box is empty, and the board names m by the spent mark.
+asw_mark '0 own'
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate error \; set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
+is "#2838: auto mode restarts no claude whose turn ended in an error, and marks the pane spent" \
+    "kept|$aswleft its turn ended in an error, so background work may still run; auto mode restarts no pane after an error, and m restarts it by hand|1" \
+    "$(asw_auto)|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{?@cockpit_spent,1,0}' 2>/dev/null)"
+# The hold left auto mode's spent mark on the pane. The hand switch below starts from a pane
 # with none.
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
 # #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
