@@ -85,7 +85,7 @@ Code: the one line of hook JSON a plugin plans, printed after the call's writes 
 return, with agent-state exiting 0, the code Claude Code documents for JSON on stdout. A
 `Stop`'s review-gate plugin plans one, and a `SessionStart`'s session plugin its start note
 (see [Messages between sessions](#messages-between-sessions), #2672). It
-reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
+reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, or one a restart or a switch replaced, #3070, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
 client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
 
@@ -1425,6 +1425,14 @@ above it too. With no claude above the hook, as for a hook run by hand, it write
 claude above it either, and writes too. A process on the way that cannot be read writes nothing, and
 `hook_run` shows the reason (exit 1). The variable needs Claude Code 2.1.172 or later: before that,
 a nested claude's hooks still write on the pane.
+
+A restart (`R`) and an account switch end the pane's claude and start another in its place, and the
+old one's last hooks can come after the new one's first (#3070). So the respawn's own call keeps the
+process it started in `@cockpit_started`, and every tmux write of a hook, of the status line, of a
+request from the pane's own process and of `account-mod` starts with a test in the same call
+(`tmux_owned`, `tui/src/data.rs`): while that process is the pane's, it must be one of the writer's
+parents. If it is not, tmux drops the call and the verb exits 4. A pane with no such mark, as one
+respawned by hand or before this version, tests nothing.
 
 `agent-context`, the status line, asks the same question before it writes on the pane, in the
 verb itself, as a sub verb does. Claude Code sets the variable in "status line commands" too, so a
