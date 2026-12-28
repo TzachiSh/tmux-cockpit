@@ -433,7 +433,7 @@ cockpit-events mod's name tool or `<plugin>/scripts/cockpit-msg name <Name> "<de
 `Builder1` or its work, such as `DockerInstall`. One that gave none by the end of its first turn gets a name and a
 description from cockpit, from the session's title or the folder, and its own replaces them. Such a name goes when that Claude ends. A name you typed is never replaced by one,
 and an empty name typed here lets the agent name the pane again. The description says what it does
-now, and the tab, the border and the board show it after the name, in place of the session's name. The
+now, and the border and the board show it after the name, in place of the session's name. The
 agent can describe a pane you named too. In Claude Code's default
 permission mode the tool and the command ask you first. To let them run without a question, add the rules
 `mcp__cockpit-events__name` and `Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
