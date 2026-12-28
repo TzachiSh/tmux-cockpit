@@ -6,7 +6,6 @@ use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::reuse::Reuse;
-use super::template::Form;
 use crate::board::read_small;
 use serde_json::{Map, Value, json};
 use std::io::Write;
@@ -271,8 +270,6 @@ pub struct Hidden {
     pub kept: bool,
     pub run: Option<Run>,
     pub before: Option<Before>,
-    /// The template being made, which [`View::Form`] shows (#2970).
-    pub form: Option<Form>,
     /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
     pub fill: Option<Fill>,
     /// The changes that make a text reusable, which [`View::Reuse`] shows (#3124).
@@ -330,9 +327,6 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     if let (View::Compose, Some(b)) = (view, &a.compose_back) {
         j["compose_back"] = view_out(b)?;
     }
-    if *view == View::Form {
-        j["form"] = a.form.as_ref()?.state();
-    }
     if let (View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. }, Some(r)) = (view, &a.reuse) {
         j["reuse"] = r.state(view_out(&r.back)?)?;
     }
@@ -376,11 +370,9 @@ pub struct Work<'a> {
     app: &'a App,
     /// The one-line box with text in it.
     typed: Option<&'a View>,
-    /// The template not saved yet (#2970).
-    form: Option<&'a Form>,
-    /// The changes Claude found for a template (#3124).
+    /// The changes Claude found for a template (#3124), or those to a saved one.
     reuse: Option<&'a Reuse>,
-    /// The answers typed for a template (#2923), and the form or the result they are shown on.
+    /// The answers typed for a template (#2923), and the boxes or the result they are shown on.
     fill: Option<(&'a Fill, &'a View)>,
     /// A draft no write or fix has had back (#2900).
     draft: &'a str,
@@ -401,7 +393,6 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     };
     let from = from.filter(|v| !matches!(v, View::Busy | View::Error { .. }));
     let typed = from.filter(|v| matches!(v, View::Input { text, .. } if !text.trim().is_empty()));
-    let form = app.form.as_ref().filter(|f| from == Some(&View::Form) && f.unsaved());
     let changes = matches!(
         from,
         Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. })
@@ -423,7 +414,6 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let w = Work {
         app,
         typed,
-        form,
         reuse,
         fill,
         draft,
@@ -431,7 +421,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         before,
         talk,
     };
-    let none = typed.is_none() && form.is_none() && reuse.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
+    let none = typed.is_none() && reuse.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
     (!none).then_some(w)
 }
 
@@ -442,16 +432,15 @@ impl Work<'_> {
             Some(View::Input { text, .. }) => text.as_str(),
             _ => "",
         };
-        let form = self.form.map(Form::plain).unwrap_or_default();
-        let form = self.reuse.map_or(form, Reuse::plain);
+        let reuse = self.reuse.map(Reuse::plain).unwrap_or_default();
         let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
         let talk = self.run.as_ref().zip(self.talk);
         let talk = talk.map(|(r, v)| conversation(r, v)).unwrap_or_default();
-        let all = [boxed, &form, &fill, self.draft, &talk];
+        let all = [boxed, &reuse, &fill, self.draft, &talk];
         all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
-    /// The view the next panel opens on: the typed line, the form or the draft, and the
+    /// The view the next panel opens on: the typed line, the changes or the draft, and the
     /// conversation when none of them is on top. A box's cursor is at its end, so ^U empties it.
     fn view(&self) -> View {
         let drafting = under(&self.app.view) == &View::Compose && !self.app.draft.trim().is_empty();
@@ -467,14 +456,13 @@ impl Work<'_> {
             }
             return View::Reuse { sel: 0, scroll: Some(0) };
         }
-        match (self.typed, self.form, self.talk) {
+        match (self.typed, self.talk) {
             (Some(View::Input { kind, text, back, .. }), ..) => View::Input {
                 kind: *kind,
                 text: text.clone(),
                 cur: text.len(),
                 back: back.clone(),
             },
-            (_, Some(_), _) => View::Form,
             (.., Some(v)) if !drafting => v.clone(),
             _ => View::Compose,
         }
@@ -488,9 +476,15 @@ impl Work<'_> {
         } else {
             ("^U in Compose", "^U in Compose")
         };
+        let edits = self.reuse.is_some_and(|r| r.from.is_some());
         let parts = [
-            (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
-            (self.reuse.is_some(), "reusable text", "Esc until its text", "Esc until its text"),
+            (
+                self.reuse.is_some() && !edits,
+                "reusable text",
+                "Esc until its text",
+                "Esc until its text",
+            ),
+            (edits, "changed template", "Esc until the list", "Esc until the list"),
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
             (!self.draft.is_empty(), "draft", alone, beside),
@@ -644,7 +638,6 @@ fn view_out(v: &View) -> Option<Value> {
             return None;
         }
         View::Home { sel } => json!({"v": "home", "sel": sel}),
-        View::Form => json!({"v": "form"}),
         View::Fill => json!({"v": "fill"}),
         View::Reuse { sel, .. } => json!({"v": "reuse", "sel": sel}),
         View::Change => json!({"v": "change"}),
@@ -905,7 +898,6 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
     let v = match o.text("v")?.as_str() {
         "home" => View::Home { sel: o.num("sel")? },
         "compose" => View::Compose,
-        "form" => View::Form,
         "fill" => View::Fill,
         "change" => View::Change,
         "name" => View::Name,
@@ -1103,10 +1095,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
             _ => return Err("a draft made from no answer".into()),
         },
     };
-    let form = match &view {
-        View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
-        _ => None,
-    };
     let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
@@ -1132,8 +1120,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         Some(_) => return Err("answers under another view".into()),
     };
     o.done()?;
-    // the form is a view of its own, never under another
-    let own = |v: &View| matches!(v, View::Form | View::Fill | View::Reuse { .. } | View::Change | View::Name);
+    // a template's screens are views of their own, never under another
+    let own = |v: &View| matches!(v, View::Fill | View::Reuse { .. } | View::Change | View::Name);
     if busy_back.as_ref().is_some_and(own) || matches!(&view, View::Input { back, .. } if own(back)) {
         return Err("a template under another view".into());
     }
@@ -1166,7 +1154,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         kept,
         run,
         before,
-        form,
         fill,
         reuse,
         compose_back,

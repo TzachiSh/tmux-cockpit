@@ -5,7 +5,7 @@ use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, QUICK, Se
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
-use super::template::{Field, Form};
+use super::template::Form;
 use super::words::{Cell, Picks};
 use crate::buttons;
 use crate::highlight::{self, Role};
@@ -582,7 +582,9 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     b.lines = read(app, &plan.marked(g.place), w, value);
     b.lines.push(plain(""));
     if plan.edits.is_empty() {
-        let none = if plan.left.is_empty() {
+        let none = if app.edits().is_some() {
+            "It has no places, so it gives this same text every time."
+        } else if plan.left.is_empty() {
             "Claude found nothing that changes from use to use. Saved, it gives this same text every time."
         } else {
             "No change of Claude's fits your text. Saved, it gives this same text every time."
@@ -639,20 +641,23 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
             rows.extend(many(&e.why, w, "     ", meta));
             rows
         } else {
-            let was = match e.on {
-                true => "was:",
-                false if plan.clash(i).is_some() => "taken back:",
-                false => "taken back, stays:",
+            let (was, old) = match (e.on, e.saved.is_some()) {
+                (true, false) => ("was:", flat(&e.old)),
+                (true, true) if e.first.is_empty() => ("starts empty", String::new()),
+                (true, true) => ("starts with:", flat(&e.first)),
+                (false, _) if plan.clash(i).is_some() => ("taken back:", flat(&e.old)),
+                (false, true) => ("taken back, stays:", flat(&e.first)),
+                (false, false) => ("taken back, stays:", flat(&e.old)),
             };
             let named = name(e);
             let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
             // whole, as a rule of the text can be in them: beside the name, or under it with little room
             let at = head.width();
             if at + OLD_ROOM <= w {
-                lead(many(&flat(&e.old), w, &" ".repeat(at), st), &head)
+                lead(many(&old, w, &" ".repeat(at), st), &head)
             } else {
                 let mut rows = lead(many(&named, w, "  ", st), &format!("{mark} "));
-                rows.extend(many(&format!("{was} {}", flat(&e.old)), w, "     ", st));
+                rows.extend(many(&format!("{was} {old}"), w, "     ", st));
                 rows
             }
         };
@@ -1150,9 +1155,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
             let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
             // both ends of a pick are on screen when there is room, the end the keys are on in any case
-            let row = |i: &usize| cells.get(*i).map_or(0, |c| c.0);
-            b.sel = Some((row(from).min(row(to)), row(from).max(row(to)) + 1));
-            b.cursor = Some(row(to));
+            let rows = |i: &usize| {
+                let mut own = cells.iter().filter(|c| c.word == *i).map(|c| c.row);
+                let first = own.next().unwrap_or(0);
+                (first, own.next_back().unwrap_or(first))
+            };
+            let (one, other) = (rows(from), rows(to));
+            b.sel = Some((one.0.min(other.0), one.1.max(other.1) + 1));
+            b.cursor = Some(other.0);
             if let Some(top) = scroll {
                 (b.scroll, b.sel, b.cursor) = (*top, None, None);
             }
@@ -1186,8 +1196,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 1 => "1 place".into(),
                 n => format!("{n} places"),
             };
-            let old = Form::edit(id, there.clone()).map_or("cannot be read".into(), |f| format!("has {}", places(f.rows.len())));
-            let new = app.reuse.as_ref().and_then(Reuse::plan).map_or(0, |p| p.form().rows.len());
+            let old = Form::read(id, there).map_or("cannot be read".into(), |f| format!("has {}", places(f.rows().len())));
+            let new = app.reuse.as_ref().and_then(Reuse::plan).map_or(0, |p| p.form().rows().len());
             b.head.push(plain(""));
             b.lines = many(
                 &format!("The saved {} {old}. The new one has {}.", id.name, places(new)),
@@ -1201,8 +1211,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let Some(all) = app.boxes() else { return b };
             b.head.push(plain(""));
             if let Some(e) = app.reuse.as_ref().filter(|_| app.view == View::Change).and_then(Reuse::edit) {
-                let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
-                labeled(&mut b, w, ("Your words", label), many_in(&old, value));
+                if e.saved.is_none() {
+                    let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
+                    labeled(&mut b, w, ("Your words", label), many_in(&old, value));
+                }
                 if e.kind == Kind::Wording && !e.why.is_empty() {
                     labeled(&mut b, w, ("Why", label), many_in(&e.why, meta));
                 }
@@ -1273,106 +1285,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             let next = if f.answers.len() > 1 { g.key_tab } else { "" };
             b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
-        }
-        View::Form => {
-            let Some(f) = &app.form else { return b };
-            if let Some((field, text, cur)) = &f.typing {
-                b.head.extend(many(field.label(), w, "", label));
-                b.head.push(plain(""));
-                let at;
-                (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
-                (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
-                if *field == Field::Value {
-                    b.scroll = 0;
-                    b.lines.push(plain(""));
-                    b.lines.extend(read(app, &f.marked(), w, meta));
-                    b.more = true;
-                }
-                b.footer = pills(&[(g.key_enter, "next"), ("F1", "keys"), ("esc", "back")]);
-                return b;
-            }
-            if let Some(top) = f.whole {
-                b.head.push(styled("the text, each place as <<its name>>", heading));
-                b.head.push(plain(""));
-                b.lines = read(app, &f.marked(), w, value);
-                (b.scroll, b.count) = (top, true);
-                b.footer = pills(&[(g.key_updown, "scroll"), help, ("esc", "back")]);
-                return b;
-            }
-            let name = if f.name.is_empty() {
-                "template: no name yet"
-            } else {
-                &format!("template: {}", f.name)
-            };
-            b.head.push(styled(th.g.trunc(name, w), heading));
-            if !f.about.is_empty() {
-                b.head.push(styled(th.g.trunc(&f.about, w), meta));
-            }
-            // the footer has no room for every key
-            let how = if app.tablet { "" } else { "  (g switches)" };
-            b.head.push(styled(th.g.trunc(&format!("for: {}{how}", f.owner.whom()), w), meta));
-            b.head.push(plain(""));
-            if f.rows.is_empty() {
-                // the question says it already
-                if !asked(&About::FormStatic) {
-                    b.lines = many(&f.none_yet(), w, "", meta);
-                    b.lines.push(plain(""));
-                }
-                b.lines.extend(read(app, &f.marked(), w, value));
-                b.more = true;
-            }
-            for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
-                let here = i == f.sel;
-                let many_places = match n {
-                    _ if !r.on => "off".to_string(),
-                    1 => "1 place".into(),
-                    n => format!("{n} places"),
-                };
-                let lead = format!("[{}] {}", if r.on { "x" } else { " " }, r.name);
-                let left = w.saturating_sub(2 + many_places.width());
-                let lead = if r.default.is_empty() {
-                    lead
-                } else {
-                    format!("{lead} = {}", r.default)
-                };
-                let row = th.g.trunc(&lead, left);
-                let pad = " ".repeat(left.saturating_sub(row.width()) + 1);
-                let mut rows = vec![Line::from(vec![
-                    Span::styled(if here { th.g.active } else { " " }, Style::new().fg(th.accent)),
-                    Span::styled(row, if here { value.add_modifier(Modifier::BOLD) } else { value }),
-                    Span::raw(pad),
-                    Span::styled(many_places, meta),
-                ])];
-                if here {
-                    rows.push(styled(th.g.trunc(&format!("     {}", r.question), w), meta));
-                }
-                let t = push_tile(&mut b, rows);
-                b.taps.push((t, if here { Tap::Pick(i) } else { Tap::Select(i) }));
-                if here {
-                    b.sel = Some(t);
-                }
-            }
-            if asked(&About::FormStatic) {
-                b.footer = pills(&[("a", "add a place"), ("^S", "save as it is"), ("esc", "back")]);
-                return b;
-            }
-            let some = |k| if f.rows.is_empty() { "" } else { k };
-            // an edit's ^S replaces its own file unasked, so the button names it
-            let save = f
-                .saves_over()
-                .map(|_| format!("save over {}", th.g.trunc(&format!("{}.json", f.name), 24)));
-            b.footer = pills(&[
-                ("^S", save.as_deref().unwrap_or("save")),
-                ("a", "add a place"),
-                (some("space"), "on or off"),
-                (some(g.key_enter), "edit"),
-                (some("d"), "drop"),
-                ("n", "name"),
-                ("g", "for whom"),
-                (g.key_tab, "read"),
-                help,
-                ("esc", "templates"),
-            ]);
         }
         View::ExplainAsk { sel } => {
             let what = match app.session {
@@ -1585,6 +1497,12 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
+        // the name in the title is the file's, also when another one is typed
+        View::Reuse { .. } if app.edits().is_some() => return Some(format!("{} {rule} change the template", app.edits()?.name)),
+        View::Change if app.edits().is_some() => return Some(format!("{} {rule} one place", app.edits()?.name)),
+        View::Name if app.edits().is_some() => return Some(format!("{} {rule} save it", app.edits()?.name)),
+        View::Words { .. } if app.edits().is_some() => return Some(format!("{} {rule} add a place", app.edits()?.name)),
+        View::Taken { id, .. } if app.edits() == Some(id) => return Some(format!("{} {rule} changed meanwhile", id.name)),
         View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => {
             return Some(format!("Make it reusable {rule} check the changes"));
         }
@@ -1752,7 +1670,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("space", "take the change back, or put it in again"),
             scroll,
             help,
-            s("esc", "back to the text, asks when there are changes"),
+            s(
+                "esc",
+                if app.edits().is_some() {
+                    "back to the templates, asks when you changed something"
+                } else {
+                    "back to the text, asks when there are changes"
+                },
+            ),
             s("^C", "close the panel; the changes are kept"),
         ],
         View::Change | View::Name => {
@@ -1839,37 +1764,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the templates, asks when you typed"),
             s("^C", "close the panel; what you typed is kept"),
         ],
-        View::Form if app.form.as_ref().is_some_and(|f| f.typing.is_some()) => vec![
-            s(ret, "take it, and go on to the next field"),
-            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
-            s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
-            s("F1", "this help"),
-            s("esc", "back to the form, this field as it was"),
-            s("^C", "close the panel; what is not saved is kept"),
-        ],
-        View::Form if app.form.as_ref().is_some_and(|f| f.whole.is_some()) => vec![
-            s(&ud, "scroll"),
-            scroll,
-            help,
-            s(&format!("esc {}", g.key_tab), "back to the form"),
-            s("^C", "close the panel; what is not saved is kept"),
-        ],
-        View::Form => {
-            vec![
-                s(g.key_updown, "move"),
-                s("space", "make it a place, or leave it as text"),
-                s(ret, "edit its name, question and default"),
-                s("a", "add a place: words of the text"),
-                s("d", "drop it from the list"),
-                s("n", "name the template, and say what it is for"),
-                s("g", "for every project, or only for this pane's"),
-                s(g.key_tab, "read the text with its places"),
-                s("^S", "save it; asks with no places, or to replace one"),
-                help,
-                s("esc", "back to the list, asks when changed"),
-                s("^C", "close the panel; what is not saved is kept"),
-            ]
-        }
         View::ExplainAsk { .. } => vec![
             move_,
             s(ret, "ask the selected question"),
@@ -1996,7 +1890,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
-        b.cells.iter_mut().for_each(|c| c.0 += n);
+        b.cells.iter_mut().for_each(|c| c.row += n);
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
@@ -2130,11 +2024,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         (total, room) = (0, at.height as usize);
     }
-    for (i, (row, from, to)) in b.cells.into_iter().enumerate() {
+    for Cell {
+        word,
+        row,
+        cols: (from, to),
+    } in b.cells
+    {
         if (top..last).contains(&row) {
             hits.push(Hit {
                 at: Rect::new(inner.x + from as u16, inner.y + (head + row - top) as u16, (to - from) as u16, 1),
-                tap: Tap::Select(i),
+                tap: Tap::Select(word),
             });
         }
     }
