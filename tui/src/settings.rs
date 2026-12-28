@@ -929,9 +929,20 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     found
 }
 
-/// Whether `k` has the form of a key, so that it can be neither an option nor a format where tmux gets it.
+/// Whether `k` has the form of a tmux key: modifiers, then one character or a name. Nothing longer gets to tmux,
+/// which could read it as an option or a format.
 fn plain_key(k: &str) -> bool {
-    k == "-" || !k.starts_with('-') && !k.contains(|c: char| c == '#' || c.is_whitespace() || c.is_control())
+    let mut key = k;
+    while let Some(rest) = ["C-", "c-", "M-", "m-", "S-", "s-", "^"]
+        .iter()
+        .find_map(|m| key.strip_prefix(m))
+        .filter(|r| !r.is_empty())
+    {
+        key = rest;
+    }
+    let one = |t: &str| t.chars().count() == 1 && !t.contains(char::is_control);
+    // the keypad has names as `KP/`
+    one(key) || key.strip_prefix("KP").is_some_and(one) || !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// Whether tmux knows no such key. `k` is a [`plain_key`].
