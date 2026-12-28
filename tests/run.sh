@@ -4182,10 +4182,10 @@ asw_mark '0 own'
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-feed "$aswp $(( $(date +%s) / 60 * 60 ))_100_$(( $(date +%s) + 3600 ))_-_-"$'\n' \
+feed '{"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
         TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
-        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" acct-note >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \
