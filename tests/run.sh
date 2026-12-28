@@ -4409,14 +4409,20 @@ ams_env() {
     HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" COCKPIT_CLAUDE="$amsd/zzclaude" \
         AMSAUTH="$amsd/auth" TMUX="$SOCKDIR/$AMS,0,0" TMUX_PANE="$amsp" "$@" 2>&1
 }
-amso=$(ams_env "$DIR/scripts/agent-state" account-mod "$amsp" closed 2 7200)
-amsl=$(ams_env "$COCKPIT_TUI_BIN" accounts)
+# Another login in 2's folder has not met that limit.
+ams_login() { printf '{"oauthAccount":{"emailAddress":"%s","organizationUuid":"0b5e"}}' "$1" > "$amsh/.claude-2/.claude.json"; }
+ams_login a@example.com
+amso=$(ams_env "$DIR/scripts/agent-state" account-mod "$amsp" closed 2 7200 0b5e)
+ams_login b@example.com
+amsl=$(ams_env "$COCKPIT_TUI_BIN" accounts | grep -c closed)
+ams_login a@example.com
+amsl="$amsl $(ams_env "$COCKPIT_TUI_BIN" accounts)"
 ams_env "$COCKPIT_TUI_BIN" accounts auto "$amsp" limit >/dev/null
-case $amsl in *'closed 2h'*|*'closed 1h59m'*) amsl=closed ;; esac
+case $amsl in '0 '*'closed 2h'*|'0 '*'closed 1h59m'*) amsl=closed ;; esac
 is "#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude" \
     "|closed|$amspid|" "$amso|$amsl|$(ams_pid)|$(ams_bill | cut -d'|' -f1)"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone ams_env
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone ams_env ams_login
 fi
 
 echo "== accounts switch, cut on its bill file's name, holds what it says (#2774) =="

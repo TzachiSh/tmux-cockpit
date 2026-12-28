@@ -534,8 +534,9 @@ the mark was lost (below), and
 since the session started, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
-agent-state takes no such name and writes nothing. `closed <account> <seconds>|unknown`
-says a plan limit was answered on the token (`limited`, #3089). It writes no option:
+agent-state takes no such name and writes nothing. `closed <account> <seconds>|unknown <org>|-`
+says a plan limit was answered on the token (`limited`, #3089), and which organization the answer's
+`anthropic-organization-id` header names. It writes no option:
 `cockpit-tui accounts closed` keeps it in `accounts/<account>.closed`
 ([reference/states.md](reference/states.md)), as it holds for every pane.
 

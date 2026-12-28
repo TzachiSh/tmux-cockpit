@@ -742,6 +742,11 @@ pub(crate) fn login(path: &Path) -> Result<Option<Login>, String> {
     }
 }
 
+/// [`login`] of account `name` in folder `dir`, off its [`account_config`].
+pub(crate) fn login_at(name: &str, dir: &Path) -> Result<Option<Login>, String> {
+    login(&account_config(Path::new(&home()?), name, dir))
+}
+
 /// What an account's kept reading says at `now`, each window held against `lines`: the line
 /// `cockpit-tui accounts` prints for the account, and its row in the accounts picker.
 #[derive(Debug, PartialEq)]

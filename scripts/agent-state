@@ -60,7 +60,7 @@
 #                                          done or error (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
 #                                          the status line has run-shell run when the account closes
-#          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown
+#          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown <org>|-
 #                                          what the account mod saw (#1817); also draft 0|1|-,
 #                                          its draft mark (#2673)
 #          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
@@ -260,7 +260,7 @@ account-auto|account-auto-all)
 # So does an answer tui_stale reads as a board older than the plugin, one with no --set (#2118).
 # Else the verb's stderr and exit are handed on: 2 and one line for a <path> that is not an
 # absolute path to a folder that is there, or holds a control character. It prints no stdout.
-# account-mod <pane> loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown|draft 0|1|-: what the
+# account-mod <pane> loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown <org>|-|draft 0|1|-: what the
 # cockpit-events mod's account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that
 # pane alone. loaded and held are @cockpit_bill_mod: the mod got the engine's requests, or Claude
 # Code's built-in guard keeps them from it (#2331). loaded names the claude it was written for
@@ -307,14 +307,15 @@ account-mod)
         4:on) am_opt=@cockpit_bill_said am_val="on $am_acct" ;;
         5:refused) am_opt=@cockpit_bill_said am_val="refused $am_acct $5"
             case $5 in ''|*[[:cntrl:]]*) am_acct= ;; esac ;;
-        5:closed) am_opt=- am_val=$5
-            case $5 in unknown) ;; ''|*[!0-9]*) am_acct= ;; esac ;;
+        6:closed) am_opt=- am_val=$5
+            case $5 in unknown) ;; ''|*[!0-9]*) am_acct= ;; esac
+            case $6 in -) ;; ''|-*|*[!A-Za-z0-9-]*) am_acct= ;; esac ;;
         4:draft) am_opt=@cockpit_draft am_val=$4
             case $4 in 0|1|-) ;; *) am_opt= ;; esac ;;
         *) am_opt= ;;
     esac
     if [ -z "$pane" ] || [ -z "$am_opt" ] || { [ $# -gt 3 ] && [ -z "$am_acct" ]; }; then
-        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown|draft 0|1|-\n' >&2
+        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>|closed <account> <seconds>|unknown <org>|-|draft 0|1|-\n' >&2
         exit 1
     fi
     # #2797: a claude -p that a turn's Bash runs inherits the pane's TMUX_PANE and loads the mod
@@ -347,7 +348,7 @@ account-mod)
            exit 2 ;;
     esac
     if [ "$3" = closed ]; then
-        am_out=$("$COCKPIT_TUI_BIN" accounts closed "$am_acct" "$am_val" 2>&1 < /dev/null) && exit 0
+        am_out=$("$COCKPIT_TUI_BIN" accounts closed "$am_acct" "$am_val" "$6" 2>&1 < /dev/null) && exit 0
         am_rc=$?
         tui_failed "$am_rc" "accounts closed" "$am_out"
         printf 'agent-state account-mod: %s, so closed was not written\n' "$REPLY" >&2

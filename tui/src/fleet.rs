@@ -342,7 +342,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
-        ["closed", name, word] => accounts_closed(name, word),
+        ["closed", name, word, org] => accounts_closed(name, word, org),
         ["claude"] => return claude_main(None),
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
@@ -490,7 +490,7 @@ fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<Vec<String>
     let root = kept_root(&listed)?;
     let shown: Vec<(&str, String)> = listed.iter().map(|(n, d)| (n.as_str(), crate::store::shown(d))).collect();
     let now = crate::data::sessions::now();
-    let said = |n: &str| account_said(&root, n, now);
+    let said = |n: &str| account_said(&root, &listed, n, now);
     Ok(account_lines(
         &shown.iter().map(|(n, d)| (*n, d.as_str())).collect::<Vec<_>>(),
         said,
@@ -498,20 +498,37 @@ fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<Vec<String>
 }
 
 /// Account `name` at `now`: its kept reading, and the plan limit the account mod saw (#3089). The
-/// one read of an account for the switch's pick, auto mode and `cockpit-tui accounts`.
-fn account_said(root: &Path, name: &str, now: u64) -> crate::data::accounts::Said {
-    use crate::data::accounts::{limit, reading, said};
-    said(reading(root, name), limit::left(root, name, now), now, crate::data::Lines::NONE)
+/// one read of an account for the switch's pick, auto mode and `cockpit-tui accounts`. `listed` gives
+/// its folder, for the login the limit was met on.
+fn account_said(root: &Path, listed: &[(String, std::path::PathBuf)], name: &str, now: u64) -> crate::data::accounts::Said {
+    use crate::data::accounts::{limit, login_at, reading, said};
+    let login = || listed.iter().find(|(n, _)| n == name).map_or(Ok(None), |(n, d)| login_at(n, d));
+    said(
+        reading(root, name),
+        limit::left(root, name, now, login),
+        now,
+        crate::data::Lines::NONE,
+    )
 }
 
-/// `accounts closed <name> <word>` (#3089): the account mod, through agent-state's `account-mod`,
-/// saw a plan limit answered on `name`'s token. It closes the account for `word`'s time
-/// ([`span`](crate::data::accounts::limit::span)).
-fn accounts_closed(name: &str, word: &str) -> Result<(), String> {
-    use crate::data::accounts::{limit, read};
+/// `accounts closed <name> <word> <org>` (#3089): the account mod, through agent-state's
+/// `account-mod`, saw a plan limit answered on `name`'s token, which belongs to organization `org`,
+/// `-` for an answer that named none. It closes the account for `word`'s time
+/// ([`span`](crate::data::accounts::limit::span)) and the login it has now.
+fn accounts_closed(name: &str, word: &str, org: &str) -> Result<(), String> {
+    use crate::data::accounts::{limit, login_at, read};
     let found = read()?;
-    account_run(&found, name)?;
-    limit::write(&kept_root(&found.accounts)?, name, crate::data::sessions::now(), limit::span(word))
+    let (dir, _) = account_run(&found, name)?;
+    let root = kept_root(&found.accounts)?;
+    let org = (org != "-").then_some(org);
+    limit::write(
+        &root,
+        name,
+        crate::data::sessions::now(),
+        limit::span(word),
+        login_at(name, dir)?,
+        org,
+    )
 }
 
 /// Where `listed`'s readings are kept, the state folder's `tmux-cockpit/`, or why there is none:
@@ -579,17 +596,13 @@ fn picker(managed: &Path) -> i32 {
         }
         answers
     };
-    let home = accounts::home();
     let rows = found
         .accounts
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
-            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now());
-            let email = home
-                .clone()
-                .and_then(|h| accounts::login(&accounts::account_config(std::path::Path::new(&h), &name, &dir)))
-                .map(|l| l.map(|l| l.email));
+            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now(), || accounts::login_at(&name, &dir));
+            let email = accounts::login_at(&name, &dir).map(|l| l.map(|l| l.email));
             // #1817: a row has no room for why its config cannot be read, so the log has it
             if let Err(why) = &email {
                 crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
@@ -1217,7 +1230,10 @@ impl Read {
     /// one pick, for the switch's loop and the board's question ([`restarts`], #2671).
     fn pick(&self, pane: &str, passed: &[String]) -> Result<(String, Way), Unswitched> {
         use crate::data::accounts;
-        let next = accounts::next_open(&self.pool, &self.on, passed, |n| account_said(&self.root, n, self.now)).map_err(|e| {
+        let next = accounts::next_open(&self.pool, &self.on, passed, |n| {
+            account_said(&self.root, &self.found.accounts, n, self.now)
+        })
+        .map_err(|e| {
             if passed.is_empty() {
                 e
             } else {
@@ -1608,9 +1624,10 @@ fn auto_move(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
     let Some((on, bill)) = crate::data::account_bill_at(pane).filter(|(n, _)| n != accounts::UNSEEN) else {
         return Ok(None);
     };
-    let root = kept_root(&accounts::read()?.accounts)?;
+    let listed = accounts::read()?.accounts;
+    let root = kept_root(&listed)?;
     let now = crate::data::sessions::now();
-    let said = account_said(&root, &on, now);
+    let said = account_said(&root, &listed, &on, now);
     let left = match (said.closed(), said) {
         (Some(left), _) => left,
         (None, s @ (Said::Unreadable(_) | Said::NotReading(_))) => {

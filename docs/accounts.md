@@ -395,8 +395,11 @@ limit (<https://code.claude.com/docs/en/errors>). It closes the account for ever
 seconds in the answer's `retry-after`, 8 days at most, or for an hour when that header gives no such
 number. The switch, `m` and auto mode then pass over the account, and `cockpit-tui accounts` and the
 picker say `closed 2h10m`. Auto mode moves the pane itself at the end of its failed turn. The time
-alone opens the account again: one still at its limit then costs one failed turn, which closes it
-again. A limit on one model closes the whole account for that time. You can still start a claude
+opens the account again: one still at its limit then costs one failed turn, which closes it again.
+Another login in the account's folder opens it too, as the limit was the old login's. So does
+deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
+organization than the login in the folder, the token is another account's: its limit closes nothing,
+and the transcript says so. A limit on one model closes the whole account for that time. You can still start a claude
 under it from the picker. A 429 without that header is a short throttle, which closes nothing.
 Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
 transcript. An answer of 403 goes on unchanged too, and refuses no token: Anthropic's API also
@@ -514,7 +517,8 @@ an edge when it already closes the account, as the board has just learned it is 
 asks each account's login once, however many of its panes pick it, so it waits at most 10 s for
 each account it picks. Nothing of those answers is kept after the run.
 
-For a pane on its login auto mode acts on the kept reading alone. No run has shown whether the status line's reading
+A pane on its login files only a reading, so its own limit closes the account by that alone. A limit
+the account mod saw on another pane moves it too. No run has shown whether the status line's reading
 reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
 turn failed on `rate_limit` and what the reading said.

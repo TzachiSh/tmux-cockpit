@@ -256,9 +256,11 @@ keeps nothing there. Nor does any pane while `accounts/` is a link, another user
 open to others (`store::own_leaf`, #1921).
 
 `accounts/<name>.closed` beside it is the account's plan limit, which the account mod saw answered on
-a billed pane (#3089): the unix second it opens again, on one line, 0600 and written whole. A time
-past, or more than 8 days ahead, closes nothing. Nor does a file that cannot be read or holds no
-time, and the log says so. Nothing removes it, and the next limit writes it again.
+a billed pane (#3089): the unix second it opens again, then the organization and the email of the
+login the account's folder had then, a line each, 0600 and written whole. It closes nothing once the
+folder has another login. Nor does a time past, or more than 8 days ahead. Nor does a file that
+cannot be read or lacks a line, and the log says so. Nothing removes it, and the next limit writes
+it again.
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has

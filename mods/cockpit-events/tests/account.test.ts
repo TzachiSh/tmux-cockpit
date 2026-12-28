@@ -32,7 +32,7 @@ const NESTED_SAID = 'agent-state account-mod: a nested claude marks nothing on t
 // what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
 const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run make tui'
 
-type Answer = { status: number }
+type Answer = { status: number; headers?: Record<string, string> }
 type World = {
   bill?: string // the pane's @cockpit_bill
   loaded?: string // its @cockpit_bill_mod, this claude's own when absent
@@ -750,10 +750,11 @@ test('a bill that names no account is refused, and nothing is sent', async ($, o
 
 // The headers are a stand-in's: no real 429 has been seen. Their names are the docs' (account.js, LIMIT).
 const plan = { 'anthropic-ratelimit-unified-representative-claim': 'five_hour' }
+const ORG = '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b60'
 const limits: [string, number, Record<string, string>, string[]][] = [
-  ['a plan limit closes the account until its retry-after', 429, { ...plan, 'retry-after': '7200' }, ['closed', '2', '7200']],
-  ['a plan limit with no retry-after closes it for an unknown time', 429, plan, ['closed', '2', 'unknown']],
-  ['a retry-after that is no number is unknown', 429, { ...plan, 'retry-after': '1; touch ran' }, ['closed', '2', 'unknown']],
+  ['a plan limit closes the account until its retry-after', 429, { ...plan, 'retry-after': '7200' }, ['closed', '2', '7200', '-']],
+  ['a plan limit with no retry-after closes it for an unknown time', 429, { ...plan, 'anthropic-organization-id': ORG }, ['closed', '2', 'unknown', ORG]],
+  ['a retry-after that is no number is unknown', 429, { ...plan, 'retry-after': '1; touch ran' }, ['closed', '2', 'unknown', '-']],
   ['a short throttle closes nothing', 429, { 'retry-after': '7' }, []],
 ]
 for (const [name, status, headers, closed] of limits) {
