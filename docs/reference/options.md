@@ -113,7 +113,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. | low (an explanation reads no files), medium, high, xhigh or max | at the next panel |
 | `@cockpit_panel_model` | `auto` | **Panel model.** The model the panel starts on. ^N in the panel picks another. | auto (haiku or sonnet, by the kind of call), haiku, sonnet or opus | at the next panel |
 | `@cockpit_panel_timeout` | `120` | **Panel time limit.** The seconds a panel call may take. A call that reads files, a question about code and "Reuse it" have fixed limits of their own. | a whole number from 1 to 3600 | at the next panel |
-| `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
+| `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
 
 ### Accounts
 
