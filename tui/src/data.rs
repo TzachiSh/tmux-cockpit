@@ -126,15 +126,26 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
     Ok(options_and_reads("option read", names, None, &[]).map_err(|f| f.why)?.0)
 }
 
-/// Every global tmux option that is set, by name, with its value: [`global_options`]'s read with no names.
+/// The window options that [`every_global`] reads too. Each is asked by its name, as the list of all of them can
+/// hold a user option that `-g` has with another value.
+const WINDOW_OPTIONS: [&str; 2] = ["automatic-rename", "automatic-rename-format"];
+
+/// Every global tmux option that is set, by name, with its value: [`global_options`]'s read with no names, and
+/// [`WINDOW_OPTIONS`].
 pub(crate) fn every_global() -> Result<Vec<(String, String)>, String> {
     let format = format!("{}{READ_END}", option_record("#{option_name}"));
     let parse = |out: &str| {
         let line = |l: &str| unended(l)?.split_once('\u{1f}').map(|(n, v)| (n.to_string(), v.to_string()));
         let all: Option<Vec<_>> = out.strip_suffix('\n').unwrap_or(out).split('\n').map(line).collect();
-        all.ok_or_else(|| Parsed::Cut(cut_words("option read")))
+        // tmux always has these, so one that is not there was cut
+        let whole = |all: &Vec<(String, String)>| WINDOW_OPTIONS.iter().all(|o| all.iter().any(|(n, _)| n == o));
+        all.filter(whole).ok_or_else(|| Parsed::Cut(cut_words("option read")))
     };
-    let read = reread(&["show-options", "-g", "-F", &format], "option read", None, parse);
+    let mut argv = vec!["show-options", "-g", "-F", &format];
+    for o in WINDOW_OPTIONS {
+        argv.extend([";", "show-options", "-gw", "-F", &format, o]);
+    }
+    let read = reread(&argv, "option read", None, parse);
     read.map(|(all, _)| all).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no settings: {e}"),
         Reread::Cut(why) | Reread::Bad(why) => why,

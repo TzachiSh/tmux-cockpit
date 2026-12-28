@@ -78,6 +78,7 @@ const WINDOWS: &str = "Popups and files";
 const PANEL: &str = "Panel";
 const ACCOUNTS: &str = "Accounts";
 const LAYOUTS: &str = "Saved layouts";
+const TMUX: &str = "tmux";
 const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
@@ -161,7 +162,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 69] = [
+pub static ALL: [Setting; 71] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -201,6 +202,9 @@ pub static ALL: [Setting; 69] = [
 
     row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
+
+    row(MOUSE, "Mouse", "Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do.", ON_OFF, "on", When::Now).of(TMUX),
+    row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
 
     row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
     row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
@@ -536,6 +540,12 @@ struct Entry {
     hides: Option<String>,
 }
 
+/// Whether [`safe`] hides a part of `v`.
+fn hides(v: &str) -> bool {
+    let shown = safe(v);
+    shown != v && shown.contains(crate::panel::redact::HIDDEN)
+}
+
 fn or_unset(v: &str) -> String {
     if v.is_empty() { "unset".to_string() } else { safe(v) }
 }
@@ -613,14 +623,10 @@ fn shown(passed: &[String]) -> Vec<Entry> {
     SHOWN.iter().map(of).collect()
 }
 
-/// Every row as it is now: the settings, then what is only shown.
-fn entries() -> Result<Vec<Entry>, String> {
-    let mut options = ALL.map(|s| s.option).to_vec();
-    options.push(saved::MARK);
-    // the error names each option asked for, and that is every one
-    let now = crate::data::global_options(&options).map_err(|why| why.replace(&options.join(", "), "settings"))?;
-    let marks = saved::marks(&now[ALL.len()]);
-    let mut all: Vec<Entry> = ALL.iter().zip(&now).map(|(s, now)| setting(s, now, &marks)).collect();
+/// Every row as `saw` has it: the settings, then what is only shown.
+fn entries(saw: &saved::Saw) -> Result<Vec<Entry>, String> {
+    let now = |o: &str| saw.live.get(o).map_or("", String::as_str);
+    let mut all: Vec<Entry> = ALL.iter().map(|s| setting(s, now(s.option), &saw.was)).collect();
     all.extend(shown(&crate::data::passed_on(&asked())?));
     Ok(all)
 }
@@ -684,6 +690,10 @@ fn tag(v: &str) -> bool {
 /// The list the formats match, which a load makes from [`AGENTS`].
 const GLOB: &str = "@cockpit_agents_glob";
 const AGENTS: &str = "@cockpit_agents";
+
+/// The two options of tmux itself that cockpit depends on and does not set.
+const MOUSE: &str = "mouse";
+const RENAME: &str = "automatic-rename";
 
 /// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
 const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
@@ -852,6 +862,17 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
         }
     }
+    // each is a value that tmux takes, and a user can want it. With a name format of the user's own, or with the
+    // bar off, cockpit names no window
+    let names = now("automatic-rename-format").contains("@cockpit_window_name");
+    for (option, then, asked) in [
+        (MOUSE, "is off, so taps and clicks on the bar, a border or a path do nothing", true),
+        (RENAME, "is off, so a window does not get the name of its pane", names),
+    ] {
+        if let Some(s) = ALL.iter().find(|s| s.option == option && asked && now(option) == "off") {
+            add(false, option, then.into(), "use on".into(), Fix::default_of(s));
+        }
+    }
     let mut named = Vec::new();
     for (option, other, k) in clashes(&now) {
         let wrong = on_one_key(other, &k);
@@ -874,25 +895,29 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             Fix::None,
         );
     }
+    let marks = saved::marks(now(saved::MARK));
     for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         let near = meant(name);
         let (fix, right) = match near[..] {
             _ if name == RETIRED.0 => (Fix::None, retired()),
             [] => continue,
             // a value the user gave the right name is not replaced by an older one
-            [s] if has_value(s, now(s.option)) => (
+            [s] if has_value(s, now(s.option)) || marks.get(s.option).is_some_and(|w| has_value(s, &w.set)) => (
                 Fix::None,
                 format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
             ),
             // no screen shows it whole, and what is saved has to be read first
-            [s] if safe(v) != *v => (
+            [s] if hides(v) => (
                 Fix::None,
                 format!(
                     "the nearest is {}. The value holds a secret, so correct the name in tmux.conf",
                     s.option
                 ),
             ),
-            [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+            [s] if s.change != Change::Never => match saved::left_out(s.option, v) {
+                None => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+                Some(why) => (Fix::None, format!("the nearest is {}, and the value {why}", s.option)),
+            },
             _ => {
                 let names: Vec<_> = near.iter().map(|s| s.option).collect();
                 (Fix::None, format!("the nearest is {}", names.join(" or ")))
@@ -952,11 +977,13 @@ fn check() -> Result<String, String> {
 pub fn main(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match words[..] {
-        [] => entries().map(|all| text(&all)),
+        [] => crate::data::every_global()
+            .and_then(|set| entries(&saved::saw(set)))
+            .map(|all| text(&all)),
         ["screen"] => return screen::main(),
         ["check"] => check(),
         ["load"] => saved::load(),
-        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4) {
+        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4, None) {
             Err(saved::No::ShowFirst(why)) => {
                 crate::out::err_line(why);
                 return 3;
@@ -965,7 +992,7 @@ pub fn main(args: &[String]) -> i32 {
             Ok(said) => Ok(said),
         },
         ["reset"] => saved::changed(),
-        ["reset", ..] => saved::reset(&args[1..]),
+        ["reset", ..] => saved::reset(&args[1..], None),
         _ => {
             crate::out::err_line(
                 "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value> or reset [<option>...]",
@@ -1119,6 +1146,8 @@ mod tests {
         assert!(review.contains(&format!("BIGCAP=$(( {} * 1024 * 1024 ))", crate::data::gitsafe::BIGCAP >> 20)));
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         held.push("@cockpit_agents");
+        // tmux's own: run.sh's block of the check has a server with no config, which gives no line
+        held.extend([MOUSE, RENAME]);
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");

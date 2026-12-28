@@ -5526,6 +5526,12 @@ is "each wrong value is named, the misspelt name with the nearest one, and a wro
     "fail trace,warn board_key,warn panel_key,warn panel_mode,warn panl_key,warn statusbar,warn switch,warn warn_5h, 1" \
     "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
 $(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key, which has a value')"
+is "tmux's mouse and window names are named when they are off, the names only while cockpit gives them" \
+    "warn automatic-rename,warn mouse, warn mouse," "$(
+    names() { se_check | cut -f1,2 | tr '\t' ' ' | grep 'mouse\|automatic' | sort | tr '\n' ','; }
+    sek set -g mouse off \; set -g automatic-rename off; names; printf ' '
+    sek set -g automatic-rename-format mine; names)"
+sek set -gu mouse
 # the popup's size is judged in bash and in the table
 is "and a popup size is wrong for the check just when bash refuses it" "" "$(
     . "$DIR/scripts/lib/fmt.sh"
@@ -5644,7 +5650,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 105*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 107*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5663,7 +5669,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 107*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5680,8 +5686,19 @@ is "Check all from a problem keeps its button lit" 1 "$(sso capture-pane -p | gr
 sso send-keys Down; sleep 1; sso send-keys Enter; until_cap "$SSO" o '*▾ Problems 2*'
 is "and an Enter fixes the first one alone" "errors,g,Auto" \
     "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
+# another client takes a setting out of its group while its words are open: they stay about that setting
+sst set -g @cockpit_panel_effort high
+sso send-keys Home; sleep 1; sso send-keys Tab Enter; sleep 1
+sso send-keys Down Down Down Right; until_cap "$SSO" o '*▾ Changed by you*Panel effort*'
+sso send-keys Down Down; until_cap "$SSO" o '*▎*Panel effort*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▎ high*'
+sso send-keys Up Up; until_cap "$SSO" o '*▎ low*'; sst set -gu @cockpit_panel_effort; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*has another value by now*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
+is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
+    "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 107*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
