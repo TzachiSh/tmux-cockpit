@@ -526,7 +526,9 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
     // the pane mark takes the title's right end, so the left one budgets for it
     let inner_w = (cell.width.saturating_sub(2) as usize).saturating_sub(if active { 3 } else { 0 });
     let n = num.to_string();
-    let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1;
+    let panel = panel_mark(p, th);
+    let panel_w = panel.as_ref().map_or(0, |m| m.content.width() + 1);
+    let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1 + panel_w;
     let wher = g.trunc(&p.wher, inner_w.saturating_sub(fixed + 1));
     let sep = format!(" {} ", g.dot);
     let title_w = inner_w.saturating_sub(fixed + wher.width() + sep.width() + 1);
@@ -550,8 +552,9 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
         ),
         Span::styled(rv, Style::new().fg(rv_c)),
         Span::raw(" "),
-        Span::styled(wher, Style::new().fg(th.meta)),
     ];
+    top.extend(panel.into_iter().flat_map(|m| [m, Span::raw(" ")]));
+    top.push(Span::styled(wher, Style::new().fg(th.meta)));
     if title_w > 0 {
         top.push(Span::styled(sep, Style::new().fg(th.faint)));
         top.push(Span::styled(shown_label(p, g, title_w).0, Style::new().fg(title_c)));
@@ -937,6 +940,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
         (g.ended, "ended, or a subagent with no recorded end (may still run)"),
         (g.review_pending, "review pending"),
         (g.review_sent, "review sent"),
+        (g.panel, "an open panel, with what its call does"),
     ];
     if list {
         legend.extend([
@@ -2416,6 +2420,10 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen, folder: bool) -> 
     let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
     left -= out.iter().map(|s| s.content.width()).sum::<usize>();
     let fits = |t: &str, left: usize| t.width() < left;
+    if let Some(mark) = panel_mark(p, th).filter(|m| m.content.width() < left) {
+        left -= mark.content.width() + 1;
+        out.extend([Span::raw(" "), mark]);
+    }
     // #2673: the spent notice, after the badge
     if spent_shown(p) {
         if !fits(SPENT_WORD, left) {
@@ -2584,6 +2592,20 @@ fn band(st: Style, sel: bool, th: &Theme) -> Style {
     } else {
         st.fg(th.value).bg(th.sel)
     }
+}
+
+/// #3062: the pane's open panel, and its call: running, answered, back with a question, or failed.
+fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
+    let g = &th.g;
+    let (call, c) = match p.panel.as_str() {
+        "open" => ("", th.meta),
+        "running" => (g.running, th.running),
+        "done" => (g.done, th.done),
+        "asks" => ("?", th.needs),
+        "error" => (g.error, th.error),
+        _ => return None,
+    };
+    Some(Span::styled(format!("{}{call}", g.panel), Style::new().fg(c)))
 }
 
 /// The least a row's message keeps: the start of what a waiting agent asks, at 40 columns too.

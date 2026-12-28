@@ -45,6 +45,8 @@ happening.
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
   name when it has one.
+- **`▣ panel` says that the pane's panel is open,** with what its call does
+  ([the panel](panel.md)).
 - **Kill pane and Close window are menu rows,** each with a confirm that names every
   agent it ends ([The menu](pickers-and-menus.md#prefix--a-the-menu)).
 

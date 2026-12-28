@@ -1127,6 +1127,8 @@ pub struct Pane {
     pub queued: String,
     pub pid: String,
     pub review: String,
+    /// What its open panel does, empty with none (Field::Panel)
+    pub panel: String,
     pub doing: String,
     pub said: String,
     pub asked: String,
@@ -1487,6 +1489,7 @@ impl Hash for Pane {
             queued,
             pid,
             review,
+            panel,
             doing,
             said,
             asked,
@@ -1515,8 +1518,8 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job,
-            agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, asked, loc, pm, win,
+            job, agent_name, model, role,
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
@@ -2573,8 +2576,11 @@ const FIELDS: &str = concat!(
     // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
     // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
     "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
+    // reader of Subs to Restarting moves.
+    concat!("\u{1f}", clean_option!("@cockpit_panel")),
     // #3064: Beside, 1 for a pane behind the active one of a window tmux names: Name then says what the active
-    // one is, not this one. Last, so no reader of Subs to Restarting moves.
+    // one is, not this one. Last, so no reader of Subs to Panel moves.
     "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
 );
 
@@ -2635,6 +2641,7 @@ pub enum Field {
     RoleBy,
     Desc,
     Restarting,
+    Panel,
     Beside,
 }
 
@@ -2918,6 +2925,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
+        panel: f[Field::Panel.i()].into(),
         queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
         ended: want_ended && ended(&raw, live, listed == Some(true)),
