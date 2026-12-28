@@ -102,6 +102,9 @@ keys and clicks work while it is open:
 - Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
+- When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
+  panel stays and says `closed` in its title. Nothing can be sent then, and what you typed goes to a
+  tmux buffer as the panel closes.
 - The tab shows the name that the pane had when the panel opened. A new name or title shows there
   once the panel closes.
 - When the window's size changes, the panel takes its own size and place in it again.
