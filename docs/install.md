@@ -423,6 +423,8 @@ hold one JSON value (an empty file, or two values in a row), is refused and left
 them back identically. Both also remove the mod, when its marketplace is this
 checkout.
 
+`--uninstall` keeps your [saved settings](reference/options.md#saved-settings) and prints the path of the file.
+
 A tmux server that runs keeps the options and keys the plugin set until it ends. To have tmux
 name its windows by its own rule at once, run `tmux set -gu automatic-rename-format`.
 
