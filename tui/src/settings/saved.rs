@@ -221,8 +221,11 @@ fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
         };
     }
     let before = said(live);
-    let new = said(&then).into_iter().find(|c| !before.contains(c));
-    new.map(|(option, wrong)| format!("nothing changed: {option} {wrong}"))
+    let new = said(&then).into_iter().find(|(this, other, k)| {
+        let same = |(a, b, held): &super::Clash| held == k && ((a, b) == (this, other) || (b, a) == (this, other));
+        !before.iter().any(same)
+    });
+    new.map(|(option, other, k)| format!("nothing changed: {option} {}", super::on_one_key(other, &k)))
 }
 
 /// Gives tmux the values of the file `name`, and says what it left out.
@@ -322,14 +325,20 @@ fn needs_load(s: &Setting, poll: &str) -> bool {
     s.when == When::Reload || s.option == POLL && poll == "off"
 }
 
-/// When a change of `s` counts, `loaded` by the reload that comes with it, if any. The background check is `poll`
+/// Has the poller read its options now, whatever wait it is in. The server runs it, as its environment has the
+/// poller's folder.
+fn wake() -> bool {
+    tmux_write_said(&["run-shell", "#{@cockpit_tui_cmd} poke >/dev/null 2>&1"]).is_ok()
+}
+
+/// When a change of `s` counts, `loaded` by the reload or the poke that comes with it, if any. The background check is `poll`
 /// before it.
 pub(super) fn counts(s: &Setting, loaded: Option<&str>, poll: &str) -> String {
     match (s.when, loaded) {
         (When::Now, loaded) => loaded.unwrap_or("now").into(),
-        (_, Some(loaded)) if needs_load(s, poll) => loaded.into(),
         // the poller makes the timed saves, and off ended it
         _ if s.option == "@cockpit_layout_interval" && poll == "off" => "once the background check is on".into(),
+        (_, Some(loaded)) if s.when == super::CHECK || needs_load(s, poll) => loaded.into(),
         (later, _) => later.to_string(),
     }
 }
@@ -373,6 +382,11 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
     let note = write(at, saved)?;
     let poll = live.get(POLL).map_or("", String::as_str);
     let loaded = if needs_load(s, poll) { Some(reload()?) } else { None };
+    let loaded = if s.when == super::CHECK && wake() {
+        loaded.or(Some("now"))
+    } else {
+        loaded
+    };
     let when = counts(s, loaded, poll);
     let v = s.shown(v);
     Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
@@ -440,10 +454,12 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     let note = write(at, saved)?;
     // the load gives an unset colour its default, and what else counts by a load
     let loaded = reload()?;
+    let polled = |o: &String| ALL.iter().any(|s| s.option == o && s.when == super::CHECK);
+    let woke = !options.iter().any(polled) || wake();
     let one = |o: &String| {
         let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         let s = ALL.iter().find(|s| s.option == o);
-        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), poll));
+        let when = s.map_or(loaded.into(), |s| counts(s, woke.then_some(loaded), poll));
         let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
         let whose = if from == "default" {
             "the default"
