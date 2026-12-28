@@ -2255,7 +2255,7 @@ impl App {
             if refs.len() > 3 {
                 names.push(format!("{} more", refs.len() - 3));
             }
-            sent.push(format!("the basket's names ({})", names.join(", ")));
+            sent.push(format!("the file names in your basket ({})", names.join(", ")));
         }
         let last = sent.pop().unwrap_or_default();
         let what = if sent.is_empty() {
