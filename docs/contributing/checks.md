@@ -21,7 +21,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only an agent pane (the early guards) | `tmux-review --deliver: guards refuse before anything is pasted` | tests/run.sh |
 | 1 | Review text reaches only its own pane: two deliveries at once do not cross | `tmux-review --deliver: concurrent deliveries do not cross-wire panes` | tests/run.sh |
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
-| 1 | Panel text reaches only its own pane | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| 1 | Panel text reaches only its own pane, and Put in pane submits nothing when Enter is pressed again or held | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
 | 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |

@@ -313,10 +313,15 @@ fn agents(v: &str) -> bool {
     agents_in(v).is_some()
 }
 
-/// The form of a release's tag. Whether it is new enough is `tui-fetch`'s to say, as the floor is the plugin's.
+/// The form of a release's tag, a candidate's as `cockpit-tui-v1.2.3-rc.4` too, as `semver_ge` in
+/// scripts/lib/vnum.sh reads it. Whether it is new enough is `tui-fetch`'s to say, as the floor is the plugin's.
 fn tag(v: &str) -> bool {
-    let parts = v.strip_prefix("cockpit-tui-v").map(|n| n.split('.').collect::<Vec<_>>());
-    parts.is_some_and(|p| p.len() == 3 && p.iter().all(|n| crate::data::agents::all_digits(n)))
+    let Some(version) = v.strip_prefix("cockpit-tui-v") else {
+        return false;
+    };
+    let (core, candidate) = version.split_once('-').map_or((version, None), |(c, p)| (c, Some(p)));
+    let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    core.split('.').count() == 3 && core.split('.').all(crate::data::agents::all_digits) && candidate.is_none_or(|p| p.split('.').all(word))
 }
 
 /// The list the formats match, which a load makes from [`AGENTS`].
@@ -464,7 +469,7 @@ fn tmux_draws(v: &str) -> bool {
     let plain = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ');
     let known =
         || crate::data::tmux_said(&["display-message", "-p", &format!("#{{c:#{{l:{v}}}}}")]).map_or(true, |rgb| !rgb.trim().is_empty());
-    hex || ["default", "terminal"].contains(&v) || plain && known()
+    hex || ["default", "terminal"].iter().any(|w| w.eq_ignore_ascii_case(v)) || plain && known()
 }
 
 /// Why `v` names no accounts of this computer.

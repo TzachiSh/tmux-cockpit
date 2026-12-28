@@ -5,6 +5,7 @@ use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, Q
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::template::{Field, SAME_TEXT};
+use crate::buttons;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -495,6 +496,34 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     (lines, hits)
 }
 
+/// The hints of a screen with a button row (#3117), the page's words.
+const ROW: [(&str, &str); 3] = [("Tab", "moves on"), ("Enter", "does what is lit"), ("esc", "goes back")];
+
+/// A list to pick from: each name, with its note beside it while that fits whole, else under it.
+fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool) {
+    let tw = if tall { w.saturating_sub(4) } else { w };
+    let meta = Style::new().fg(th.meta);
+    let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0);
+    for (i, (name, note)) in all.iter().enumerate() {
+        let on = i == sel;
+        let (mark, st) = if on {
+            (th.g.active, Style::new().fg(th.accent).add_modifier(Modifier::BOLD))
+        } else {
+            (" ", Style::new().fg(th.value))
+        };
+        let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
+        if rows[0].width() + 3 + note.width() <= tw {
+            rows[0].spans.push(Span::styled(format!("   {note}"), meta));
+        } else {
+            rows.extend(many(note, tw, "    ", meta));
+        }
+        let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
+        if on {
+            b.sel = Some(r);
+        }
+    }
+}
+
 /// `tall` boxes the tappable entries, three rows each, for tablet mode.
 fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let star = th.g.star;
@@ -536,9 +565,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let run = app.run.as_ref();
     let back = app.leave_to().to_string();
     let help = ("?", "keys");
-    // an entry of the history has no call to ask again
-    let retry = if run.is_some() { "r" } else { "" };
-    let prompt = if app.picked() { "p" } else { "" };
     match &app.view {
         View::Home { sel } => {
             for (i, (_, name, desc)) in app.tiles().iter().enumerate() {
@@ -624,7 +650,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // with refs, ^T sends them after a confirm, and ^B lists them (#365)
             let refs = !app.basket.is_empty();
             let t = if refs { "send with refs" } else { "insert as typed" };
-            let mut pill = vec![("^S", "write"), ("^F", "fix spelling"), ("^T", t)];
+            let mut pill = vec![("^S", "write"), ("^F", "spelling"), ("^T", t)];
             if refs {
                 pill.push(("^B", "refs"));
             }
@@ -638,21 +664,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&pill);
         }
         View::Kinds { sel } => {
-            for (i, x) in app.kinds().iter().enumerate() {
-                let st = if i == *sel { heading } else { value };
-                let mark = if i == *sel { g.active } else { " " };
-                let mut rows = vec![styled(th.g.trunc(&format!("{mark} {:<22}", x.name), tw), st)];
-                // beside the name while it fits whole, else under it
-                if rows[0].width() + 2 + x.note.width() <= tw {
-                    rows[0].spans.push(Span::styled(format!("  {}", x.note), meta));
-                } else {
-                    rows.extend(many(x.note, tw, "    ", meta));
-                }
-                let r = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
-                if i == *sel {
-                    b.sel = Some(r);
-                }
-            }
+            let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
+            choices(&mut b, th, &rows, *sel, w, tall);
             b.lines.push(plain(""));
             b.lines.extend(many(
                 "This choice is for one text. The next one is the usual kind again.",
@@ -819,7 +832,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
         }
         View::Result { text, scroll, .. } => {
-            b.head.extend(instead(app, w, meta));
             if let Some(x) = app.line_warning(text) {
                 b.head.extend(many(&tiered(g, &x), w, "", Style::new().fg(th.error)));
             }
@@ -827,26 +839,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.lines = coded(th, text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[
-                (prompt, "write a prompt"),
-                ("i", "insert"),
-                ("s", "send"),
-                (retry, "retry"),
-                ("c", "edit"),
-                (g.key_updown, "scroll"),
-                help,
-                ("esc", &back),
-            ]);
-            if app.correctable(text) {
-                b.footer.insert(4, ("a".into(), "correct".into()));
-            }
+            let correct = if app.correctable(text) { "a" } else { "" };
+            b.footer = pills(&[ROW[0], ROW[1], (correct, "correct"), (g.key_updown, "scroll"), help, ROW[2]]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
                 let run = "Run it yourself in a terminal: this pane runs Claude, not a shell.";
                 b.head.extend(many(run, w, "", value));
             }
-            b.head.extend(instead(app, w, meta));
             b.head.push(plain(""));
             for (i, s) in items.iter().enumerate() {
                 let at = b.lines.len();
@@ -881,15 +881,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.taps.push(((at, b.lines.len()), Tap::Select(i)));
             }
             b.count = true;
-            b.footer = pills(&[
-                (prompt, "write a prompt"),
-                ("i", "insert"),
-                ("s", "send"),
-                (g.key_updown, "pick"),
-                (retry, "retry"),
-                help,
-                ("esc", &back),
-            ]);
+            let ud = if items.len() > 1 { g.key_updown } else { "" };
+            b.footer = pills(&[ROW[0], ROW[1], (ud, "pick a step"), help, ROW[2]]);
+        }
+        View::More { sel, back } => {
+            let rows: Vec<_> = app.more(back).into_iter().map(|x| (x.name, x.line)).collect();
+            choices(&mut b, th, &rows, *sel, w, tall);
+            b.footer = pills(&[ROW[0], ROW[1], help, ROW[2]]);
         }
         View::Basket { sel } => {
             let n = app.basket.len();
@@ -994,6 +992,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
                 (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
                 if *field == Field::Value {
+                    b.scroll = 0;
                     b.lines.push(plain(""));
                     b.lines.extend(read(app, &f.marked(), w, meta));
                     b.more = true;
@@ -1246,8 +1245,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[("r", "retry"), help, ("esc", "back")]);
         }
     }
-    let copies = matches!(app.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. });
-    if copies {
+    if matches!(app.view, View::Answer { .. }) {
         b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
     b
@@ -1291,6 +1289,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
     let what = match &app.view {
         View::Compose => format!("Write {}", what(app.out)),
         View::Kinds { .. } => "Write something else".into(),
+        View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
+        View::More { .. } => "More for this text".into(),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
         }
@@ -1300,20 +1300,6 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
     let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
     let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
     Some(format!("{what} {rule} for {} ({runs})", pane.as_deref().unwrap_or("this pane")))
-}
-
-/// The way back to a prompt from a kind picked on a Claude pane, with its cost.
-fn instead(app: &App, w: usize, st: Style) -> Vec<Line<'static>> {
-    if !app.picked() {
-        return vec![];
-    }
-    let model = app.write_route().model;
-    many(
-        &format!("p writes the same words as a prompt instead: one paid call to {model}."),
-        w,
-        "",
-        st,
-    )
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
@@ -1354,8 +1340,10 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         "home" => "back to home".to_string(),
         x => format!("back to the {x}"),
     };
-    let retry = if app.run.is_some() { "r" } else { "" };
-    let prompt = s(if app.picked() { "p" } else { "" }, "write the same words as a prompt instead");
+    let row = [
+        s("Tab Shift+Tab", "the next button, the one before"),
+        s("Enter", "do what the lit button says, not in the first 0.75 seconds"),
+    ];
     let ud = format!("{} j k", g.key_updown);
     let (ret, bksp) = (g.key_enter, g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
@@ -1422,13 +1410,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel"),
         ],
         View::Result { text, .. } => vec![
-            prompt,
-            s("i", "insert into the pane, no Enter"),
-            s("s", "send with Enter, asks first"),
-            s(retry, "ask again"),
-            s("c", "edit it as a new draft"),
+            row[0].clone(),
+            row[1].clone(),
             s(if app.correctable(text) { "a" } else { "" }, "correct an Assumed: line"),
-            s("x", "copy it"),
             s(&ud, "scroll"),
             scroll,
             help,
@@ -1438,13 +1422,17 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Steps { items, .. } => vec![
             s(&ud, "pick a step"),
             s(&digits(items.len()), "pick a step by number"),
-            prompt,
-            s("i", "insert the step, no Enter"),
-            s("s", "send the step with Enter"),
-            s("x", "copy the step"),
-            s(retry, "ask again"),
+            row[0].clone(),
+            row[1].clone(),
             help,
             s("esc", &left),
+            quit,
+        ],
+        View::More { .. } => vec![
+            s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
+            row[1].clone(),
+            help,
+            s("esc", "back to the text"),
             quit,
         ],
         View::Basket { .. } => vec![
@@ -1634,12 +1622,30 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     };
     let mut b = body(app, th, w, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
+    let row = |up: usize, low: usize| {
+        let btns = app.buttons(&app.view);
+        let room = all.saturating_sub(up + low);
+        // the words on what a paid button sends come before the text, of which a row stays
+        let paid = btns.get(app.lit).is_some_and(|b| b.paid);
+        let half = room / 2;
+        let most = if paid { half.max(room.saturating_sub(1).min(7)) } else { half };
+        if btns.is_empty() {
+            return (vec![], vec![]);
+        }
+        let (mut rows, mut at) = buttons::draw(th, &btns, app.lit, w, most.max(1));
+        if rows.len() < most {
+            rows.insert(0, plain(""));
+            at.iter_mut().for_each(|(r, _)| r.y += 1);
+        }
+        (rows, at)
+    };
     // tall tiles only while every row of the view fits: never a scroll they caused
     if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
         b = body(app, th, w, tick, false);
         (up, btn) = pad(&b);
     }
-    let rows = all.saturating_sub(btn.0.len() + up.0.len());
+    let (mut acts, act_at) = row(up.0.len(), btn.0.len());
+    let rows = all.saturating_sub(btn.0.len() + up.0.len() + acts.len());
     // short of a body row: the head's spacer goes, then the head scrolls with the body
     if b.head.len() >= rows && b.head.last().is_some_and(|l| l.width() == 0) {
         b.head.pop();
@@ -1699,13 +1705,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         String::new()
     };
     let name = own.unwrap_or(name);
-    let name = if app.closed { format!("{name} {d} closed") } else { name };
+    let name = if app.closed { format!("closed {d} {name}") } else { name };
     let (title, ind) = titles(th, &name, ind, w.saturating_sub(lead.width()));
     let mut block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
         .border_set(th.g.round)
         .border_style(Style::new().fg(th.label))
         .title(Line::from(vec![Span::raw(lead), Span::styled(title, Style::new().fg(th.accent))]));
+    if !act_at.is_empty() && total <= room {
+        b.footer.retain(|(_, v)| v != "scroll");
+    }
     if !app.tablet {
         let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
         block = block.title_bottom(foot);
@@ -1732,6 +1741,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
+    // right under the text; for touch at the bottom, far from what a confirm draws at the top
+    if app.tablet && !acts.is_empty() {
+        lines.resize(rows, plain(""));
+    }
+    let act_y = inner.y + lines.len() as u16;
+    lines.append(&mut acts);
     let (pads, pad_hits) = btn;
     let low = Rect {
         y: inner.y + inner.height.saturating_sub(pads.len() as u16),
@@ -1787,6 +1802,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             });
         }
     }
+    hits.extend(act_at.into_iter().map(|(r, i)| {
+        Hit {
+            at: Rect {
+                x: inner.x + r.x,
+                y: act_y + r.y,
+                ..r
+            }
+            .intersection(inner),
+            tap: Tap::Button(i),
+        }
+    }));
     let place = |hs: Vec<Hit>, r: Rect| {
         hs.into_iter().map(move |h| Hit {
             at: Rect {
@@ -1884,8 +1910,10 @@ pub fn run(app: &mut App) {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
-        app.launch(&call);
-        app.poll();
+        if !app.quit {
+            app.launch(&call);
+            app.poll();
+        }
         if sign != app.sign() {
             sign = app.sign();
             if let Some(w) = &app.watch {
@@ -1899,7 +1927,7 @@ pub fn run(app: &mut App) {
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         app.unhid_held();
-        if app.quit {
+        if app.leaves() {
             break;
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
@@ -1909,13 +1937,15 @@ pub fn run(app: &mut App) {
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
         });
+        // before the disk is written, which may be slow: the screen can be read from here on
+        let shown = ms();
         let unkept = app.keep_written();
         if drawn.is_err() {
             break;
         }
         app.shrunk(tiny);
         app.size = Some(size);
-        app.frame(ms());
+        app.frame(shown);
         // the floor message shows no body: fitting to it would lose the scroll
         if !tiny {
             app.fit(page.0, page.1);
@@ -1932,19 +1962,24 @@ pub fn run(app: &mut App) {
         }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let ev = if app.ticks() {
-            match event::poll(Duration::from_millis(100)) {
+        let tick = app.ticks().then_some(100);
+        let wait = app.quiet_in(ms()).into_iter().chain(tick).min();
+        let ev = if let Some(wait) = wait {
+            match event::poll(Duration::from_millis(wait)) {
                 Ok(true) => event::read().map(Some),
-                Ok(false) => Ok(None),
+                Ok(false) => {
+                    app.no_key(ms());
+                    Ok(None)
+                }
                 Err(e) => Err(e),
             }
         } else {
             event::read().map(Some)
         };
         match ev {
-            Ok(Some(Event::Key(k))) => app.key(k),
+            Ok(Some(Event::Key(k))) => app.key_at(k, ms()),
             Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
+            Ok(Some(Event::Mouse(m))) if app.tablet && !app.quit => mouse(app, &page.2, m, ms()),
             Ok(_) => {}
             Err(e) if transient(&e) => {}
             Err(_) => break,
