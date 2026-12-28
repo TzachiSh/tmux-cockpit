@@ -97,7 +97,7 @@ is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exi
 # and its end mark: a format that tmux cut (#3008) opens nothing. The board's client is on
 # another pane, so the client always goes to the panel.
 if [ -n "$open" ]; then
-    name=$(marked_read display-message -p -t "$PANE" '#{@cockpit_for} #{E:@cockpit_label_under}') || {
+    name=$(marked_read display-message -p -t "$PANE" '#{@cockpit_for} #{@cockpit_role}|#{E:@cockpit_label_under}') || {
         tell "cockpit: could not read the pane, so no panel opened; try again"; exit 0; }
     # a panel on a panel would send its text into the first one
     case $name in
@@ -111,7 +111,8 @@ if [ -n "$open" ]; then
 -c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=${COCKPIT_PANEL_MODE:-auto}") $(shq "$run") ; \
 set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
     if is_pane "$new"; then
-        tmux set-option -p -t "$new" @cockpit_for_name "$name"
+        tmux set-option -p -t "$new" @cockpit_for_role "${name%%|*}" \; \
+            set-option -p -t "$new" @cockpit_for_name "${name#*|}"
     elif [ -n "$new" ]; then
         tell "cockpit: tmux opened no panel: $new"; exit 0
     else
