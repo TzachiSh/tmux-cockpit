@@ -36,6 +36,9 @@ fi
 # must reach sh as a #.
 # shellcheck source=scripts/lib/fmt.sh
 . "$DIR/scripts/lib/fmt.sh" || exit 1
+# marked_read, for the read of the agents list (#3114).
+# shellcheck source=scripts/lib/pane.sh
+. "$DIR/scripts/lib/pane.sh" || exit 1
 # own_tmpdir, for give_back's probe dir (#947). A failed load must not stop the plugin's: the
 # stand-in refuses every dir, so give_back leaves each key bound and pending, and says why.
 # Keyed on the function, not on the source's status: an empty or cut file sources with 0.
@@ -52,7 +55,8 @@ declare -F own_tmpdir >/dev/null ||
 # server's first start the config loads before any client has a session, and the message
 # goes nowhere. So lhint also keeps it, and the end of the load puts it in
 # @cockpit_load_hint: a one-shot hook shows it to the first client, and the reload key shows
-# it in place of "config reloaded". One load gives at most one, the first that holds: a
+# it in place of "config reloaded". A line about the agents list goes first (#3114), and one other
+# may follow it on the same line, which a narrow client cuts. Of those one load gives at most one: a
 # cockpit-tui that is missing, old or on another hook ABI, the save to restore, then Claude
 # Code's hooks (#1740). Each # is doubled as dmsg sends it, so the draw shows the text as written
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
@@ -72,27 +76,36 @@ lhint() { dmsg "$1"; load_hint=${1//#/##}; }   # <text>
 
 # The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
 read -r known < "$DIR/scripts/lib/agent-names"
-# Never left empty: tmux treats an empty pattern as matching every command.
-if [ -z "$(tmux show-option -gqv @cockpit_agents)" ]; then
-    tmux set-option -gq @cockpit_agents "^($known)\$"
-fi
-
-# The formats match a glob ("|a|b|c|"), since #{m/r:} recompiles its regex on
-# every evaluation. Only a plain ^(a|b|c)$ converts; set the glob yourself otherwise.
-if [ -z "$(tmux show-option -gqv @cockpit_agents_glob)" ]; then
-    agents=$(tmux show-option -gqv @cockpit_agents)
+# The formats match a glob ("|a|b|c|"), since #{m/r:} recompiles its regex on every evaluation. Each
+# load makes it from the list, so nobody sets it (#3114). It is never empty: tmux treats an empty
+# pattern as matching every command.
+# @cockpit_agents_made is the glob of the load before: any other one in its place is the user's, and
+# the load says that it goes. A list that tmux did not give whole leaves the glob as it is.
+agents_hint='' US=$'\037'
+if ! ag=$(marked_read display-message -p "#{@cockpit_agents}$US#{@cockpit_agents_glob}$US#{@cockpit_agents_made}"); then
+    agents_hint="tmux-cockpit: @cockpit_agents could not be read, so the agents stay as they were: reload"
+    tmux set-option -goq @cockpit_agents_glob "|$known|"
+else
+    IFS=$US read -r agents glob made <<< "$ag"
+    inner=${agents#'^('}; inner=${inner%')$'}
     case "$agents" in
-        '^('*')$')
-            inner=${agents#'^('}; inner=${inner%')$'}
-            case "$inner" in
-                *[^a-zA-Z0-9_\|-]*)
-                    tmux display-message "tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list; set @cockpit_agents_glob yourself"
-                    inner=$known ;;
-            esac ;;
-        *)  inner=$known ;;
+        '') inner=$known ;;
+        "^($inner)\$") case "$inner" in ''|*[!a-zA-Z0-9_.\|-]*) inner='' ;; esac ;;
+        *) inner='' ;;
     esac
-    tmux set-option -gq @cockpit_agents_glob "|$inner|"
+    if [ -z "$inner" ]; then
+        inner=$known
+        agents_hint="tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list, so cockpit's own list counts"
+    elif [ -n "$glob" ] && [ "$glob" != "$made" ] && [ "$glob" != "|$inner|" ]; then
+        agents_hint="tmux-cockpit: @cockpit_agents_glob is overwritten: its names go in @cockpit_agents, as ^(a|b|c)\$"
+    fi
+    tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
+# Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
+# a list to fix must not hold the automatic saves.
+tmux set-option -gu @cockpit_agents_hint
+[ -z "$agents_hint" ] || { lhint "$agents_hint"; agents_hint=$load_hint load_hint=''
+    tmux set-option -g @cockpit_agents_hint "$agents_hint"; }
 
 # The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
 # in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
@@ -111,6 +124,27 @@ home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g'
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
 # --- status line and borders -----------------------------------------------------
+# What this part sets, with the bar on, it can take back (#3114). For each tmux option that the load
+# changes, @cockpit_bar_set_<option> keeps cockpit's value and @cockpit_bar_had_<option> the one
+# before it. A load with the bar off puts the second back where the first still stands, so a value
+# you set since stays, and drops both. tmux prints a value quoted as its config reads it, so the
+# lines go back in as they came. Each set goes twice with -q, as NO_COLOR's below.
+bar=$(tmux show-option -gqv @cockpit_statusbar)
+bar_opts() { tmux show-options -s ';' show-options -g ';' show-options -gw; }
+bar_keep() {                  # <bar_opts before the load>, the options now on stdin
+    LC_ALL=C awk -v off="$([ "$bar" != off ] || echo 1)" '
+        function put(n, v) { v = "set-option -gq " n " " v; print v; print v }
+        { i = index($0, " "); if (!i) next
+          n = substr($0, 1, i - 1); v = substr($0, i + 1); k = n; gsub(/[][]/, "_", k)
+          set = "@cockpit_bar_set_" k; had = "@cockpit_bar_had_" k }
+        NR == FNR { was[n] = v; next }
+        off && n ~ /^@cockpit_bar_(set|had)_/ { print "set-option -gqu " n; next }
+        n ~ /^@/ || !(n in was) { next }
+        off { if ((had in was) && was[set] == v) put(n, was[had]); next }
+        was[n] != v { if (was[n] != was[set]) put(had, was[n]); put(set, v) }
+    ' <(printf '%s\n' "$1") - | tmux source-file -
+}
+bar_was=$(bar_opts)
 # The script's path, shell-quoted, for the formats and hooks to expand: a format's
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
@@ -119,7 +153,7 @@ tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
-if [ -n "${NO_COLOR:-}" ] && [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
+if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
     set --
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
@@ -180,7 +214,7 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
 # neither stock's nor cockpit's, as they are yours. A format of yours that holds them and ends in ;
 # keeps that ; through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
 # command (#1908).
-if [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
+if [ "$bar" != off ]; then
     sf=$(tmux show-option -gv 'status-format[0]' 2>/dev/null)
     lm='#[list=left-marker]' rm='#[list=right-marker]'
     case "$sf" in *"$lm"*"$rm"*'#[list=on]'*)
@@ -200,9 +234,7 @@ fi
 # the call that puts the old one back, and the next ones find it in @cockpit_rename_stock.
 stock=''
 wn=$(tmux show-options -gv automatic-rename-format 2>/dev/null)
-if [ "$(tmux show-option -gqv @cockpit_statusbar)" = off ]; then
-    case "$wn" in *@cockpit_window_name*) tmux set-option -gu automatic-rename-format ;; esac
-elif [ -n "$wn" ]; then       # an old one that was not read is never put back
+if [ "$bar" != off ] && [ -n "$wn" ]; then       # an old one that was not read is never put back
     stock=$(tmux show-options -gqv @cockpit_rename_stock)
     # tmux's format time limit cuts one option name in a call at most, and that command then does
     # nothing: so each write goes twice with -q, and a read that came back empty is asked again.
@@ -229,6 +261,7 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
         "$stock"|*@cockpit_window_name*) tmux set-option -g automatic-rename-format "$ours" ;;
     esac
 fi
+bar_opts | bar_keep "$bar_was"
 
 # --- keys ---------------------------------------------------------------------
 # A key the plugin lets go of gets its stock binding back, or is unbound if stock
@@ -392,15 +425,13 @@ Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 # The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
 # -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
 # popup's script its words: the pane to every script but cockpit-board and cockpit-agents, and
-# the client to cockpit-board and tmux-branch (#2566).
+# the client to cockpit-board and tmux-branch (#2566). A width or height of - is the size option's,
+# which the launcher reads then (#3114).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
     tmux display-message "tmux-cockpit: the click gestures need 'set -g mouse on'; prefix+b still works"
 fi
-
-PW=$(tmux show-option -gqv @cockpit_popup_width);  PW=${PW:-70%}
-PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
@@ -411,7 +442,7 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' 78% 40% - ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
+'#{client_height}' 78% 40% ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
 # tmux hands a drag's end to what is under the mouse, so text selected in a floating pane and
@@ -442,7 +473,7 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
 tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-$(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+- - ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
 # tm --popup opens the popup itself: its height follows the session count,
@@ -464,7 +495,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_glyphs on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' info ' \
+'#{client_width}' '#{client_height}' - - ' info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -501,7 +532,7 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
 
-# The board is wider than $PW: a 70% popup on 120 columns fits one tile column.
+# The board is wider than the option's default: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:
@@ -515,7 +546,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' 90% - ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
@@ -764,6 +795,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
                lhint "$lh_line$(cockpit_saves_key)"
                lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; \
 set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_decided 1"
+               [ -z "$agents_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
+\"display-message -d 0 '#{@cockpit_agents_hint}'\" ; $lh_show"
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
@@ -866,6 +899,8 @@ else
     claude_hooks_read "$DIR"
     if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
 fi
+
+[ -z "$agents_hint" ] || load_hint=$agents_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
 # hint once more to the next client. client-session-changed fires for new-session and for an
