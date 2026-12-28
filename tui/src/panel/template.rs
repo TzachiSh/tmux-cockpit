@@ -5,8 +5,7 @@ use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::changes::repo_key;
-use super::envelope::esc;
-use super::{boundary_at, boundary_before, is_word, parse, project, redact};
+use super::{boundary_at, boundary_before, is_word, project, redact};
 use crate::board::read_small;
 use crate::pick::clean;
 use crate::store::{create_file, euid, own_leaf, present_dir, replace_if, shown, xdg_dir};
@@ -20,15 +19,11 @@ pub const FILE_MAX: u64 = 4 * 1024 * 1024;
 const NAME_MAX: usize = 64;
 /// The most values of one text.
 const ROWS_MAX: usize = 100;
-/// The most values one `p` adds.
-const ASKED_MAX: usize = 12;
-/// The longest text `p` sends, in bytes.
-const SENT_MAX: usize = 64 * 1024;
 /// What a template with no places does (#3109).
 pub const SAME_TEXT: &str = "no places, so it gives this same text every time";
 /// In the text of a saved template each place is one character from here on, as its file does not
 /// hold what the place stood for. The block is for private use, and a file with one is refused.
-const SLOTS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{100063}';
+pub const SLOTS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{100063}';
 
 /// Whether `s` holds one of them, so it is no text for a template.
 pub fn slot(s: &str) -> bool {
@@ -177,7 +172,7 @@ enum Part<'a> {
 
 /// Whether `v` is at `i` as a whole word: `3` is not in `13`, `3.5` or `v-3`, nor `/a/b` in
 /// `/x/a/b` or `/a/b-2`.
-fn at(text: &str, i: usize, v: &str) -> bool {
+pub fn at(text: &str, i: usize, v: &str) -> bool {
     if !text[i..].starts_with(v) {
         return false;
     }
@@ -250,7 +245,7 @@ fn template_name(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn place_name(s: &str) -> Result<(), String> {
+pub fn place_name(s: &str) -> Result<(), String> {
     let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     if s.len() > NAME_MAX || !s.starts_with(|c: char| c.is_ascii_alphabetic()) || !s.bytes().all(ok) {
         return Err(format!("a name is 1 to {NAME_MAX} letters, digits and _, and starts with a letter"));
@@ -280,8 +275,6 @@ pub enum Act {
     Ask(About, String),
     /// `g`: from now on for this pane's project only, which the panel knows ([`Form::only`]).
     Only,
-    /// `p`: ask the model for the values, the panel's one call from here ([`Form::sent`]).
-    Values,
     /// Back to the list it came from, with what was saved.
     Leave(Option<String>),
 }
@@ -305,6 +298,8 @@ pub struct Form {
     /// The whole text is shown, from this line.
     pub whole: Option<usize>,
     changed: bool,
+    /// Claude's changes are in it (#3124), which were paid for.
+    made: bool,
     /// The saved template it edits, and its file as it was read.
     pub from: Option<(Id, String)>,
     /// The words of a question name the button to tap.
@@ -326,6 +321,7 @@ impl Form {
             typing: None,
             whole: None,
             changed: false,
+            made: false,
             from: None,
             tablet: false,
         };
@@ -344,6 +340,17 @@ impl Form {
         f
     }
 
+    /// The form on a text Claude made reusable: `text` has a character of [`SLOTS`] for each of `rows`.
+    pub fn reused(text: String, rows: Vec<Row>) -> Self {
+        let folder = rows.iter().find(|r| r.name == "folder").map(|r| r.value.clone());
+        Self {
+            text,
+            rows,
+            made: true,
+            ..Self::new(String::new(), folder.unwrap_or_default())
+        }
+    }
+
     fn has(&self, value: &str) -> bool {
         self.text.char_indices().any(|(i, _)| at(&self.text, i, value))
     }
@@ -359,7 +366,7 @@ impl Form {
 
     /// Whether leaving it would lose something, a line that is being typed too.
     pub fn unsaved(&self) -> bool {
-        self.changed || self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f))
+        self.changed || self.made || self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f))
     }
 
     pub fn esc_asks(&self) -> bool {
@@ -382,7 +389,7 @@ impl Form {
             "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
             "sel": self.sel,
             "typing": typing,
-            "changed": self.changed,
+            "changed": self.changed || self.made,
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
         })
     }
@@ -404,6 +411,7 @@ impl Form {
             typing: None,
             whole: None,
             changed: o.flag("changed")?,
+            made: false,
             from: match o.take("from")? {
                 Value::Null => None,
                 v => {
@@ -530,81 +538,6 @@ impl Form {
         self.from.as_ref().filter(|(id, _)| *id == self.id()).map(|(_, file)| file.as_str())
     }
 
-    /// What `p` sends, all of it: the text and its folder, each with its secrets hidden, and how
-    /// many were.
-    pub fn sent(&self) -> (String, usize) {
-        let ((folder, n), (text, m)) = (redact::redact_clean(&self.folder), redact::redact_clean(&self.text));
-        let sent = format!("<folder>{}</folder>\n<prompt>\n{}\n</prompt>", esc(&folder), esc(&text));
-        (sent, n + m)
-    }
-
-    /// Adds what the model proposed to the rows, ticked, and says what it left out. The form's own
-    /// text decides: a value it does not hold as a whole word is no value.
-    pub fn propose(&mut self, found: Vec<parse::Value>) -> Act {
-        let was = self.rows.len();
-        let (mut secret, mut absent, mut unnamed, mut over, mut covers, mut taken) = (0, 0, 0, 0, 0, 0);
-        for v in found {
-            let (value, question) = (sanitize(&v.text), sanitize(&v.question).replace('\n', " "));
-            if self.rows.iter().any(|r| r.value == value) {
-                continue;
-            }
-            let left_out = if value.contains(redact::HIDDEN) || !redact::kinds(&value).is_empty() {
-                &mut secret
-            } else if value.is_empty() || value.contains('\n') || slot(&value) || !self.has(&value) {
-                &mut absent
-            } else if place_name(&v.name).is_err()
-                || question.trim().is_empty()
-                || slot(&question)
-                || self.rows.iter().any(|r| r.name == v.name)
-            {
-                &mut unnamed
-            } else if self.rows.len() >= ROWS_MAX.min(was + ASKED_MAX) {
-                &mut over
-            } else {
-                let had = self.places();
-                self.rows.push(Row {
-                    on: true,
-                    name: v.name,
-                    question,
-                    default: value.clone(),
-                    value,
-                    slot: false,
-                });
-                // the longest value wins a place, and a row with none left is not saved
-                let has = self.places();
-                let own = has.last().is_some_and(|n| *n > 0);
-                if own && had.iter().zip(has).all(|(had, has)| *had == 0 || has > 0) {
-                    continue;
-                }
-                self.rows.pop();
-                if own { &mut covers } else { &mut taken }
-            };
-            *left_out += 1;
-        }
-        let added = self.rows.len() - was;
-        if added > 0 {
-            (self.sel, self.changed) = (was, true);
-        }
-        let why = [
-            (secret, "with a secret"),
-            (absent, "not in the text as a whole word"),
-            (unnamed, "with no name or question of its own"),
-            (covers, "over every place of a value in the list"),
-            (taken, "with every place taken by another value in the list"),
-            (over, "over the limit"),
-        ];
-        let why: Vec<String> = why.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
-        let mut said = match added {
-            0 => "no new value found".to_string(),
-            1 => "1 value added".into(),
-            n => format!("{n} values added"),
-        };
-        if !why.is_empty() {
-            said.push_str(&format!("; left out: {}", why.join(", ")));
-        }
-        Act::Said(said)
-    }
-
     /// It is for `project` only from now on, when that is known.
     pub fn only(&mut self, project: Result<String, String>) -> Act {
         match project {
@@ -653,7 +586,11 @@ impl Form {
             say("  default", &r.default);
         }
         // a saved template's own text has no value to read where a place is
-        let text = if self.from.is_some() { &self.marked() } else { &self.text };
+        let text = if self.from.is_some() || self.made {
+            &self.marked()
+        } else {
+            &self.text
+        };
         out.push_str(&format!("\nThe text:\n{text}"));
         out
     }
@@ -695,8 +632,8 @@ impl Form {
         match (&self.from, self.tablet) {
             (Some(_), false) => format!("{SAME_TEXT}: a makes words of it a place"),
             (Some(_), true) => format!("{SAME_TEXT}: tap add a place to change that"),
-            (None, false) => "no places yet: a makes words of the text a place, p asks for some".into(),
-            (None, true) => "no places yet: tap add a place, or find values to ask for some".into(),
+            (None, false) => "no places yet: a makes words of the text a place".into(),
+            (None, true) => "no places yet: tap add a place".into(),
         }
     }
 
@@ -749,7 +686,7 @@ impl Form {
         }
     }
 
-    fn type_in(&mut self, f: Field) {
+    pub fn type_in(&mut self, f: Field) {
         let line = self.held(f);
         let cur = line.len();
         self.typing = Some((f, line, cur));
@@ -881,16 +818,6 @@ impl Form {
             KeyCode::Up => self.sel = self.sel.saturating_sub(1),
             KeyCode::Down => self.sel = (self.sel + 1).min(last),
             KeyCode::Tab => self.whole = Some(0),
-            KeyCode::Char('p') if self.from.is_some() => {
-                return Act::Warn("p looks for values only before the first save: a adds a place by hand".into());
-            }
-            KeyCode::Char('p') if self.text.len() > SENT_MAX => {
-                return Act::Warn(format!(
-                    "the text is over {} KB, too long to send: a adds a place by hand",
-                    SENT_MAX / 1024
-                ));
-            }
-            KeyCode::Char('p') => return Act::Values,
             KeyCode::Char('n') => self.type_in(Field::Template),
             KeyCode::Char('a') => self.type_in(Field::Value),
             KeyCode::Char('g') if self.owner == Owner::Every => return Act::Only,

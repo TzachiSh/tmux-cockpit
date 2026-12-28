@@ -233,33 +233,47 @@ pub fn fix(out: &str) -> Reply {
     question(o).unwrap_or_else(|| Reply::Text(unesc(o)))
 }
 
-/// A value the model proposes for a template: its text, a name and a question.
-pub struct Value {
-    pub text: String,
-    pub name: String,
+/// One edit Claude proposes for "Reuse it" (#3124), as the reply has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change {
+    /// The words become a place, else other words.
+    pub place: bool,
+    pub old: String,
+    pub new: String,
     pub question: String,
+    pub why: String,
 }
 
-/// The template form's `p` (#2922): the values, none for `<none/>`, or `None` for a reply that is
-/// neither. A field that is missing is empty.
-pub fn values(out: &str) -> Option<Vec<Value>> {
+/// "Reuse it": the edits, none when nothing would differ, or `None` for a reply that is cut
+/// off or no list of edits.
+pub fn changes(out: &str) -> Option<Vec<Change>> {
     let o = unfence(out.trim());
-    let (mut all, mut at) = (vec![], 0);
-    while let Some(t) = find_open(o, at, "value", "", false, false) {
-        let Some((b, next)) = body(o, &t, "value", false) else { break };
-        let field = |name| {
-            let t = find_open(b, 0, name, "", false, false);
-            t.and_then(|t| body(b, &t, name, false))
-                .map_or(String::new(), |(f, _)| unesc(f.trim()))
+    let (all, _) = body(o, &find_open(o, 0, "edits", "", false, false)?, "edits", false)?;
+    let (mut found, mut at) = (vec![], 0);
+    while let Some(t) = find_open(all, at, "edit", "kind", true, false) {
+        let (b, next) = body(all, &t, "edit", false)?;
+        let place = match t.attr.as_deref() {
+            Some("place") => true,
+            Some("wording") => false,
+            _ => return None,
         };
-        all.push(Value {
-            text: field("text"),
-            name: field("name"),
-            question: field("question"),
+        found.push(Change {
+            place,
+            old: field(b, "old"),
+            new: field(b, "new"),
+            question: field(b, "question"),
+            why: field(b, "why"),
         });
         at = next;
     }
-    (!all.is_empty() || find_open(o, 0, "none", "", false, true).is_some()).then_some(all)
+    (!found.is_empty() || all.trim().is_empty()).then_some(found)
+}
+
+/// The text of the tag `name` in `b`, empty when it is not there.
+fn field(b: &str, name: &str) -> String {
+    let t = find_open(b, 0, name, "", false, false);
+    t.and_then(|t| body(b, &t, name, false))
+        .map_or(String::new(), |(f, _)| unesc(f.trim()))
 }
 
 /// Explain: a question, or the answer with any `<prompt>` for the agent split out.

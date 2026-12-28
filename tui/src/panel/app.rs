@@ -12,10 +12,11 @@ use super::past::Past;
 use super::project::{self, Project};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
-use super::route::{Route, for_values, route};
+use super::reuse::{self, Reuse};
+use super::route::{Route, for_reuse, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
-use super::template::{Act, Form, Id};
+use super::template::{Act, Field, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::gitsafe::git_entry_above;
@@ -27,11 +28,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
-/// The limit of the template form's `p` (#2922).
-pub(crate) const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
-/// A `p` that comes sooner than this after one pressed during that call is the same key held down:
-/// a terminal repeats a key and does not say when it is let go.
-const HELD: Duration = Duration::from_secs(1);
+/// The limit of the call for "Reuse it" (#3124).
+pub(crate) const REUSE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
 /// A kind of text a write can make, in the words the panel uses for it.
 #[derive(Clone, Copy)]
@@ -267,6 +265,12 @@ pub enum View {
     Templates,
     /// A template being filled in (#2923), drawn from [`App::fill`].
     Fill,
+    /// What Claude would change to make a text reusable (#3124), drawn from [`App::reuse`].
+    Reuse {
+        sel: usize,
+        /// `None` follows the selection. It opens on the text's start.
+        scroll: Option<usize>,
+    },
     /// The selected one, whole, to read.
     Entry {
         scroll: usize,
@@ -414,6 +418,12 @@ pub enum Do {
     Change,
     Edit,
     More,
+    /// Asks Claude what changes from use to use (#3124).
+    Reuse,
+    /// On to the form that names and saves the template.
+    Name,
+    /// The same with a place made by hand first.
+    Place,
 }
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
@@ -465,8 +475,6 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
-    /// When a `p` last came during the template form's call or right after it ([`HELD`]).
-    held: Option<Instant>,
     /// The sign of the template form: how its call ended, until the next key there.
     form_sign: &'static str,
     /// The screen's secrets, its window's name included, counted by the
@@ -563,6 +571,8 @@ pub struct App {
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
+    /// "Reuse it" (#3124), from its button until the template is saved.
+    pub reuse: Option<Reuse>,
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
     /// back to it.
     pub fill: Option<Fill>,
@@ -612,7 +622,6 @@ impl App {
             pending: false,
             req: None,
             started: None,
-            held: None,
             form_sign: "open",
             screen_hidden,
             sent: SentHidden::default(),
@@ -658,6 +667,7 @@ impl App {
             history: None,
             past: None,
             form: None,
+            reuse: None,
             written: None,
             live: false,
             building: None,
@@ -833,7 +843,7 @@ impl App {
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run, self.before) = (h.view, h.busy_back, h.run, h.before);
-        (self.form, self.fill) = (h.form, h.fill);
+        (self.form, self.fill, self.reuse) = (h.form, h.fill, h.reuse);
         self.compose_back = h.compose_back;
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
@@ -1000,6 +1010,12 @@ impl App {
                 Some(f) => f.sel = i,
                 None => return,
             },
+            // a tap on the picked change takes it back, but not the second half of a double tap
+            View::Reuse { sel, .. } if *sel == i => return self.key(KeyEvent::from(KeyCode::Char(' '))),
+            View::Reuse { sel, .. } => {
+                *sel = i;
+                self.wait.guard_taps(now);
+            }
             _ => return,
         }
         if matches!(t, Tap::Pick(_)) && !reads {
@@ -1221,6 +1237,7 @@ impl App {
             View::Answer { .. } => true,
             View::Form => self.form.as_ref().is_some_and(Form::esc_asks),
             View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
+            View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
             _ => false,
         }
     }
@@ -1284,6 +1301,7 @@ impl App {
                 | View::Templates
                 | View::Form
                 | View::Fill
+                | View::Reuse { .. }
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -1308,11 +1326,10 @@ impl App {
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Form => self.form_key(k, ctrl),
             View::Fill => self.fill_key(k, ctrl),
+            View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
-                } else if k.code == KeyCode::Char('p') && self.asks_values() {
-                    self.held = Some(Instant::now());
                 }
             }
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
@@ -1368,6 +1385,7 @@ impl App {
                 }
             }
             About::FormLeave if self.view == View::Fill => self.leave_fill(),
+            About::FormLeave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormStatic | About::FormSecret | About::FormReplace(_) => {
                 if let Some(f) = &mut self.form {
@@ -1427,7 +1445,7 @@ impl App {
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
-        if let View::Question { scroll: s @ Some(_), .. } = &mut self.view {
+        if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
         }
     }
@@ -1462,7 +1480,7 @@ impl App {
             View::Form => self.form_sign,
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
-            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } => "done",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
             _ => "open",
         }
     }
@@ -1973,11 +1991,6 @@ impl App {
         let Some(f) = &mut self.form else {
             return self.view = View::History;
         };
-        // it would pay for a second call, and take the answer's note away
-        let held = self.held.take().is_some_and(|t| t.elapsed() < HELD);
-        if held && !ctrl && k.code == KeyCode::Char('p') && f.typing.is_none() {
-            return self.held = Some(Instant::now());
-        }
         self.note = None;
         self.form_sign = "open";
         if let Some(top) = f.whole {
@@ -1988,37 +2001,118 @@ impl App {
         self.form_did(act);
     }
 
-    /// The call that is out is the template form's, which has no run.
-    pub fn asks_values(&self) -> bool {
-        self.view == View::Busy && self.busy_back == Some(View::Form)
+    /// The call that is out is "Reuse it", which has no run.
+    pub fn asks_reuse(&self) -> bool {
+        self.view == View::Busy && self.reuse.as_ref().is_some_and(|r| r.asking)
     }
 
-    /// The model the template form's `p` asks.
-    pub fn values_model(&self) -> String {
-        for_values(MODELS[self.model]).model
+    pub fn reuse_model(&self) -> String {
+        for_reuse(MODELS[self.model]).model
     }
 
-    /// The answer to the template form's `p`, or why there is none: either way back on the form.
-    fn values_reply(&mut self, a: Result<String, Fail>) {
-        // the prompt's own warning, which came as the call began
-        let warned = self.note.take();
-        self.view = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
-        let act = match a.map(|out| parse::values(&out)) {
+    /// Where the text on screen was written: an entry of the history says it, any other is this window's.
+    fn written_in(&self) -> Here {
+        let kept = self.past.as_ref().filter(|_| self.run.is_none()).and_then(Past::selected);
+        let Some(e) = kept.and_then(|k| k.entry.as_ref().ok()) else {
+            return self.here();
+        };
+        let repo = e.repo.as_deref();
+        Here {
+            project: project::name(Project { dir: &e.dir, repo }.path()),
+            folder: e.dir.clone(),
+            branch: String::new(),
+        }
+    }
+
+    fn ask_reuse(&mut self) {
+        let Some(r) = &mut self.reuse else { return };
+        r.asking = true;
+        self.busy_back = Some(std::mem::replace(&mut self.view, View::Busy));
+        (self.pending, self.building, self.list_wait, self.note) = (true, None, false, None);
+    }
+
+    /// The call is over. One that left no changes leaves nothing of it.
+    fn reuse_over(&mut self) {
+        if let Some(r) = &mut self.reuse {
+            r.asking = false;
+            self.reuse = self.reuse.take().filter(|r| r.done.is_some());
+        }
+    }
+
+    /// The reply: its changes on a screen, or a line on the text it came from that says why not.
+    fn reuse_reply(&mut self, a: Result<String, Fail>) {
+        let why = match a {
+            Ok(out) => match self.reuse.as_mut().map(|r| r.take(out)) {
+                Some(Err(why)) => Some(format!("{why}. The lit button tries again.")),
+                _ => None,
+            },
             Err(f) => {
                 let line = self.failed(&f);
-                let advice = hint(&f).map(|h| format!("; {}", h.replace("r retries", "p asks again")));
-                Act::Warn(line + &advice.unwrap_or_default())
+                // its own limit is no COCKPIT_PANEL_TIMEOUT, which a timeout's advice names
+                let advice = hint(&f).filter(|_| !matches!(f, Fail::Timeout));
+                let advice = advice.map(|h| h.replace("r retries", "the lit button tries again"));
+                Some(advice.map_or(line.clone(), |h| format!("{line}; {h}")))
             }
-            Ok(None) => Act::Warn("claude's answer cannot be read, so nothing was added: p asks again".into()),
-            Ok(Some(found)) => self.form.as_mut().map_or(Act::Stay, |f| f.propose(found)),
         };
-        self.form_sign = if matches!(act, Act::Warn(_)) { "error" } else { "done" };
-        self.form_did(act);
-        if warned.is_some()
-            && let Some(said) = std::mem::replace(&mut self.note, warned)
-        {
-            self.say_too(said.level, said.text);
+        let back = self.busy_back.take().unwrap_or(View::Home { sel: 0 });
+        self.view = if why.is_some() {
+            back
+        } else {
+            View::Reuse { sel: 0, scroll: Some(0) }
+        };
+        self.reuse_over();
+        if let Some(why) = why {
+            // the next Enter tries again, and does not put the text in the pane
+            let retry = |b: &Button<Do>| matches!(b.act, Do::Reuse | Do::Again);
+            self.lit = self.buttons(&self.view).iter().position(retry).unwrap_or(0);
+            self.say(Level::Warn, why);
         }
+    }
+
+    fn reuse_key(&mut self, k: KeyEvent, sel: usize, scroll: Option<usize>) {
+        self.note = None;
+        let here = self.view.clone();
+        let Some(plan) = self.reuse.as_mut().and_then(|r| r.done.as_mut()).map(|(_, p)| p) else {
+            return self.leave_reuse();
+        };
+        let n = plan.edits.len();
+        match k.code {
+            KeyCode::Esc if n > 0 => {
+                let how = if self.tablet {
+                    "tap that button again, or esc, to drop them, anything else stays"
+                } else {
+                    "esc again drops them, any other key stays"
+                };
+                self.ask_first(About::FormLeave, format!("these changes are not saved: {how}"));
+            }
+            KeyCode::Esc => self.leave_reuse(),
+            KeyCode::Char(' ') => {
+                if let Err(why) = plan.flip(sel) {
+                    self.say(Level::Info, why);
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') if n > 0 => {
+                self.view = View::Reuse {
+                    sel: sel.saturating_sub(1),
+                    scroll: None,
+                };
+            }
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => {
+                let sel = (sel + 1).min(n - 1);
+                self.view = View::Reuse { sel, scroll: None };
+            }
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => self.row_key(k.code, here),
+            c => {
+                if let Some(top) = self.scrolled(c, scroll.unwrap_or(self.bottom)) {
+                    self.view = View::Reuse { sel, scroll: Some(top) };
+                }
+            }
+        }
+    }
+
+    /// Back to the text it came from.
+    fn leave_reuse(&mut self) {
+        self.view = self.reuse.take().map_or(View::Home { sel: 0 }, |r| r.back);
     }
 
     fn form_did(&mut self, act: Act) {
@@ -2034,9 +2128,15 @@ impl App {
                     self.form_did(act);
                 }
             }
-            Act::Values => {
-                (self.view, self.busy_back) = (View::Busy, Some(View::Form));
-                (self.pending, self.building, self.list_wait) = (true, None, false);
+            Act::Leave(saved) if self.reuse.is_some() => {
+                self.form = None;
+                match saved {
+                    Some(said) => {
+                        self.leave_reuse();
+                        self.say(Level::Info, said);
+                    }
+                    None => self.view = View::Reuse { sel: 0, scroll: Some(0) },
+                }
             }
             Act::Leave(saved) => {
                 let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
@@ -2332,6 +2432,10 @@ impl App {
             ),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
             Do::Prompt => ("Write it as a prompt", self.costs("your words", &self.write_route().model)),
+            Do::Again if matches!(view, View::Reuse { .. }) => (
+                "Try again",
+                format!("Sends the same text to {} again. One paid call.", self.reuse_model()),
+            ),
             Do::Again => ("Write it again", self.costs("your words", self.asks())),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
@@ -2341,12 +2445,29 @@ impl App {
                 "Edit it here",
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
+            Do::Reuse => {
+                let hidden = reuse::hidden(&acted(view));
+                let what = "this text, its folder, project and branch";
+                let line = format!(
+                    "Sends {what} to {}, {hidden} secrets hidden. You check each change. One paid call.",
+                    self.reuse_model()
+                );
+                ("Reuse it", line)
+            }
+            Do::Name if self.reuse.as_ref().is_some_and(Reuse::unsaved) => {
+                ("Next: name it", "All else is your own words. Nothing is sent.".into())
+            }
+            Do::Name => (
+                "Save without places",
+                "Asks for a name. The template gives this same text every time.".into(),
+            ),
+            Do::Place => ("Add a place", "You type the words that change. Nothing is sent.".into()),
             Do::More => {
                 let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let paid = matches!(act, Do::Prompt | Do::Again);
+        let paid = matches!(act, Do::Prompt | Do::Again | Do::Reuse);
         let opens = act == Do::More;
         Button {
             act,
@@ -2369,9 +2490,15 @@ impl App {
 
     /// The buttons under `view`, the main one first, none on a view without a row.
     pub fn buttons(&self, view: &View) -> Vec<Button<Do>> {
+        // a filled template is one already
+        let one = matches!(view, View::Result { .. }) && self.fill.is_none();
         let row: &[Do] = match view {
+            View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::unsaved) => &[Do::Name, Do::Place, Do::Again],
+            View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
             View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
+            View::Result { .. } | View::Steps { .. } if self.changes() && one => &[Do::Put, Do::Send, Do::Change, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } if self.changes() => &[Do::Put, Do::Send, Do::Change, Do::More],
+            View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } => &[Do::Put, Do::Send, Do::More],
             _ => &[],
         };
@@ -2437,6 +2564,24 @@ impl App {
             Do::Put => self.insert(text, self.view.clone()),
             Do::Send => self.confirm(text, true, self.view.clone()),
             Do::Copy => self.copy_out(&text),
+            Do::Reuse => {
+                if text.len() > reuse::SENT_MAX {
+                    let kb = reuse::SENT_MAX / 1024;
+                    return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
+                }
+                self.reuse = Some(Reuse::new(&text, self.written_in(), self.view.clone()));
+                self.ask_reuse();
+            }
+            Do::Name | Do::Place => {
+                let Some(plan) = self.reuse.as_ref().and_then(Reuse::plan) else {
+                    return;
+                };
+                let mut f = plan.form();
+                f.tablet = self.tablet;
+                f.type_in(if act == Do::Name { Field::Template } else { Field::Value });
+                (self.form, self.form_sign, self.view) = (Some(f), "open", View::Form);
+            }
+            Do::Again if matches!(self.view, View::Reuse { .. }) => self.ask_reuse(),
             Do::Prompt => {
                 self.round(self.view.clone());
                 // the answers given to Claude's questions go along, so it asks none of them again
@@ -2885,16 +3030,16 @@ impl App {
         if !self.pending {
             return;
         }
-        if self.asks_values() {
+        if self.asks_reuse() {
             self.pending = false;
-            let Some(f) = &self.form else { return };
-            let (system, note) = prompts::template_noted();
+            let Some(sent) = self.reuse.as_ref().map(Reuse::sent) else { return };
+            let (system, note) = prompts::reuse_noted();
             let p = Profile {
-                timeout: Some(VALUES_TIMEOUT),
+                timeout: Some(REUSE_TIMEOUT),
                 ..Profile::TEXT
             };
-            self.req = Some(Request::spawn_with(call, &p, &system, &f.sent().0, &self.values_model()));
-            (self.started, self.timeout) = (Some(Instant::now()), VALUES_TIMEOUT);
+            self.req = Some(Request::spawn_with(call, &p, &system, &sent, &self.reuse_model()));
+            (self.started, self.timeout) = (Some(Instant::now()), REUSE_TIMEOUT);
             if let Some(n) = note {
                 self.say(Level::Warn, n);
             }
@@ -3126,6 +3271,7 @@ impl App {
         self.pending = false;
         self.no_answer();
         self.say(Level::Info, "cancelled");
+        self.reuse_over();
     }
 
     /// The failed or cancelled call is dropped: back to the view it went out from.
@@ -3168,8 +3314,8 @@ impl App {
     pub fn reply(&mut self, a: Result<String, Fail>) {
         self.req = None;
         self.started = None;
-        if self.asks_values() {
-            return self.values_reply(a);
+        if self.asks_reuse() {
+            return self.reuse_reply(a);
         }
         let out = match a {
             Ok(o) => o,
@@ -3634,7 +3780,7 @@ impl App {
         };
         r.turns.push(Turn {
             role: Role::User,
-            text: format!("{CHANGE}{what}\nWrite it again with that change and keep the rest. It was:\n{was}"),
+            text: change_turn(&what, &was),
         });
         r.guessed_from = Some(r.rounds);
         r.rounds = (r.rounds + 1).min(r.max);
@@ -3768,6 +3914,11 @@ fn acted(view: &View) -> String {
             .unwrap_or_default(),
         _ => String::new(),
     }
+}
+
+/// The words that ask Claude to change `was`, its own text.
+pub fn change_turn(what: &str, was: &str) -> String {
+    format!("{CHANGE}{what}\nWrite it again with that change and keep the rest. It was:\n{was}")
 }
 
 /// All of the text on `view`, a result or steps, as a change of it sends and shows it.

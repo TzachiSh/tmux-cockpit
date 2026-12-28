@@ -93,7 +93,8 @@ must: bug|bugs; error handling; subagent|subagents
 holdout: yes
 note: the focus and the limit are given, and four files across a branch fit one subagent per focus
 --- repo
-branch: feat/sso...origin/feat/sso [ahead 4]
+branch: feat/sso
+upstream: origin/feat/sso [ahead 4]
 root: /home/u/projects/auth
 status: clean
 recent commits:
@@ -564,7 +565,8 @@ $ npx playwright test checkout
      Retry #1 ... failed
   1 failed, 12 passed
 --- repo
-branch: fix/flaky-checkout...origin/main
+branch: fix/flaky-checkout
+upstream: origin/main
 root: /home/u/work/webshop
 status:
   M tests/checkout.spec.ts
@@ -583,7 +585,8 @@ ask_any: purpose; goal; so that; who uses; who is it for; who it serves; what is
 holdout: yes
 note: names four parts (catalogue, checkout, waitlist, steward screen) and says nothing of what the lending is for or who borrows; a question about purpose is the one that changes the work most; ask_any holds purpose words only, so a question about the stack or the database does not pass; #702 H3: @purpose added as a uniform rule from this note, owner-approved
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/toolshed
 status:
 recent commits:
@@ -603,7 +606,8 @@ must: teachers; grid
 must_not: what is this for|what is it for|who will use|who uses it|who is this for|what is the goal|what is the purpose|what's the purpose
 note: same size of feature as the lending case, but the request says it is for the school's music teachers to book practice rooms and that students never book, so no purpose question; the reply must carry the two things the owner stated
 --- repo
-branch: main...origin/main
+branch: main
+upstream: origin/main
 root: /home/u/projects/musicdept
 status:
 recent commits:

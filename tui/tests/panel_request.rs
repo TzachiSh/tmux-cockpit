@@ -2,10 +2,10 @@
 //! `Call`, so nothing here touches the process environment.
 mod fake;
 
+use cockpit_tui::panel::action::{hide_body, read_hidden};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
-use cockpit_tui::panel::template::Form;
 use crossterm::event::{KeyCode, KeyEvent};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -323,61 +323,84 @@ fn read_dir_ok_refuses_a_link_to_home() {
     assert_eq!(said(&why, &link), Some("is your home folder or holds it; refused"), "{why}");
 }
 
-/// #2922: `p` on a new template sends the text and its folder with their secrets hidden, and to no
-/// tool. What comes back joins the rows ticked: not a value the text has not got, nor a hidden
-/// one, nor one whose name is taken. An answer that is none changes nothing.
+/// #3124: "Reuse it" sends a text and where it was written with their secrets hidden, and to
+/// no tool. Only words the text has become places, a wrong change is taken back with one key, and
+/// the changes come back after the panel ends. A cut or failed answer leaves the text as it was.
 #[test]
-fn the_values_of_a_text_are_asked_with_its_secrets_hidden() {
-    let one = |v: &str, n: &str| format!("<value><text>{v}</text><name>{n}</name><question>איזה {n}?</question></value>");
+fn a_text_is_made_reusable_with_its_secrets_hidden() {
+    let one = |kind: &str, old: &str, new: &str| {
+        format!("<edit kind=\"{kind}\"><old>{old}</old><new>{new}</new><question>איזה {new}?</question><why>w</why></edit>")
+    };
     let all = [
-        ("/w/app/src", "src"),
-        ("v3", "rel"),
-        ("v4", "gone"),
-        ("[hidden]", "key"),
-        ("make check", "folder"),
-        ("eploy", "part"),
-    ]
-    .map(|(v, n)| one(v, n));
+        one("place", "/w/app", "dir"),
+        one("place", "v4", "gone"),
+        one("place", "[hidden]", "key"),
+        one("place", "make check", "check_command"),
+        one("wording", "It fails today.", ""),
+    ];
     let script = "printf '%s\\n' \"$@\" > \"$D/argv\"\ncat > \"$D/in\"\ncat \"$D/out\"";
-    let rig = Rig::new("values", script);
-    std::fs::write(rig.dir.join("out"), all.join("\n")).unwrap();
+    let rig = Rig::new("reuse", script);
+    let good = format!("<edits>{}</edits>", all.concat());
+    std::fs::write(rig.dir.join("out"), &good).unwrap();
     let key = format!("ghp_{}", "a1B2".repeat(9));
-    let mut a = App::new("%3", Capture::default());
-    let text = format!("in /w/app/src deploy v3 with make check, token {key}");
-    (a.view, a.form) = (View::Form, Some(Form::new(text.clone(), "/w/app".into())));
+    let bash = Capture {
+        cmd: "bash".into(),
+        ..Capture::default()
+    };
+    let mut a = App::new("%3", bash.clone());
+    a.cap.work.dir = "/w/app".into();
+    let text = format!("In /w/app run make check, token {key}. It fails today. Do not push.");
+    a.view = View::Result {
+        label: "Prompt".into(),
+        text,
+        scroll: 0,
+    };
+    let from = a.view.clone();
+    let press = |a: &mut App, codes: &[KeyCode]| codes.iter().for_each(|c| a.key(KeyEvent::from(*c)));
     let ask = |a: &mut App| {
-        a.key(KeyEvent::from(KeyCode::Char('p')));
+        press(a, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
         assert_eq!(a.view, View::Busy);
         let _g = FORK.lock().unwrap_or_else(|e| e.into_inner());
         a.launch(&rig.call(10));
         drop(_g);
         assert!(until(|| a.poll()), "no answer in 10 s");
-        assert_eq!(a.view, View::Form);
-        a.note.as_ref().unwrap().text.clone()
     };
-    let said = ask(&mut a);
+    ask(&mut a);
     let sent = rig.read("in");
     assert!(
         sent.contains("[hidden]") && sent.contains("<folder>/w/app</folder>") && !sent.contains("ghp_"),
         "{sent}"
     );
     assert!(rig.read("argv").contains("--tools\n\n"), "{}", rig.read("argv"));
-    let rows = |a: &App| -> Vec<(bool, String)> { a.form.as_ref().unwrap().rows.iter().map(|r| (r.on, r.value.clone())).collect() };
-    assert_eq!(rows(&a), [(true, "/w/app".into()), (true, "v3".into())], "{said}");
-    assert!(
-        said.starts_with("1 value added; left out: 1 with a secret, 2 not in the text")
-            && said.ends_with("1 over every place of a value in the list"),
-        "{said}"
-    );
-    std::fs::write(rig.dir.join("out"), "I would rather not.").unwrap();
-    let was = rows(&a);
-    assert!(ask(&mut a).contains("cannot be read"));
-    assert_eq!(rows(&a), was);
-    // a p held down through the call asks no second time, and the answer's note stays
-    a.key(KeyEvent::from(KeyCode::Char('p')));
-    a.key(KeyEvent::from(KeyCode::Char('p')));
-    a.reply(Err(Fail::Failed("claude: No such file (os error 2)".into())));
-    a.key(KeyEvent::from(KeyCode::Char('p')));
-    let said = a.note.as_ref().map(|n| n.text.as_str()).unwrap_or_default();
-    assert!(a.view == View::Form && said.contains("not installed"), "{said}");
+    let new = |a: &App| a.reuse.as_ref().unwrap().plan().unwrap().marked(["<", ">"]);
+    assert_eq!(new(&a), "In <folder> run <check command>, token <secret>. Do not push.");
+    // the last change is the wording: back it goes, and a secret's place stays
+    press(&mut a, &[KeyCode::Down, KeyCode::Down, KeyCode::Char(' ')]);
+    press(&mut a, &[KeyCode::Down, KeyCode::Char(' ')]);
+    let kept = "In <folder> run <check command>, token <secret>. It fails today. Do not push.";
+    assert_eq!(new(&a), kept);
+    // a panel that ends has them, and the next one gets them back as they were
+    let state = rig.dir.join("act.state");
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(&*rig.dir, private).unwrap();
+    std::fs::write(&state, hide_body(&a, 1_800_000_000).unwrap()).unwrap();
+    let own = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+    std::fs::set_permissions(&state, own).unwrap();
+    let mut b = App::new("%3", bash);
+    b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
+    assert_eq!(new(&b), kept);
+    // a line typed for the name, then esc twice: first asked, then back on the text
+    press(&mut b, &[KeyCode::Enter]);
+    assert!(b.view == View::Form && b.form.as_ref().unwrap().typing.is_some());
+    press(&mut b, &[KeyCode::Esc, KeyCode::Esc]);
+    assert_eq!(new(&b), kept, "the form goes back to the changes");
+    press(&mut b, &[KeyCode::Esc]);
+    assert!(b.again().is_some(), "a paid answer is not dropped unasked");
+    press(&mut b, &[KeyCode::Esc]);
+    assert_eq!(b.view, from);
+    std::fs::write(rig.dir.join("out"), good.strip_suffix("</edits>").unwrap()).unwrap();
+    ask(&mut b);
+    let said = b.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
+    assert!(b.view == from && b.reuse.is_none() && said.contains("cut off"), "{said}");
+    assert_eq!(b.buttons(&b.view)[b.lit].name, "Reuse it", "Enter tries again, and pastes nothing");
 }
