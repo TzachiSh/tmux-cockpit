@@ -880,13 +880,14 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             Fix::None,
         );
     }
+    let marks = saved::marks(now(saved::MARK));
     for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         let near = meant(name);
         let (fix, right) = match near[..] {
             _ if name == RETIRED.0 => (Fix::None, retired()),
             [] => continue,
             // a value the user gave the right name is not replaced by an older one
-            [s] if has_value(s, now(s.option)) => (
+            [s] if has_value(s, now(s.option)) || marks.get(s.option).is_some_and(|w| has_value(s, &w.set)) => (
                 Fix::None,
                 format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
             ),
