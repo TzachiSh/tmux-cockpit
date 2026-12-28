@@ -195,7 +195,7 @@ agent, and a [template you filled in](#filling-in-a-template). It is kept once i
 is on screen, also when you only read it and close the panel. The text of a template is kept when
 a button uses it. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
+**The History tile on Home** lists them. It sits after the mode tile. This project's entries come first, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
 `this project`. A project is a repo with all its worktrees. Where the pane or the
 entry has none, or git did not answer in time, it is the folder.
@@ -220,13 +220,10 @@ entry written before the panel kept the window's name shows its project alone.
   Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
   written from that very draft does not ask. A filled [template](#templates) that
   "Edit it here" put in Compose is such a draft when you typed an answer in it.
-- `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
-  unpinned one can go at the next write.
-- `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
-  keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
-  deleted and the panel says so.
+- `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
+  deleted it in between, the panel says so.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
-  and says why beside the list and on `Enter`. It can be deleted, not pinned.
+  and says why beside the list and on `Enter`. It can be deleted.
 
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
@@ -272,8 +269,8 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
 
-A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
-never deletes it and leaves it out.
+A file that ends in `.pin.json`, from before pins went (#3193), is not listed and not deleted, and its text
+is still in it.
 
 ## Templates
 

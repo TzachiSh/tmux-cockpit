@@ -1056,12 +1056,10 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         View::History => {
             let Some(p) = &app.past else { return b };
             let scope = if p.all { "this project" } else { "see all" };
-            let pin = if p.selected().is_some_and(|k| k.pinned) { "unpin" } else { "pin" };
             b.footer = pills(&[
                 (g.key_enter, "open"),
                 (g.key_tab, "read"),
                 ("^E", scope),
-                ("^K", pin),
                 ("^X", "delete"),
                 ("F1", "keys"),
                 ("esc", "home"),
@@ -1730,7 +1728,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(ret, "open it, to insert, send, copy or edit"),
             s(g.key_tab, "read it whole, with the request and answers"),
             s("^E", "see all projects, or this project alone"),
-            s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
             s("F1", "this help"),
             s("esc", "back to home"),
