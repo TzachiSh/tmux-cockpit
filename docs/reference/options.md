@@ -12,7 +12,7 @@ lists every setting with its value now, its default and what it allows ([cli.md]
 ### Saved settings
 
 A value in `$XDG_CONFIG_HOME/tmux-cockpit/settings.json`, else under `~/.config`, comes back after a tmux
-restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file:
+restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file.
 
 `cockpit-tui settings set <option> <value>` saves a value, and it counts at once or as the answer says.
 `settings reset <option>` takes it out again ([cli.md](cli.md#cockpit-tui-verbs)). The file can also be written by
