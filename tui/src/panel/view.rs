@@ -641,7 +641,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
             rows.extend(many(&e.why, w, "     ", meta));
             rows
         } else {
-            let (was, old) = match (e.on, e.saved) {
+            let (was, old) = match (e.on, e.saved.is_some()) {
                 (true, false) => ("was:", flat(&e.old)),
                 (true, true) if e.first.is_empty() => ("starts empty", String::new()),
                 (true, true) => ("starts with:", flat(&e.first)),
@@ -1208,7 +1208,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let Some(all) = app.boxes() else { return b };
             b.head.push(plain(""));
             if let Some(e) = app.reuse.as_ref().filter(|_| app.view == View::Change).and_then(Reuse::edit) {
-                if !e.saved {
+                if e.saved.is_none() {
                     let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
                     labeled(&mut b, w, ("Your words", label), many_in(&old, value));
                 }

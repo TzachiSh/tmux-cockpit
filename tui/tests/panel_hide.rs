@@ -357,11 +357,18 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         assert!(read(&j).is_err(), "{at}");
     }
     // whatever its keys leave of a saved one comes back: a value a place that was taken back joined to
-    // its neighbour, a default longer than a box takes, a question of marks alone
+    // its neighbour, a default longer than a box takes, a question of marks alone, a name with `_` and
+    // a place picked in a `[hidden]` that the file has as text (#3179)
     let long = "x".repeat(9000);
-    for (default, keys) in [("3", " "), (long.as_str(), " "), ("3", "\n\t~\u{200f}"), (long.as_str(), "\n~n\n")] {
+    for (default, keys) in [
+        ("3", " "),
+        ("a password: [hidden] b", " "),
+        (long.as_str(), " "),
+        ("3", "\n\t~\u{200f}"),
+        (long.as_str(), "\n~n\n"),
+    ] {
         let mut a = app("bash");
-        (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: None }, Some(edit(&template("t", default))));
+        (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: None }, Some(edit(&template("my_t", default))));
         for c in keys.chars() {
             match c {
                 '\n' if matches!(a.view, View::Reuse { .. }) => act(&mut a, Do::Correct),
@@ -370,6 +377,13 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
                 '~' => ctrl(&mut a, 'u'),
                 c => key(&mut a, KeyCode::Char(c)),
             }
+        }
+        if let Some(at) = default.find("hidden") {
+            let r = a.reuse.as_mut().unwrap();
+            r.pick(&(1 + at..1 + at + 6)).unwrap();
+            r.one.as_mut().unwrap().boxes.all[0].text = "what".into();
+            r.close(true).unwrap();
+            assert!(r.plain().contains("password: [<<what>>]"), "{}", r.plain());
         }
         let j = hide_body(&a, NOW).unwrap();
         let j = serde_json::from_str(j.split_once('\n').unwrap().1).unwrap();

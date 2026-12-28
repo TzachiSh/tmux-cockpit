@@ -2407,7 +2407,7 @@ impl App {
             KeyCode::End => last,
             KeyCode::Enter => return self.row_key(k.code, self.view.clone()),
             KeyCode::Esc => {
-                return match self.reuse.as_ref().is_some_and(|r| r.asked() || r.unsaved()) {
+                return match self.reuse.as_ref().is_some_and(|r| r.from.is_some() || r.asked() || r.unsaved()) {
                     true => self.view = View::Reuse { sel: 0, scroll: Some(0) },
                     false => self.leave_reuse(),
                 };
@@ -2899,7 +2899,7 @@ impl App {
                 let name = if edit.is_none_or(|e| e.on) { "Keep" } else { "Put back in" };
                 (name, line.into())
             }
-            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_some_and(|e| e.saved && e.on) => {
+            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_some_and(|e| e.saved.is_some() && e.on) => {
                 ("Take back", "What it starts with stays there as text.".into())
             }
             Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_none_or(|e| e.on) => {
@@ -2926,19 +2926,10 @@ impl App {
             Do::Gone => ("Yes, delete it", "The template is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
                 let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
-                let line = format!("Saves a new template. {how} switches between every project and only this pane's.");
-                ("Save", line)
+                let what = self.saves_edit().unwrap_or_else(|| "Saves a new template.".into());
+                ("Save", format!("{what} {how} switches between every project and only this pane's."))
             }
-            Do::Save if self.edits().is_some() => {
-                let was = self.edits().map_or("", |id| id.name.as_str());
-                let same = self.reuse.as_ref().is_some_and(|r| r.named().is_ok_and(|n| n == was));
-                let line = if same {
-                    format!("Saves {was} and goes back to the list.")
-                } else {
-                    format!("Saves a second template. {was} stays as it is.")
-                };
-                ("Save", line)
-            }
+            Do::Save if self.edits().is_some() => ("Save", self.saves_edit().unwrap_or_default()),
             Do::Save if self.fixed().is_some() => (
                 "Save",
                 "Saves a new template and opens it to fill in. Asks first when the name is taken.".into(),
@@ -2983,6 +2974,15 @@ impl App {
             paid,
             opens,
         }
+    }
+
+    /// What "Save" does with a saved template that is edited, by its name and whom it is for.
+    fn saves_edit(&self) -> Option<String> {
+        let was = self.edits()?;
+        Some(match self.reuse.as_ref()?.over() {
+            Some(id) => format!("Saves {} and goes back to the list.", id.name),
+            None => format!("Saves a second template. {} stays as it is.", was.title()),
+        })
     }
 
     /// The model of the call on screen.
