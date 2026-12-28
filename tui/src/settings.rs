@@ -64,6 +64,8 @@ pub struct Setting {
     pub default: &'static str,
     pub when: When,
     pub change: Change,
+    /// What a bare number counts, or empty.
+    pub unit: &'static str,
 }
 
 const KEYS: &str = "Keys";
@@ -123,12 +125,26 @@ const fn row(
         default,
         when,
         change: Change::Free,
+        unit: "",
     }
 }
 
 impl Setting {
     const fn of(self, group: &'static str) -> Setting {
         Setting { group, ..self }
+    }
+
+    const fn unit(self, unit: &'static str) -> Setting {
+        Setting { unit, ..self }
+    }
+
+    /// `v` as it is shown.
+    fn shown(&self, v: &str) -> String {
+        match (self.unit, crate::data::agents::all_digits(v)) {
+            ("", _) | (_, false) => or_unset(v),
+            ("%", true) => format!("{v}%"),
+            (unit, true) => format!("{v} {unit}"),
+        }
     }
 
     const fn change(self, change: Change) -> Setting {
@@ -157,8 +173,8 @@ pub const ALL: [Setting; 67] = [
     row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
-    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and this list have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS),
-    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. This list has a height of its own.", SIZE, "70%", OPEN).of(WINDOWS),
+    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and this list have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS).unit("columns"),
+    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. This list has a height of its own.", SIZE, "70%", OPEN).of(WINDOWS).unit("rows"),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -167,18 +183,18 @@ pub const ALL: [Setting; 67] = [
 
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::Rule("auto, pc or tablet", |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", Allowed::Rule("low, medium, high, xhigh or max", |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
-    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
-    row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
+    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
+    row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
 
-    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS),
-    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS),
+    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS).unit("minutes"),
+    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND),
-    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND).unit("seconds"),
+    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
     row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::Rule("on, off or errors", |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_session", "Hook: session", "Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -462,7 +478,7 @@ fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
     let from = saved::source(s, now, marks);
     let mut was = vec![from.said()];
     if changed {
-        was.push(format!("default {}", or_unset(s.default)));
+        was.push(format!("default {}", s.shown(s.default)));
     }
     was.retain(|w| !w.is_empty());
     let change = match s.change {
@@ -474,8 +490,8 @@ fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
         group: (s.group, ""),
         name: s.name,
         option: s.option,
-        now: or_unset(if changed { now } else { s.default }),
-        default: or_unset(s.default),
+        now: s.shown(if changed { now } else { s.default }),
+        default: s.shown(s.default),
         changed,
         from: from.short(),
         was: was.join(", "),

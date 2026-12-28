@@ -16,7 +16,7 @@ use unicode_width::UnicodeWidthStr;
 /// Narrower than this a row has the name and the value alone, and the lines below the list say the rest.
 const WIDE: usize = 60;
 /// The list keeps this many rows, whatever the lines below it need.
-const LIST_MIN: usize = 5;
+const LIST_MIN: usize = 3;
 /// From this height on there is a blank line above the columns and one above the lines below the list.
 const TALL: u16 = 30;
 /// The lines below the list for most settings, so the list moves only for a long value.

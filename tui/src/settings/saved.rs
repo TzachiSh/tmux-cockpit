@@ -307,7 +307,7 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
     saved.insert(option.into(), v.into());
     write(at, saved)?;
     let loaded = if s.when == When::Reload { reload()? } else { "now" };
-    let v = if v.is_empty() { "unset".into() } else { safe(v) };
+    let v = s.shown(v);
     Ok(format!("{}: {v}. It counts {}.\n", s.name, counts(s.when, loaded)))
 }
 
@@ -318,10 +318,11 @@ fn back(option: &str, live: &Values, was: &Marks) -> (String, &'static str) {
         Some(w) if now == Some(&w.set) => w.before.as_ref(),
         _ => now,
     };
-    let default = super::ALL.iter().find(|s| s.option == option).map_or("", |s| s.default);
+    let s = ALL.iter().find(|s| s.option == option);
+    let default = s.map_or("", |s| s.default);
     let v = v.filter(|v| !v.is_empty()).map_or(default, String::as_str);
     (
-        if v.is_empty() { "unset".into() } else { safe(v) },
+        s.map_or_else(|| or_unset(v), |s| s.shown(v)),
         if v == default { "default" } else { "tmux.conf" },
     )
 }
@@ -403,10 +404,10 @@ impl Source {
 pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> Source {
     match was.get(s.option) {
         Some(w) if w.set == now => Source::Screen(match &w.before {
-            Some(b) if !b.is_empty() && b != s.default && b != now => Some(safe(b)),
+            Some(b) if !b.is_empty() && b != s.default && b != now => Some(s.shown(b)),
             _ => None,
         }),
-        Some(w) => Source::Later(or_unset(&w.set)),
+        Some(w) => Source::Later(s.shown(&w.set)),
         None if !now.is_empty() && now != s.default => Source::Conf,
         None => Source::Default,
     }
