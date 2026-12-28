@@ -155,8 +155,12 @@ enum Do {
     Reset(Vec<String>),
 }
 
-/// The most rows of the buttons and their line.
-const FEET: usize = 4;
+fn cancel() -> Button<Act> {
+    button(Act::Back, "Cancel", "Nothing changes.".into())
+}
+
+/// The list with its search, its text and the footer keep this many rows before buttons are boxes.
+const LIST_ROOM: usize = 20;
 
 struct Screen {
     /// The search line and the scrolling. Its rows are those of `nodes`.
@@ -215,6 +219,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
         name,
         line,
         paid: false,
+        opens: false,
     }
 }
 
@@ -281,7 +286,6 @@ impl Screen {
         let e = self.entry();
         let s = e.and_then(|e| e.setting);
         let when = s.map(|s| self.counts(s)).unwrap_or_default();
-        let back = || button(Act::Back, "Cancel", "Nothing changes.".into());
         let mut all = vec![];
         match (&self.view, e, s) {
             (View::List, Some(e), s) => {
@@ -290,12 +294,16 @@ impl Screen {
                     Some(s) if s.change != Change::Never => {
                         let fixes = fix.is_some();
                         all.extend(fix.map(|(name, line)| button(Act::Fix, name, line)));
-                        let how = if s.allowed.words().is_empty() {
-                            "Opens a box to type the value in."
-                        } else {
+                        let opens = !s.allowed.words().is_empty();
+                        let how = if opens {
                             "Shows the values to pick from."
+                        } else {
+                            "Opens a box to type the value in."
                         };
-                        all.push(button(Act::Change, "Change", how.into()));
+                        all.push(Button {
+                            opens,
+                            ..button(Act::Change, "Change", how.into())
+                        });
                         // without a saved value it would do what the fix does
                         all.extend(self.reset(e).filter(|_| !fixes || e.back.is_some()));
                     }
@@ -332,34 +340,27 @@ impl Screen {
             (View::Words(at), _, Some(s)) => {
                 let word = s.allowed.words().get(*at).map_or("", |(w, _)| w);
                 all.push(button(Act::Save, "Use it", format!("Saves {word}. It counts {when}.")));
-                all.push(back());
+                all.push(cancel());
             }
             (View::Box(..), _, Some(s)) if s.change == Change::AfterShowing => {
                 all.push(button(Act::Save, "Go on", "Shows the whole command before it is saved.".into()));
-                all.push(back());
+                all.push(cancel());
             }
             (View::Box(..), ..) => {
                 all.push(button(Act::Save, "Save", format!("Saves it. It counts {when}.")));
-                all.push(back());
+                all.push(cancel());
             }
             (View::Command(_), ..) if !self.read => {
                 all.push(button(Act::Back, "Cancel", "Read to its end first: PgDn shows more.".into()));
             }
-            (View::Command(_), ..) => {
-                all.push(button(
-                    Act::Sure,
-                    "Save this command",
-                    format!("Cockpit runs it as it is. It counts {when}."),
-                ));
-                all.push(back());
-            }
+            (View::Command(_), ..) => all.extend(self.sure(&when)),
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
                 all.push(button(Act::AllOfThem, "Reset them", format!("Changes {n} setting{s} at once.")));
-                all.push(back());
+                all.push(cancel());
             }
-            _ => all.push(back()),
+            _ => all.push(cancel()),
         }
         if self.tablet && matches!(self.view, View::List) {
             all.push(button(Act::Close, "Close", String::new()));
@@ -371,6 +372,12 @@ impl Screen {
         let on = matches!(self.chosen(), Some(Node::Group(g, _)) if g.name == PROBLEMS.name);
         let name = if on { "Check again" } else { "Check all" };
         button(Act::Check, name, "Reads every value again, and changes nothing.".into())
+    }
+
+    /// The buttons of a command that was read to its end.
+    fn sure(&self, when: &str) -> [Button<Act>; 2] {
+        let line = format!("Cockpit runs it as it is. It counts {when}.");
+        [button(Act::Sure, "Save this command", line), cancel()]
     }
 
     fn reset(&self, e: &Entry) -> Option<Button<Act>> {
@@ -789,17 +796,11 @@ impl Screen {
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
         let w = usize::from(area.width).saturating_sub(2);
-        let feet = buttons::draw(th, &self.buttons(), self.lit, w, FEET).0.len();
+        let feet = self.feet(th, area).0.len();
         if let View::Command(text) = &self.view {
             let n = whole(text, w, Style::new()).len();
-            // the room it has with the most rows of buttons, as Save adds one
-            let room = usize::from(area.height).saturating_sub(4 + FEET + self.said_lines(th, area).len());
-            let seen = if self.top == 0 {
-                room
-            } else {
-                self.top + self.page_room(th, area).1
-            };
-            if !self.read && room > 0 && seen >= n {
+            let room = self.page_room(th, area).1;
+            if !self.read && room > 0 && self.top + room >= n {
                 self.read = true;
                 self.top = n.saturating_sub(room);
             }
@@ -907,7 +908,25 @@ impl Screen {
 
     /// The buttons and their line over the footer, and where each is.
     fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let (lines, mut at) = buttons::draw(th, &self.buttons(), self.lit, usize::from(area.width).saturating_sub(2), FEET);
+        let (w, h) = (usize::from(area.width).saturating_sub(2), usize::from(area.height));
+        // boxes only in the rows that the text leaves
+        let free = match self.view {
+            View::List => h.saturating_sub(LIST_ROOM),
+            _ => {
+                let (info, main) = self.page(th, w);
+                h.saturating_sub(4 + info.len() + main.len() + usize::from(!main.is_empty()))
+            }
+        };
+        let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
+        let (mut lines, mut at) = draw(&self.buttons(), self.lit);
+        if matches!(self.view, View::Command(_)) && !self.read {
+            // Save takes no row of the text when it comes
+            let e = self.entry().and_then(|e| e.setting);
+            let more = draw(&self.sure(&e.map(|s| self.counts(s)).unwrap_or_default()), 0).0.len();
+            let over = more.saturating_sub(lines.len());
+            lines.splice(0..0, vec![Line::default(); over]);
+            at.iter_mut().for_each(|(r, _)| r.y += over as u16);
+        }
         let y = area.bottom().saturating_sub(1 + lines.len() as u16);
         at.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + area.x + 1, r.y + y));
         (lines, at)

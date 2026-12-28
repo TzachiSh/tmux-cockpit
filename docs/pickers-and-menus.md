@@ -322,7 +322,7 @@ else; `Pick::list_pct` moves the divider when a preview sits beside the list;
 
 ## The branch popup
 
-`prefix + b` and a tap on the branch on the border open a `cockpit-tui branch`
+`prefix + b` (`@cockpit_branch_key`) and a tap on the branch on the border open a `cockpit-tui branch`
 popup (#246). The keys, the preview and what the popup checks before it acts
 are in [cli.md](reference/cli.md#cockpit-tui-branch).
 

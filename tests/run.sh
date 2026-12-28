@@ -5608,10 +5608,10 @@ ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
-sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 11*'
-sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 11*Menu *'
-sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 11*'
-sso send-keys 5h; until_cap "$SSO" s '*of 105*'
+sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 12*'
+sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 12*Menu *'
+sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 12*'
+sso send-keys 5h; until_cap "$SSO" s '*of 106*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5627,7 +5627,7 @@ is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv 
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*'
-sso send-keys _warn_5h; until_cap "$SSO" s '*of 105*'
+sso send-keys _warn_5h; until_cap "$SSO" s '*of 106*'
 sso send-keys Tab Enter; until_cap "$SSO" s '*back to the value of tmux.conf, 20%*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_switch Auto
