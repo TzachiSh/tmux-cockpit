@@ -2517,6 +2517,42 @@ impl App {
         }
     }
 
+    /// What cockpit-panel did with the work kept for panes that are gone, `gone` being
+    /// `COCKPIT_PANEL_DROPPED`: `%N=<buffer>` for a text now in that tmux buffer (#3082), `%N` for work with
+    /// no text. The panes are counted, as a gone pane has no label (#1407). The note on screen goes
+    /// after it.
+    pub fn gone_panes(&mut self, gone: &str) {
+        let of = |n: usize| match n {
+            1 => "a pane that is gone".to_string(),
+            n => format!("{n} panes that are gone"),
+        };
+        let words = || gone.split(' ').map(|w| w.split_once('=').unwrap_or((w, "")));
+        let (kept, bare): (Vec<_>, Vec<_>) = words()
+            .filter(|(p, _)| crate::board::is_pane_id(p))
+            .partition(|(_, b)| !b.is_empty());
+        let mut says = Vec::new();
+        if !kept.is_empty() {
+            let names: Vec<&str> = kept.iter().map(|(_, b)| *b).collect();
+            let s = if names.len() == 1 { "" } else { "s" };
+            says.push(format!(
+                "in tmux buffer{s} {}: the work kept for {}",
+                names.join(" "),
+                of(names.len())
+            ));
+        }
+        if !bare.is_empty() {
+            says.push(format!("dropped the work kept for {}", of(bare.len())));
+        }
+        if says.is_empty() {
+            return;
+        }
+        let level = self.note.take().map_or(Level::Info, |n| {
+            says.push(n.text);
+            n.level
+        });
+        self.say(level, says.join("; "));
+    }
+
     /// Holds what the run wrote for [`App::keep_written`].
     fn remember(&mut self, wrote: &Wrote) {
         if let (Some(_), Some(r)) = (&self.history, &self.run) {
