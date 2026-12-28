@@ -2,7 +2,7 @@
 //! colour per attached client, so there is no 16 tier and no terminal query:
 //! in a popup tmux answers neither OSC 11 nor DSR 996 (#240).
 use crate::data::{State, log, tmux_said};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 use unicode_width::UnicodeWidthStr;
 
@@ -65,6 +65,30 @@ pub(crate) fn hex(s: &str) -> Option<Color> {
     }
     let n = u32::from_str_radix(h, 16).ok()?;
     Some(Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
+/// How `text` stands out from `fill`: 1 not at all, 21 the most. Text needs 4.5.
+fn contrast(text: Color, fill: Color) -> f64 {
+    let light = |c: Color| {
+        let Color::Rgb(r, g, b) = c else { return 0.0 };
+        let part = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b) + 0.05
+    };
+    let (a, b) = (light(text), light(fill));
+    a.max(b) / a.min(b)
+}
+
+/// The text for a cell filled with a colour the person can set: black or white, never under 4.5.
+fn ink(fill: Color) -> Color {
+    let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
+    if contrast(black, fill) > contrast(white, fill) {
+        black
+    } else {
+        white
+    }
 }
 
 impl Theme {
@@ -140,6 +164,24 @@ impl Theme {
         Self::from_roles([Color::Reset; 12])
     }
 
+    /// The lit button, filled with the accent colour. With no colour it is reversed.
+    pub fn lit(&self) -> Style {
+        let st = match self.accent {
+            Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
+            fill => Style::new().fg(ink(fill)).bg(fill),
+        };
+        st.add_modifier(Modifier::BOLD)
+    }
+
+    /// A button that is not lit, filled as a selected row is. With no colour it has no fill.
+    pub fn unlit(&self) -> Style {
+        match self.sel {
+            Color::Reset => Style::new().fg(self.value),
+            fill if contrast(self.value, fill) >= 4.5 => Style::new().fg(self.value).bg(fill),
+            fill => Style::new().fg(ink(fill)).bg(fill),
+        }
+    }
+
     /// Per-state glyph and colour, on an urgency ramp.
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
@@ -182,6 +224,8 @@ pub struct Glyphs {
     pub active: &'static str,
     /// The lit button's mark.
     pub lit: &'static str,
+    /// After the name of a button that opens a list.
+    pub opens: &'static str,
     pub enter: &'static str,
     pub ellipsis: &'static str,
     pub dot: &'static str,
@@ -283,6 +327,7 @@ impl Glyphs {
             sub: "\u{2726}",
             active: "▎",
             lit: "▸",
+            opens: "▾",
             enter: "↵",
             ellipsis: "…",
             dot: "·",
@@ -351,6 +396,7 @@ impl Glyphs {
             sub: "&",
             active: ">",
             lit: ">",
+            opens: "v",
             enter: "<",
             ellipsis: "...",
             dot: ".",
