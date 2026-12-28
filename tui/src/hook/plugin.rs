@@ -138,7 +138,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// grant or when observed. The dispatcher prints it once the writes are made, whatever they
 /// returned ([`super::dispatch::sub`]). `note` is the start note the dispatcher makes for it then, once
 /// the writes are in, and prints as its line, kept by the same rule (#2672). `remind` is a prompt's
-/// reminder, made, printed and kept the same way, whose own write follows the print (#3064). `calls` counts the tmux calls the plugin made itself that
+/// reminder, made, printed and kept the same way, whose own write follows the print (#3064). `fill` is what cockpit names the pane at a Stop, written
+/// after the other writes under the same grant (#3112). `calls` counts the tmux calls the plugin made itself that
 /// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112), its
 /// take and its release (#2817).
 #[derive(Default)]
@@ -151,6 +152,7 @@ pub struct Effects {
     pub out: Option<serde_json::Value>,
     pub note: Option<crate::msg::Note>,
     pub remind: Option<crate::msg::Reminder>,
+    pub fill: Option<crate::name::Fill>,
     pub calls: u32,
     /// `tmux` takes an agent's name off the pane, so its window's name is looked at after (#3064)
     pub unnamed: bool,

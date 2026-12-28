@@ -1258,10 +1258,11 @@ a turn's end in the `cockpit-tui accounts auto` it starts.
 ## Names and projects
 
 A pane's name is unique in its project (#3110), so two projects can each have an `Orchestrator`. A
-second one in the same project gets a number. The rule is `holders` in `tui/src/name.rs`, for a message,
-for `cockpit-tui pane` and for a new name.
+second one in the same project gets a number. In `tui/src/name.rs`, `holders` is the rule for a
+message and for `cockpit-tui pane`, and `beside` with `one_project` the one for a new name.
 
-A pane's project is that of the folder its program was started in, `#{pane_current_path}`: the repo's
+A pane's project is that of its program's folder, `#{pane_current_path}`: the one a Claude was started in, and
+for a shell the one its last `cd` went to. It is the repo's
 shared git folder, so all worktrees of a repo are one project, or outside a repo the folder itself
 (`project_at` in `tui/src/data/fleet.rs`, no git started). Its name is its last folder, the repo's or the
 folder's own. The board shows the project of the folder a Claude works in now, which follows each `cd`, so the
@@ -1277,12 +1278,36 @@ two can differ. A pane's address does not follow it.
 
 ## A pane an agent named
 
-A Claude can name its own pane with `scripts/cockpit-msg name <Name> ["<description>"]` (#3064), and every start note
-says how: at a start, a resume, a `/clear`, a fork and after a compaction. The note says one of three
-things: the pane has no name and how to set one, the name an agent set and to keep it for the same
-work, or the name the user set and to leave it. A `claude -p` and a claude another agent started get
-no such words, and the command refuses them. A subagent runs its commands in the same claude with
-the same environment, so cockpit cannot tell it apart, and the note asks it not to.
+Each Claude has a name and a description (#3112). It gives both with the cockpit-events mod's name tool
+([mod.md](../mod.md#name-tool)) or with `scripts/cockpit-msg name <Name> "<description>"` (#3064). Until it or
+the user has, each prompt carries one line that asks for them. At the end of a turn that left one out, the
+`Stop` hook gives the pane one of its own, with no model call:
+
+- The description is the session's title, `@cockpit_title`, cut at a word to 60 columns, else the folder and its
+  branch, as `shop on main`. A title that holds a secret is not used. While the description is cockpit's, a
+  title that comes later or changes replaces it.
+- The name is the first words of the title in CamelCase, up to 16 characters, without small words such as `the`:
+  `Fix the checkout tests` gives `FixCheckoutTests`. A word with a letter outside a-z is left out. With no
+  word left, or no title, it is the folder's name. It gets a number as a Claude's own does, and stays when
+  the title changes, as other sessions write to it.
+
+`@cockpit_role_auto` and `@cockpit_desc_auto` mark the two as cockpit's. The Claude's own takes the mark off,
+and so does a name you type. The write tests in its own tmux call that the value is still missing or
+cockpit's, so one given meanwhile stays. A failed one is in tui.log, and the next `Stop` tries again. An older
+session gets both at the end of its next turn. A layout save leaves cockpit's own out, and after a restore they are
+filled in anew.
+
+In the default permission mode the tool and the command ask you first. No hook tells cockpit which request you
+refused, so the prompt's line says that a refusal ends it for that session, and cockpit's own values stay. The
+line itself comes with each prompt. An allow rule ends the question
+([pickers-and-menus.md](../pickers-and-menus.md)).
+
+The start note says the name an agent or the user set, at a start, a resume, a `/clear`, a fork and after a
+compaction, and the description, but not one of cockpit's, which can hold a branch's name. It also says when
+another pane of the project has the same name. When a name has a number, no other pane of the project has that
+word, and one of another project has it plain, the note says to take it without the number (#3110). A `claude -p` and a claude another agent started get
+no such words and no name, and the command refuses them. A subagent runs its commands in the same claude with
+the same environment, so the command cannot tell it apart. The name tool can, and refuses it.
 
 `@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
 names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane is the

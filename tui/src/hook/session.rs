@@ -102,7 +102,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -135,16 +135,23 @@ pub struct Had {
     pub desc: String,
     pub desc_by: String,
     pub desc_branch: String,
+    /// #3112: whether cockpit gave the name and the description, and the session's title.
+    pub role_auto: bool,
+    pub desc_auto: bool,
+    pub title: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last five are the pane's name and its mark, and its
-/// description, that one's mark and its branch, then comes
+/// hand-set folder may hold any byte. The last eight are the pane's name and its mark, its
+/// description, that one's mark and its branch, whether cockpit gave each of the two, and the session's title. Before them comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, title) = rest.rsplit_once('\u{1f}')?;
+    let (rest, desc_auto) = rest.rsplit_once('\u{1f}')?;
+    let (rest, role_auto) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_branch) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_by) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc) = rest.rsplit_once('\u{1f}')?;
@@ -185,6 +192,9 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         desc: desc.into(),
         desc_by: desc_by.into(),
         desc_branch: desc_branch.into(),
+        role_auto: role_auto == "1",
+        desc_auto: desc_auto == "1",
+        title: title.into(),
     })
 }
 
@@ -206,6 +216,8 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
         Named::User(had.role.clone())
     } else if !stays(seen, &had.role_by) {
         Named::No
+    } else if had.role_auto {
+        Named::Cockpits
     } else {
         Named::Agent(had.role.clone())
     }
@@ -218,17 +230,32 @@ pub fn desc(seen: &Seen, had: &Had) -> Option<String> {
     kept.then(|| crate::name::described(&had.desc).ok()).flatten()
 }
 
-/// #3064: the marks of the branch the pane's description was written on and of the one its folder is on
-/// now, when both are known and differ. The folder is the hook's when it moved, else the one the pane's
-/// two options name.
-pub fn moved(seen: &Seen, had: &Had) -> Option<(String, String)> {
+/// #3112: the pane's description as cockpit's fill asks for it. One with no mark was set by hand, and stays.
+pub fn held(seen: &Seen, had: &Had) -> crate::name::Desc {
+    use crate::name::Desc;
+    if had.desc.is_empty() || (!had.desc_by.is_empty() && !stays(seen, &had.desc_by)) {
+        Desc::None
+    } else if had.desc_auto {
+        Desc::Cockpits(had.desc.clone())
+    } else {
+        Desc::Given
+    }
+}
+
+/// The folder the pane works in: the hook's when it moved, else the one the pane's two options name.
+pub fn folder(seen: &Seen, had: &Had) -> String {
     use crate::data::workdir::{Candidates, choose};
-    let was = Some(&had.desc_branch).filter(|m| m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit()))?;
-    let dir = match &seen.dir {
+    match &seen.dir {
         Some(d) if *d != had.seen => d.clone(),
         _ => choose(&Candidates::from_options(&had.was, &had.seen)).dir,
-    };
-    let now = crate::name::branch_mark(&dir)?;
+    }
+}
+
+/// #3064: the marks of the branch the pane's description was written on and of the one its folder is on
+/// now ([`folder`]), when both are known and differ.
+pub fn moved(seen: &Seen, had: &Had) -> Option<(String, String)> {
+    let was = Some(&had.desc_branch).filter(|m| m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let now = crate::name::branch_mark(&folder(seen, had))?;
     (now != *was).then(|| (was.clone(), now))
 }
 
@@ -461,6 +488,9 @@ mod tests {
             desc: String::new(),
             desc_by: String::new(),
             desc_branch: String::new(),
+            role_auto: false,
+            desc_auto: false,
+            title: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

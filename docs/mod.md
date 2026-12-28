@@ -490,6 +490,22 @@ were read.
   `$.process.run` child. No test covers either direction, and no CI test runs a
   real session.
 
+## Name tool
+
+`mcp__cockpit-events__name` (#3112, `hooks/name.js`) is how a Claude names its pane and says what it does now.
+Its `name` and `description` are both required, with the form and the length of each in the schema. It runs
+`scripts/cockpit-msg name`, which holds the rules ([states.md](reference/states.md#a-pane-an-agent-named)), with the
+`CLAUDE_PID` of `$.process.hookEnv()`, as that command names a pane only for the pane's own Claude. The answer
+is the name the pane got, which can have a number, or the board's line that says why not (test "the name tool
+runs cockpit-msg name for its own claude, and a refusal names why").
+
+- It is registered with `isDeferred: false`, so a Claude sees it without a search. The API types say of
+  `tool.describe`: "a plugin's `$.tool.register` tool whose spec says `isDeferred: false` is kept in front". Its text and
+  schema are about 700 characters in each session.
+- It refuses a subagent's call, by the call's `agentId`.
+- The API types do not say whether Claude Code checks a call against the schema, so the tool tests that both
+  are strings, and the board the rest.
+
 ## Account switch
 
 What a user sets up for a switch, what it does for them and the refusals they may see are in

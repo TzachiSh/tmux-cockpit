@@ -428,14 +428,15 @@ numbered. `cockpit-tui pane <name>` finds it again, and `cockpit-tui pane <proje
 another project (#3110).
 The board, the pane's border and its window's tab then show the name before the title.
 
-A Claude can name its own pane too (#3064): cockpit tells it at its start to run
-`<plugin>/scripts/cockpit-msg name <Name> "<description>"`, with a role such as `Builder1` or its work, such as
-`DockerInstall`. Such a name goes when that Claude ends. A name you typed is never replaced by one,
+Each Claude names its own pane too (#3064, #3112): cockpit asks it at each prompt until it has, with the
+cockpit-events mod's name tool or `<plugin>/scripts/cockpit-msg name <Name> "<description>"`. The name is a role such as
+`Builder1` or its work, such as `DockerInstall`. One that gave none by the end of its first turn gets a name and a
+description from cockpit, from the session's title or the folder, and its own replaces them. Such a name goes when that Claude ends. A name you typed is never replaced by one,
 and an empty name typed here lets the agent name the pane again. The description says what it does
 now, and the tab, the border and the board show it after the name, in place of the session's name. The
 agent can describe a pane you named too. In Claude Code's default
-permission mode the command asks you first. To let it run without a question, add the rule
-`Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
+permission mode the tool and the command ask you first. To let them run without a question, add the rules
+`mcp__cockpit-events__name` and `Bash(<plugin>/scripts/cockpit-msg name *)` to `permissions.allow` in your settings, with the plugin's
 full path. Cockpit does not change your permission settings. Run `install.sh --hooks` once more to
 get the note after a compaction too.
 
