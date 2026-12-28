@@ -1155,8 +1155,8 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its session's
-    /// name, else its folder's, the one [`workdir::choose`] picked at the agent's last move or
+    /// #2116: an agent's name, Field::AgentName, the plugin's `@cockpit_agent_name`: its
+    /// description (#3064), else its session's title, else its folder's name, the one [`workdir::choose`] picked at the agent's last move or
     /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
@@ -1619,7 +1619,7 @@ impl Pane {
 /// What [`Pane::label`] says for a pane with no title.
 pub const NO_TITLE: &str = "(no title)";
 
-/// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
+/// The most characters of a spelled [`Label`] a start note prints (#2683).
 pub const LABEL_MAX: usize = 60;
 
 /// A pane as a person reads it (#1407): its `session:window`, its name, `""` when it has
@@ -2435,7 +2435,7 @@ pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
 
-/// [`agents_read`]'s refusal, which `msg who` names for an empty label too (#2683).
+/// [`agents_read`]'s refusal.
 pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
@@ -2506,7 +2506,8 @@ const FIELDS: &str = concat!(
     // #460: Job the background job the poller bound a viewer pane to
     concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
-    // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
+    // (scripts/lib/statusbar.conf), which holds the order: its description (#3064), its
+    // session's title, its folder's name
     concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
     concat!("\u{1f}", clean_option!("@cockpit_job_session")),
@@ -2567,6 +2568,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},1,}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
+    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
+    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
+    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2625,6 +2629,7 @@ pub enum Field {
     AgentCmd,
     RoleBy,
     Desc,
+    Restarting,
 }
 
 impl Field {
@@ -2634,7 +2639,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Desc.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Restarting.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -4049,6 +4054,13 @@ pub struct PaneDir {
     pub session: String,
     /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
     pub label: Option<Label>,
+    /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
+    pub name: String,
+    pub desc: String,
+    /// No claude runs there by its hooks: they name none, as after a SessionEnd, or one that has ended
+    /// ([`agents::claude_ended`]). False while R restarts it (Field::Restarting), as the same session
+    /// goes on.
+    pub ended: bool,
 }
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
@@ -4088,8 +4100,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     // #3009: the session a claude left to another agent. One only stopped behind it reads its
     // messages when it is back.
     let named = f[Field::ClaudePid.i()];
-    let lent = pane.as_ref().is_some_and(|p| p.other)
-        && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let ended =
+        f[Field::Restarting.i()].is_empty() && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let lent = ended && pane.as_ref().is_some_and(|p| p.other);
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
@@ -4101,6 +4114,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         dir,
         session: if lent { String::new() } else { unsentinel(f[Field::Sess.i()]) },
         label,
+        name: unsentinel(f[Field::Role.i()]),
+        desc: unsentinel(f[Field::Desc.i()]),
+        ended,
     })
 }
 
@@ -4776,7 +4792,7 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
 /// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
 /// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
 /// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
-/// which `msg who` prints (#2683).
+/// which a start note's mail prints (#2683).
 fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
     read.map_err(|_| NoLabel::ListUnread)?;
     Ok(match pane {

@@ -939,7 +939,7 @@ Explain draws it (#935, "Explain shows it" below).
   for the CI call, which is skipped with its own note. A branch read that fails
   or runs past the git budget skips it too, with `git: failed, CI left out` or
   `git: took too long, CI left out`, never the detached note: the read is
-  gitsafe's `branch_said`, as `msg who` and the branch popup read it (#2605).
+  gitsafe's `branch_said`, as the branch popup reads it (#2605).
   Nothing is printed and nothing panics. `collect` blocks for at most the two
   budgets, so the wiring calls it off the drawing thread.
 
