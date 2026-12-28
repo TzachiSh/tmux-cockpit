@@ -248,20 +248,30 @@ impl Preview {
             .folder
             .run(&[&["--hooks", "--dry-run"], fix.args()].concat())
             .map_err(|why| one_line(&why))?;
-        let (mut notes, mut diff, mut seen) = (vec![], vec![], None);
+        let (mut notes, mut diff, mut seen) = (vec![], Vec::<String>::new(), None);
         for l in said.lines() {
             if let Some(sum) = l.strip_prefix("seen ") {
                 seen = Some(sum.trim().to_string());
             } else if let Some(note) = l.strip_prefix("dry-run: ") {
-                let note = note.strip_prefix("would ").map_or(note.to_string(), |n| format!("it would {n}"));
-                notes.extend((note != "nothing written").then(|| format!("{}{}.", note[..1].to_uppercase(), words(&note[1..]))));
+                let note = note
+                    .strip_prefix("would ")
+                    .map_or(words(note), |n| format!("it would {}", words(n)));
+                let mut rest = note.chars();
+                notes.extend(
+                    rest.next()
+                        .filter(|_| note != "nothing written")
+                        .map(|c| format!("{}{}.", c.to_uppercase(), rest.as_str())),
+                );
             } else if diff.len() < 2 {
                 // the two lines that name the file
                 diff.push(words(l));
             } else {
-                diff.push(safe(l));
+                diff.push(l.to_string());
             }
         }
+        // the lines around a change are of the user's own hooks, and one can hold a token
+        let (hidden, _) = crate::panel::redact::redact_clean(&diff.join("\n"));
+        let diff = hidden.lines().map(safe).collect();
         Ok(Self {
             part: part.clone(),
             fix,
