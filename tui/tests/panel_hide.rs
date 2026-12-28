@@ -507,19 +507,19 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     for (held, with) in [
         ("explain", vec![]),
         ("follow-up", vec![shown]),
-        ("correction", vec![]),
+        ("change", vec![]),
         ("answer", vec!["fix the deploy", "Which host?", "host nine", "Which port?"]),
-        ("answer after a correction", vec!["fix it for all", "Which host?"]),
+        ("answer after a change", vec!["fix it for all", "Which host?"]),
     ] {
         for out in ["out", "failed", "refused", "cancelled"] {
             // <edit> is a refusal of a write, and an Explain's plain answer
-            if out == "refused" && !matches!(held, "correction" | "answer" | "answer after a correction") {
+            if out == "refused" && !matches!(held, "change" | "answer" | "answer after a change") {
                 continue;
             }
             let at = format!("{held}, its call {out}");
             let mut a = match held {
                 "answer" => replied("fix the deploy", asks),
-                "correction" | "answer after a correction" => replied("fix the deploy", made),
+                "change" | "answer after a change" => replied("fix the deploy", made),
                 _ => app("bash"),
             };
             match held {
@@ -528,9 +528,10 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut a, KeyCode::Enter);
                     typ(&mut a, "o");
                 }
-                "correction" => typ(&mut a, "a"),
-                "answer after a correction" => {
-                    typ(&mut a, "afix it for all");
+                "change" => act(&mut a, Do::Change),
+                "answer after a change" => {
+                    act(&mut a, Do::Change);
+                    typ(&mut a, "fix it for all");
                     key(&mut a, KeyCode::Enter);
                     a.reply(Ok("<question>Which host?</question>".into()));
                     typ(&mut a, "o");

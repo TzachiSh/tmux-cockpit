@@ -50,14 +50,17 @@ file and the answer to a private temp file for the paste.
   That holds for a screen a letter or a digit opened too. Text typed into a box ends
   the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
+  `Esc` or `^C` in that time stops the paste and keeps the result on screen. Letters
+  typed in it are dropped: they reach neither the panel nor the pane.
   The paste is bracketed only when the program
   asked for that, so a multi-line insert into a program that may run each
   line (python3, sh, psql) asks first too. A multi-line send takes `y`,
   not Enter. `n`, `q` or `esc` cancels it.
-- When a written result ends with `Assumed:` lines (after `g`), `a`
-  corrects one: `⇥` picks which, and Enter writes it again with your
-  correction. That takes one of the 3 questions, but a correction is still
-  sent when none are left.
+- "Change it" on a text or steps that Claude wrote opens a box, "What should
+  change?". The text is under it, any `Assumed:` lines first. Enter sends your words
+  with the text, one paid call, and the new text takes its place. That takes one of
+  the 3 questions, but a change is still sent when none are left. For a small change
+  without a call, "Edit it here" under More puts the text in Compose.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next.
@@ -615,7 +618,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `EXPLORE_TIMEOUT`, each call. One write can make up to five exploring calls
   on its own: the first, one per round of answered questions (three at most,
   fewer when a reply asks several at once), and the retry when it still asks
-  with none left. Each "Write it again" and each `a` correction is
+  with none left. Each "Write it again" and each "Change it" is
   one more. The budget covers the write prompt's cache and three to five
   reads on sonnet. Reading past that is the agent's job, so the call ends instead
   of keeping the user on Busy. The budget is also the turn limit: `--max-turns`
@@ -1262,7 +1265,7 @@ pane brings it back, for a day.
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc at Home, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
-  (an ask's question, an other answer, a correction), and a changed template form.
+  (an ask's question, an other answer, what should change), and a changed template form.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   What lies on top does not matter: a confirm, the basket list, a refused send, the

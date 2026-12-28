@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel (version 2, #278).
-use super::app::{Action, App, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, assumed, boundary};
+use super::app::{Action, App, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -599,13 +599,9 @@ fn view_out(v: &View) -> Option<Value> {
                 InputKind::Other => "other",
                 InputKind::Explain => "explain",
                 InputKind::FollowUp => "followup",
-                InputKind::Correct(_) => "correct",
+                InputKind::Change => "change",
             };
-            let mut j = json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?});
-            if let InputKind::Correct(i) = kind {
-                j["which"] = json!(i);
-            }
-            j
+            json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?})
         }
         View::Result { label, text, scroll } => json!({"v": "result", "label": label, "text": text, "scroll": scroll}),
         View::Steps { label, items, sel, done } => {
@@ -859,17 +855,14 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
                 "other" => InputKind::Other,
                 "explain" => InputKind::Explain,
                 "followup" => InputKind::FollowUp,
-                "correct" => InputKind::Correct(o.num("which")?),
+                "change" => InputKind::Change,
                 _ => return Err("an unknown box".into()),
             };
             let text = o.text("text")?;
             let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
-            // a correction is to one of the result's assumptions
-            if let InputKind::Correct(i) = kind
-                && !matches!(&*back, View::Result { text, .. } if i < assumed(text).len())
-            {
-                return Err("a correction with no assumption to correct".into());
+            if kind == InputKind::Change && !matches!(*back, View::Result { .. } | View::Steps { .. }) {
+                return Err("a change with no text to change".into());
             }
             View::Input { kind, text, cur, back }
         }
@@ -1050,15 +1043,14 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         (View::Question { sel, .. }, Some(r)) if *sel < r.options.len().max(1) => {}
         (View::Answer { .. }, Some(_)) => {}
         (View::Question { .. } | View::Answer { .. }, _) => return Err("a view with no run to show".into()),
-        // a correction is one more round of a write
+        // a change is one more round of a write
         (
             View::Input {
-                kind: InputKind::Correct(_),
-                ..
+                kind: InputKind::Change, ..
             },
             r,
         ) if !r.as_ref().is_some_and(|r| matches!(r.flow, Flow::Write { .. })) => {
-            return Err("a correction on a run that is not a write".into());
+            return Err("a change on a run that is not a write".into());
         }
         _ => {}
     }

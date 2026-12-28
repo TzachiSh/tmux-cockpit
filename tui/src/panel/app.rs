@@ -193,8 +193,8 @@ pub enum InputKind {
     Other,
     Explain,
     FollowUp,
-    /// A correction to the result's `Assumed:` line of this index.
-    Correct(usize),
+    /// What should change in the text or the steps under it (#3123).
+    Change,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -397,6 +397,8 @@ pub enum Do {
     /// The words of a kind picked on a Claude pane, written again as a prompt.
     Prompt,
     Again,
+    /// Asks what should change, for Claude to write the text again (#3123).
+    Change,
     Edit,
     More,
 }
@@ -1001,7 +1003,13 @@ impl App {
     /// it for longer.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        if enter && !self.wait.takes_enter(now) || self.quit {
+        if enter && !self.wait.takes_enter(now) {
+            return;
+        }
+        if self.quit {
+            if k.code == KeyCode::Esc || k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+                self.stays(now);
+            }
             return;
         }
         let into = self
@@ -1032,12 +1040,24 @@ impl App {
         self.wait.typed(self.shown());
     }
 
+    /// Esc or ^C while the text still waits to go to the pane: it does not go, and the view it came
+    /// from stays. A panel that closes with no text goes at once.
+    fn stays(&mut self, now: u64) {
+        if self.action.take().is_none() {
+            return self.wait.end();
+        }
+        (self.quit, self.resume, self.sent_basket) = (false, None, None);
+        // the Enter that sent the text may still be held
+        self.wait.start(now);
+        self.say(Level::Info, "stopped: nothing went to the pane");
+    }
+
     /// After an Enter or a tap at `now` that may have closed the panel.
     fn shuts(&mut self, now: u64) {
         if self.quit {
             self.wait.start(now);
             if self.action.is_some() {
-                self.say(Level::Info, "the text goes to the pane once Enter is let go");
+                self.say(Level::Info, "putting it in the pane, esc stops it");
             }
         }
     }
@@ -2215,12 +2235,12 @@ impl App {
         self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
     }
 
-    /// What the run's call sends and costs, for the button that starts it.
-    fn costs(&self, model: &str) -> String {
+    /// What the run's call sends, `own` the person's part of it, and costs, for the button that starts it.
+    fn costs(&self, own: &str, model: &str) -> String {
         let Some(flow) = self.run.as_ref().map(|r| &r.flow) else {
             return String::new();
         };
-        let mut sent = vec!["your words".to_string()];
+        let mut sent = vec![own.to_string()];
         if flow.sends_screen() {
             let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
             let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
@@ -2228,6 +2248,14 @@ impl App {
         }
         if flow.sends_repo() && self.cap.repo.try_get().is_some_and(|r| !r.is_empty()) {
             sent.push("the git state".into());
+        }
+        let refs = self.write_refs(flow);
+        if !refs.is_empty() {
+            let mut names: Vec<_> = refs.iter().take(3).map(|r| crate::pick::clean(&r.text)).collect();
+            if refs.len() > 3 {
+                names.push(format!("{} more", refs.len() - 3));
+            }
+            sent.push(format!("the basket's names ({})", names.join(", ")));
         }
         let last = sent.pop().unwrap_or_default();
         let what = if sent.is_empty() {
@@ -2264,14 +2292,15 @@ impl App {
                 "Puts the text in the pane and presses Enter. Shows it and asks first.".into(),
             ),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
-            Do::Prompt => ("Write it as a prompt", self.costs(&self.write_route().model)),
-            Do::Again => {
-                let model = self.run.as_ref().map_or("", |r| r.model.as_str());
-                ("Write it again", self.costs(model))
+            Do::Prompt => ("Write it as a prompt", self.costs("your words", &self.write_route().model)),
+            Do::Again => ("Write it again", self.costs("your words", self.asks())),
+            Do::Change => {
+                let asks = "Asks what should change, then Claude writes the text again.";
+                ("Change it", format!("{asks} {}", self.costs("your words, this text", self.asks())))
             }
             Do::Edit => (
                 "Edit it here",
-                "Puts the text in the writing box, for you to change. No paid call.".into(),
+                "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
             Do::More => {
                 let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
@@ -2282,10 +2311,21 @@ impl App {
         Button { act, name, line, paid }
     }
 
+    /// The model of the call on screen.
+    pub fn asks(&self) -> &str {
+        self.run.as_ref().map_or("", |r| r.model.as_str())
+    }
+
+    /// Whether Claude can change the text on screen: it wrote it, so its call can go on.
+    fn changes(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Write { .. }))
+    }
+
     /// The buttons under `view`, the main one first, none on a view without a row.
     pub fn buttons(&self, view: &View) -> Vec<Button<Do>> {
         let row: &[Do] = match view {
             View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
+            View::Result { .. } | View::Steps { .. } if self.changes() => &[Do::Put, Do::Send, Do::Change, Do::More],
             View::Result { .. } | View::Steps { .. } => &[Do::Put, Do::Send, Do::More],
             _ => &[],
         };
@@ -2299,6 +2339,7 @@ impl App {
         let all = [
             (!picked).then_some(Do::Copy),
             matches!(view, View::Result { .. }).then_some(Do::Edit),
+            picked.then_some(Do::Change),
             self.run.is_some().then_some(Do::Again),
             picked.then_some(Do::Send),
         ];
@@ -2365,6 +2406,14 @@ impl App {
                 self.first = first;
             }
             Do::Again => self.busy(self.view.clone()),
+            Do::Change => {
+                self.view = View::Input {
+                    kind: InputKind::Change,
+                    text: String::new(),
+                    cur: 0,
+                    back: Box::new(self.view.clone()),
+                }
+            }
             Do::Edit => self.edit_here(text),
             Do::More => {
                 self.view = View::More {
@@ -3438,7 +3487,7 @@ impl App {
         }
     }
 
-    fn input_key(&mut self, k: KeyEvent, ctrl: bool, mut kind: InputKind, mut text: String, mut cur: usize, back: View) {
+    fn input_key(&mut self, k: KeyEvent, ctrl: bool, kind: InputKind, mut text: String, mut cur: usize, back: View) {
         match k.code {
             KeyCode::Esc => {
                 self.note = None;
@@ -3460,7 +3509,7 @@ impl App {
                     return match kind {
                         InputKind::Other => self.pick(t, from),
                         InputKind::Explain => self.explain(&t, &t, from),
-                        InputKind::Correct(i) => self.correct(i, t, from),
+                        InputKind::Change => self.change(t, from),
                         InputKind::FollowUp => {
                             if let Some(r) = self.run.as_mut() {
                                 r.log.push((true, t.clone()));
@@ -3473,12 +3522,6 @@ impl App {
                             self.busy(from);
                         }
                     };
-                }
-            }
-            // which assumption the correction is for: the next, round to the first
-            KeyCode::Tab => {
-                if let (InputKind::Correct(i), View::Result { text: t, .. }) = (kind, &back) {
-                    kind = InputKind::Correct((i + 1) % assumed(t).len().max(1));
                 }
             }
             _ => self.cap_note(edit(&mut text, &mut cur, k, ctrl, false)),
@@ -3497,43 +3540,22 @@ impl App {
         }
         match k.code {
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => self.row_key(k.code, View::Result { label, text, scroll }),
-            KeyCode::Char('a') if self.correctable(&text) => {
-                let back = Box::new(View::Result { label, text, scroll });
-                self.view = View::Input {
-                    kind: InputKind::Correct(0),
-                    text: String::new(),
-                    cur: 0,
-                    back,
-                };
-            }
             KeyCode::Esc => self.leave(),
             _ => self.view = View::Result { label, text, scroll },
         }
     }
 
-    /// A written result with `Assumed:` lines: `a` corrects one.
-    pub fn correctable(&self, text: &str) -> bool {
-        let write = self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Write { .. }));
-        write && !assumed(text).is_empty()
-    }
-
-    /// One more round with the owner's correction as a turn, `from` its box over the result. It takes a
-    /// question from the budget, but never past it: the owner's own word is
-    /// not refused at zero.
-    fn correct(&mut self, i: usize, fix: String, from: View) {
-        let turn = match super::action::under_box(&from) {
-            View::Result { text, .. } => assumed(text).get(i).map(|line| {
-                let redo = "Write it again with this in place of that assumption. It was:";
-                format!("Correction to \"{line}\": {fix}\n{redo}\n{text}")
-            }),
-            _ => None,
-        };
-        let (Some(turn), Some(r)) = (turn, self.run.as_mut()) else {
+    /// One more round of the write with what should change as a turn, `from` its box over the text.
+    /// It takes a question from the budget, but never past it: the owner's own word is not refused
+    /// at zero.
+    fn change(&mut self, what: String, from: View) {
+        let was = written(super::action::under_box(&from));
+        let Some(r) = self.run.as_mut() else {
             return self.view = from;
         };
         r.turns.push(Turn {
             role: Role::User,
-            text: turn,
+            text: format!("Change your text: {what}\nWrite it again with that change and keep the rest. It was:\n{was}"),
         });
         r.guessed_from = Some(r.rounds);
         r.rounds = (r.rounds + 1).min(r.max);
@@ -3664,6 +3686,17 @@ fn acted(view: &View) -> String {
             .cloned()
             .unwrap_or_default(),
         _ => String::new(),
+    }
+}
+
+/// All of the text on `view`, a result or steps, as a change of it sends and shows it.
+pub fn written(view: &View) -> String {
+    match view {
+        View::Steps { items, .. } => {
+            let one = |s: &Step| [s.note.as_str(), s.cmd.as_str()].join("\n").trim().to_string();
+            items.iter().map(one).collect::<Vec<_>>().join("\n\n")
+        }
+        v => acted(v),
     }
 }
 

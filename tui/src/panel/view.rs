@@ -1,7 +1,9 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
-use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
+use super::app::{
+    App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
+};
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::template::{Field, SAME_TEXT};
@@ -812,23 +814,27 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
                     _ => "your follow-up question".into(),
                 },
-                InputKind::Correct(i) => format!("your correction to: {}", assumption(back, *i).0),
+                InputKind::Change => format!("Claude writes the text again. One paid call to {}.", app.asks()),
             };
             b.head.extend(many(&title, w, "", label));
-            let n = match kind {
-                InputKind::Correct(i) => assumption(back, *i).1,
-                _ => 0,
-            };
-            if let (InputKind::Correct(i), 2..) = (kind, n) {
-                b.head.extend(many(&format!("assumption {} of {n}", i + 1), w, "", meta));
-            }
             b.head.push(plain(""));
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
             b.footer = pills(&[(g.key_enter, "send"), ("F1", "keys"), ("esc", "back")]);
-            if n > 1 {
-                b.footer.insert(1, (g.key_tab.into(), "next one".into()));
+            // what is to change, the guesses in it first
+            if *kind == InputKind::Change {
+                let was = written(back);
+                let guessed = assumed(&was).join("\n");
+                b.scroll = 0;
+                b.lines.push(plain(""));
+                if !guessed.is_empty() {
+                    b.lines.extend(many(&guessed, w, "", value));
+                    b.lines.push(plain(""));
+                }
+                b.lines
+                    .extend(read(app, was.trim_end().strip_suffix(&guessed).unwrap_or(&was), w, meta));
+                b.more = true;
             }
         }
         View::Result { text, scroll, .. } => {
@@ -839,8 +845,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.lines = coded(th, text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            let correct = if app.correctable(text) { "a" } else { "" };
-            b.footer = pills(&[ROW[0], ROW[1], (correct, "correct"), (g.key_updown, "scroll"), help, ROW[2]]);
+            b.footer = pills(&[ROW[0], ROW[1], (g.key_updown, "scroll"), help, ROW[2]]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
@@ -1289,6 +1294,9 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
     let what = match &app.view {
         View::Compose => format!("Write {}", what(app.out)),
         View::Kinds { .. } => "Write something else".into(),
+        View::Input {
+            kind: InputKind::Change, ..
+        } => "What should change?".into(),
         View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
         View::More { .. } => "More for this text".into(),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
@@ -1306,13 +1314,6 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
     let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
-}
-
-/// The `Assumed:` line a correction box is for, and how many the result has.
-fn assumption(back: &View, i: usize) -> (&str, usize) {
-    let View::Result { text, .. } = back else { return ("", 0) };
-    let all = assumed(text);
-    (all.get(i).copied().unwrap_or(""), all.len())
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
@@ -1391,16 +1392,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", &left),
             quit,
         ],
-        View::Input { kind, back, .. } => vec![
+        View::Input { back, .. } => vec![
             s(ret, "send"),
-            s(
-                if matches!(kind, InputKind::Correct(_)) && assumption(back, 0).1 > 1 {
-                    g.key_tab
-                } else {
-                    ""
-                },
-                "the next assumption",
-            ),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
@@ -1409,10 +1402,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", &format!("back to {}", named(Some(back)))),
             s("^C", "close the panel"),
         ],
-        View::Result { text, .. } => vec![
+        View::Result { .. } => vec![
             row[0].clone(),
             row[1].clone(),
-            s(if app.correctable(text) { "a" } else { "" }, "correct an Assumed: line"),
             s(&ud, "scroll"),
             scroll,
             help,
