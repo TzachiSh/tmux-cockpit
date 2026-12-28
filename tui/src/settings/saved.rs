@@ -94,6 +94,9 @@ fn read(at: &Place) -> Result<Values, String> {
 
 /// Why the load leaves `v` out, or None when it counts.
 fn left_out(option: &str, v: &str) -> Option<String> {
+    if option == super::RETIRED.0 {
+        return Some(format!("does nothing any more: {}", super::retired()));
+    }
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
         return Some("is no setting of cockpit".into());
     };
@@ -364,6 +367,12 @@ pub(super) fn not_taken(option: &str, v: &str) -> Option<String> {
 /// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
 /// whole value.
 pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
+    give(option, v, seen, None)
+}
+
+/// [`set`], for the value of the misspelt option `from` when there is one: it is given only while that one still
+/// has it and `option` has none of its own.
+fn give(option: &str, v: &str, seen: bool, from: Option<&str>) -> Result<String, No> {
     if let Some(why) = not_taken(option, v) {
         return Err(No::Because(why));
     }
@@ -381,8 +390,19 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
         return Err(No::ShowFirst(why));
     }
     let (at, mut saved) = open(true)?;
-    saved.insert(option.into(), v.into());
+    let had = saved.insert(option.into(), v.into());
     let (live, was) = live()?;
+    if let Some(from) = from {
+        if live.get(from).map(String::as_str) != Some(v) {
+            return Err(No::Because(format!(
+                "nothing changed: {} has another value by now",
+                crate::pick::clean(from)
+            )));
+        }
+        if had.is_some() || live.get(option).is_some_and(|v| super::has_value(s, v)) {
+            return Err(No::Because(format!("nothing changed: {option} has a value of its own by now")));
+        }
+    }
     if let Some(why) = clash(&saved, &live, &was) {
         return Err(No::Because(why));
     }
@@ -412,6 +432,18 @@ pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static st
         s.map_or_else(|| or_unset(v), |s| s.shown(v)),
         if v == default { "default" } else { "tmux.conf" },
     )
+}
+
+/// Gives the value `v` of the misspelt option `name` to the setting `option` that it means. The user saw it whole.
+pub(super) fn meant(name: &str, option: &str, v: &str) -> Result<String, No> {
+    let said = give(option, v, true, Some(name))?;
+    // the plugin reads it nowhere, so without it only the name in tmux.conf is left
+    tmux_write_said(&["set-option", "-gu", name])
+        .map_err(|e| No::Because(format!("{said}{} is still set: {e}", crate::pick::clean(name))))?;
+    Ok(format!(
+        "{said}Take {} out of tmux.conf too, as cockpit never writes that file.\n",
+        crate::pick::clean(name)
+    ))
 }
 
 /// One saved value, and what a reset gives in its place.

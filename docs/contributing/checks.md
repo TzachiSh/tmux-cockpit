@@ -228,7 +228,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
-| lost work | Compose comes back with its draft, type and model, and its cursor after a refused send | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
+| lost work | Compose comes back with its draft, type and the model picked, or the option's when none was, and its cursor after a refused send | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back. When its pane has closed since, it goes to a tmux buffer | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
@@ -278,6 +278,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
-| settings | `the menu's Settings row opens every setting, typing finds one, and Enter changes and resets it (#3130, #3133)` | tests/run.sh |
+| settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |

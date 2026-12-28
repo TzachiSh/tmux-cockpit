@@ -27,6 +27,10 @@ pub enum Fail {
     },
     /// The first line claude printed, stderr first, or why it could not start.
     Failed(String),
+    /// No call was made: an option has a value the panel refuses.
+    Setting(String),
+    /// No call was made: tmux did not give the panel's options.
+    Unread(String),
 }
 
 impl std::fmt::Display for Fail {
@@ -34,12 +38,13 @@ impl std::fmt::Display for Fail {
         match self {
             Fail::Timeout => f.write_str("took too long"),
             Fail::Budget { limit_usd } => write!(f, "stopped at its budget of USD {limit_usd}"),
-            Fail::Failed(s) => f.write_str(s),
+            Fail::Failed(s) | Fail::Setting(s) | Fail::Unread(s) => f.write_str(s),
         }
     }
 }
 
-/// Where and how long; [`Call::from_env`] is the real one, tests build their own.
+/// Where and how long; [`Call::from_env`] is the real one, on which the panel sets its own time
+/// limit. Tests build their own.
 #[derive(Clone, Debug)]
 pub struct Call {
     pub claude: String,
@@ -113,20 +118,28 @@ pub fn claude_path() -> String {
         .unwrap_or_else(|| "claude".into())
 }
 
-/// A panel call's time limit with no `COCKPIT_PANEL_TIMEOUT`.
-pub(crate) const TIMEOUT_SECS: u64 = 120;
+/// A panel call's time limit with `@cockpit_panel_timeout` unset.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// `@cockpit_panel_timeout`'s value `v` as a call's time limit, None for one the panel refuses.
+pub fn time_limit(v: &str) -> Option<Duration> {
+    if v.is_empty() {
+        return Some(TIMEOUT);
+    }
+    let secs = v
+        .parse()
+        .ok()
+        .filter(|s| (1..=3600).contains(s) && crate::data::agents::all_digits(v))?;
+    Some(Duration::from_secs(secs))
+}
 
 impl Call {
     pub fn from_env() -> Call {
-        let secs = std::env::var("COCKPIT_PANEL_TIMEOUT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|s| *s > 0);
         let var = |k| std::env::var(k).ok();
         let cache = crate::store::xdg_dir(var("XDG_CACHE_HOME").as_deref(), var("HOME").as_deref(), ".cache");
         Call {
             claude: claude_path(),
-            timeout: Duration::from_secs(secs.unwrap_or(TIMEOUT_SECS)),
+            timeout: TIMEOUT,
             dir: cache.map(|c| c.join("tmux-cockpit/panel")),
             effort: Effort::from_env(),
         }

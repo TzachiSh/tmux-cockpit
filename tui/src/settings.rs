@@ -5,7 +5,7 @@
 //!
 //! An option that cockpit writes itself is state, and is not here. The defaults that bash uses stay in
 //! `cockpit.tmux` and `scripts/lib`, so a load needs no binary, and a test below holds the two together.
-use crate::panel::request::Effort;
+use crate::panel::request::{Effort, time_limit};
 use crate::panel::{app, ask};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
@@ -96,6 +96,8 @@ const SHARE: Allowed = Allowed::Rule(
 const SIZE: Allowed = Allowed::Rule("columns or rows from 3, as 100, or a share from 3% to 100%", size, "no popup opens");
 /// What a wrong word of the hooks' own options does: agents' states stop too.
 const NO_HOOK: &str = "no hook of cockpit works";
+/// What a wrong value of the panel's own calls does: a call costs money, so none goes with another value.
+const NO_CALL: &str = "the panel asks no model";
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
 const CHECK: When = When::Next("check of the poller");
@@ -159,7 +161,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 67] = [
+pub static ALL: [Setting; 69] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -188,6 +190,8 @@ pub static ALL: [Setting; 67] = [
 
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
@@ -222,7 +226,7 @@ pub static ALL: [Setting; 67] = [
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Selected row", "Behind the selected row of a list.", "#3a4252", SCREEN),
-    colour("@thm_faint", "Lines", "Frames and lines, never text.", "#717885", SCREEN),
+    colour("@thm_faint", "Lines", "Frames, lines and the fill of small buttons, never text.", "#717885", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
@@ -284,7 +288,7 @@ impl Display for When {
         match self {
             When::Now => f.write_str("at once"),
             When::Reload => f.write_str("after a reload"),
-            When::Drawn => f.write_str("at once on the bar, and on a screen when it opens again"),
+            When::Drawn => f.write_str("at once on the bar and the borders, and on a screen when it opens again"),
             When::Next(what) => write!(f, "at the next {what}"),
         }
     }
@@ -396,10 +400,8 @@ fn mib(bytes: u64) -> String {
 
 /// Each row that is only shown, a kind's together.
 #[rustfmt::skip]
-pub const SHOWN: [Shown; 38] = [
+pub const SHOWN: [Shown; 36] = [
     env("COCKPIT_CLAUDE", "claude on PATH", "The claude to run."),
-    env("COCKPIT_PANEL_TIMEOUT", "120", "Seconds a panel call may take. The fixed limits below have times of their own."),
-    env("COCKPIT_PANEL_MODEL", "haiku or sonnet, by the kind of call", "The model of each panel call."),
     env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
     env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
     env("COCKPIT_TMUX", "tmux on PATH", "The tmux to run. An empty one names none."),
@@ -686,15 +688,25 @@ const AGENTS: &str = "@cockpit_agents";
 /// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
 const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
 
-/// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
-/// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
-fn meant(name: &str) -> Option<&'static str> {
+/// What to do about the retired name.
+fn retired() -> String {
+    format!("set {} in its place", RETIRED.1)
+}
+
+/// Whether `s`, whose value is `now`, has one of the user's.
+fn has_value(s: &Setting, now: &str) -> bool {
+    ![s.default, ""].contains(&now)
+}
+
+/// The settings whose names are nearest to `name`, which is no setting, when that is up to two letters away. A
+/// name farther away may be one that an older cockpit wrote, which stays on the server until tmux restarts.
+fn meant(name: &str) -> Vec<&'static Setting> {
     // the width of the branch on the bar, which the load writes
     if name == "@cockpit_branch_len" {
-        return None;
+        return vec![];
     }
-    let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
-    (1..=2).contains(&near.0).then_some(near.1)
+    let near = ALL.iter().map(|s| apart(name, s.option)).min().filter(|n| (1..=2).contains(n));
+    ALL.iter().filter(|s| near == Some(apart(name, s.option))).collect()
 }
 
 /// How many letters to change, add or drop to make `a` of `b`.
@@ -718,7 +730,28 @@ struct Found {
     option: String,
     wrong: String,
     right: String,
+    /// The whole value it has now.
+    now: String,
+    fix: Fix,
 }
+
+/// The one change that puts a [`Found`] right.
+#[derive(Clone, Copy)]
+enum Fix {
+    /// The setting takes its default.
+    Default(&'static Setting),
+    /// The setting that a misspelt name means takes its value.
+    Meant(&'static Setting),
+    /// None that cockpit can make.
+    None,
+}
+
+impl Fix {
+    fn default_of(s: &'static Setting) -> Self {
+        if s.change == Change::Never { Fix::None } else { Fix::Default(s) }
+    }
+}
+
 /// The key `v` names, spelled as tmux binds it: `\\;` is how tmux.conf writes the key `;`.
 fn key_of(s: &Setting, v: &str) -> String {
     let k = if v.is_empty() { s.default } else { v };
@@ -755,6 +788,13 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
             Some((false, is(then)))
         }
     }
+}
+
+/// What is wrong with `v`, a value that the reader of `option` refused, and what to use.
+pub(crate) fn no(option: &str, v: &str) -> String {
+    let found = ALL.iter().find(|s| s.option == option);
+    let why = found.and_then(|s| Some(format!("{}: use {}", refused(s, v)?.1, s.allowed)));
+    format!("{option} {}", why.unwrap_or_else(|| "is wrong".into()))
 }
 
 fn on_one_key(other: &str, k: &str) -> String {
@@ -797,8 +837,10 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
 fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
-    let mut add = |fails, option: &str, wrong: String, right: String| {
+    let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
         found.push(Found {
+            now: now(option).into(),
+            fix,
             fails,
             option: option.into(),
             wrong,
@@ -807,7 +849,7 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed));
+            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
         }
     }
     let mut named = Vec::new();
@@ -816,7 +858,8 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         // a key that tmux does not know is named already
         if !named.contains(&option) && !refused_key(option, now(option)) {
             named.push(option);
-            add(false, option, wrong, "give one of them another key".into());
+            let fix = ALL.iter().find(|s| s.option == option).map_or(Fix::None, Fix::default_of);
+            add(false, option, wrong, "give one of them another key".into(), fix);
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that
@@ -828,20 +871,43 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             GLOB,
             "was set by hand, and each load overwrites it".into(),
             format!("set {AGENTS}, and reload"),
+            Fix::None,
         );
     }
-    for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if name == RETIRED.0 {
-            let right = format!("set {} in its place", RETIRED.1);
-            add(false, name, "does nothing any more".into(), right);
-        } else if let Some(near) = meant(name) {
-            add(
-                false,
-                &crate::pick::clean(name),
-                "is no setting of cockpit, so it does nothing".into(),
-                format!("the nearest is {near}"),
-            );
-        }
+    for (name, v) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
+        let near = meant(name);
+        let (fix, right) = match near[..] {
+            _ if name == RETIRED.0 => (Fix::None, retired()),
+            [] => continue,
+            // a value the user gave the right name is not replaced by an older one
+            [s] if has_value(s, now(s.option)) => (
+                Fix::None,
+                format!("the nearest is {}, which has a value, so take this name out of tmux.conf", s.option),
+            ),
+            // no screen shows it whole, and what is saved has to be read first
+            [s] if safe(v) != *v => (
+                Fix::None,
+                format!(
+                    "the nearest is {}. The value holds a secret, so correct the name in tmux.conf",
+                    s.option
+                ),
+            ),
+            [s] if s.change != Change::Never => (Fix::Meant(s), format!("the nearest is {}", s.option)),
+            _ => {
+                let names: Vec<_> = near.iter().map(|s| s.option).collect();
+                (Fix::None, format!("the nearest is {}", names.join(" or ")))
+            }
+        };
+        let right = match fix {
+            Fix::None => format!("{right}. tmux keeps the old one until it restarts"),
+            _ => right,
+        };
+        let wrong = if name == RETIRED.0 {
+            "does nothing any more"
+        } else {
+            "is no setting of cockpit, so it does nothing"
+        };
+        add(false, &crate::pick::clean(name), wrong.into(), right, fix);
     }
     found
 }
@@ -1051,8 +1117,6 @@ mod tests {
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));
         let review = include_str!("../../scripts/lib/review-diff.sh");
         assert!(review.contains(&format!("BIGCAP=$(( {} * 1024 * 1024 ))", crate::data::gitsafe::BIGCAP >> 20)));
-        let time = SHOWN.iter().find(|s| s.name == "COCKPIT_PANEL_TIMEOUT").unwrap().kind;
-        assert!(matches!(time, Kind::Environment(unset) if unset == crate::panel::request::TIMEOUT_SECS.to_string()));
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         held.push("@cockpit_agents");
         // the board's own: an unset option and the default read the same
@@ -1064,6 +1128,8 @@ mod tests {
         same("@cockpit_trace", &|v| format!("{:?}", crate::hook::trace::named(v)));
         same("@cockpit_switch", &|v| format!("{:?}", crate::data::accounts::is_auto(v)));
         same("@cockpit_panel_effort", &|v| format!("{:?}", Effort::read(v)));
+        same("@cockpit_panel_model", &|v| format!("{:?}", app::first_model(v)));
+        same("@cockpit_panel_timeout", &|v| format!("{:?}", time_limit(v)));
         same("@cockpit_bg_poll", &|v| {
             format!("{:?}", crate::poll::read_interval(&format!("0\u{1f}{v}\u{1f}off\u{1f}"), false))
         });
@@ -1162,8 +1228,9 @@ mod tests {
                 !whole || [GLOB, RETIRED.0].contains(&name) || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
-            assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
+            let near: Vec<_> = meant(name).iter().map(|s| s.option).collect();
+            assert!(!whole || near.is_empty(), "{name} is taken for a misspelt {near:?}");
         }
-        assert_eq!(meant(&format!("@cockpit_{}", "panl_key")), Some("@cockpit_panel_key"));
+        assert_eq!(meant(&format!("@cockpit_{}", "panl_key"))[0].option, "@cockpit_panel_key");
     }
 }
