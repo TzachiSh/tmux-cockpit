@@ -148,7 +148,7 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
 }
 
 /// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]), the branch
-/// popup's reads ([`git_said`]) and the config read before a write ([`no_filters`]). The hook
+/// popup's reads ([`git_said_within`]) and the config read before a write ([`no_filters`]). The hook
 /// path's rev-parse took about 18 ms on a repo on a Windows drive under WSL2 (#2367). Past 2 s,
 /// as for tmux ([`TMUX_WAIT`]), git is stuck, not slow.
 ///
@@ -174,7 +174,7 @@ pub enum NotRun {
 }
 
 /// The words every reader says a git past its limit in (#2367): the board's diff count, the
-/// info screen, `msg who`, the branch popup and a write's config read.
+/// info screen, the branch popup and a write's config read.
 pub(crate) fn timed_out(wait: Duration) -> String {
     format!("git timed out after {} s", wait.as_secs())
 }
@@ -212,19 +212,14 @@ pub(crate) fn run_by<S: AsRef<OsStr>>(
 pub(crate) type Said = Result<String, (Option<i32>, String)>;
 
 /// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
-/// fails (#1575), within [`PROBE_WAIT`] (#2367).
-pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
-    git_said_within(dir, args, PROBE_WAIT)
-}
-
-/// [`git_said`] within `wait`: the branch popup's graph waits [`SCAN_WAIT`] (#2582).
+/// fails (#1575), within `wait` (#2367): the branch popup's graph waits [`SCAN_WAIT`] (#2582).
 pub(crate) fn git_said_within(dir: &str, args: &[&str], wait: Duration) -> Said {
     said(command(dir, &[], None, args), wait)
 }
 
 /// Whether `dir`, where a git ended with `code`, is in no repository: git's fatal errors exit 128,
 /// and no `.git` is on the walk up ([`git_entry_above`]). The one rule for the info screen, the
-/// board, the branch popup and `msg who` (#2662), and tmux-review's. git's own words do not decide:
+/// board and the branch popup (#2662), and tmux-review's. git's own words do not decide:
 /// it says `not a git repository` of a `.git` it cannot use too.
 /// One gap: a bare repo has no entry named `.git`, so one that git refuses, by
 /// `safe.bareRepository` or its owner, counts as no repo too.
@@ -300,14 +295,13 @@ pub(crate) enum OnBranch {
     Detached,
 }
 
-/// What `msg who` and the branch popup ask for the branch: HEAD's short name, quietly.
+/// What the branch popup asks for the branch: HEAD's short name, quietly.
 pub(crate) const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
 
 /// The one reading of git's answer to [`BRANCH`] (#2582). The exit code decides, so a trace
 /// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
 /// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
-/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and this file's
-/// git_said test on real git), and git's fatal errors exit 128. So exit 1 is
+/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c), and git's fatal errors exit 128. So exit 1 is
 /// [`OnBranch::Detached`]. Any other failure comes back as it is, for [`in_no_repo`] and
 /// [`said_why`].
 pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)> {
@@ -318,7 +312,7 @@ pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)>
     }
 }
 
-/// [`git_said`] of a built command: in C over any locale it carries, so git's words, which the
+/// [`git_said_within`] of a built command: in C over any locale it carries, so git's words, which the
 /// callers show, are the same on each machine. It runs as [`run_by`] does, and a git past `wait`
 /// is killed with its group and said in [`timed_out`]'s words (#2367), and one whose wait failed
 /// in [`unwaited`]'s (#2459).

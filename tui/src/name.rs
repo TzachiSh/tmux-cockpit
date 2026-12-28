@@ -15,6 +15,7 @@
 use crate::data::{self, ROLE, WriteError, agents};
 use crate::store::{Held, hold};
 use std::time::Duration;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The mark of a name an agent set: that claude, as `@cockpit_claude_pid` names it, or [`KEPT`].
@@ -84,7 +85,8 @@ pub(crate) fn same(name: &str) -> String {
         .collect()
 }
 
-/// `text` as a pane's description, the one rule of it: letters and digits of any language, spaces and
+/// `text` as a pane's description, the one rule of it: letters and digits of any language with their marks
+/// ([`is_mark`]), spaces and
 /// `. , : - _ / ( ) + & ? ! '`. A line break is a space and any other character goes, so what is left
 /// holds nothing a tmux format or style reads, nor what ends a `"` in tmux or a shell. `Err` when
 /// nothing is left, or when it is too long, which is not cut.
@@ -92,7 +94,7 @@ pub(crate) fn described(text: &str) -> Result<String, String> {
     let kept: String = text
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| c.is_alphanumeric() || " .,:-_/()+&?!'".contains(*c))
+        .filter(|c| c.is_alphanumeric() || is_mark(*c) || " .,:-_/()+&?!'".contains(*c))
         .collect();
     let line = kept.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     if !line.contains(char::is_alphanumeric) {
@@ -105,6 +107,15 @@ pub(crate) fn described(text: &str) -> Result<String, String> {
         ));
     }
     Ok(line)
+}
+
+/// Whether `c` is a mark written on the letter before it, as a Thai tone or an accent apart from its
+/// letter: the two are one symbol on screen. A joiner, a tag, a variation selector and an emoji's
+/// skin tone join a letter too, and are no marks of one. A direction character joins none.
+fn is_mark(c: char) -> bool {
+    let other =
+        matches!(c, '\u{034F}' | '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0000}'..='\u{E0FFF}');
+    !other && !c.is_ascii() && format!("a{c}").graphemes(true).count() == 1
 }
 
 /// The branch the folder `dir` is on, as [`DESC_BRANCH`] keeps it: a sum of its name, so no name goes
