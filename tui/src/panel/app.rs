@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// The limit of the template form's `p` (#2922).
-const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
 /// A `p` that comes sooner than this after one pressed during that call is the same key held down:
 /// a terminal repeats a key and does not say when it is let go.
 const HELD: Duration = Duration::from_secs(1);

@@ -141,6 +141,23 @@ pub(crate) fn every_global() -> Result<Vec<(String, String)>, String> {
     })
 }
 
+/// What tmux passes on to a job for each of `names`, environment variables or tmux's own formats, empty for one
+/// that is unset: a format reads the environment as a job gets it, the session's before the server's.
+pub(crate) fn passed_on(names: &[&str]) -> Result<Vec<String>, String> {
+    let each = names.iter().map(|n| format!("#{{s/\u{1f}/ /:{n}}}"));
+    let format = format!("{}{READ_END}", each.collect::<Vec<_>>().join("\u{1f}"));
+    let parse = |out: &str| {
+        let all = unended(out.strip_suffix('\n').unwrap_or(out)).map(|o| o.split('\u{1f}').map(String::from).collect::<Vec<_>>());
+        all.filter(|a| a.len() == names.len())
+            .ok_or_else(|| Parsed::Cut(cut_words("environment read")))
+    };
+    let read = reread(&["display-message", "-p", &format], "environment read", None, parse);
+    read.map(|(all, _)| all).map_err(|e| match e {
+        Reread::Tmux(e) => format!("tmux gave no environment: {e}"),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
+}
+
 /// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
 /// `reads`, all in one tmux call (#2119, #2112): when there are names, one `show-options -g -F`
 /// with no name argument and the [`option_record`] of `#{option_name}`, so every global option's

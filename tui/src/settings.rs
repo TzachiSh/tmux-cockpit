@@ -1,11 +1,14 @@
 //! Every setting of cockpit in one table (#3119): its option, a plain name, its group, what it does, the
 //! allowed values, the default, when a change counts and whether a screen may change it. `cockpit-tui
-//! settings` prints it with the values now. docs/reference/cli.md, "settings".
+//! settings` prints it with the values now. [`SHOWN`] is what a screen only shows: environment variables,
+//! files, and the fixed limits a user can feel. docs/reference/cli.md, "settings".
 //!
 //! An option that cockpit writes itself is state, and is not here. The defaults that bash uses stay in
 //! `cockpit.tmux` and `scripts/lib`, so a load needs no binary, and a test below holds the two together.
 use crate::panel::request::Effort;
+use crate::panel::{app, ask};
 use std::fmt::{self, Display};
+use std::path::{Path, PathBuf};
 
 /// When a changed value counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,9 +232,215 @@ impl Display for When {
     }
 }
 
+/// How the value now of a [`Shown`] row is read.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// An environment variable, as tmux passes it on, and what holds when it is unset.
+    Environment(&'static str),
+    /// A file or folder, by its existence alone: nothing in it is read, as one can hold a token.
+    File(fn() -> Option<PathBuf>),
+    /// Files that tmux names itself, by this format of its own.
+    Loaded(&'static str),
+    /// A value that is fixed in the code.
+    Fixed(fn() -> String),
+}
+
+/// One row that a screen only shows: a setting that is no tmux option, or a limit the user can feel.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub kind: Kind,
+    pub name: &'static str,
+    pub about: &'static str,
+}
+
+const fn env(name: &'static str, unset: &'static str, about: &'static str) -> Shown {
+    Shown {
+        kind: Kind::Environment(unset),
+        name,
+        about,
+    }
+}
+
+const fn file(name: &'static str, path: fn() -> Option<PathBuf>, about: &'static str) -> Shown {
+    Shown {
+        kind: Kind::File(path),
+        name,
+        about,
+    }
+}
+
+const fn fixed(name: &'static str, value: fn() -> String, about: &'static str) -> Shown {
+    Shown {
+        kind: Kind::Fixed(value),
+        name,
+        about,
+    }
+}
+
+fn var(k: &str) -> Option<String> {
+    std::env::var(k).ok()
+}
+
+/// `name` in the folder of Claude Code's own config.
+fn claudes(name: &str) -> Option<PathBuf> {
+    let (cfg, home) = (std::env::var_os("CLAUDE_CONFIG_DIR"), std::env::var_os("HOME"));
+    Some(crate::data::config_dir_for(cfg.as_deref(), home.as_deref())?.join(name))
+}
+
+fn tokens() -> Option<PathBuf> {
+    let one = crate::fleet::accounts_token::token_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), "any")?;
+    one.parent().map(PathBuf::from)
+}
+
+fn rules() -> Option<PathBuf> {
+    let home = var("HOME");
+    let both = crate::ask::rules::paths_from(var("XDG_CONFIG_HOME").as_deref(), var("XDG_STATE_HOME").as_deref(), home.as_deref());
+    both.map(|(rules, _)| rules)
+}
+
+/// revdiff's config, as `revdiff_config_excludes` in scripts/lib/review-diff.sh finds it.
+fn revdiff() -> Option<PathBuf> {
+    let set = |k| var(k).filter(|v| !v.is_empty());
+    set("REVDIFF_CONFIG")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config/revdiff/config")))
+}
+
+/// A panel call's caps, in dollars and in time.
+fn caps(usd: f64, time: std::time::Duration) -> String {
+    format!("{usd:.2} USD and {} s", time.as_secs())
+}
+
+fn mib(bytes: u64) -> String {
+    format!("{} MiB", bytes >> 20)
+}
+
+/// Each row that is only shown, a kind's together.
+#[rustfmt::skip]
+pub const SHOWN: [Shown; 38] = [
+    env("COCKPIT_CLAUDE", "claude on PATH", "The claude to run."),
+    env("COCKPIT_PANEL_TIMEOUT", "120", "Seconds a panel call may take. The fixed limits below have times of their own."),
+    env("COCKPIT_PANEL_MODEL", "haiku or sonnet, by the kind of call", "The model of each panel call."),
+    env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
+    env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
+    env("COCKPIT_TMUX", "tmux on PATH", "The tmux to run."),
+    env("COCKPIT_TUI_BIN", "bin/cockpit-tui in the plugin's folder", "The board's program, as a full path."),
+    env("COCKPIT_TUI_REPO", "the project's own", "The GitHub repo the board is downloaded from."),
+    env("COCKPIT_TUI_RELEASES", "the repo's releases", "The address the board is downloaded from."),
+    env("COCKPIT_TUI_OFFLINE", "off", "With any text, nothing is downloaded."),
+    env("COCKPIT_GITHUB", "https://github.com", "The address bootstrap.sh downloads from."),
+    env("NO_COLOR", "off", "With any text, no colours."),
+    env("VISUAL", "EDITOR", "The editor for a file, when Cockpit's own option names none."),
+    env("EDITOR", "none", "The same, when VISUAL is unset too."),
+    env("REVDIFF_CONFIG", "~/.config/revdiff/config", "The config file of revdiff, which draws the reviews."),
+    env("REVDIFF_EXCLUDE", "none", "Files that revdiff leaves out of a review."),
+    env("CLAUDE_CONFIG_DIR", "~/.claude", "The folder of Claude Code's config and login."),
+
+    Shown { kind: Kind::Loaded("config_files"), name: "tmux config", about: "The files this tmux server loaded at its start." },
+    file("Ask rules", rules, "The rules that answer some of Claude's questions, once you accepted them."),
+    file("Panel prompts", crate::panel::prompts::dir, "Your own prompts, in place of cockpit's."),
+    file("Templates", crate::panel::template::dir, "The panel's saved templates."),
+    file("Account tokens", tokens, "A login token for each account that has one. Only counted."),
+    file("Claude Code settings", || claudes("settings.json"), "Claude Code's own, with cockpit's hooks and status line."),
+    file("revdiff config", revdiff, "The config of the tool that draws the reviews."),
+
+    fixed("Panel call that reads files first", || caps(app::EXPLORE_BUDGET_USD, app::EXPLORE_TIMEOUT), "What one may cost and how long it may take."),
+    fixed("Explain at high effort", || caps(app::EXPLAIN_DEEP_BUDGET_USD, app::EXPLAIN_DEEP_TIMEOUT), "The same, for the efforts high, xhigh and max."),
+    fixed("Question about code", || caps(ask::BUDGET_USD, ask::TIMEOUT), "The same, for a question from the file viewer."),
+    fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),
+    fixed("Filling in a template", || format!("{} s", app::VALUES_TIMEOUT.as_secs()), "How long the panel's call for a template's values may take."),
+    fixed("Panel text", || format!("{} characters", app::MAX_DRAFT), "The longest text you can type in the panel."),
+    fixed("Hidden panel", || format!("{} hours", crate::panel::action::HIDE_AGE / 3600), "How long a panel you hid keeps its text."),
+    fixed("File viewer", || mib(crate::mdview::MAX_FILE), "The largest file it opens."),
+    fixed("File in a review", || mib(crate::data::gitsafe::BIGCAP), "A larger file is named and not shown."),
+    fixed("Basket", || format!("{} references", crate::basket::MAX_REFS), "The most it holds."),
+    fixed("Pane name", || format!("{} characters, {} for one a Claude gives", crate::name::MAX, crate::name::OWN_MAX), "The longest name."),
+    fixed("Pane description", || format!("{} columns", crate::name::DESC_MAX), "The longest description."),
+    fixed("Context on the bar", || format!("from {CONTEXT_FROM} %"), "How full a Claude's context is before the bar shows it."),
+    fixed("Touch buttons", || format!("under {TOUCH_UNDER} columns"), "How narrow the terminal is before they show by themselves."),
+];
+
+/// The two limits that `scripts/lib/statusbar.conf` holds.
+const CONTEXT_FROM: u32 = 80;
+const TOUCH_UNDER: u32 = 100;
+
+/// What is at `path`, by its existence alone: a folder with the count of the files under it.
+fn there(path: &Path) -> String {
+    fn count(dir: &Path) -> std::io::Result<usize> {
+        let mut n = 0;
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            n += if e.file_type()?.is_dir() { count(&e.path())? } else { 1 };
+        }
+        Ok(n)
+    }
+    let said = std::fs::metadata(path).and_then(|m| match m.is_dir() {
+        true => count(path).map(|n| if n == 1 { "1 file".into() } else { format!("{n} files") }),
+        false => Ok("there".into()),
+    });
+    let said = said.unwrap_or_else(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "none".into(),
+        _ => format!("cannot be read: {e}"),
+    });
+    format!("{said}, {}", crate::pick::clean(&path.to_string_lossy()))
+}
+
+/// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
+/// name and password of an address.
+fn safe(v: &str) -> String {
+    let (text, _) = crate::panel::redact::redact_clean(&crate::pick::clean(v));
+    let mut parts = text.split("://");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let host = p.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(p.len());
+        let p = p[..host].rfind('@').map_or(p.to_string(), |at| format!("[hidden]{}", &p[at..]));
+        out.push_str("://");
+        out.push_str(&p);
+    }
+    out
+}
+
+/// The names tmux is asked for, for [`shown`].
+fn asked() -> Vec<&'static str> {
+    let of = |s: &Shown| match s.kind {
+        Kind::Environment(_) => Some(s.name),
+        Kind::Loaded(format) => Some(format),
+        Kind::File(_) | Kind::Fixed(_) => None,
+    };
+    SHOWN.iter().filter_map(of).collect()
+}
+
+/// [`SHOWN`] as `cockpit-tui settings` prints it below the table, `passed` tmux's answer for each of [`asked`].
+fn shown(passed: &[String]) -> String {
+    let mut out = String::new();
+    let mut head = "";
+    let mut passed = passed.iter().map(|v| safe(v));
+    for s in SHOWN {
+        let (group, mark, value) = match s.kind {
+            Kind::Environment(unset) => {
+                let v = passed.next().unwrap_or_default();
+                let group = "Environment, as tmux passes it on. `tmux set-environment -g NAME value` sets one. Only shown on a screen.";
+                match v.is_empty() {
+                    true => (group, " ", format!("unset ({unset})")),
+                    false => (group, "*", v),
+                }
+            }
+            Kind::Loaded(_) => (FILES, " ", passed.next().filter(|v| !v.is_empty()).unwrap_or_else(|| "none".into())),
+            Kind::File(path) => (FILES, " ", path().map_or_else(|| "no home folder".into(), |p| there(&p))),
+            Kind::Fixed(value) => ("Fixed limits, with no setting", " ", value()),
+        };
+        if group != head {
+            out.push_str(&format!("\n{group}\n"));
+            head = group;
+        }
+        out.push_str(&format!("{mark} {}: {value}\n    {}\n", s.name, s.about));
+    }
+    out
+}
+const FILES: &str = "Files. Only shown on a screen, and never what is in them.";
+
 /// The table as `cockpit-tui settings` prints it, `now` each setting's value as tmux has it, in the order of
-/// [`ALL`], empty when unset. A `*` marks a value that is not the default. A value is the user's text, so it is
-/// drawn as [`clean`](crate::pick::clean) leaves it.
+/// [`ALL`], empty when unset. A `*` marks a value that is not the default.
 fn text(now: &[String]) -> String {
     let mut out = String::new();
     let mut group = "";
@@ -241,7 +450,7 @@ fn text(now: &[String]) -> String {
             out.push_str(&format!("{gap}{}\n", s.group));
             group = s.group;
         }
-        let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { crate::pick::clean(v) };
+        let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
         let changed = !now.is_empty() && now != s.default;
         let (mark, was) = match changed {
             true => ("*", format!(" (default {})", or_unset(s.default))),
@@ -435,8 +644,8 @@ pub fn main(args: &[String]) -> i32 {
             let options = ALL.map(|s| s.option);
             // the error names each option asked for, and that is every one
             crate::data::global_options(&options)
-                .map(|now| text(&now))
                 .map_err(|why| why.replace(&options.join(", "), "settings"))
+                .and_then(|now| Ok(text(&now) + &shown(&crate::data::passed_on(&asked())?)))
         }
         [word] if word == "check" => check(),
         _ => {
@@ -492,6 +701,8 @@ mod tests {
         ] {
             assert!(load.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
         }
+        assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
+        assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         // the board's own: an unset option and the default read the same
         let same = |o: &str, read: &dyn Fn(&str) -> String| assert_eq!(read(""), read(default(o)), "{o}");
