@@ -206,6 +206,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
+`@cockpit_titled` (the session cockpit gave a name inside Claude Code last, and that name, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),

@@ -8,7 +8,7 @@
 //! of its own. The pane comes in TMUX_PANE, which each thin entry sets, and the verbs write on it
 //! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
-use super::event::{Body, HookEvent};
+use super::event::{Body, HookEvent, Title};
 use crate::data::{RESTARTED, SANDBOXED};
 use crate::name::{KEPT, Named, OWNED, agents_off, if_agents};
 use std::path::Path;
@@ -102,7 +102,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}\u{1f}#{?#{@cockpit_role_auto},1,}\u{1f}#{?#{@cockpit_desc_auto},1,}\u{1f}#{s/\u{1f}/ /:#{@cockpit_title}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_titled}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -139,16 +139,20 @@ pub struct Had {
     pub role_auto: bool,
     pub desc_auto: bool,
     pub title: String,
+    /// #3151: the session cockpit gave a name inside Claude Code, and that name ([`TITLED`](crate::name::TITLED)).
+    pub titled: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last eight are the pane's name and its mark, its
-/// description, that one's mark and its branch, whether cockpit gave each of the two, and the session's title. Before them comes
+/// hand-set folder may hold any byte. The last nine are the pane's name and its mark, its
+/// description, that one's mark and its branch, whether cockpit gave each of the two, the session's title and
+/// the one cockpit gave it. Before them comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, titled) = rest.rsplit_once('\u{1f}')?;
     let (rest, title) = rest.rsplit_once('\u{1f}')?;
     let (rest, desc_auto) = rest.rsplit_once('\u{1f}')?;
     let (rest, role_auto) = rest.rsplit_once('\u{1f}')?;
@@ -195,6 +199,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         role_auto: role_auto == "1",
         desc_auto: desc_auto == "1",
         title: title.into(),
+        titled: titled.into(),
     })
 }
 
@@ -220,6 +225,37 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
         Named::Cockpits
     } else {
         Named::Agent(had.role.clone())
+    }
+}
+
+/// #3151: the pane's name for the session inside Claude Code, when it has another one there. A title this
+/// session did not get from cockpit is the user's and stays, one equal to the pane's name too. Claude Code
+/// takes no title at a `/clear`, whose next prompt gives it. A `/clear` and a fork give the session a new
+/// id, so a title of cockpit's is kept under that one. A name cockpit made waits for the title Claude Code
+/// generates, which ends with a name, as the pane's description comes from it (#3112).
+pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name::Retitle> {
+    let (source, title) = match &ev.body {
+        Body::SessionStart(e) => (e.source?, &e.title),
+        Body::UserPromptSubmit(e) => ("", &e.title),
+        _ => return None,
+    };
+    let sid = seen.sid.as_deref()?;
+    let from = if matches!(source, "clear" | "fork") {
+        had.cur.as_str()
+    } else {
+        sid
+    };
+    let takes = matches!(source, "" | "startup" | "resume" | "fork");
+    let name = match named(seen, had) {
+        Named::No => None,
+        Named::Cockpits if *title == Title::No && had.title.is_empty() => None,
+        _ => Some(had.role.as_str()),
+    };
+    match title {
+        Title::Unread => None,
+        Title::Is(t) if had.titled != crate::name::titled_as(from, t) => None,
+        Title::Is(t) if !takes || name.is_none_or(|n| n == t) => (from != sid).then(|| crate::name::Retitle::of(sid, t, false))?,
+        _ => crate::name::Retitle::of(sid, name.filter(|_| takes)?, true),
     }
 }
 
@@ -491,6 +527,7 @@ mod tests {
             role_auto: false,
             desc_auto: false,
             title: String::new(),
+            titled: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

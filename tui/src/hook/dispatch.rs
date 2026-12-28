@@ -40,6 +40,7 @@ pub struct Run {
     pub calls: u32,
     pub unnamed: bool,
     pub fill: Option<crate::name::Fill>,
+    pub retitle: Option<crate::name::Retitle>,
     pub ran: Vec<Ran>,
 }
 
@@ -136,6 +137,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                     run.notes.extend(fx.note.map(|n| (p.name(), n)));
                     run.reminders.extend(fx.remind.map(|n| (p.name(), n)));
                     run.fill = run.fill.or(fx.fill);
+                    run.retitle = run.retitle.or(fx.retitle);
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -377,6 +379,11 @@ pub fn sub(
             Err(why) => noted = Err(why),
         }
     }
+    // #3151: the pane's name for Claude Code goes in the hook's one line
+    if let Some(t) = r.retitle.as_ref().filter(|_| r.out.len() < 2) {
+        let line = t.add(r.out.pop().map(|(_, line)| line), ev.body.event().name());
+        r.out.extend(line.map(|l| ("session", l)));
+    }
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")
@@ -390,6 +397,10 @@ pub fn sub(
     // #3064: only a reminder that went out is kept as said: a hook that ends before this says it again
     let told = match cx.pane {
         Some(pane) if printed.is_ok() && noted.is_ok() => r.reminders.iter().try_for_each(|(_, m)| m.told(pane)),
+        _ => Ok(()),
+    };
+    let titled = match (cx.pane, &r.retitle) {
+        (Some(pane), Some(t)) if printed.is_ok() => t.told(pane),
         _ => Ok(()),
     };
     // #3112: after the state and the hook's line, so a wait for the names holds up neither
@@ -406,6 +417,7 @@ pub fn sub(
         .and(noted)
         .and(printed)
         .and(told)
+        .and(titled)
         .and(filled)
         .and(said)
         .map_err(crate::data::Fault::from)
