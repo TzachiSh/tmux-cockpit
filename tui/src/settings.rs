@@ -376,7 +376,7 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
     let mut keys = vec![("cockpit's branch popup", "b".to_string())];
     for s in ALL {
         let v = now(s.option);
-        let is = |then: &str| format!("is {v:?}, so {then}");
+        let is = |then: &str| format!("is {:?}, so {then}", safe(v));
         let default = format!("it counts as {}", s.default);
         let use_ = || format!("use {}", s.allowed);
         match s.allowed {
