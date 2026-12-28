@@ -3,7 +3,7 @@
 //! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
-use crate::name::Holder;
+use crate::name::{Holder, Named};
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -799,6 +799,7 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
+    pub pane: String,
     pub new_process: bool,
     pub by_cockpit: bool,
     pub mail: bool,
@@ -806,14 +807,13 @@ pub struct Note {
     pub desc: Option<String>,
 }
 
-/// #3064: what a prompt is told once after the branch changed since the pane's description was written:
-/// the pane's name, for the command, and the marks of the two branches
-/// ([`branch_mark`](crate::name::branch_mark)).
+/// What a prompt is told of its pane, whose name it holds for the command: to name and describe it, at each
+/// prompt until the claude or the user has (#3112), or with `moved` once that the branch changed since the
+/// description was written (#3064), by the marks of the two branches ([`branch_mark`](crate::name::branch_mark)).
 #[derive(Debug, PartialEq)]
 pub struct Reminder {
     pub named: crate::name::Named,
-    pub was: String,
-    pub now: String,
+    pub moved: Option<(String, String)>,
 }
 
 impl Reminder {
@@ -824,15 +824,19 @@ impl Reminder {
             &Os,
             launcher.ok_or("COCKPIT_MSG is not set, so the branch reminder cannot name cockpit-msg")?,
         )?;
-        let text = self.named.remind(&cmd);
+        let text = match self.moved {
+            Some(_) => self.named.remind(&cmd),
+            None => self.named.ask(&cmd),
+        };
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
 
     /// Keeps on `pane` that the change was said, while the description is still the one of `was`.
     pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
+        let Some((was, now)) = &self.moved else { return Ok(()) };
         let opt = crate::name::DESC_BRANCH;
-        let when = format!("#{{==:#{{{opt}}},{}}}", self.was);
-        let set = crate::data::twice_q(pane, &[(opt, Some(&self.now))]).join(" ");
+        let when = format!("#{{==:#{{{opt}}},{was}}}");
+        let set = crate::data::twice_q(pane, &[(opt, Some(now))]).join(" ");
         crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, &when, &set])
             .map(drop)
             .map_err(|e| format!("the branch reminder will be said again: {e}"))
@@ -881,7 +885,7 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
         text.push(' ');
         text.push_str(RESTARTED_BY);
     }
-    let listed = mail.map(|(panes, word, rows)| {
+    let mut listed = mail.map(|(panes, word, rows)| {
         if !rows.is_empty() {
             text.push(' ');
             text.push_str(&waiting(&rows, &panes, &word, &note.me));
@@ -891,9 +895,19 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
     if let Some(named) = &note.named
         && let Ok(cmd) = launcher.and_then(|l| launcher_word(&Os, l))
     {
-        text.push(' ');
-        text.push_str(&named.words(&cmd, note.desc.as_deref()));
-        said = true;
+        let beside = match named {
+            Named::Agent(n) => crate::name::beside_words(&note.pane, n, false),
+            Named::User(n) => crate::name::beside_words(&note.pane, n, true),
+            Named::No | Named::Cockpits => Ok(""),
+        };
+        if let Some(words) = named.words(&cmd, note.desc.as_deref(), beside.as_ref().map_or("", |w| w)) {
+            text.push(' ');
+            text.push_str(&words);
+            said = true;
+        }
+        if let Err(why) = beside {
+            listed = listed.and(Err(format!("the session's start note cannot compare the pane's name: {why}")));
+        }
     }
     let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     (line, listed)

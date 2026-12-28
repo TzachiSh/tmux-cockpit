@@ -5,7 +5,9 @@
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
-//! prompt after a branch change the reminder ([`crate::msg::Reminder`], #3064). It names one
+//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) and while the pane has no name or
+//! description from its claude or the user (#3112). A Stop plans cockpit's own for what is missing
+//! ([`crate::name::Fill`]). It names one
 //! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
@@ -16,6 +18,7 @@ use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plan::{Dir, Op};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
+use crate::name::{Desc, Fill, Named};
 
 const PANE: &[Cap] = &[Cap::State(Scope::PaneOpts)];
 /// A SessionStart's: the pane's options, and `msg/` for a /clear's link (#2676).
@@ -102,6 +105,7 @@ impl Plugin for Session {
                     .map(|_| session::named(&seen, &had));
                 seen.sid.as_deref().and_then(crate::msg::sid_hex).map(|me| crate::msg::Note {
                     me,
+                    pane: pane.to_string(),
                     new_process,
                     by_cockpit: new_process && had.restarted == Some(true),
                     mail: matches!(e.source, Some("resume" | "clear")),
@@ -111,25 +115,41 @@ impl Plugin for Session {
             }
             _ => None,
         };
-        // #3064: a prompt on another branch than the description's says so once
-        let remind = match &ev.body {
+        let (named, held) = (session::named(&seen, &had), session::held(&seen, &had));
+        // #3112: only the pane's own claude is asked or filled in for, and no claude -p
+        let missing = matches!(named, Named::No | Named::Cockpits) || held != Desc::Given;
+        let me = seen
+            .claude
+            .clone()
+            .unwrap_or_else(|| Some(had.pid.clone()))
+            .filter(|m| missing && !m.is_empty());
+        let me = me.filter(|m| {
+            cx.claude_pid.is_some_and(|p| !crate::name::prints(p))
+                && session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m)
+        });
+        let (mut remind, mut fill) = (None, None);
+        match &ev.body {
+            Body::UserPromptSubmit(_) if me.is_some() => remind = Some(crate::msg::Reminder { named, moved: None }),
+            // #3064: a prompt on another branch than the description's says so once
             Body::UserPromptSubmit(_) if session::desc(&seen, &had).is_some() => {
-                session::moved(&seen, &had).map(|(was, now)| crate::msg::Reminder {
-                    named: session::named(&seen, &had),
-                    was,
-                    now,
-                })
+                let moved = session::moved(&seen, &had);
+                remind = moved.map(|moved| crate::msg::Reminder { named, moved: Some(moved) });
             }
-            _ => None,
-        };
+            Body::Stop(_) => {
+                let has = !matches!(named, Named::No);
+                fill = me.and_then(|m| Fill::of(&m, &had.title, &session::folder(&seen, &had), has, held));
+            }
+            _ => {}
+        }
         Ok(Effects {
             files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             note,
-            // its write, once the line is out
-            calls: u32::from(remind.is_some()),
-            unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), crate::name::Named::No),
+            // the reminder's write, once the line is out, and the fill's
+            calls: u32::from(remind.as_ref().is_some_and(|r| r.moved.is_some())) + fill.as_ref().map_or(0, Fill::calls),
+            unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), Named::No),
             remind,
+            fill,
             ..Effects::default()
         })
     }
