@@ -449,7 +449,7 @@ for h in "window-pane-changed $place" "window-resized resize-pane -t #{pane_id} 
 done
 
 # A pane that closes wakes each open panel, which asks whether it was its own (push::watch_pane), and
-# the sign of each open panel is written again (push::panel_sign): one that was killed leaves none.
+# the sign of each open panel is written again (push::write_sign): one that was killed leaves none.
 # The last brace is a format, so a text that tmux cut has none, does not parse, and runs nothing. The
 # -q is for a panel whose own pane is gone.
 for h in window-unlinked pane-exited after-kill-pane session-closed; do

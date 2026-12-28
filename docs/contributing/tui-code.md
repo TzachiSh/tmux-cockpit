@@ -223,23 +223,20 @@ and never for `workdir`.
 **`job`:** `@cockpit_job_name`, the background job the poller bound this
 viewer pane to by its job marker (docs/reference/states.md), with control and bidi
 characters dropped since a job's name is untrusted; `""` when unbound. The board
-draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
+draws `→ <job>` (`-> <job>` in ASCII) right after the pane's own name on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
-reads it. In place of the title, not beside it: the name column has no room for
-both. What it hides is the agent's session or folder name. The title the
-bind matched is the job's name, which `→ <job>` shows. A bound row's name column
-grows by the mark's width, so even at its 6-column floor the job keeps a few
-characters. The kill confirm names the job too.
+reads it. Such a pane shows no title: the one the bind matched is the job's name, which
+`→ <job>` shows. A bound row's name column has room for the pane's name, the mark and 6 cells of
+the job, as far as the message keeps its 8. The kill confirm names the job too.
 
 **`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
 `cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
-dropped; `""` for a pane with none. The board draws it before the title, `name ·
-title`, never in its place: on the row, the tile, the pane header and the confirm's
-title, before a bound row's `→ <job>` too. The pane header, the confirm's title, the
+dropped; `""` for a pane with none. The row, the tile and the pane header draw it first,
+`name · project/folder · description`, by `shown_label` in `tui/src/board.rs` (#3064,
+[board.md](../board.md)). The confirm's title, the
 info screen, the panel and the kill question name a pane by its label, `session:window
 · name · title`, place and title cleaned of control and bidi characters. A named
-row's name column grows by the name and its dot, as a bound row's does by its mark,
-so the title keeps its share. Find (`/`) reads it. FIELDS is a format, which reads a
+row's name column keeps the whole name, as far as the message keeps its 8 cells. Find (`/`) reads it. FIELDS is a format, which reads a
 window's or the server's `@cockpit_role` for a pane with none of its own, and the
 server's ahead of the pane's (tmux's `format_find`). cockpit sets neither, and a name
 here only shows, as on the tabs and borders. `cockpit-tui pane <name>`, which acts on
