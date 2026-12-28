@@ -47,6 +47,9 @@ pub(super) fn write(file: &Path, set: Values) -> Result<String, String> {
     if n == 0 {
         return Err("nothing written: no changed setting to export".into());
     }
+    if file.is_dir() {
+        return Err(format!("nothing written: {name} is a folder, so give a file name in it"));
+    }
     let text = saved::text(set)?;
     let made = OpenOptions::new().write(true).create_new(true).mode(0o600).open(file);
     let mut f = made.map_err(|e| match e.kind() {

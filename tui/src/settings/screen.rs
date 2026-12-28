@@ -179,12 +179,13 @@ impl View {
 
     /// Whether the first button takes many settings or a command from elsewhere, so that Cancel is lit.
     fn asks(&self) -> bool {
-        matches!(self, View::All(_) | View::Runs(_) | View::Changes(_))
+        self.read_first() && !matches!(self, View::Command(..))
     }
 
-    /// Whether it is read to its end before the button that takes it comes.
+    /// Whether it is read to its end before the button that takes it comes. [`Screen::buttons`] and
+    /// [`Screen::feet`] do the rest for each of them.
     fn read_first(&self) -> bool {
-        matches!(self, View::Command(..) | View::Runs(_) | View::Changes(_))
+        matches!(self, View::Command(..) | View::All(_) | View::Runs(_) | View::Changes(_))
     }
 }
 
@@ -382,7 +383,17 @@ impl Screen {
         saved::counts(s, Some("at once"), poll)
     }
 
+    /// The buttons now: of a text that was not read to its end, only the way back.
     fn buttons(&self) -> Vec<Button<Act>> {
+        let mut all = self.every_button();
+        if self.view.read_first() && !self.read {
+            all.drain(..all.len() - 1);
+            all[0].line = "Read to its end first: PgDn shows more.".into();
+        }
+        all
+    }
+
+    fn every_button(&self) -> Vec<Button<Act>> {
         let e = self.entry();
         let s = e.and_then(|e| e.setting);
         let when = s.map(|s| self.counts(s)).unwrap_or_default();
@@ -457,10 +468,18 @@ impl Screen {
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
                 all.push(cancel());
             }
-            (View::Command(..), ..) if !self.read => {
-                all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
+            (View::Command(s, text, from), ..) => {
+                let (name, line) = match text.as_str() {
+                    "" => ("Unset it", format!("It counts {when}.")),
+                    _ => ("Save this command", format!("Cockpit runs it as it is. It counts {when}.")),
+                };
+                let make = match from {
+                    Some(from) => Do::Meant(from.clone(), s.option, text.clone()),
+                    None => Do::Set(s.option, text.clone()),
+                };
+                all.push(button(Act::Make(make), name, line));
+                all.push(button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()));
             }
-            (View::Command(s, text, from), ..) => all.extend(self.sure(s, text, from.as_ref())),
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
@@ -494,9 +513,6 @@ impl Screen {
                 let line = "Shows what would change. Nothing is saved before you say so.";
                 all.push(button(Act::Read(text.clone()), "Go on", line.into()));
                 all.push(cancel());
-            }
-            (View::Runs(_) | View::Changes(_), ..) if !self.read => {
-                all.push(button(Act::Back, "Cancel", "Read to its end first: PgDn shows more.".into()));
             }
             (View::Runs(_), ..) => {
                 all.push(button(
@@ -532,23 +548,6 @@ impl Screen {
         let on = matches!(self.chosen(), Some(Node::Group(g, _)) if g.name == PROBLEMS.name);
         let name = if on { "Check again" } else { "Check all" };
         button(Act::Check, name, "Reads every value again, and changes nothing.".into())
-    }
-
-    /// The buttons of a command that was read to its end.
-    fn sure(&self, s: &'static Setting, text: &str, from: Option<&String>) -> [Button<Act>; 2] {
-        let when = self.counts(s);
-        let (name, line) = match text {
-            "" => ("Unset it", format!("It counts {when}.")),
-            _ => ("Save this command", format!("Cockpit runs it as it is. It counts {when}.")),
-        };
-        let make = match from {
-            Some(from) => Do::Meant(from.clone(), s.option, text.into()),
-            None => Do::Set(s.option, text.into()),
-        };
-        [
-            button(Act::Make(make), name, line),
-            button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()),
-        ]
     }
 
     /// Where Change leads.
@@ -1101,12 +1100,11 @@ impl Screen {
         };
         let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
         let (mut lines, mut at) = draw(&self.buttons(), self.lit());
-        if let View::Command(s, text, from) = &self.view
-            && !self.read
-        {
-            // Save takes no row of the text when it comes
-            let more = draw(&self.sure(s, text, from.as_ref()), 0).0.len();
-            let over = more.saturating_sub(lines.len());
+        if self.view.read_first() {
+            // the text has the same rows with each button there and lit, so none hides a row that was read
+            let all = self.every_button();
+            let most = (0..all.len()).map(|lit| draw(&all, lit).0.len()).max().unwrap_or(0);
+            let over = most.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
             at.iter_mut().for_each(|(r, _)| r.y += over as u16);
         }
@@ -1512,12 +1510,13 @@ fn path(name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// `name`, or with a number in it when a file has that name.
+/// `name`, or with a number in it when a file has that name. A folder is no file.
 fn free(name: &str) -> String {
     let taken = |n: &str| path(n).is_ok_and(|p| std::fs::symlink_metadata(p).is_ok());
+    let folder = path(name).is_ok_and(|p| p.is_dir());
     let (stem, end) = name.strip_suffix(".json").map_or((name, ""), |s| (s, ".json"));
     let mut others = (2..100).map(|n| format!("{stem}-{n}{end}"));
-    if !taken(name) { None } else { others.find(|n| !taken(n)) }.unwrap_or_else(|| name.into())
+    if folder || !taken(name) { None } else { others.find(|n| !taken(n)) }.unwrap_or_else(|| name.into())
 }
 
 fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
