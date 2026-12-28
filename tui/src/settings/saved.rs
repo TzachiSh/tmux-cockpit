@@ -314,6 +314,7 @@ fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         tmux_write_said(&args).map_err(|e| format!("not every value of {name} was set: {e}"))
     };
+    let recoloured = set.iter().any(|(option, _)| option.starts_with("@thm_"));
     let mut args: Vec<String> = Vec::new();
     for (option, value) in set {
         if args.iter().map(String::len).sum::<usize>() > CALL_MAX {
@@ -329,6 +330,13 @@ fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
                 Some(v) => args.extend(["set-option", "-gq", "--", &option, &semi_esc(v.clone())].map(String::from)),
                 None => args.extend(["set-option", "-gqu", &option].map(String::from)),
             }
+        }
+    }
+    if recoloured {
+        // tmux keeps the colours it worked out for its theme slots until one is written, which nothing added
+        // to its text does, whoever set it (#3188)
+        for _ in 0..2 {
+            args.extend([";", "set-option", "-saq", "dark-theme-black", ""].map(String::from));
         }
     }
     if !args.is_empty() {
