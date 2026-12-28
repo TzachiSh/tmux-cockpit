@@ -164,7 +164,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 72] = [
+pub static ALL: [Setting; 73] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -208,6 +208,7 @@ pub static ALL: [Setting; 72] = [
     row(MOUSE, "Mouse", "Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it.", ON_OFF, "on", When::Now).of(TMUX),
     row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
     row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
+    row(THEME, "Light or dark", "Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one.", Allowed::OneOf(&[("detect", ""), ("light", ""), ("dark", ""), ("terminal", "the terminal's own colours, and the dark set on the screens")], |v| ["detect", "light", "dark", "terminal"].contains(&v), ""), "detect", When::Drawn).of(TMUX),
 
     row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
     row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
@@ -702,6 +703,7 @@ const AGENTS: &str = "@cockpit_agents";
 const MOUSE: &str = "mouse";
 const STATUS: &str = "status";
 const RENAME: &str = "automatic-rename";
+const THEME: &str = "theme";
 
 /// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
 const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
@@ -1190,7 +1192,7 @@ mod tests {
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         held.push("@cockpit_agents");
         // tmux's own: run.sh's block of the check has a server with no config, which gives no line
-        held.extend([MOUSE, STATUS, RENAME]);
+        held.extend([MOUSE, STATUS, RENAME, THEME]);
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");

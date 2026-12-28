@@ -119,7 +119,8 @@ own light or dark set:
   (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
   that background. A popup whose read of the theme options tmux does not
   answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
-- A light terminal that tmux cannot detect needs `set -g theme light`, and
+- A light terminal that tmux cannot detect needs `set -g theme light`, or
+  `Light or dark` on the settings screen under `tmux` (#3183), and
   `theme light` or `theme dark` forces that set on the popups too. Under
   `theme terminal` they keep the dark set.
 
