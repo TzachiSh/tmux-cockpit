@@ -72,11 +72,33 @@ pub fn start_args(args: &[String]) -> Result<(String, Start), String> {
 
 /// The panel's open of `pane` (#2518): its [`capture::capture`] and the [`app::App`] made from
 /// it, in one read pass, so an agent list tmux does not answer costs one call, however many of
-/// their reads test it. `Err` is [`capture::capture`]'s why.
+/// their reads test it. `Err` is [`capture::capture`]'s why. A wrong time limit or model is said
+/// at the first call, which is then not made.
 pub fn open(pane: &str) -> Result<app::App, String> {
     let _pass = crate::data::ReadPass::begin();
     let cap = capture::capture(pane)?;
-    Ok(app::App::new(pane, cap))
+    let mut a = app::App::new(pane, cap);
+    call_options(&mut a);
+    Ok(a)
+}
+
+/// Sets `a`'s time limit and first model from `@cockpit_panel_timeout` and `@cockpit_panel_model`, each
+/// judged apart, or why no call can be made.
+fn call_options(a: &mut app::App) {
+    let (limit, model) = ("@cockpit_panel_timeout", "@cockpit_panel_model");
+    let now = match crate::data::global_options(&[limit, model]) {
+        Ok(now) => now,
+        Err(why) => return a.refused = Some(request::Fail::Unread(why)),
+    };
+    let no = |option, v| Some(request::Fail::Setting(crate::settings::no(option, v)));
+    match app::first_model(&now[1]) {
+        Some(m) => a.model = m,
+        None => a.refused = no(model, &now[1]),
+    }
+    match request::time_limit(&now[0]) {
+        Some(l) => a.limit = l,
+        None => a.refused = no(limit, &now[0]),
+    }
 }
 
 /// Android under Termux: TERMUX_VERSION is set, or PREFIX is Termux's own tree.

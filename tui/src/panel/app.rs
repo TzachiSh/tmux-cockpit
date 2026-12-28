@@ -33,6 +33,16 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 /// The limit of the call for "Reuse it" (#3124).
 pub(crate) const REUSE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
+
+/// `@cockpit_panel_model`'s value `v` as an index of [`MODELS`], None for one the panel refuses.
+pub fn first_model(v: &str) -> Option<usize> {
+    if v.is_empty() {
+        Some(0)
+    } else {
+        MODELS.iter().position(|m| *m == v)
+    }
+}
+
 /// A kind of text a write can make, in the words the panel uses for it.
 #[derive(Clone, Copy)]
 pub struct Kind {
@@ -471,7 +481,10 @@ pub struct App {
     /// The draft's cursor, as [`View::Input`]'s `cur`.
     pub cur: usize,
     pub out: OutType,
+    /// The model the panel starts on, from `@cockpit_panel_model`, as an index of [`MODELS`].
     pub model: usize,
+    /// The one picked over it with `^N`, which alone is kept with the work: the option stands otherwise.
+    pub picked: Option<usize>,
     /// ^R on Compose: a write may read the pane's folder first (#416). Kept
     /// for the panel's life and across a hide, never on a file of its own.
     pub explore: bool,
@@ -483,6 +496,11 @@ pub struct App {
     /// The panel's effort, as its calls get it ([`Effort::from_env`]): it picks what a
     /// local Explain reads (#1666).
     effort: Effort,
+    /// The time limit of a call with none of its own, from `@cockpit_panel_timeout`.
+    pub limit: Duration,
+    /// Why the panel makes no call: one of its options is wrong ([`Fail::Setting`]) or could not be read
+    /// ([`Fail::Unread`]).
+    pub refused: Option<Fail>,
     pub run: Option<Run>,
     /// Set by a transition, cleared by [`App::launch`], which owns the fork.
     pub pending: bool,
@@ -629,10 +647,13 @@ impl App {
             draft: String::new(),
             cur: 0,
             model: 0,
+            picked: None,
             explore: false,
             local,
             explore_root: OnceCell::new(),
             effort: Effort::from_env(),
+            limit: Call::from_env().timeout,
+            refused: None,
             run: None,
             pending: false,
             req: None,
@@ -864,7 +885,16 @@ impl App {
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
         }
-        (self.draft, self.cur, self.out, self.model) = (h.draft, h.cur, h.out, h.model);
+        (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
+        if self.picked.is_none() {
+            // no model was picked, so the next call of a kept conversation goes by the option as it is now
+            let first = self.chosen();
+            let before = self.before.iter_mut().map(|b| &mut b.run);
+            for r in self.run.iter_mut().chain(before) {
+                let Route { model, why, .. } = route(&r.flow, first);
+                (r.model, r.why) = (model, why);
+            }
+        }
         self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
@@ -940,13 +970,18 @@ impl App {
         }
     }
 
+    /// The model a call is asked for, `auto` for the panel's own rules.
+    pub fn chosen(&self) -> &'static str {
+        MODELS[self.picked.unwrap_or(self.model)]
+    }
+
     pub fn write_route(&self) -> Route {
         route(
             &Flow::Write {
                 draft: self.draft.clone(),
                 out: self.out,
             },
-            MODELS[self.model],
+            self.chosen(),
         )
     }
 
@@ -2052,7 +2087,7 @@ impl App {
     }
 
     pub fn reuse_model(&self) -> String {
-        for_reuse(MODELS[self.model]).model
+        for_reuse(self.chosen()).model
     }
 
     /// Where the text on screen was written: an entry of the history says it, any other is this window's.
@@ -2093,7 +2128,7 @@ impl App {
             },
             Err(f) => {
                 let line = self.failed(&f);
-                // its own limit is no COCKPIT_PANEL_TIMEOUT, which a timeout's advice names
+                // its own limit is not @cockpit_panel_timeout, which a timeout's advice names
                 let advice = hint(&f).filter(|_| !matches!(f, Fail::Timeout));
                 let advice = advice.map(|h| h.replace("r retries", "the lit button tries again"));
                 Some(advice.map_or(line.clone(), |h| format!("{line}; {h}")))
@@ -2460,7 +2495,7 @@ impl App {
                 }
             }
             KeyCode::Char('b') if ctrl => self.view = View::Basket { sel: 0 },
-            KeyCode::Char('n') if ctrl => self.model = (self.model + 1) % MODELS.len(),
+            KeyCode::Char('n') if ctrl => self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
             KeyCode::Char('r') if ctrl => self.toggle_explore(),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
@@ -2817,12 +2852,13 @@ impl App {
             Do::Again if matches!(self.view, View::Reuse { .. }) => self.ask_reuse(),
             Do::Prompt => {
                 self.round(self.view.clone());
+                let chosen = self.chosen();
                 // the answers given to Claude's questions go along, so it asks none of them again
                 if let Some(r) = self.run.as_mut() {
                     if let Flow::Write { out, .. } = &mut r.flow {
                         *out = OutType::Prompt;
                     }
-                    let Route { model, why, .. } = route(&r.flow, MODELS[self.model]);
+                    let Route { model, why, .. } = route(&r.flow, chosen);
                     (r.model, r.why) = (model, why);
                 }
                 (self.out, self.compose_back) = (OutType::Prompt, None);
@@ -2971,7 +3007,7 @@ impl App {
     }
 
     /// [`hint`], but for a call with caps of its own: a write's that explores and an ask's are fixed, an
-    /// Explain's move only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises none. A write's
+    /// Explain's move only with the effort (#1666), and `@cockpit_panel_timeout` raises none. A write's
     /// esc leads back to the draft from any view a call starts on, and ^R is there; an
     /// Explain has no toggle, so its hint offers r alone. An ask's esc leads back to the question (#3125).
     fn fail_hint(&self, f: &Fail) -> Option<String> {
@@ -2986,7 +3022,7 @@ impl App {
                 _ => "explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into(),
             });
         }
-        let timeout = matches!(f, Fail::Timeout).then_some("r retries; COCKPIT_PANEL_TIMEOUT=<seconds> gives it longer");
+        let timeout = matches!(f, Fail::Timeout).then_some("r retries; a higher @cockpit_panel_timeout gives the next panel longer");
         timeout.or_else(|| hint(f)).map(String::from)
     }
 
@@ -3038,7 +3074,7 @@ impl App {
     }
 
     fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
-        let Route { model, why, .. } = route(&flow, MODELS[self.model]);
+        let Route { model, why, .. } = route(&flow, self.chosen());
         self.before = None;
         self.run = Some(Run {
             flow,
@@ -3262,6 +3298,10 @@ impl App {
     pub fn launch(&mut self, call: &Call) {
         if !self.pending {
             return;
+        }
+        if let Some(f) = self.refused.clone() {
+            (self.pending, self.list_wait, self.building) = (false, false, None);
+            return self.reply(Err(f));
         }
         if self.asks_reuse() {
             self.pending = false;
@@ -3536,6 +3576,9 @@ impl App {
 
     /// Logs why a call failed, and gives it as a line to show.
     fn failed(&self, f: &Fail) -> String {
+        if let Fail::Setting(why) | Fail::Unread(why) = f {
+            return why.clone();
+        }
         crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
         if matches!(f, Fail::Timeout) && !self.timeout.is_zero() {
             return format!("claude took longer than {} s", self.timeout.as_secs());
@@ -4324,6 +4367,8 @@ fn line_hazard(n: usize, cmd: &str) -> bool {
 pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
         Fail::Timeout | Fail::Budget { .. } => return None,
+        Fail::Setting(_) => return Some("a changed setting counts when you open the panel again"),
+        Fail::Unread(_) => return Some("close the panel and open it again"),
         Fail::Failed(t) => t.to_ascii_lowercase(),
     };
     let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));

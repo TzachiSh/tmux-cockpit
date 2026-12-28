@@ -150,7 +150,17 @@ effort is the panel's own option, read each time the panel opens:
 set -g @cockpit_panel_effort medium    # the default; low, high, xhigh or max
 ```
 
-Any other value is `medium`.
+Any other value is `medium`. Two more options are read at each open:
+
+```sh
+set -g @cockpit_panel_model auto     # the default; haiku, sonnet or opus
+set -g @cockpit_panel_timeout 120    # the default; seconds, from 1 to 3600
+```
+
+The model is the one the panel starts on, and `^N` in Compose picks another. `auto` lets the kind of
+call pick. A panel that comes back with kept work has the model you picked with `^N`, and with none
+picked it goes by the option as it is now. With any other value of these two the panel makes no call:
+the first one ends at once and names the option.
 
 It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
@@ -321,8 +331,8 @@ read: each place's name, value, question and default, then the prompt.
 
 "Reuse it" on a written text, or on one opened from the History, asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
-says before that what goes out and to which model: `haiku`, or the model you picked with `^N`
-in Compose.
+says before that what goes out and to which model: the one you picked with `^N` in Compose, else
+the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 - It sends the text, and the folder, project and branch it was written in. No screen and no
   file goes along, and the call has no tools. Secrets are replaced by `[hidden]` first. A
@@ -580,7 +590,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   refused: an ssh-like pane, one tmux gives no folder, or a folder
   `read_dir_ok` refuses. While it reads, Busy says `reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
-  offers only `r`. Only the effort moves its caps: `COCKPIT_PANEL_TIMEOUT` does
+  offers only `r`. Only the effort moves its caps: `@cockpit_panel_timeout` does
   not raise them, and Explain has no toggle.
 - **The folder is the repo.** It is the git toplevel of the pane's folder
   (`capture::toplevel`: `rev-parse --show-toplevel` under gitsafe's flags, in
@@ -643,7 +653,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   reads on sonnet. Reading past that is the agent's job, so the call ends instead
   of keeping the user on Busy. The budget is also the turn limit: `--max-turns`
   is hidden and may not be enforced (#432). The timeout is shorter than the text
-  call's 120 s for the same reason, and `COCKPIT_PANEL_TIMEOUT` does not raise
+  call's 120 s for the same reason, and `@cockpit_panel_timeout` does not raise
   it. When either cap ends a call (`Fail::Timeout`, `Fail::Budget`), the error
   line names it and the hint points back to the draft, reached by `esc` from any
   view a call starts on, where `^R` turns explore off.
@@ -1275,10 +1285,11 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model, the explore toggle
-  (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
+- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model
+  picked with `^N`, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
-  agent, the model the call went to and why.
+  agent, and the model the call went to and why. With no model picked, the option as it is now
+  replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
   for its key. A result the panel wrote and a list of steps are not kept here: they are in the
@@ -1346,9 +1357,10 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
+It is version 3 of the panel's state file: a `cockpit-panel-state 3` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Five more
+`draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
+`busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `form`, the template form, when the view is one; `reuse`, a text's
 changes with Claude's reply, each as it was corrected or taken back, and what is typed in an open one and for

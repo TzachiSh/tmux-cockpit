@@ -1,9 +1,7 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
-use super::app::{
-    App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
-};
+use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written};
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
@@ -725,7 +723,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Compose => {
             let r = app.write_route();
-            let head = format!("model: {}", MODELS[app.model]);
+            let head = format!("model: {}", app.chosen());
             let mut top = styled(th.g.trunc(&head, w), label);
             let n = app.draft.chars().count();
             // each on the head line while it fits, else on a line of its own
@@ -2137,7 +2135,10 @@ pub fn run(app: &mut App) {
             std::process::exit(1);
         }
     };
-    let call = Call::from_env();
+    let call = Call {
+        timeout: app.limit,
+        ..Call::from_env()
+    };
     let born = std::time::Instant::now();
     let ms = || born.elapsed().as_millis() as u64;
     // #2900: where a hangup keeps the draft

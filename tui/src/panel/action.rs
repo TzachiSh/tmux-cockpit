@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 2, #278).
+//! hidden panel (version 3, #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 2";
+const HIDE_HEAD: &str = "cockpit-panel-state 3";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -261,7 +261,8 @@ pub struct Hidden {
     pub draft: String,
     pub cur: usize,
     pub out: OutType,
-    pub model: usize,
+    /// The model picked with `^N`, none when the option's stands.
+    pub picked: Option<usize>,
     /// Explore first (#416); [`App::unhide_in`] drops it for a pane that is no longer local.
     pub explore: bool,
     /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
@@ -307,7 +308,7 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
         "draft": a.draft,
         "cur": cur,
         "out": a.out.as_str(),
-        "model": a.model,
+        "picked": a.picked,
         "explore": a.explore,
         "view": view_out(view)?,
         "busy_back": busy_back,
@@ -1018,7 +1019,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 2 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file of version 3 for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1026,7 +1027,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 2 state file".into());
+        return Err("not a version 3 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
@@ -1047,8 +1048,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     let (cmd, draft) = (o.text("cmd")?, o.text("draft")?);
     let cur = boxed(&draft, o.num("cur")?)?;
     let out = out_in(&o.text("out")?)?;
-    let model = o.num("model")?;
-    if model >= MODELS.len() {
+    let picked = o.opt_num("picked")?;
+    if picked.is_some_and(|m| m >= MODELS.len()) {
         return Err("an unknown model".into());
     }
     // a panel hidden before #416 kept no toggle: it comes back off
@@ -1142,7 +1143,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         draft,
         cur,
         out,
-        model,
+        picked,
         explore,
         asked,
         run,
