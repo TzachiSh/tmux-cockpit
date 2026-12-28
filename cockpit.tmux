@@ -55,8 +55,8 @@ declare -F own_tmpdir >/dev/null ||
 # server's first start the config loads before any client has a session, and the message
 # goes nowhere. So lhint also keeps it, and the end of the load puts it in
 # @cockpit_load_hint: a one-shot hook shows it to the first client, and the reload key shows
-# it in place of "config reloaded". A line about the agents list goes first (#3114), and one other
-# may follow it on the same line, which a narrow client cuts. Of those one load gives at most one: a
+# it in place of "config reloaded". A line about the saved settings and the agents list goes first
+# (#3114), and one other may follow it on the same line, which a narrow client cuts. Of those one load gives at most one: a
 # cockpit-tui that is missing, old or on another hook ABI, the save to restore, then Claude
 # Code's hooks (#1740). Each # is doubled as dmsg sends it, so the draw shows the text as written
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
@@ -73,6 +73,17 @@ lh_show="display-message -d 0 '#{@cockpit_load_hint}'"
 tmux set-hook -gu "$lh_hook"
 load_hint=
 lhint() { dmsg "$1"; load_hint=${1//#/##}; }   # <text>
+
+# The settings the user changed (#3129) are set before the first option is read, so they win over
+# tmux.conf and each reader still asks tmux alone. The mark is there when an earlier load set some: with
+# the file gone, they go back. The binary checks each value, and its line says what does not count.
+fix_hint=''
+if [ -e "${XDG_CONFIG_HOME:-${HOME:-}/.config}/tmux-cockpit/settings.json" ] ||
+    [ -n "$(tmux show-options -gqv @cockpit_saved)" ]; then
+    fix_hint=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" settings load 2>&1) ||
+        fix_hint="your saved settings were not loaded: ${fix_hint:-no answer from $COCKPIT_TUI_BIN}"
+    fix_hint=${fix_hint:+tmux-cockpit: ${fix_hint%%$'\n'*}}
+fi
 
 # The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
 read -r known < "$DIR/scripts/lib/agent-names"
@@ -101,11 +112,12 @@ else
     fi
     tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
+[ -z "$agents_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${agents_hint#"${fix_hint:+tmux-cockpit: }"}
 # Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
-# a list to fix must not hold the automatic saves.
-tmux set-option -gu @cockpit_agents_hint
-[ -z "$agents_hint" ] || { lhint "$agents_hint"; agents_hint=$load_hint load_hint=''
-    tmux set-option -g @cockpit_agents_hint "$agents_hint"; }
+# a list or a saved value to fix must not hold the automatic saves.
+tmux set-option -gu @cockpit_fix_hint
+[ -z "$fix_hint" ] || { lhint "$fix_hint"; fix_hint=$load_hint load_hint=''
+    tmux set-option -g @cockpit_fix_hint "$fix_hint"; }
 
 # The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
 # in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
@@ -795,8 +807,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
                lhint "$lh_line$(cockpit_saves_key)"
                lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; \
 set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_decided 1"
-               [ -z "$agents_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
-\"display-message -d 0 '#{@cockpit_agents_hint}'\" ; $lh_show"
+               [ -z "$fix_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
+\"display-message -d 0 '#{@cockpit_fix_hint}'\" ; $lh_show"
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
@@ -900,7 +912,7 @@ else
     if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
 fi
 
-[ -z "$agents_hint" ] || load_hint=$agents_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}
+[ -z "$fix_hint" ] || load_hint=$fix_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
 # hint once more to the next client. client-session-changed fires for new-session and for an
