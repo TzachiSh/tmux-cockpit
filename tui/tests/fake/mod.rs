@@ -137,14 +137,13 @@ pub const NO_HOME: &str = "/sys/absent-948";
 
 /// One environment for the whole test binary, set on the first call and never
 /// restored. A prompt override under the developer's own config folder and
-/// their HOME changed what a write sends (#948), an exported
-/// COCKPIT_PANEL_MODEL changed the model and the frames that name it (#953),
-/// other binaries read the same three (#957), and an exported
-/// COCKPIT_PANEL_EFFORT changes what a local Explain reads (#1666). Each binary
+/// their HOME changed what a write sends (#948), other binaries read the same
+/// two (#957), and an exported COCKPIT_PANEL_EFFORT changes what a local
+/// Explain reads (#1666). Each binary
 /// is a process of its own, so each calls this from the helper its tests reach
 /// the product through. A test that reaches the product without that helper, or
-/// reads one of the four itself, calls this first. Not for a binary whose tests
-/// set one of the four and put the old value back: a guard taken before the first
+/// reads one of the three itself, calls this first. Not for a binary whose tests
+/// set one of the three and put the old value back: a guard taken before the first
 /// call would put the developer's value back after it. A crate that loads this
 /// module and takes no fixed environment leaves these unused, hence the allows.
 /// Writes under [`env_lock`]'s lock, which it takes after its check, so a caller
@@ -170,7 +169,6 @@ pub fn fixed_env() {
         unsafe {
             set_var(&held, "HOME", NO_HOME);
             set_var(&held, "XDG_CONFIG_HOME", NO_HOME);
-            remove_var(&held, "COCKPIT_PANEL_MODEL");
             remove_var(&held, "COCKPIT_PANEL_EFFORT");
         }
     });

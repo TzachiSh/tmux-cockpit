@@ -13,7 +13,7 @@ use fake::Scratch;
 use std::path::Path;
 
 /// Every `App` here is built under the binary's one environment (#957): the
-/// developer's HOME, prompt overrides and COCKPIT_PANEL_MODEL answer no test.
+/// developer's HOME and prompt overrides answer no test.
 fn app(cmd: &str, path: &str) -> App {
     fake::fixed_env();
     let cap = Capture {

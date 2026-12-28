@@ -1901,7 +1901,10 @@ pub fn run(app: &mut App) {
             std::process::exit(1);
         }
     };
-    let call = Call::from_env();
+    let call = Call {
+        timeout: app.limit,
+        ..Call::from_env()
+    };
     let born = std::time::Instant::now();
     let ms = || born.elapsed().as_millis() as u64;
     // #2900: where a hangup keeps the draft

@@ -33,6 +33,16 @@ pub(crate) const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
 /// a terminal repeats a key and does not say when it is let go.
 const HELD: Duration = Duration::from_secs(1);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
+
+/// `@cockpit_panel_model`'s value `v` as an index of [`MODELS`], None for one the panel refuses.
+pub fn first_model(v: &str) -> Option<usize> {
+    if v.is_empty() {
+        Some(0)
+    } else {
+        MODELS.iter().position(|m| *m == v)
+    }
+}
+
 /// A kind of text a write can make, in the words the panel uses for it.
 #[derive(Clone, Copy)]
 pub struct Kind {
@@ -460,6 +470,10 @@ pub struct App {
     /// The panel's effort, as its calls get it ([`Effort::from_env`]): it picks what a
     /// local Explain reads (#1666).
     effort: Effort,
+    /// The time limit of a call with none of its own, from `@cockpit_panel_timeout`.
+    pub limit: Duration,
+    /// Why the panel makes no call: one of its options is wrong or could not be read.
+    pub refused: Option<String>,
     pub run: Option<Run>,
     /// Set by a transition, cleared by [`App::launch`], which owns the fork.
     pub pending: bool,
@@ -608,6 +622,8 @@ impl App {
             local,
             explore_root: OnceCell::new(),
             effort: Effort::from_env(),
+            limit: Call::from_env().timeout,
+            refused: None,
             run: None,
             pending: false,
             req: None,
@@ -2586,7 +2602,7 @@ impl App {
     }
 
     /// [`hint`], but for a call with caps of its own: a write's that explores and an ask's are fixed, an
-    /// Explain's move only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises none. A write's
+    /// Explain's move only with the effort (#1666), and `@cockpit_panel_timeout` raises none. A write's
     /// esc leads back to the draft from any view a call starts on, and ^R is there; an
     /// Explain has no toggle, so its hint offers r alone. An ask's esc leads back to the question (#3125).
     fn fail_hint(&self, f: &Fail) -> Option<String> {
@@ -2601,7 +2617,7 @@ impl App {
                 _ => "explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into(),
             });
         }
-        let timeout = matches!(f, Fail::Timeout).then_some("r retries; COCKPIT_PANEL_TIMEOUT=<seconds> gives it longer");
+        let timeout = matches!(f, Fail::Timeout).then_some("r retries; a higher @cockpit_panel_timeout gives the next panel longer");
         timeout.or_else(|| hint(f)).map(String::from)
     }
 
@@ -2878,6 +2894,10 @@ impl App {
         if !self.pending {
             return;
         }
+        if let Some(why) = self.refused.clone() {
+            (self.pending, self.list_wait, self.building) = (false, false, None);
+            return self.reply(Err(Fail::Setting(why)));
+        }
         if self.asks_values() {
             self.pending = false;
             let Some(f) = &self.form else { return };
@@ -3148,6 +3168,9 @@ impl App {
 
     /// Logs why a call failed, and gives it as a line to show.
     fn failed(&self, f: &Fail) -> String {
+        if let Fail::Setting(why) = f {
+            return why.clone();
+        }
         crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
         if matches!(f, Fail::Timeout) && !self.timeout.is_zero() {
             return format!("claude took longer than {} s", self.timeout.as_secs());
@@ -3927,6 +3950,7 @@ fn line_hazard(n: usize, cmd: &str) -> bool {
 pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
         Fail::Timeout | Fail::Budget { .. } => return None,
+        Fail::Setting(_) => return Some("a changed setting counts when you open the panel again"),
         Fail::Failed(t) => t.to_ascii_lowercase(),
     };
     let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));

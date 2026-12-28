@@ -147,7 +147,16 @@ effort is the panel's own option, read each time the panel opens:
 set -g @cockpit_panel_effort medium    # the default; low, high, xhigh or max
 ```
 
-Any other value is `medium`.
+Any other value is `medium`. Two more options are read at each open:
+
+```sh
+set -g @cockpit_panel_model auto     # the default; haiku, sonnet or opus
+set -g @cockpit_panel_timeout 120    # the default; seconds, from 1 to 3600
+```
+
+The model is the one the panel starts on, and `^N` in Compose picks another. `auto` lets the kind of
+call pick. A hidden panel comes back on the model it had. With any other value of these two the panel
+makes no call: the first one ends at once and names the option.
 
 It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
@@ -563,7 +572,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   refused: an ssh-like pane, one tmux gives no folder, or a folder
   `read_dir_ok` refuses. While it reads, Busy says `reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
-  offers only `r`. Only the effort moves its caps: `COCKPIT_PANEL_TIMEOUT` does
+  offers only `r`. Only the effort moves its caps: `@cockpit_panel_timeout` does
   not raise them, and Explain has no toggle.
 - **The folder is the repo.** It is the git toplevel of the pane's folder
   (`capture::toplevel`: `rev-parse --show-toplevel` under gitsafe's flags, in
@@ -626,7 +635,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   reads on sonnet. Reading past that is the agent's job, so the call ends instead
   of keeping the user on Busy. The budget is also the turn limit: `--max-turns`
   is hidden and may not be enforced (#432). The timeout is shorter than the text
-  call's 120 s for the same reason, and `COCKPIT_PANEL_TIMEOUT` does not raise
+  call's 120 s for the same reason, and `@cockpit_panel_timeout` does not raise
   it. When either cap ends a call (`Fail::Timeout`, `Fail::Budget`), the error
   line names it and the hint points back to the draft, reached by `esc` from any
   view a call starts on, where `^R` turns explore off.

@@ -29,7 +29,7 @@ pub fn model_argv(model: &str) -> Vec<String> {
     }
 }
 
-/// `choice` is the user's pick (`auto` for none). `COCKPIT_PANEL_MODEL` beats both.
+/// `choice` is the user's pick (`auto` for none), which beats the rules.
 pub fn route(flow: &Flow, choice: &str) -> Route {
     choose(rule(flow), choice)
 }
@@ -40,15 +40,6 @@ pub fn for_values(choice: &str) -> Route {
 }
 
 fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {
-    if let Ok(m) = std::env::var("COCKPIT_PANEL_MODEL")
-        && !m.is_empty()
-    {
-        return Route {
-            model: m,
-            why: "COCKPIT_PANEL_MODEL is set".into(),
-            suggest: None,
-        };
-    }
     if choice.is_empty() || choice == "auto" {
         return Route {
             model: rm.into(),
@@ -59,7 +50,7 @@ fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {
     let stronger = strength(rm).unwrap_or(0) > strength(choice).unwrap_or(3);
     Route {
         model: choice.into(),
-        why: "chosen on this screen".into(),
+        why: "chosen by you".into(),
         suggest: stronger.then(|| (rm.into(), rwhy.into())),
     }
 }
