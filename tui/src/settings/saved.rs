@@ -118,7 +118,8 @@ pub(super) fn left_out(option: &str, v: &str) -> Option<String> {
 
 /// What to set, None to unset, and the marks after it. An option that still has the value the last load
 /// set keeps the value before it. Any other value came later, from tmux.conf at a reload, and is the
-/// newer one before. An option that is no longer saved gets its value from before back.
+/// newer one before. An option that is no longer saved gets its value from before back, and a colour that had
+/// none its default: the bar draws an unset one in the terminal's own until a load is done.
 fn plan(saved: &Values, live: &Values, was: &Marks) -> (Vec<(String, Option<String>)>, Marks) {
     let (mut set, mut marks) = (Vec::new(), Marks::new());
     let ours = |o: &String| was.get(o).filter(|w| live.get(o) == Some(&w.set));
@@ -131,7 +132,9 @@ fn plan(saved: &Values, live: &Values, was: &Marks) -> (Vec<(String, Option<Stri
     }
     for o in was.keys().filter(|o| !saved.contains_key(*o)) {
         if let Some(w) = ours(o) {
-            set.push((o.clone(), w.before.clone()));
+            let colour = || ALL.iter().find(|s| s.option == o && o.starts_with("@thm_"));
+            let then = w.before.clone().or_else(|| colour().map(|s| s.default.into()));
+            set.push((o.clone(), then));
         }
     }
     (set, marks)
@@ -333,8 +336,8 @@ fn apply(mut saved: Values, name: &str) -> Result<Vec<String>, String> {
         }
     }
     if recoloured {
-        // tmux keeps the colours it worked out for its theme slots until one is written, which nothing added
-        // to its text does, whoever set it (#3188)
+        // tmux keeps the colours it worked out for its theme slots until one of them is written (#3188). Adding
+        // an empty text to one is such a write, and it keeps the text, also a user's own.
         for _ in 0..2 {
             args.extend([";", "set-option", "-saq", "dark-theme-black", ""].map(String::from));
         }
@@ -585,7 +588,7 @@ pub fn reset(options: &[String], saw: Option<&Saw>) -> Result<String, String> {
     no_clash(&saved, &live, &was)?;
     let poll = live.get(POLL).map_or("", String::as_str);
     let note = write(at, saved)?;
-    // the load gives an unset colour its default, and what else counts by a load
+    // what counts by a load only
     let loaded = reload()?;
     let polled = |o: &String| ALL.iter().any(|s| s.option == o && s.when == super::CHECK);
     let woke = !options.iter().any(polled) || wake();
