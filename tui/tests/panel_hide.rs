@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 5 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 6 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 

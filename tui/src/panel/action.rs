@@ -1035,7 +1035,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 5 state file".into());
+        return Err("not a version 6 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
