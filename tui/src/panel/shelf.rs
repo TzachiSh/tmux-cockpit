@@ -150,7 +150,8 @@ impl Shelf {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let (about, places) = match &s.form {
             Ok(f) => match f.rows.len() {
-                1 => (f.about.clone(), "1 place".to_string()),
+                0 => (f.about.clone(), "no places".to_string()),
+                1 => (f.about.clone(), "1 place".into()),
                 n => (f.about.clone(), format!("{n} places")),
             },
             Err(why) => (why.clone(), "cannot be read".into()),

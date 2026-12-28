@@ -29,7 +29,7 @@ const NOT_STORED = 'The message was not stored.'
 const SCHEMA = {
   type: 'object',
   properties: {
-    to: { type: 'string', description: "The receiver's name, or its session id, as cockpit-msg who lists them." },
+    to: { type: 'string', description: "The receiver's name, project/name for one in another project, or its session id, as cockpit-msg who lists them." },
     summary_file: { type: 'string', description: 'The absolute path of the summary file.' },
     body_file: { type: 'string', description: 'The absolute path of the body file.' },
   },
@@ -51,7 +51,7 @@ const DESCRIBED = new RegExp(
     esc(
       ' with the one argument `who`. Each line it prints is a name, what that session does ' +
         'now, its project, its folder and its session id, split by tabs. Give `to` as the name, ' +
-        'or as the session id when the name is empty. Write the summary, one line, and the body to two files ' +
+        'as project/name when it is in another project, or as the session id when the name is empty. Write the summary, one line, and the body to two files ' +
         "first. The board refuses a summary it cannot take, and the tool's error names why. A " +
         'session woken 3 times since its person last typed, or one that keeps no wake count, is ' +
         'not sent to.',
@@ -89,7 +89,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
     id: 'ok',
     store: 'ok',
     ran: STORED,
-    found: { exitCode: 0, stdout: `${TO}\n`, stderr: '' },
+    found: { exitCode: 0, stdout: `${TO}\n${TO}\n`, stderr: '' },
     sent: 'yes',
     ...more,
   }
@@ -264,9 +264,9 @@ test('a send that went through wakes the receiver with exactly the line from its
 
 test('a name is asked for its session once, and the count, the send and the wake take that id',
   async ($, on) => {
-    const w = world($, on)
+    const w = world($, on, { found: { exitCode: 0, stdout: `${TO}\nshop/Builder\n`, stderr: '' } })
     expect(await w.send({ to: 'builder' })).toEqual({
-      result: `Sent ${MSG_ID} to builder (${TO}). Its notice is queued there.`,
+      result: `Sent ${MSG_ID} to shop/Builder (${TO}). Its notice is queued there.`,
     })
     expect(w.asked).toEqual(['builder'])
     expect(w.runs[0]?.argv.slice(1)).toEqual(['send', '--session', ME_HEX, TO, SUM, BODY])
@@ -377,7 +377,7 @@ test('a failure that names no reason says so', async () => {
     served = hook
     return { catch: (handler: Hook) => void (caught = handler) }
   }, '/cockpit-msg')
-  const found = { exitCode: 0, stdout: `${TO}\n`, stderr: '' }
+  const found = { exitCode: 0, stdout: `${TO}\n${TO}\n`, stderr: '' }
   const bare = (run: () => Promise<unknown>, send: () => Promise<unknown>) => ({
     plugin: { root: '/mod' },
     session: { id: async () => ME, send },

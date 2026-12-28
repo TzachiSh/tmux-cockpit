@@ -9,7 +9,7 @@ const RUN_MS = 10000
 const SCHEMA = {
   type: 'object',
   properties: {
-    to: { type: 'string', description: "The receiver's name, or its session id, as cockpit-msg who lists them." },
+    to: { type: 'string', description: "The receiver's name, project/name for one in another project, or its session id, as cockpit-msg who lists them." },
     summary_file: { type: 'string', description: 'The absolute path of the summary file.' },
     body_file: { type: 'string', description: 'The absolute path of the body file.' },
   },
@@ -26,7 +26,8 @@ const describe = program =>
   'sessions that can receive, run the program ' +
   `\`${program}\` with the one argument \`who\`. Each line it prints is a name, what that ` +
   'session does now, its project, its folder and its session id, split by tabs. Give `to` as ' +
-  'the name, or as the session id when the name is empty. ' +
+  'the name, as project/name when it is in another project, or as the session id when the name ' +
+  'is empty. ' +
   'Write the summary, one line, and the body to two files first. The board ' +
   "refuses a summary it cannot take, and the tool's error names why. A session woken " +
   `${LIMIT} times since its person last typed, or one that keeps no wake count, is not sent to.`
@@ -84,7 +85,8 @@ async function run($, e, program) {
     .catch(err => ({ failed: said(err) }))
   if ('failed' in found)
     return { deny: `Not sent: cockpit-msg could not find the receiver: ${found.failed}. ${NOT_STORED}` }
-  const to = /^([0-9a-f]{32})\n$/.exec(found.stdout)?.[1]
+  // the session, then its name as this session must write it: another project's says the project (#3110)
+  const [, to, name] = /^([0-9a-f]{32})\n([^\n]+)\n$/.exec(found.stdout) ?? []
   if (found.exitCode !== 0 || to === undefined) {
     const why = found.stderr.split('\n')[0] || 'it printed no session id'
     return { deny: `Not sent: cockpit-msg exited ${found.exitCode}: ${why}. ${NOT_STORED}` }
@@ -121,5 +123,5 @@ async function run($, e, program) {
         `Message ${id} is stored, but its notice was not delivered: ${sent.reason}. Do not ` +
         'send it again.',
     }
-  return { result: `Sent ${id} to ${asked === to ? to : `${asked} (${to})`}. Its notice is queued there.` }
+  return { result: `Sent ${id} to ${name === to ? to : `${name} (${to})`}. Its notice is queued there.` }
 }

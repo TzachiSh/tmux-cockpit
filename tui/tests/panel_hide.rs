@@ -6,7 +6,7 @@ use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, work, write_text};
 use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
-use cockpit_tui::panel::envelope::OutType;
+use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::template::{Form, Id, Owner};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
@@ -112,6 +112,41 @@ fn round(a: &mut App, tag: &str) -> App {
     b
 }
 
+/// Another kind of text, from the list Tab opens over Compose (#3108).
+fn pick(a: &mut App, out: OutType) {
+    key(a, KeyCode::Tab);
+    let at = a.kinds().iter().position(|k| k.out == out).unwrap();
+    while a.view != (View::Kinds { sel: at }) {
+        key(a, KeyCode::Down);
+    }
+    key(a, KeyCode::Enter);
+    assert_eq!((&a.view, a.out), (&View::Compose, out));
+}
+
+/// #3108: Tab changes no kind by itself, a picked one holds for one text, and on a Claude pane
+/// `p` on what it gave writes the same words as a prompt.
+#[test]
+fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
+    let mut a = app("claude");
+    key(&mut a, KeyCode::Char('1'));
+    typ(&mut a, "find it");
+    key(&mut a, KeyCode::Tab);
+    typ(&mut a, "quick 2");
+    key(&mut a, KeyCode::Esc);
+    assert_eq!((a.out, a.draft.as_str(), a.quit), (OutType::Prompt, "find it", false));
+    pick(&mut a, OutType::Command);
+    ctrl(&mut a, 's');
+    a.reply(Ok("<command lang=\"bash\">grep -rn it .</command>".into()));
+    assert!(matches!(a.view, View::Steps { .. }) && a.picked(), "{:?}", a.view);
+    assert_eq!(a.out, OutType::Prompt, "the next text is a prompt again");
+    key(&mut a, KeyCode::Char('p'));
+    let flow = a.run.as_ref().map(|r| r.flow.clone());
+    let (draft, out) = ("find it".to_string(), OutType::Prompt);
+    assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
+    a.reply(Ok("<prompt>Find it.</prompt>".into()));
+    assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
+}
+
 /// Compose, a draft, then ^S, and the reply the fake claude gave.
 fn replied(draft: &str, reply: &str) -> App {
     let mut a = app("bash");
@@ -186,7 +221,7 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     typ(&mut a, "fix the tests");
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Left);
-    key(&mut a, KeyCode::Tab);
+    pick(&mut a, OutType::Prompt);
     ctrl(&mut a, 'n');
     let b = round(&mut a, "compose");
     assert_eq!((b.draft.as_str(), b.cur), ("fix the tests", 11));
@@ -329,6 +364,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
             }
             "basket" => ctrl(a, 'b'),
+            "kinds" => key(a, KeyCode::Tab),
             "help" => key(a, KeyCode::F(1)),
             "small" => a.shrunk(true),
             "typed" => typ(a, "fwhy"),
@@ -337,7 +373,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         }
     };
     let table: [(&str, &[&str]); 4] = [
-        ("draft", &["", "confirm", "refused", "basket", "help", "small"]),
+        ("draft", &["", "confirm", "refused", "basket", "kinds", "help", "small"]),
         ("answer", &["", "confirm", "refused", "help", "small", "typed", "empty"]),
         ("form", &["", "help", "small"]),
         ("an answer, an older draft", &["", "typed"]),
@@ -657,7 +693,8 @@ fn a_template_is_for_every_project_or_for_one() {
             .collect::<Vec<_>>()
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
-        (p.view, p.form) = (View::Form, Some(Form::new(text.into(), "/w".into())));
+        // the folder is a place, so the save asks nothing (#3109)
+        (p.view, p.form) = (View::Form, Some(Form::new(format!("{text} in /w"), "/w".into())));
         typ(p, if only { "gn" } else { "n" });
         typ(p, name);
         key(p, KeyCode::Enter);
@@ -685,7 +722,7 @@ fn a_template_is_for_every_project_or_for_one() {
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     key(&mut q, KeyCode::Enter);
-    assert_eq!(result(&q), "for all");
+    assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
@@ -693,7 +730,7 @@ fn a_template_is_for_every_project_or_for_one() {
         key(&mut p, KeyCode::Enter);
         let mut back = round(&mut p, "owner-fill");
         key(&mut back, KeyCode::Enter);
-        assert_eq!(result(&back), own, "{at:?}");
+        assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
     }
     // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);

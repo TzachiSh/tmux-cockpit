@@ -1,9 +1,10 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
-use super::app::{App, DRAFT_COUNT, InputKind, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
-use super::envelope::Flow;
+use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
+use super::envelope::{Flow, OutType};
 use super::request::Call;
+use super::template::{Field, SAME_TEXT};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -537,6 +538,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let help = ("?", "keys");
     // an entry of the history has no call to ask again
     let retry = if run.is_some() { "r" } else { "" };
+    let prompt = if app.picked() { "p" } else { "" };
     match &app.view {
         View::Home { sel } => {
             for (i, (_, name, desc)) in app.tiles().iter().enumerate() {
@@ -561,7 +563,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Compose => {
             let r = app.write_route();
-            let head = format!("type: {}   model: {}", app.out.as_str(), MODELS[app.model]);
+            let head = format!("model: {}", MODELS[app.model]);
             let mut top = styled(th.g.trunc(&head, w), label);
             let n = app.draft.chars().count();
             // each on the head line while it fits, else on a line of its own
@@ -627,13 +629,38 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 pill.push(("^B", "refs"));
             }
             pill.extend([
-                (g.key_tab, "type"),
+                (g.key_tab, "kind"),
                 ("^N", "model"),
                 ("^R", "explore"),
                 ("F1", "keys"),
                 ("esc", "home"),
             ]);
             b.footer = pills(&pill);
+        }
+        View::Kinds { sel } => {
+            for (i, x) in app.kinds().iter().enumerate() {
+                let st = if i == *sel { heading } else { value };
+                let mark = if i == *sel { g.active } else { " " };
+                let mut rows = vec![styled(th.g.trunc(&format!("{mark} {:<22}", x.name), tw), st)];
+                // beside the name while it fits whole, else under it
+                if rows[0].width() + 2 + x.note.width() <= tw {
+                    rows[0].spans.push(Span::styled(format!("  {}", x.note), meta));
+                } else {
+                    rows.extend(many(x.note, tw, "    ", meta));
+                }
+                let r = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
+                if i == *sel {
+                    b.sel = Some(r);
+                }
+            }
+            b.lines.push(plain(""));
+            b.lines.extend(many(
+                "This choice is for one text. The next one is the usual kind again.",
+                w,
+                "",
+                meta,
+            ));
+            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "draft")]);
         }
         View::Busy if app.asks_values() => {
             let model = app.values_model();
@@ -653,9 +680,9 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let (what, flow) = match run.map(|r| &r.flow) {
                 Some(f @ Flow::Write { out, .. }) if app.explores(f) => (
                     "reading the folder, then writing",
-                    format!("write ({}), explore first", out.as_str()),
+                    format!("to write {}, explore first", what(*out)),
                 ),
-                Some(Flow::Write { out, .. }) => ("writing", format!("write ({})", out.as_str())),
+                Some(Flow::Write { out, .. }) => ("writing", format!("to write {}", what(*out))),
                 Some(Flow::Fix { .. }) => ("fixing the spelling", "fix spelling".into()),
                 Some(Flow::Ask(a)) => ("reading the code", format!("ask about {}", a.at)),
                 Some(f @ Flow::Explain) if app.explores(f) => ("reading the folder", "explain".into()),
@@ -791,8 +818,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.footer.insert(1, (g.key_tab.into(), "next one".into()));
             }
         }
-        View::Result { label: l, text, scroll } => {
-            b.head.push(styled(th.g.trunc(l, w), heading));
+        View::Result { text, scroll, .. } => {
+            b.head.extend(instead(app, w, meta));
             if let Some(x) = app.line_warning(text) {
                 b.head.extend(many(&tiered(g, &x), w, "", Style::new().fg(th.error)));
             }
@@ -801,6 +828,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.scroll = *scroll;
             b.count = true;
             b.footer = pills(&[
+                (prompt, "write a prompt"),
                 ("i", "insert"),
                 ("s", "send"),
                 (retry, "retry"),
@@ -813,13 +841,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.footer.insert(4, ("a".into(), "correct".into()));
             }
         }
-        View::Steps {
-            label: l,
-            items,
-            sel,
-            done,
-        } => {
-            b.head.push(styled(th.g.trunc(l, w), heading));
+        View::Steps { items, sel, done, .. } => {
+            if app.on_claude() {
+                let run = "Run it yourself in a terminal: this pane runs Claude, not a shell.";
+                b.head.extend(many(run, w, "", value));
+            }
+            b.head.extend(instead(app, w, meta));
             b.head.push(plain(""));
             for (i, s) in items.iter().enumerate() {
                 let at = b.lines.len();
@@ -855,6 +882,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.count = true;
             b.footer = pills(&[
+                (prompt, "write a prompt"),
                 ("i", "insert"),
                 ("s", "send"),
                 (g.key_updown, "pick"),
@@ -950,10 +978,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             }
             if f.answers.is_empty() {
-                b.lines = many("it has no places: Enter shows its text", w, "", meta);
+                let how = if app.tablet { "" } else { "Enter shows it. " };
+                b.lines = many(&format!("{SAME_TEXT}. {how}To add a place, go back and edit it."), w, "", meta);
             }
             let next = if f.answers.len() > 1 { g.key_tab } else { "" };
-            b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
+            let enter = if f.answers.is_empty() { "show it" } else { "fill" };
+            b.footer = pills(&[(g.key_enter, enter), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
         }
         View::Form => {
             let Some(f) = &app.form else { return b };
@@ -963,6 +993,11 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 let at;
                 (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
                 (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
+                if *field == Field::Value {
+                    b.lines.push(plain(""));
+                    b.lines.extend(read(app, &f.marked(), w, meta));
+                    b.more = true;
+                }
                 b.footer = pills(&[(g.key_enter, "next"), ("F1", "keys"), ("esc", "back")]);
                 return b;
             }
@@ -993,7 +1028,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.head.push(plain(""));
             if f.rows.is_empty() {
-                b.lines = many("no values yet: a adds one from the text, p asks for them", w, "", meta);
+                // the question says it already
+                if !asked(&About::FormStatic) {
+                    b.lines = many(&f.none_yet(), w, "", meta);
+                    b.lines.push(plain(""));
+                }
+                b.lines.extend(read(app, &f.marked(), w, value));
+                b.more = true;
             }
             for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
                 let here = i == f.sel;
@@ -1021,6 +1062,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     b.sel = Some(t);
                 }
             }
+            if asked(&About::FormStatic) {
+                b.footer = pills(&[("a", "add a place"), ("^S", "save as it is"), ("esc", "back")]);
+                return b;
+            }
             let some = |k| if f.rows.is_empty() { "" } else { k };
             // an edit's ^S replaces its own file unasked, so the button names it
             let save = f
@@ -1028,7 +1073,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 .map(|_| format!("save over {}", th.g.trunc(&format!("{}.json", f.name), 24)));
             b.footer = pills(&[
                 ("^S", save.as_deref().unwrap_or("save")),
-                ("a", "add a value"),
+                ("a", "add a place"),
                 (if f.from.is_none() { "p" } else { "" }, "find values"),
                 (some("space"), "on or off"),
                 (some(g.key_enter), "edit"),
@@ -1235,6 +1280,42 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
     (fit(w), None)
 }
 
+/// What a write of this kind makes, after "write".
+fn what(out: OutType) -> &'static str {
+    KINDS.iter().find(|k| k.out == out).map_or("", |k| k.what)
+}
+
+/// The title of a view that says what it writes or wrote (#3108). The others name the pane alone.
+fn heads(app: &App, th: &Theme) -> Option<String> {
+    let rule = th.g.round.horizontal_top.repeat(2);
+    let what = match &app.view {
+        View::Compose => format!("Write {}", what(app.out)),
+        View::Kinds { .. } => "Write something else".into(),
+        View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
+            return Some(format!("{label} {rule} you picked this kind"));
+        }
+        View::Result { label, .. } | View::Steps { label, .. } => label.clone(),
+        _ => return None,
+    };
+    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
+    let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
+    Some(format!("{what} {rule} for {} ({runs})", pane.as_deref().unwrap_or("this pane")))
+}
+
+/// The way back to a prompt from a kind picked on a Claude pane, with its cost.
+fn instead(app: &App, w: usize, st: Style) -> Vec<Line<'static>> {
+    if !app.picked() {
+        return vec![];
+    }
+    let model = app.write_route().model;
+    many(
+        &format!("p writes the same words as a prompt instead: one paid call to {model}."),
+        w,
+        "",
+        st,
+    )
+}
+
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
     let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
@@ -1274,6 +1355,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         x => format!("back to the {x}"),
     };
     let retry = if app.run.is_some() { "r" } else { "" };
+    let prompt = s(if app.picked() { "p" } else { "" }, "write the same words as a prompt instead");
     let ud = format!("{} j k", g.key_updown);
     let (ret, bksp) = (g.key_enter, g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
@@ -1297,6 +1379,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             v
         }
         View::Compose => compose_help(g, ret, bksp, &lr),
+        View::Kinds { .. } => vec![
+            s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
+            s(ret, "write this kind, for one text"),
+            help,
+            s("esc", "back to the draft, the kind as it was"),
+            s("^C", "close the panel; what you typed is kept"),
+        ],
         View::Busy => vec![
             help,
             s("esc", &format!("cancel, back to {}", named(app.busy_back.as_ref()))),
@@ -1333,6 +1422,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel"),
         ],
         View::Result { text, .. } => vec![
+            prompt,
             s("i", "insert into the pane, no Enter"),
             s("s", "send with Enter, asks first"),
             s(retry, "ask again"),
@@ -1348,6 +1438,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Steps { items, .. } => vec![
             s(&ud, "pick a step"),
             s(&digits(items.len()), "pick a step by number"),
+            prompt,
             s("i", "insert the step, no Enter"),
             s("s", "send the step with Enter"),
             s("x", "copy the step"),
@@ -1431,21 +1522,26 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&format!("esc {}", g.key_tab), "back to the form"),
             s("^C", "close the panel; what is not saved is kept"),
         ],
-        View::Form => vec![
-            s(g.key_updown, "move"),
-            s("space", "make it a place, or leave it as text"),
-            s(ret, "edit its name, question and default"),
-            s("a", "add a value from the text"),
-            s("p", "ask the model for the values of a new template"),
-            s("d", "drop it from the list"),
-            s("n", "name the template, and say what it is for"),
-            s("g", "for every project, or only for this pane's"),
-            s(g.key_tab, "read the text with its places"),
-            s("^S", "save it; asks before it replaces one"),
-            help,
-            s("esc", "back to the list, asks when changed"),
-            s("^C", "close the panel; what is not saved is kept"),
-        ],
+        View::Form => {
+            let new = app.form.as_ref().is_some_and(|f| f.from.is_none());
+            let mut keys = vec![
+                s(g.key_updown, "move"),
+                s("space", "make it a place, or leave it as text"),
+                s(ret, "edit its name, question and default"),
+                s("a", "add a place: words of the text"),
+                s("p", "ask the model for the values"),
+                s("d", "drop it from the list"),
+                s("n", "name the template, and say what it is for"),
+                s("g", "for every project, or only for this pane's"),
+                s(g.key_tab, "read the text with its places"),
+                s("^S", "save it; asks with no places, or to replace one"),
+                help,
+                s("esc", "back to the list, asks when changed"),
+                s("^C", "close the panel; what is not saved is kept"),
+            ];
+            keys.retain(|(k, _)| new || k != "p");
+            keys
+        }
         View::ExplainAsk { .. } => vec![
             move_,
             s(ret, "ask the selected question"),
@@ -1596,13 +1692,20 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         .label
         .as_ref()
         .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
+    let own = heads(app, th);
+    let lead = if own.is_some() {
+        th.g.round.horizontal_top.repeat(2)
+    } else {
+        String::new()
+    };
+    let name = own.unwrap_or(name);
     let name = if app.closed { format!("{name} {d} closed") } else { name };
-    let (title, ind) = titles(th, &name, ind, w);
+    let (title, ind) = titles(th, &name, ind, w.saturating_sub(lead.width()));
     let mut block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
         .border_set(th.g.round)
         .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(title, Style::new().fg(th.accent))));
+        .title(Line::from(vec![Span::raw(lead), Span::styled(title, Style::new().fg(th.accent))]));
     if !app.tablet {
         let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
         block = block.title_bottom(foot);
@@ -1879,7 +1982,7 @@ fn compose_help(g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(String, Str
         s("^S F2", "write it with Claude"),
         s("^F", "fix the spelling"),
         s("^T", "insert as typed"),
-        s(g.key_tab, "next output type"),
+        s(g.key_tab, "write another kind, picked from a list"),
         s("^N", "next model"),
         s("^R", "explore first: the write may read this folder"),
         s(ret, "new line"),

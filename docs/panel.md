@@ -18,7 +18,11 @@ file and the answer to a private temp file for the paste.
 
 - **Compose**: type rough words. `^S` writes a prompt, command, steps,
   text or hint from them, `^F` fixes the spelling, `^T` inserts them as
-  typed. `⇥` picks the output type and `^N` the model. `^R` turns on
+  typed. The title says what you write: a prompt on a Claude pane, a shell
+  command on a shell. `⇥` lists the other kinds by name. The one you pick
+  holds until its text comes back. On a Claude pane its result says
+  `you picked this kind`, and `p` writes the same words as a prompt
+  instead, a new call. `^N` picks the model. `^R` turns on
   explore first: the write may read a few files in the pane's repo, so
   the prompt names real files and functions (local windows only, never ssh,
   `/`, your home folder or a folder whose path looks like it holds a secret;
@@ -219,7 +223,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
-| `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
+| `out` | the kind a write was asked for: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
 | `request` | what you typed, the question of the Explain tile you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
 | `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
@@ -236,8 +240,8 @@ projects. `^T` on an entry of the History opens a form on its text. No model is
 called until you press `p`. The folder the entry was written in is proposed as the first place, when
 the text holds it. You add the others.
 
-- `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
-  its question and its default.
+- `a` adds a place: type the words as the text has them, which is shown under the box. `Enter`
+  then goes on to its name, its question and its default.
 - `p` [asks the model](#asking-the-model-for-the-values) for the values.
 - `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
   drops it.
@@ -250,8 +254,11 @@ the text holds it. You add the others.
   [History](#the-history-of-written-prompts). When it is not known, because git has not
   answered yet, failed or was too slow, or the pane may run on another machine, the line
   stays as it was and the panel says why.
-- `^S` saves it. When the line's project, or every project, has a template of that name
-  already, it asks, and only a second `^S` replaces it. If that file changed in between,
+- `^S` saves it. With no places it gives the same text every time, so the form says that and
+  asks first. `a` then adds a place, a second `^S` saves it as it is, and any other key only
+  goes back to the form.
+- When the line's project, or every project, has a template of that name
+  already, `^S` asks, and only a second `^S` replaces it. If that file changed in between,
   it asks again.
 - `Esc` goes back to the History, and asks first when you changed something.
 
@@ -268,7 +275,8 @@ key acts on the row you chose, never on the other one.
 - `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
-  for. The text around the places is not editable there. No model is called.
+  for. The text around the places is not editable there. No model is called. `a` adds a place
+  there too, also to a template saved with none.
 - `^S` in that form replaces the template's own file without asking, and the
   button names the file. If the file changed or went since the form opened on it,
   `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
@@ -311,8 +319,8 @@ picked with `^N` in Compose.
   out, and a line says how many.
 - `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
   down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
-- A saved template does not hold the values its places stood for, so `p` does nothing
-  there and says so.
+- It works only before the first save, so an edit of a saved template does not offer it. `a`
+  adds a place there.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/template.txt`.
@@ -1063,8 +1071,7 @@ border, and a drag over several lines would copy the bars (#3062).
 At 40x12 (a phone in portrait), Steps:
 
 ```
- panel · t:1 · work ────────────────────
-Steps (bash)
+── Your commands in steps (bash) ── fo…
 
  1 Remove the old build
      $ rm -rf target
@@ -1141,7 +1148,7 @@ In tablet mode:
   80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
-  typed, type, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
+  typed, kind, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
   body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
@@ -1231,7 +1238,7 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft, with the cursor at its end, the output type, the model, the explore toggle
+- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model, the explore toggle
   (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, the model the call went to and why.

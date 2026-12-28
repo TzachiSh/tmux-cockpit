@@ -67,7 +67,7 @@ pub(super) enum Run {
 /// [`pane_fate`] chose.
 #[derive(Debug, PartialEq)]
 pub(super) enum PaneFate {
-    /// Made, running what it ran; `role_held_by` is the live pane that holds its role already.
+    /// Made, running what it ran; `role_held_by` is the live pane of its project that holds its role already.
     Restore { role_held_by: Option<String>, folder: String },
     /// Its conversation runs in the pane `at` already, or in one this restore starts first: made
     /// as a shell.
@@ -238,10 +238,6 @@ fn pane_fate(
     target: String,
 ) -> Result<PaneFate, String> {
     let fail = |why: String| Ok(PaneFate::Fail(why));
-    let role_held_by = live
-        .iter()
-        .find(|l| !l.role.is_empty() && crate::name::same(&l.role) == crate::name::same(&p.role))
-        .map(|l| place(&l.session, l.window, l.pane));
     let mut running = None;
     if let Run::Claude { id, flags, .. } = &p.run {
         let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
@@ -322,7 +318,16 @@ fn pane_fate(
     }
     Ok(match running {
         Some(at) => PaneFate::Running { at, folder },
-        None => PaneFate::Restore { role_held_by, folder },
+        None => {
+            // #3110: a name is one pane's in its project, that of the folder the pane starts in
+            let project = |dir: &str| crate::data::fleet::project_at(dir);
+            let role_held_by = live
+                .iter()
+                .filter(|l| !l.role.is_empty() && crate::name::same(&l.role) == crate::name::same(&p.role))
+                .find(|l| crate::name::one_project(l.cwd.as_deref().and_then(project).as_deref(), project(&folder).as_deref()))
+                .map(|l| place(&l.session, l.window, l.pane));
+            PaneFate::Restore { role_held_by, folder }
+        }
     })
 }
 

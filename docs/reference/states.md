@@ -1254,6 +1254,26 @@ line (#2521). agent-context exits 0 whatever the verb's exit is.
 Both decide the mode with the same function, `accounts::is_auto`: the status line before its start, and
 a turn's end in the `cockpit-tui accounts auto` it starts.
 
+## Names and projects
+
+A pane's name is unique in its project (#3110), so two projects can each have an `Orchestrator`. A
+second one in the same project gets a number. The rule is `holders` in `tui/src/name.rs`, for a message,
+for `cockpit-tui pane` and for a new name.
+
+A pane's project is that of the folder its program was started in, `#{pane_current_path}`: the repo's
+shared git folder, so all worktrees of a repo are one project, or outside a repo the folder itself
+(`project_at` in `tui/src/data/fleet.rs`, no git started). Its name is its last folder, the repo's or the
+folder's own. The board shows the project of the folder a Claude works in now, which follows each `cd`, so the
+two can differ. A pane's address does not follow it.
+
+- Two folders with the same last name are two projects. `shop/Builder` then fits two panes, nothing is
+  sent, and the refusal gives their ids.
+- A folder that is gone has no project. Such a pane's name counts in every project when a name is given,
+  so it hides no second holder. A message reaches it by its bare name, when no other pane fits.
+- A pane keeps its name when its project changes. When two then share one, a message to it is refused.
+- A name you typed can hold a `/`. A text that is one pane's whole name and another's
+  `<project>/<name>` fits both, so it is refused too.
+
 ## A pane an agent named
 
 A Claude can name its own pane with `scripts/cockpit-msg name <Name> ["<description>"]` (#3064), and every start note
@@ -1526,10 +1546,15 @@ takes the wake of one in [mod.md, Wake limit](../mod.md#wake-limit).
 `cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
 the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` is a
 name or a session id that `msg who` lists (#1668, #3064). An id wins over a name of that form. Names are
-compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. The name is
+compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. A bare name
+means the pane of that name in the sender's own project, and `<project>/<name>`, as `shop/Builder`, the
+one in another project ([Names and projects](#names-and-projects), #3110). When the sender's project has
+no such name, a bare one reaches the only pane of another project that has it, and the send says on
+stderr which that was. The name is
 looked up once, and the message is stored for the session it means at that moment, never for a pane, so
 a name that moves later takes no message with it. A send is refused, with nothing stored and the names
-that can receive, when no pane has the name, which an old name is too, when two panes have it, when its
+that can receive, when no pane has the name, which an old name is too, when the name fits two panes, which
+the refusal lists as `<project>/<name>` with their ids, when its
 pane publishes no session or one that another pane runs too, and when no Claude runs there now. A Claude
 that left with `/exit` runs there no more, whoever named the pane, and one started again by hand or by an
 account switch is not there for a moment, so the refusal says to try again. While R restarts it, the name still
@@ -1541,7 +1566,8 @@ empty, at most 200 bytes, with no tab, control or bidi character, no line or par
 the command it names (#1583). The summary and the body must be regular files. Once the message is
 stored, the send prints four lines: the new `msg_id`, the summary as stored, the command that
 prints the body for the receiver, `<path> read --session <to> <msg_id>`, and the sender, as `<name>
-(<id>)`, or as its id alone when its pane has no name or one that fails the summary's check. `<path>` is the
+(<id>)`, or as its id alone when its pane has no name or one that fails the summary's check. To a receiver in
+another project the name is `<project>/<name>`, which is what an answer must be sent to. `<path>` is the
 `--launcher` path, written as one shell word by the rule of `shq` in scripts/lib/fmt.sh: in single
 quotes, each `'` and `\` outside them as `\'` and `\\`. scripts/cockpit-msg hands its own path,
 every link resolved, so the receiver's read runs through it and takes the store's folder by its rule
@@ -1643,9 +1669,8 @@ the order tmux lists the panes (#3064). A session two panes publish has a line f
 the ones the board lists, from one `list-panes`, so a pane of cockpit's own is none of them (#1248), and
 `send` looks its `<to>` up in the same list (#1668). `$TMUX_PANE` must be in that list. A pane with no
 name or description has an empty field. So has one whose name or description, set by hand, fails the
-check a summary has. The project is the name of the folder that holds the repo's shared git folder, so
-all worktrees of a repo have one project, and outside a repo it is the folder's own name. It is read
-with no git started, and is empty for a folder that is not on disk.
+check a summary has. The project is the one its name is unique in, by
+[Names and projects](#names-and-projects), so it is what `<project>/<name>` takes.
 The folder is the pane's work folder by the board's rule (`data::workdir::choose`, #1343) on the
 fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
@@ -1658,8 +1683,9 @@ separator character is dropped. The list is written once every line is known, so
 that write prints none of it. A write that fails partway, on a full disk say, can leave part of the
 list out, and exits 1 with `cannot print the list`.
 
-`cockpit-tui msg to <name>` prints the session id that a send to `<name>` goes to, by the same rule, or
-the same refusal. The send tool asks it once, and its wake count, the send and the wake all take that id.
+`cockpit-tui msg to <name>` prints the session id that a send to `<name>` goes to, by the same rule, and on
+a second line that pane's name as the sender's project writes it, or the id again for a pane with none,
+or the same refusal. The send tool asks it once, and its wake count, the send and the wake all take that id.
 
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
 never repeats a `<to>` that failed its check: it shows only in a path under `msg/<to>/`, once it

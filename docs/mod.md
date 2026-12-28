@@ -353,7 +353,8 @@ were read.
   and `body_file`. Its description names `scripts/cockpit-msg` and the argument
   `who`, which lists the sessions that can receive, each line a name, a
   description, a project, a folder and a session id (#3064). It says that `to`
-  is the name, or the id when the name is empty. It says the board refuses a
+  is the name, `<project>/<name>` for one in another project (#3110), or the id
+  when the name is empty. It says the board refuses a
   summary it cannot take and the tool's error names why, and that a session woken
   3 times since its person last typed, or one that keeps no count, is not sent
   to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
@@ -385,7 +386,9 @@ were read.
   string is refused before anything runs, with "The message was not stored."
   (test "input that is not three strings is refused before anything runs").
 - `to` is turned into a session id first, by `scripts/cockpit-msg to <to>`, with
-  a 10 s bound. The count, the store and the wake all take that id, so a name
+  a 10 s bound. Its second line is that pane's name as this session's project
+  writes it, which the answer gives, so a name found in another project shows
+  that project. The count, the store and the wake all take that id, so a name
   that moves to another pane meanwhile moves none of them. When the board
   refuses the name, the tool's error gives its line and says "The message was
   not stored." (test "a name is asked for its session once, and the count, the
