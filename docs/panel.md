@@ -344,14 +344,24 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - **New wording** lists words about one project that are replaced or go. Read these: the panel
   can't tell whether they are right.
 - `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
+- `Enter` on a picked change, or a second tap, opens it. A place has a name, a question and
+  "Starts with", its first answer. For new wording you type the words, and with none your old
+  ones go. "Keep" puts it in the text. `Esc` asks before it drops what you typed.
 - A change that does not fit your text is left out, and the screen says which and why. So is a
   place that goes on past the end of a sentence or a line, as a rule could go with it.
-- "Next: name it" and "Add a place" open the form above. `^S` there saves a new template, and
-  your text stays as it is.
+- "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
+  When it finds nothing that fits, the ones you had stay.
+- "Next: name it" asks for the name, what the template is for, and whether it is for every project or
+  only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
+  places, holds a secret, or has the name of another one.
+- The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
+  History. With no places, or when the History does not hold your text, the panel goes back to it.
+- "Add a place" opens the form above, where `^S` saves. A name that no template can have stays in
+  its box, and the panel says so.
 - `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
   off, nothing is changed and `Enter` tries again.
-- `Esc` on the changes asks before it drops them. A panel that closes keeps them, also from the
-  form that names them.
+- `Esc` on the changes asks before it drops them, or a name you typed. A panel that closes keeps
+  all of it, and what you typed in an open change.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
@@ -1347,13 +1357,14 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 3 of the panel's state file: a `cockpit-panel-state 3` line,
+It is version 4 of the panel's state file: a `cockpit-panel-state 4` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `form`, the template form, when the view is one; `reuse`, a text's
-changes with Claude's reply and those taken back, when the view shows them or is their form; `fill`, the
+changes with Claude's reply, each as it was corrected or taken back, and what is typed in an open one and for
+the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
 boxes or the text they made; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
