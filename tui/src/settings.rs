@@ -563,6 +563,9 @@ fn tag(v: &str) -> bool {
 const GLOB: &str = "@cockpit_agents_glob";
 const AGENTS: &str = "@cockpit_agents";
 
+/// An option whose name was retired in #3146, and the one that has its work. The check names it, and nothing reads it.
+const RETIRED: (&str, &str) = ("@cockpit_glyphs", "@cockpit_icons");
+
 /// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
 /// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
 fn meant(name: &str) -> Option<&'static str> {
@@ -691,7 +694,10 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         );
     }
     for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
-        if let Some(near) = meant(name) {
+        if name == RETIRED.0 {
+            let right = format!("set {} in its place", RETIRED.1);
+            add(false, name, "does nothing any more".into(), right);
+        } else if let Some(near) = meant(name) {
             add(
                 false,
                 &crate::pick::clean(name),
@@ -1022,7 +1028,7 @@ mod tests {
             let whole = !rest[..end].ends_with(['_', '-']) && end > 0;
             let name = &text[i..i + 9 + end];
             assert!(
-                !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
+                !whole || [GLOB, RETIRED.0].contains(&name) || ALL.iter().any(|s| s.option == name) || own(name),
                 "{name}"
             );
             assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
