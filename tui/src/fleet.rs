@@ -767,11 +767,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// restarts whatever the mark reads. The ways through the account mod restart nothing and read no
 /// mark.
 ///
-/// #2838: after a turn that ended in an error, auto mode's restart also leaves a claude that may
-/// still run a background command, read from /proc after the second read and right before the
-/// restart ([`crate::data::bg_tree`], [`bg_left`]): no `Stop` counted them, as one does after a
-/// turn that ended well. A command started between that read and respawn-pane is not seen. A
-/// person's restart reads no tree.
+/// #2838: after a turn that ended in an error auto mode restarts no claude, as [`Pane::busy`] doubts
+/// it: no `Stop` listed its background work, as one does after a turn that ended well.
 fn accounts_switch(
     pane: &str,
     by: Asker,
@@ -842,6 +839,12 @@ fn accounts_switch(
                 Asker::Person { .. } => Unswitched::Not(why),
             }
         })?;
+        if by == Asker::Auto && doubt.is_some() {
+            return Err(Unswitched::Left(
+                format!("{pane} was not restarted under {next}: {ERROR_LEFT}"),
+                named(),
+            ));
+        }
         if !marked && by == Asker::Auto {
             let (why, claude) = unmarked_left(draft_read(pane).as_deref());
             return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
@@ -924,16 +927,6 @@ fn accounts_switch(
         Go::Restart { why, set, none, path, .. } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            // #2838: auto mode leaves a claude that may still run a background command, read from
-            // /proc right before the restart, after a turn that ended in an error alone: after a
-            // Stop its hooks' count of background shells holds it (Pane::busy). The claude is the one
-            // the look above found unchanged. The account mod's ways restart nothing and read none.
-            if by == Asker::Auto
-                && p.doubt() == Some(Doubt::Error)
-                && let Some(why) = bg_left(&crate::data::bg_tree(&read.named))
-            {
-                return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), named()));
-            }
             gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"), "switch")?;
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
@@ -995,11 +988,12 @@ pub(crate) fn gated_launch(
     });
     args.splice(0..0, keep.concat());
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
-    // auto mode, and a hand restart with no yes to the background, hold the restart to a
-    // turn that is over; one a person said yes to the background for, to the @panestate its
-    // look read, which a claude with no state or a cut turn holds too
+    // auto mode holds the restart to a turn that ended well (#2838), and a hand restart with no yes
+    // to the background to one that is over; one a person said yes to the background for, to the
+    // @panestate its look read, which a claude with no state or a cut turn holds too
     let refused = |why: String| format!("{pane} was not restarted{under}: {why}");
     let want = match by {
+        Asker::Auto => Some(State::Done.as_str()),
         Asker::Person { yes } if gate && yes.background => Some(state_seen.ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?),
         _ => None,
     };
@@ -1410,8 +1404,8 @@ pub(crate) enum Unswitched {
     /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
-    /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
-    /// claude may still run, or a pane whose shell holds another agent or that has no loaded mark (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
+    /// #2673: auto mode's restart the draft gate left, or #2838's hold after a turn that ended in an
+    /// error, or a pane whose shell holds another agent or that has no loaded mark (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
     /// draft gate's [`spent_claude`], or for the hold the claude the switch read.
     Left(String, Option<String>),
 }
@@ -1629,7 +1623,7 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 /// the switch's reason. Neither is an error. `asked` is the run's logins ([`Logins`]).
 ///
 /// #2673: then one tmux call writes the pane's spent mark ([`SPENT`](crate::data::SPENT)), twice
-/// with -q. [`auto_move`]'s mark, when the draft gate or the background hold (#2838) left the pane,
+/// with -q. [`auto_move`]'s mark, when the draft gate or the hold after an error (#2838) left the pane,
 /// goes behind an if-shell that the pane still holds the bill auto mode read when it decided
 /// ([`spent_test`]), and its other branch unsets the mark: a person who moved the claude through the
 /// account mod since has put it on an open account. Any other outcome unsets the mark with no test.
@@ -1670,7 +1664,7 @@ fn spent_test(bill: &str) -> String {
     format!("#{{?#{{==:#{{@cockpit_bill}},{bill}}},1,0}}")
 }
 
-/// #1604: [`auto_pane`]'s move, and for a restart the draft gate or the background hold (#2838)
+/// #1604: [`auto_pane`]'s move, and for a restart the draft gate or the hold after an error (#2838)
 /// left the spent mark it leaves (#2673), `<end> <claude>`, the end of the closed window as a
 /// unix second and the claude the draft mark was read for ([`spent_claude`]) or the hold read, with
 /// the bill auto mode read beside the account. `None` for any other outcome.
@@ -1803,29 +1797,15 @@ fn hand_left(read: Option<&str>, want: Option<&str>, yes: crate::data::Yes, verb
 /// #2673: why the draft gate left a pane whose claude started a turn after the switch read it.
 const TURN_STARTED: &str = "its turn started when tmux was to restart it";
 
-/// #2838: why auto mode's restart leaves a pane whose claude may still run a background command
-/// ([`crate::data::bg_tree`]), with the rule, or `None` when none runs. A command in a session of
-/// its own outlives respawn-pane, so the words say claude would lose track of it, not that it
-/// stops.
-fn bg_left(tree: &crate::data::BgTree) -> Option<String> {
-    use crate::data::BgTree;
-    let why = match tree {
-        BgTree::None => return None,
-        BgTree::Running(n) => {
-            format!("a background command it started is still running ({n}), and a restart would lose track of it")
-        }
-        BgTree::CannotTell(why) => format!("cannot tell whether a background command it started still runs: {why}"),
-    };
-    Some(format!(
-        "{why}; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
-    ))
-}
+/// #2838: why auto mode restarts no pane whose turn ended in an error, with the rule.
+const ERROR_LEFT: &str =
+    "its turn ended in an error, so background work may still run; auto mode restarts no pane after an error, and m restarts it by hand";
 
 /// #2673: why auto mode's restart left a pane ([`draft_why`]), with the rule.
 fn draft_left(read: Option<&str>) -> String {
     format!(
         "{}; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand",
-        draft_why(read, None)
+        draft_why(read, Some(State::Done.as_str()))
     )
 }
 

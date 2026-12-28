@@ -555,7 +555,9 @@ runs inherits the pane's `TMUX_PANE` and loads the mod too, so without the gate
 its `loaded` would name itself on the pane and its `held` would drop the pane's
 bill. Under such a claude each word writes nothing, prints `agent-state
 account-mod: a nested claude marks nothing on the pane it inherited, so <word>
-was not written` and exits 3. The mod in that claude then runs no more marks
+was not written` and exits 3. So does each word of a claude that a restart or an account switch
+replaced, with `a restart put another claude in <pane>` (#3070): the gate prints the test that each
+tmux call of `account-mod` starts with, and tmux drops the call when it fails. The mod in that claude then runs no more marks
 for the pane and says nothing of its own for it: its `loaded` is not tried
 again, and its `held` reads no bill again and says no bill dropped. Its
 requests still go on the account the pane is billed to, as the pane's own do,
@@ -685,7 +687,7 @@ names the mark's first word and its option, never the account or the why:
   `CLAUDE_PID` it cannot name a claude by (#2646), the line of any word for a
   board it cannot run or a launch gate that fails, with the fix where there is
   one (#2797), or bash's own error when its source of `lib/pane.sh` or
-  `lib/tui.sh` fails. Its exit 3, a nested claude's, is said nowhere by the
+  `lib/tui.sh` fails. Its exit 3, a nested or a replaced claude's, is said nowhere by the
   mod (above). `held`'s exits 1 and 4, its `lib/tmpdir.sh` line among them,
   are in the paragraph on `held` above.
 - A `loaded` write whose `$.process.hookEnv()` rejects, which it does when it
