@@ -447,7 +447,7 @@ fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> 
     }
     if !loaded {
         return Err(format!(
-            "its claude showed no account mod in {} s, so it is not billed to {to} again and runs on its login {login}. m switches it",
+            "it runs on its login {login}, not on {to}: its claude showed no account mod in {} s. m switches it",
             MOD_WAIT.as_secs()
         ));
     }
@@ -457,7 +457,7 @@ fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> 
     match crate::layout::pane_read("bill read", pane, data::clean_option!("@cockpit_bill")) {
         Ok(Some(now)) if !now.is_empty() => Ok(format!(", billed to {now} by a switch since")),
         Ok(Some(_)) => Err(format!(
-            "another claude runs there now, so it is not billed to {to} again and runs on its login {login}. m switches it"
+            "it runs on its login {login}, not on {to}: another claude is there now. m switches it"
         )),
         Ok(None) => Err(gone()),
         Err(why) => Err(format!("which account it is billed to is not known: {why}")),
