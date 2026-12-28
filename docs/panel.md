@@ -1230,13 +1230,14 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft and its cursor, the output type, the model, the explore toggle
+- **Kept with the work:** the draft, with the cursor at its end, the output type, the model, the explore toggle
   (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, the model the call went to and why.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
-  an info note, `back where you left it`. The draft, a result or a step waits
-  for its key. The first view gets the 800 ms tap guard of a steps resume,
+  an info note, `back where you left it`. The draft or an answer waits
+  for its key. A result the panel wrote and a list of steps are not kept here: they are in the
+  [History](#the-history-of-written-prompts). The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc at Home, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
