@@ -263,13 +263,13 @@ never deletes it and leaves it out.
 ## Templates
 
 A template is a prompt with named places, for the values that differ between
-projects. `^T` on an entry of the History opens a form on its text. No model is
-called until you press `p`. The folder the entry was written in is proposed as the first place, when
-the text holds it. You add the others.
+projects. [Reuse it](#reuse-it) has Claude find them. `^T` on an entry of
+the History opens a form on its text to do it by hand, with no model. The folder the
+entry was written in is proposed as the first place, when the text holds it. You add
+the others.
 
 - `a` adds a place: type the words as the text has them, which is shown under the box. `Enter`
   then goes on to its name, its question and its default.
-- `p` [asks the model](#asking-the-model-for-the-values) for the values.
 - `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
   drops it.
 - `Tab` shows the text, each place as `<<its name>>`.
@@ -327,30 +327,34 @@ changed meanwhile. When
 work is already kept for the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 
-### Asking the model for the values
+### Reuse it
 
-`p` in the form of a new template makes one `claude -p` call, which costs money. A line
-in the form says before that what goes out and to which model: the one you
-picked with `^N` in Compose, else the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
+"Reuse it" on a written text, or on one opened from the History, asks Claude what changes
+from use to use. It makes one `claude -p` call, which costs money. The line under the button
+says before that what goes out and to which model: the one you picked with `^N` in Compose, else
+the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
-- It sends the entry's text and the folder it was written in, and nothing else: no
-  screen, no file, no question or answer. The call has no tools.
-- Secrets in both are replaced by `[hidden]` first, by the panel's own rules for them. A
-  secret of a shape those rules do not know goes out as it is, as in every call of the
-  panel. Read the text first when it may hold one.
-- The values it finds join the list ticked, at most 12 for one `p`. Yours stay as they
-  are. Nothing is saved before `^S`.
-- The panel cuts the places from the entry's own text. A value that the text does not hold as a
-  whole word, one with a secret, one whose name is not allowed or is taken, one that would take
-  every place of a value in your list, and one with every place taken by another value there are left
-  out, and a line says how many.
-- `Esc` ends the call and goes back to the form, and closing the panel ends it too. A `p` held
-  down through the call does not start a second one. It gives up after 60 s. A text over 64 KB is not sent.
-- It works only before the first save, so an edit of a saved template does not offer it. `a`
-  adds a place there.
+- It sends the text, and the folder, project and branch it was written in. No screen and no
+  file goes along, and the call has no tools. Secrets are replaced by `[hidden]` first. A
+  secret of a shape the panel does not know goes out as it is. A text over 64 KB is not sent.
+- Claude replies with changes, never with a new text, and the panel makes them. Every word
+  that no change names stays as you wrote it.
+- **Differs each time** lists the words that become a place, whole and at most five. Each `[hidden]` is
+  one more place, which can't be taken back, as a secret is never saved.
+- **New wording** lists words about one project that are replaced or go. Read these: the panel
+  can't tell whether they are right.
+- `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
+- A change that does not fit your text is left out, and the screen says which and why. So is a
+  place that goes on past the end of a sentence or a line, as a rule could go with it.
+- "Next: name it" and "Add a place" open the form above. `^S` there saves a new template, and
+  your text stays as it is.
+- `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
+  off, nothing is changed and `Enter` tries again.
+- `Esc` on the changes asks before it drops them. A panel that closes keeps them, also from the
+  form that names them.
 
-Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/template.txt`, or under
-`$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/template.txt`.
+Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
+`$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
 
 ### Filling in a template
 
@@ -1348,7 +1352,8 @@ then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `form`, the template form, when the view is one; `fill`, the
+the draft back; `form`, the template form, when the view is one; `reuse`, a text's
+changes with Claude's reply and those taken back, when the view shows them or is their form; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
 boxes or the text they made; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or

@@ -192,7 +192,7 @@ pub static ALL: [Setting; 70] = [
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and the values of a template have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
+    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
@@ -430,7 +430,7 @@ pub const SHOWN: [Shown; 36] = [
     fixed("Explain at high effort", || caps(app::EXPLAIN_DEEP_BUDGET_USD, app::EXPLAIN_DEEP_TIMEOUT), "The same, for the efforts high, xhigh and max."),
     fixed("Question about code", || caps(ask::BUDGET_USD, ask::TIMEOUT), "The same, for a question from the file viewer."),
     fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),
-    fixed("Filling in a template", || format!("{} s", app::VALUES_TIMEOUT.as_secs()), "How long the panel's call for a template's values may take."),
+    fixed("Making a text reusable", || format!("{} s", app::REUSE_TIMEOUT.as_secs()), "How long the panel's call for \"Reuse it\" may take."),
     fixed("Panel text", || format!("{} characters", app::MAX_DRAFT), "The longest text you can type in the panel."),
     fixed("Hidden panel", || format!("{} hours", crate::panel::action::HIDE_AGE / 3600), "How long a panel you hid keeps its text."),
     fixed("File viewer", || mib(crate::mdview::MAX_FILE), "The largest file it opens."),

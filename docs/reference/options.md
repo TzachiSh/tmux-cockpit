@@ -96,7 +96,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_panel_mode` | `auto` | **Panel layout.** Pc has keys, tablet has places to tap. Auto is tablet under Termux. | auto, pc or tablet | after a reload |
 | `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. | low (an explanation reads no files), medium, high, xhigh or max | at the next panel |
 | `@cockpit_panel_model` | `auto` | **Panel model.** The model the panel starts on. ^N in the panel picks another. | auto (haiku or sonnet, by the kind of call), haiku, sonnet or opus | at the next panel |
-| `@cockpit_panel_timeout` | `120` | **Panel time limit.** The seconds a panel call may take. A call that reads files, a question about code and the values of a template have fixed limits of their own. | a whole number from 1 to 3600 | at the next panel |
+| `@cockpit_panel_timeout` | `120` | **Panel time limit.** The seconds a panel call may take. A call that reads files, a question about code and "Reuse it" have fixed limits of their own. | a whole number from 1 to 3600 | at the next panel |
 | `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
 
 ### Accounts
@@ -186,7 +186,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
 | `@cockpit_panel_effort` | `medium` | the panel's `claude -p --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Read by `scripts/cockpit-panel` at each open, so setting it needs no reload, and handed to the binary as `COCKPIT_PANEL_EFFORT`. It also picks how much a local Explain reads. Which levels a model takes depends on the model |
 | `@cockpit_panel_model` | `auto` | the model the panel starts on: `auto`, `haiku`, `sonnet` or `opus`. `auto` is the panel's own rule by the kind of call, and `^N` in Compose picks another. Read when the panel opens. With any other value the panel makes no call and names the option |
-| `@cockpit_panel_timeout` | `120` | seconds before the panel kills its `claude -p` call, from 1 to 3600. Read when the panel opens. With any other value the panel makes no call and names the option. It does not change the calls with a time of their own: a question about code (300 s), a write that explores the folder first (90 s), an Explain that reads the folder (90 s at medium effort, 300 s above it) and the values of a template (60 s) |
+| `@cockpit_panel_timeout` | `120` | seconds before the panel kills its `claude -p` call, from 1 to 3600. Read when the panel opens. With any other value the panel makes no call and names the option. It does not change the calls with a time of their own: a question about code (300 s), a write that explores the folder first (90 s), an Explain that reads the folder (90 s at medium effort, 300 s above it) and "Reuse it" (60 s) |
 | `@cockpit_panel_history_keep` | `50` | how many of the newest [written prompts](../panel.md#the-history-of-written-prompts) the panel keeps. Read when the panel opens. A value that is not a whole number of 1 or more deletes nothing, and the panel says so |
 | `@cockpit_md_view` | `on` | `cockpit-tui view` shows markdown rendered, and code and other text files numbered, and highlighted when the language is known. With `off`, a clicked file and the file browser's `↵` go to the editor instead, for every file. Read by `scripts/tmux-open-path` at the click |
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
@@ -211,7 +211,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
-`@cockpit_titled` (the session cockpit gave a name inside Claude Code last, and that name, #3151),
+`@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
