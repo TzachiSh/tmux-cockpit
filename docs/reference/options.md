@@ -26,6 +26,7 @@ hand:
 
 - Each load of the plugin reads it before any option, so a change in the file counts after `prefix R`. A line
   below `run-shell` in `tmux.conf` still wins.
+- A colour set by tmux alone, as with `tmux set -g @thm_bg`, reaches the bar and the borders at the next `prefix R`.
 - A `set` or `reset` also gives every other saved value its place again, as a load does. A second tmux server
   gets the change at its next load.
 - Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
