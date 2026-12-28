@@ -524,7 +524,7 @@ impl Screen {
         let fine = super::ALL.iter().filter(|s| !self.wrong.iter().any(|f| f.option == s.option));
         let s = if n == 1 { "" } else { "s" };
         self.said = Some(Ok(format!("{n} problem{s}, {} settings are fine.", fine.count())));
-        self.go_into(&[PROBLEMS.name]);
+        self.go_into(PROBLEMS.name);
         self.go_back(&("", PROBLEMS.name.into()));
         self.light_check();
     }
@@ -535,10 +535,10 @@ impl Screen {
         self.light(at.unwrap_or(0));
     }
 
-    /// The whole tree again, with these groups open.
-    fn go_into(&mut self, groups: &[&'static str]) {
+    /// The whole tree again, with this group open.
+    fn go_into(&mut self, group: &'static str) {
         self.pick.query.clear();
-        self.open = [groups.first().copied(), groups.get(1).copied()];
+        self.open = [Some(group), None];
         self.opened = true;
         self.list();
     }
@@ -573,8 +573,8 @@ impl Screen {
         match &self.view {
             // the box shows the value of now, and what it saves is no longer what the misspelt option has
             View::Command(s, text, _) if done.is_err() => self.show(View::Box(s, text.clone(), text.len(), None)),
-            // the list of a reset of all is of the values from before
-            View::All(_) => self.show(View::List),
+            // what these show, and what their buttons say, is from before
+            View::All(_) | View::Both(_) => self.show(View::List),
             _ if done.is_ok() => self.show(View::List),
             _ => {}
         }

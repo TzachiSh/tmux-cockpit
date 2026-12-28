@@ -277,6 +277,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
+| settings | `tmux's mouse and window names are named when they are off, the names only while cockpit gives them` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
