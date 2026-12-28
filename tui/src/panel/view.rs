@@ -1261,7 +1261,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let src = from.iter().map(|s| s.width()).max().unwrap_or(0) + 2;
             // three columns, or the answer under its question with little room
             let beside = w >= ask + VALUE + src;
-            let room = if beside { w - ask - src } else { w };
+            // on a wide window the marks stay near the answers
+            let room = if beside { (w - ask - src).min(60) } else { w };
             for (i, l) in f.boxes.all.iter().enumerate() {
                 let here = f.boxes.on() == Some(i);
                 let st = if here { Style::new().fg(th.accent) } else { label };
@@ -1276,7 +1277,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                         let gap = " ".repeat(ask - asks.width());
                         r.spans.insert(0, Span::styled(format!("{asks}{gap}"), st));
                     }
-                    let gap = (w + 2).saturating_sub(src + rows[0].width());
+                    let gap = (ask + room + 2).saturating_sub(rows[0].width());
                     rows[0].push_span(Span::styled(format!("{}{}", " ".repeat(gap), from[i]), meta));
                 } else {
                     let asks = many(&format!("{} {d} {}", l.label, from[i]), w, "", st);
