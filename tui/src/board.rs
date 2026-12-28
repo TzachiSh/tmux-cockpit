@@ -1718,8 +1718,8 @@ fn pane_word(p: &Pane) -> &'static str {
 
 /// D7: every space-separated term is a substring, ignoring case, of one of
 /// the session, the window index, the window name, the title, the bound job a
-/// viewer row draws in its place (#460), the pane's name (#1409), its project, folder and worktree (#3064), the state word,
-/// the message or doing line, or a subagent's type or description (#313). An empty
+/// viewer row draws in its place (#460), the pane's name (#1409), its project, folder and worktree
+/// (#3064), the state word, the message or doing line, or a subagent's type or description (#313). An empty
 /// filter matches everything.
 pub fn find_match(p: &Pane, filter: &str) -> bool {
     let word = pane_word(p);
@@ -2397,8 +2397,8 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 /// The list row's extra cells (#253), drawn between the message and the age:
 /// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
 /// branch (the review mark is the leading column's). `room` is the width they may take, which
-/// `agent_row` sizes so the name keeps its own width and the message [`MSG_MIN`]. A cell that does not fit is dropped, with
-/// every cell to its right. The branch cell is [`loc_cell`]'s. A row with no loc,
+/// `agent_row` sizes so the name keeps its own width and the message [`MSG_MIN`]. A cell that does
+/// not fit is dropped, with every cell to its right. The branch cell is [`loc_cell`]'s. A row with no loc,
 /// `no repo`, [`facts::UNRESOLVED`] (#2094), [`facts::GIT_SLOW`] (#2363) while
 /// rev-parse has not answered, [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
 /// its limit, or [`facts::GIT_UNWAITED`] (#2459) when its wait failed, has none. A blank
