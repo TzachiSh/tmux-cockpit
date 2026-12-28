@@ -2667,9 +2667,9 @@ const FIELDS: &str = concat!(
     // #3009: AgentCmd the command tmux named the pane by when a claude's hooks wrote what it holds.
     // Last, so no reader of Subs to ClaudePid moves.
     concat!("\u{1f}", clean_option!("@cockpit_agent_cmd")),
-    // #3064: RoleBy, 1 when an agent set Role ([`crate::name::BY`]), for a layout save. Last, so no
-    // reader of Subs to AgentCmd moves.
-    "\u{1f}#{?#{@cockpit_role_by},1,}",
+    // #3064: RoleBy, 1 when an agent set Role ([`crate::name::BY`]) and 2 when cockpit gave it (#3112), for a
+    // layout save. Last, so no reader of Subs to AgentCmd moves.
+    "\u{1f}#{?#{@cockpit_role_by},#{?#{@cockpit_role_auto},2,1},}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
     // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
@@ -2681,6 +2681,8 @@ const FIELDS: &str = concat!(
     // #3064: Beside, 1 for a pane behind the active one of a window tmux names: Name then says what the active
     // one is, not this one. Last, so no reader of Subs to Panel moves.
     "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
+    // #3112: DescAuto, 1 when cockpit gave Desc, for a layout save. Last, so no reader of Subs to Beside moves.
+    "\u{1f}#{?#{@cockpit_desc_auto},1,}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2742,6 +2744,7 @@ pub enum Field {
     Restarting,
     Panel,
     Beside,
+    DescAuto,
 }
 
 impl Field {
@@ -2751,7 +2754,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Beside.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::DescAuto.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3398,11 +3401,11 @@ pub struct LayoutPane {
     /// marked the dir unseen, as they do for a dir with a control character
     /// (docs/reference/states.md). [`session_cfg`] decides it (#2003).
     pub cfg: Option<String>,
-    /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
+    /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it, empty for one cockpit gave (#3112)
     pub role: String,
     /// #3064: an agent set `role`, not the user
     pub role_agent: bool,
-    /// #3064: its description, empty when it has none
+    /// #3064: its description, empty when it has none or cockpit gave it (#3112)
     pub desc: String,
     /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
     /// unset
@@ -3539,9 +3542,14 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         other_named,
         apart,
         cfg,
-        role: role_of(f),
-        role_agent: !f[Field::RoleBy.i()].is_empty(),
-        desc: f[Field::Desc.i()].into(),
+        // cockpit's own are left out: a restore could not tell them from the claude's (#3112)
+        role: if f[Field::RoleBy.i()] == "2" { String::new() } else { role_of(f) },
+        role_agent: f[Field::RoleBy.i()] == "1",
+        desc: if f[Field::DescAuto.i()].is_empty() {
+            f[Field::Desc.i()].into()
+        } else {
+            String::new()
+        },
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
     })
 }

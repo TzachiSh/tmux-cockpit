@@ -71,8 +71,9 @@ pub(crate) use review::queued;
 /// or took off the name an agent gave the pane, and said it in the start note (#3064). It was 13 until
 /// it did so with the pane's description too, and a prompt after a branch change said so (#3064). It was
 /// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627). It was
-/// 15 until `launch` printed the test that agent-state's own writes start with (#3070).
-pub const ABI: u32 = 16;
+/// 15 until `launch` printed the test that agent-state's own writes start with (#3070), and 16 until `session` asked
+/// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112).
+pub const ABI: u32 = 17;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
