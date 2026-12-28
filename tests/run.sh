@@ -1517,7 +1517,7 @@ LOG="$ETMUX/log"
 : > "$LOG"
 env COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
     CLICK_LINE="it's.txt:12" \
-    OPEN_EDITOR=nvim "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+    OPEN_EDITOR=nvim "$DIR/scripts/tmux-open-path" --pick c1 %1 %1 </dev/null >/dev/null 2>&1
 cmd=$(sed -n 's/^NEWWIN //p' "$LOG")
 if eval "set -- $cmd" 2>/dev/null; then
     is "a quote in the name reaches the editor intact" "$EQ/it's.txt" "${*: -1}"
@@ -3982,18 +3982,20 @@ ph_gone "$PHB"
 # act on the pane it is for, and closing it leaves that pane.
 "$TMUX_REAL" -L "$PH" set-environment -g XDG_STATE_HOME "$PHD/state" \; \
     set-environment -g COCKPIT_LOG "$PHD/tui.log"
-for i in 1 2; do
+ph_new() {
     "$TMUX_REAL" -L "$PH" run-shell \
-        "$PHENV $(tq "$DIR/scripts/cockpit-panel") --open -p $PHA -c ph-client >/dev/null 2>&1"
-done
-is "#3062: two presses open one panel, floating over its pane, and keys act on that pane" "$PHA 1 $PHA" \
+        "$PHENV $(tq "$DIR/scripts/cockpit-panel") --open -p $1 -c ph-client >/dev/null 2>&1"
+}
+ph_new "$PHA"; ph_new "$PHA"
+ph_new "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' -F '#{pane_id}')"
+is "#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel" "$PHA 1 $PHA" \
     "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
         -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
 PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
     "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
-unset -f ph_open ph_gone ph_cap
+unset -f ph_open ph_new ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi
 
@@ -4207,10 +4209,10 @@ asw_mark '0 own'
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-feed "$aswp $(( $(date +%s) / 60 * 60 ))_100_$(( $(date +%s) + 3600 ))_-_-"$'\n' \
+feed '{"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
         TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
-        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" acct-note >/dev/null 2>&1
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \
@@ -5999,7 +6001,7 @@ OXP=$("$TMUX_REAL" -L "$OX" list-panes -t t -F '#{pane_id}')
 "$TMUX_REAL" -L "$OX" set -g @cockpit_editor true
 "$TMUX_REAL" -L "$OX" set -g remain-on-exit on    # the editor (true) exits at once
 "$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "error in $oxf:3"
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 until_out '*.txt' "$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}'
 sleep 0.5    # a #() job, had one started, runs in the background
 is "a click opens a window named for the file, literally, and nothing in the name ran" \
@@ -6023,9 +6025,9 @@ chmod +x "$OXD/bin/tmux" "$OXD/bin/code"
 "$TMUX_REAL" -L "$OX" set-environment -g PATH "$OXD/bin:$PATH"
 "$TMUX_REAL" -L "$OX" set -gu @cockpit_editor
 "$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "see $oxm"
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 "$TMUX_REAL" -L "$OX" set -g @cockpit_md_view off
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 until_out '?*' cat "$OXD/code.argv" >/dev/null
 sleep 0.5    # a #() job, had one started, runs in the background
 oxt=$(sed 's/##//g' "$OXD/title" 2>/dev/null)

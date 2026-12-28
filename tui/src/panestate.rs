@@ -79,7 +79,7 @@ const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
 /// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
 const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
 /// The gauge cells the bar's tab budget takes off.
-const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
+pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
 
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {

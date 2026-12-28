@@ -539,24 +539,37 @@ fn job_state(s: &str) -> State {
     }
 }
 
-/// The session id of the last job marker on `screen`, a capture-pane -e: an OSC 8 link start
-/// (`ESC ] 8 ; params ; cockpit-job:<id>`) whose id, 1 to 64 of `[A-Za-z0-9_-]` (lib/job.sh's
-/// SID_RE), ends at any other byte or the end. lib/job.sh's job_mark writes it. The bare text
-/// names nothing.
+/// The job marker's link (#2255), before its session id.
+const TAG: &str = "cockpit-job:";
+
+/// The bytes at the start of `s` that a marker's session id can hold, `[A-Za-z0-9_-]`, when there are
+/// 1 to 64 of them: it goes into a terminal and a path.
+fn job_id(s: &str) -> Option<&str> {
+    let id_char = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-';
+    let n = s.bytes().take_while(id_char).count();
+    (1..=64).contains(&n).then(|| &s[..n])
+}
+
+/// The marker a background worker's status line prints for its session `id`, or none for an id that
+/// is not [`job_id`] whole: an OSC 8 link on one `·`. ST (ESC \) ends each sequence, as the OSC 8 spec
+/// asks (<https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda>, "The escape sequence").
+pub(crate) fn job_mark(id: &str) -> Option<String> {
+    (job_id(id)? == id).then(|| format!("\x1b]8;;{TAG}{id}\x1b\\·\x1b]8;;\x1b\\"))
+}
+
+/// The session id of the last job marker ([`job_mark`]) on `screen`, a capture-pane -e: an OSC 8 link
+/// start (`ESC ] 8 ; params ; cockpit-job:<id>`) whose id ([`job_id`]) ends at any other byte or the
+/// end. The bare text names nothing.
 fn job_seen(screen: &str) -> Option<&str> {
-    const TAG: &str = "cockpit-job:";
-    let id_char = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
     let mut end = screen.len();
     while let Some(at) = screen[..end].rfind(TAG) {
         end = at;
         let head = &screen.as_bytes()[..at];
         let link = head.iter().rposition(|&c| c == 0x1b).map(|e| &head[e..]);
-        if link.is_some_and(|l| l.len() > 4 && l.starts_with(b"\x1b]8;") && l.ends_with(b";")) {
-            let id = &screen[at + TAG.len()..];
-            let n = id.bytes().take_while(|&c| id_char(c)).count();
-            if (1..=64).contains(&n) {
-                return Some(&id[..n]);
-            }
+        if link.is_some_and(|l| l.len() > 4 && l.starts_with(b"\x1b]8;") && l.ends_with(b";"))
+            && let Some(id) = job_id(&screen[at + TAG.len()..])
+        {
+            return Some(id);
         }
     }
     None

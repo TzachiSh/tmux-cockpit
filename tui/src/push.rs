@@ -190,8 +190,10 @@ pub fn watch_pane(pane: String, own: &str) {
 /// first of each open panel, so a panel that was killed leaves none.
 pub fn panel_sign(pane: &str, sign: &str) {
     if let Ok(own) = std::env::var("TMUX_PANE") {
-        crate::data::tmux_set(&["set-option", "-p", "-t", &own, "@cockpit_panel_is", sign]);
-        crate::data::tmux_set(&["set-option", "-p", "-t", pane, "@cockpit_panel", sign]);
+        let mut args = crate::data::twice_q(&own, &[("@cockpit_panel_is", Some(sign))]);
+        args.push(";");
+        args.extend(crate::data::twice_q(pane, &[("@cockpit_panel", Some(sign))]));
+        crate::data::tmux_set(&args);
     }
 }
 

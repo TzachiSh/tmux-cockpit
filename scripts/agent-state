@@ -59,7 +59,7 @@
 #                                          cockpit-tui's hook has run-shell run at a turn's end,
 #                                          done or error (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
-#                                          acct-note has run-shell run when the account closes
+#                                          the status line has run-shell run when the account closes
 #          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>
 #                                          what the account mod saw (#1817); also draft 0|1|-,
 #                                          its draft mark (#2673)
@@ -198,7 +198,7 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # it. It runs cockpit-tui's accounts auto
 # with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0, as
 # nothing reads its output or its exit. account-auto-all <account> is the same for each pane on
-# the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
+# the account: cockpit-tui's status line has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
 # account-auto's pane goes through lib/pane.sh's is_pane first (#2530): a value it refuses, %1x
 # too, runs nothing and is said through hook_fault with pane_refusal's line.
@@ -314,7 +314,7 @@ account-mod)
     fi
     # #2797: a claude -p that a turn's Bash runs inherits the pane's TMUX_PANE and loads the mod
     # too, so its marks would land on the pane. Every word first asks cockpit-tui's launch gate
-    # (hook launch, data::acts, #1992), as agent-context does before it writes. A nested claude's
+    # (hook launch, data::acts, #1992). A nested claude's
     # answer (4) writes nothing, says so and exits 3, so the mod does not take the word as
     # written. The board is checked first, as #1899 asks, and a gate that fails is said through
     # tui_failed.
