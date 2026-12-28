@@ -17,8 +17,6 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
   parsing.
 - **No mouse on the board, and on the panel only in tablet mode,** which turns it
   off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
-  The one exception is the click on the panel's `x copy` in PC mode, in a popup with `mouse on`,
-  where tmux has the mouse already (`COCKPIT_PANEL_CLICK`, #3012).
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage

@@ -68,7 +68,7 @@ pub fn load(file: &Path, a: u32, b: u32) -> Result<AskCode, String> {
 
 /// [`load`], with `home` as the home folder. Each line is cleaned as a send is
 /// and redacted before and after (`redact::redact_clean`), before it is
-/// numbered or cut, so a key at the cap is hidden whole and the ^Z state holds
+/// numbered or cut, so a key at the cap is hidden whole and the kept state holds
 /// no secret; a key's PEM body is hidden line by line, from the file's start.
 pub fn load_in(file: &Path, a: u32, b: u32, home: Option<&Path>) -> Result<AskCode, String> {
     let r = Ref::new(file, Some((a, b)), None).map_err(|e| e.to_string())?;

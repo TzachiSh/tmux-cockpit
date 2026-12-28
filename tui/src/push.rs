@@ -224,11 +224,17 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
 
 /// `sign` on the panel's own pane and on the pane it is for, whose border and board row show it: true when
 /// tmux took it. As any pane closes, cockpit.tmux writes the second one again from the first of each open
-/// panel, so a panel that was killed leaves none.
+/// panel, so a panel that was killed leaves none. A write that lands after that sets nothing: tmux itself
+/// asks whether the panel's own pane is there, twice as [`twice_q`](crate::data::twice_q) sets twice.
 fn write_sign(own: &str, pane: &str, sign: &str) -> bool {
+    let (here, set) = (
+        format!("#{{==:#{{pane_id}},{own}}}"),
+        format!("set-option -pq -t {pane} @cockpit_panel {sign}"),
+    );
     let mut args = crate::data::twice_q(own, &[("@cockpit_panel_is", Some(sign))]);
-    args.push(";");
-    args.extend(crate::data::twice_q(pane, &[("@cockpit_panel", Some(sign))]));
+    for _ in 0..2 {
+        args.extend([";", "if-shell", "-F", "-t", own, &here, &set]);
+    }
     crate::data::tmux_write_said(&args).is_ok()
 }
 
