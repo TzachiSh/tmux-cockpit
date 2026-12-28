@@ -376,7 +376,7 @@ pub struct Run {
     pub why: String,
     /// The last turn and log entry were added for the call in flight.
     pub pending_turn: bool,
-    /// The rounds before a best guess or a correction, so a cancelled one can be undone.
+    /// The rounds before a best guess or a change, so a cancelled one can be undone.
     pub guessed_from: Option<usize>,
 }
 

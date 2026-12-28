@@ -501,7 +501,7 @@ impl Work<'_> {
 
 /// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
 /// character in it would act as a key when it is pasted. A write keeps no log, so its turns
-/// are read: a correction, the questions and the answers. `v` is the view it is shown on.
+/// are read: a change, the questions and the answers. `v` is the view it is shown on.
 fn conversation(r: &Run, v: &View) -> String {
     let mut log = r.log.clone();
     if !r.flow.is_qa() {
