@@ -269,7 +269,8 @@ stale_fix() {
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
 # needs one pane id like %3", the whole line, when workdir has no --set (#2118), or layout's usage
-# when layout has no every (#2255), or state's usage, the whole line, when state has no request
+# when layout has no every (#2255), or "cockpit-tui: settings takes no argument", the whole line, when
+# settings has no check (#3119), or state's usage, the whole line, when state has no request
 # (#2112). Exit 2 alone is not enough: pick also exits 2 when stdout is gone. Wrappers capture
 # stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir,
 # review-gate --concede and tui_failed hand what they read in on /dev/stdin, by a here-string.
@@ -293,6 +294,7 @@ tui_stale() {
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
+            "cockpit-tui: settings takes no argument") return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
             "usage: cockpit-tui layout save "*) return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;

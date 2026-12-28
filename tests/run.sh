@@ -5474,11 +5474,17 @@ $(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
 # the popup's size is judged in bash and in the table
 is "and a popup size is wrong for the check just when bash refuses it" "" "$(
     . "$DIR/scripts/lib/fmt.sh"
-    for v in 100 70% 0 007 % 7a 70%% -5 '7 0' 5.5; do
+    for v in 100 70% 3 2 0 007 3% 2% 100% 101% % 7a 70%% -5 '7 0' 5.5; do
         sek set -g @cockpit_popup_width "$v"
         popup_cells se_n "$v" 100 && a=0 || a=1
         [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
     done)"
+sek set -gu @cockpit_popup_width
+is "a colour is wrong where the bar or the screens do not draw it, and names of an older cockpit give no line" \
+    "thm_fg,thm_needs,thm_surface," "$(
+    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg default \; \
+        set -g @thm_bg_light AliceBlue \; set -g @thm_surface ffffff \; set -g @thm_fg red \; set -g @thm_needs '#fff'
+    se_check | cut -f2 | grep -v '_mode\|trace\|switch\|warn_5h\|_key\|statusbar' | tr -d '@' | sort | tr '\n' ',')"
 # and the agents list by the load
 is "and an agents list is wrong for the check just when the load refuses it" "" "$(
     for v in '^(claude|a.b)$' claude '^()$' '^(a*b)$'; do

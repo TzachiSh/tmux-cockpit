@@ -10,7 +10,7 @@ type Matcher = fn(&str, usize) -> Option<(usize, usize)>;
 /// One pass per pattern, in order, like successive `re.subn` calls: a later
 /// pattern sees the earlier markers, which is why `sk-ant-` goes before `sk-`.
 /// Each has its secret's kind in words, for a warning that must not show the secret.
-const PASSES: [(&str, Matcher); 9] = [
+const PASSES: [(&str, Matcher); 10] = [
     ("a private key", pem),
     ("an Anthropic key", sk_ant),
     ("an API key", sk),
@@ -20,6 +20,8 @@ const PASSES: [(&str, Matcher); 9] = [
     ("a Slack token", slack),
     ("a Coder token", coder),
     ("a value named as a password or token", key_value),
+    // last, on what the others left: it takes one word, which may be the name of the pair behind it
+    ("a value named as a password or token", flag),
 ];
 
 /// The text with every secret replaced, and how many were.
@@ -39,7 +41,7 @@ pub fn kinds(text: &str) -> Vec<&'static str> {
     for (kind, m) in PASSES {
         let mut n = 0;
         s = pass(&s, &mut n, m);
-        if n > 0 {
+        if n > 0 && !found.contains(&kind) {
             found.push(kind);
         }
     }
@@ -249,8 +251,7 @@ fn quoted_len(body: &str, q: char) -> usize {
 /// `bearer x` and `token = x` style pairs: the name stays, the value goes. A key
 /// word starts at a word boundary, after a `_` that joins it to a prefix, or at
 /// a camelCase hump; `=` or `:` must follow it, a closing quote between allowed
-/// (JSON's `"password":`), so `password_hint` and `passwordHint` stay. After a
-/// command's flag, `--password x`, blanks are enough (#3119). A quoted
+/// (JSON's `"password":`), so `password_hint` and `passwordHint` stay. A quoted
 /// value is hidden inside its quotes, whole, to the line's end if unclosed.
 ///
 /// The tradeoff (#593, #600): recall over precision. A name in code that is
@@ -269,15 +270,30 @@ fn key_value(s: &str, i: usize) -> Option<(usize, usize)> {
     } else {
         let j = KEYS.iter().find_map(|k| ci(s, i, k))?;
         let j = if s[j..].starts_with(['"', '\'']) { j + 1 } else { j };
-        let k = skip_ws(s, j);
-        if s[k..].starts_with(['=', ':']) {
-            skip_ws(s, k + 1)
-        } else {
-            let flag = s[..i].rsplit(char::is_whitespace).next().is_some_and(|w| w.starts_with("--"));
-            let k = j + run(s, j, |b| b == b' ');
-            (flag && k > j && !s[k..].starts_with('-')).then_some(k)?
+        let j = skip_ws(s, j);
+        if !s[j..].starts_with(['=', ':']) {
+            return None;
         }
+        skip_ws(s, j + 1)
     };
+    value(s, keep)
+}
+
+/// A command's flag named for a secret, and the word after it: `--db-password x` (#3119). The word stays when
+/// it is a flag itself or already hidden, or when the key word is in a flag's value, as in `--grep=token x`.
+fn flag(s: &str, i: usize) -> Option<(usize, usize)> {
+    let before = s[..i].rsplit(char::is_whitespace).next()?;
+    if !before.starts_with("--") || before.contains('=') || !boundary_before(s, i) && !joined(s, i) && !camel(s, i) {
+        return None;
+    }
+    let j = KEYS.iter().find_map(|k| ci(s, i, k))?;
+    let keep = j + run(s, j, |b| b == b' ');
+    let word = keep > j && !s[keep..].starts_with('-') && !s[keep..].starts_with(HIDDEN);
+    word.then(|| value(s, keep))?
+}
+
+/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret.
+fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
     let (from, to) = match s[keep..].chars().next() {
         // a quoted value: inside its quotes, whole
         Some(q @ ('"' | '\'')) => (keep + 1, keep + 1 + quoted_len(&s[keep + 1..], q)),
