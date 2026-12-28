@@ -476,7 +476,9 @@ With no server it is `skip`. `tm -r` warns of the same before it restores.
 
 A `settings` row names each wrong value of a cockpit option, two keys on one letter and a misspelt
 option (#3119), with the right value beside it. A word that stops every hook fails, and any other
-warns. The board judges them (`cockpit-tui settings check`, [cli.md](reference/cli.md#cockpit-tui-verbs)).
+warns. It also warns of tmux's own `mouse`, `status` and `automatic-rename` when one is off and
+cockpit needs it (#3167). If you keep one off on purpose, the row stays and the exit is 1 or
+higher, and nothing is broken. The board judges them (`cockpit-tui settings check`, [cli.md](reference/cli.md#cockpit-tui-verbs)).
 
 The `poller` row shows why the agent view cannot poll, from `@cockpit_poll_err` (#1738). The
 poller and the hooks keep the reason there, and only the poller's failed reads are also said,
