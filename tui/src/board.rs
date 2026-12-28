@@ -2594,13 +2594,14 @@ fn band(st: Style, sel: bool, th: &Theme) -> Style {
     }
 }
 
-/// #3062: the pane's open panel, and its call: running, answered or failed.
+/// #3062: the pane's open panel, and its call: running, answered, back with a question, or failed.
 fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
     let g = &th.g;
     let (call, c) = match p.panel.as_str() {
         "open" => ("", th.meta),
         "running" => (g.running, th.running),
         "done" => (g.done, th.done),
+        "asks" => ("?", th.needs),
         "error" => (g.error, th.error),
         _ => return None,
     };

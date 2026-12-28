@@ -391,6 +391,8 @@ pub struct App {
     pub reopened: bool,
     /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
     pub closed: bool,
+    /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
+    pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
@@ -552,6 +554,7 @@ impl App {
             reopened: false,
             closed: false,
             unhid: None,
+            watch: None,
             quit: false,
             last_step: None,
             room: 0,
@@ -1285,7 +1288,8 @@ impl App {
         match &self.view {
             _ if self.req.is_some() || self.building.is_some() => "running",
             View::Error { .. } => "error",
-            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::Question { .. } => "done",
+            View::Question { .. } => "asks",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } => "done",
             _ => "open",
         }
     }

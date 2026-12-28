@@ -1802,7 +1802,9 @@ pub fn run(app: &mut App) {
         app.poll();
         if sign != app.sign() {
             sign = app.sign();
-            crate::push::panel_sign(&app.pane, sign);
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Sign(sign));
+            }
         }
         if crate::push::pane_closed() {
             app.pane_closed();
