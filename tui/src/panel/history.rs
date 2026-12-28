@@ -72,7 +72,7 @@ pub fn filled(f: &Fill, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &s
     };
     let one = |(r, a): (&Row, &Answer)| json!({"question": ask(r), "answer": a.text});
     let answers = f.rows().iter().zip(&f.answers).map(one).collect();
-    let request = format!("the template {}, filled in", f.id().title());
+    let request = format!("fill in the template {}", f.id().title());
     record(("template", None, &request), answers, wrote, dir, repo, window)
 }
 
