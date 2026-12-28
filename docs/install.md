@@ -327,7 +327,7 @@ timeout of yours stays. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
 that has none. One that is there stays, and the run says so (#1813). Only
 `scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
-command alone, so `install.sh --check` warns that it cannot tell whether yours runs that
+command alone, so its row in `install.sh --check` is a skip, no fault: it cannot tell whether yours runs that
 script (#2430). If it does not, `install.sh --hooks --wrap-statusline` wraps your own
 (#2115). Its command becomes
 `{ "${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context --pass 3>&4 | {`,
@@ -339,17 +339,18 @@ no fd 3 and reads as your own: put your command back and rerun `--wrap-statuslin
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
-`--check`'s `statusline` row reads the one config folder's `settings.json`: a `statusLine` set in
-a project's settings is not read. A `settings.json.bak`
-is written before the first change (an existing `.bak` is never overwritten). Where
-there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
+`--check`'s `statusline` row reads the config folder's `settings.json`: a `statusLine` set in
+a project's settings is not read. Before each change the run copies the file to
+`settings.json.bak-<date>` and names the copy. Every value of yours stays, but `jq` writes the
+file, so one with other spacing is laid out anew. Where there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
 When `settings.json` is a link, as a dotfiles manager or a second config folder
 makes, the write goes to the file it leads to and the link stays. The merged
 line, and the removed line of either removal below, name that file after the
 link: `(a link to <file>)` (#1819).
-`--hooks --dry-run` previews the merge without writing or creating anything,
-even on a fresh install with no config dir yet. Requires `jq`. Without it, or
+`--hooks --dry-run` names all that the run does, and writes, creates and downloads nothing, even
+on a fresh install with no config dir yet: the links, the `cockpit-tui` it would download or
+build, the diff of `hooks` and `statusLine`, and the `claude` calls for the mod. Requires `jq`. Without it, or
 without Claude Code's settings.json at that path, merge the `hooks` object
 and the `statusLine` from `examples/claude-hooks.json` by hand.
 
@@ -375,9 +376,9 @@ account you leave without hooks gets the hint at each load, as the config dir
 does: no option turns either off.
 
 `install.sh --check` reads the same folders, and reads them when that config
-dir is not there too. After its `hooks` row it gives a `hooks/<name>` row for
-each, read the same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks`
-as its fix, the folder quoted. With a board `--check` cannot use, one
+dir is not there too. After the rows of that dir it gives a `hooks/<name>`, a
+`statusline/<name>` and a `mod/<name>` row for each, read the same way, with
+`CLAUDE_CONFIG_DIR=<folder>` before the command of each fix, the folder quoted. With a board `--check` cannot use, one
 `hooks/accounts` row skips and says why. The list has `TUI_BOUND`, as the
 board's `--version` and `hook --abi` and the doctor's `layout every` have. A
 list with no answer within the bound says no answer came from the account
@@ -389,6 +390,17 @@ with its own hint, and each board on it can list them. Any other list the
 board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
 words. Add account runs `install.sh --hooks` for a folder it makes. For one
 you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
+
+To put one part right and nothing else, add `--only=hooks`, `--only=statusline` or `--only=mod`
+(#3168). Such a run makes no link and downloads nothing, and exits 1 when it could not do its
+part, as with a `tmux-cockpit` marketplace that is not this checkout. `--only=mod` also turns on
+a mod that is off. Its `--dry-run` ends with a line `seen <sum>`, the sum of the `settings.json`
+it read. A run with `--seen=<sum>` writes only while the file is still that one.
+`install.sh --check --entries` is for a program: the `hooks`, `statusline` and `mod` rows of the
+one config folder, each a line of five fields split by tabs, which are the level, the row, what it
+found, the fix, and what a repair takes: `hooks`, `statusline`, `wrap`
+(`--only=statusline --wrap-statusline`), `mod`, or nothing when no run of `install.sh` can put it
+right. It exits 0 whatever the rows say.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
@@ -414,12 +426,12 @@ path, matched whole, and a `statusLine` whose command is `scripts/agent-context`
 there. A wrapped `statusLine` gets your own command back, byte for byte. A matcher
 group left empty and an event left empty are dropped. Other hooks, other keys and key order
 stay. It writes a temp file in
-the same directory and renames it over `settings.json`, after a
-`settings.json.bak-<date>` backup. A missing file, or one with no cockpit
+the same directory and renames it over `settings.json`, after a copy to
+`settings.json.bak-<date>`, as the merge does. A missing file, or one with no cockpit
 hooks or statusLine, is a no-op that says so. A file that is not valid JSON, or that does not
 hold one JSON value (an empty file, or two values in a row), is refused and left unchanged, by
 `--hooks` as well (#2079).
-`--dry-run` with either prints the diff. `install.sh --hooks` adds
+`--dry-run` with either names the links it would remove and prints the diff. `install.sh --hooks` adds
 them back identically. Both also remove the mod, when its marketplace is this
 checkout.
 

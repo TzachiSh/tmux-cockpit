@@ -948,7 +948,9 @@ names no kind may be this checkout or not: `install.sh` prints a FAILED line, ru
 other `claude` call and exits 1, here and in the two removals below (#2134). To move the mod
 to this checkout, run `install.sh --uninstall --hooks` from the other one, or
 `claude plugin marketplace remove tmux-cockpit`, first. With no `claude` on
-PATH, `install.sh` says so and skips the mod. A failed call prints a FAILED
+PATH, `install.sh` says so and skips the mod. `install.sh --hooks --only=mod` makes these calls
+alone, runs `claude plugin enable` for a mod that is off, and exits 1 where a plain `--hooks`
+skips the mod (#3168). A failed call prints a FAILED
 line naming the command, and `install.sh` exits 1. `--dry-run` runs no
 `claude` and prints the calls it would make. Each call runs without
 `TMUX_PANE`: a `claude plugin` call can fire the SessionEnd hooks, and their

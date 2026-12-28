@@ -2025,6 +2025,27 @@ is "the user's other settings are untouched" "opus" \
 before=$(cat "$HK/.claude/settings.json")
 HOME="$HK" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "a second run changes nothing (idempotent)" "$before" "$(cat "$HK/.claude/settings.json")"
+# #3168: one part put right alone, from the file the preview read.
+mkdir -p "$HK/no"
+printf '#!/bin/sh\necho ran >> "%s/claude-ran"\n' "$HK" > "$HK/no/claude" && chmod +x "$HK/no/claude"
+hko() {
+    HOME="$HK" XDG_BIN_HOME="$HK/only" PATH="$HK/no:$PATH" \
+        "$DIR/install.sh" --hooks --only=hooks "$@" 2>/dev/null
+}
+jq 'del(.hooks.SessionEnd, .statusLine)' "$HK/.claude/settings.json" > "$HK/cut"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hk_seen=$(hko --dry-run | sed -n 's/^seen  *//p')
+jq '.model = "sonnet"' "$HK/cut" > "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks --seen writes nothing in a file that changed since the preview" "1|sonnet false" \
+   "$?|$(jq -r '"\(.model) \(.hooks | has("SessionEnd"))"' "$HK/.claude/settings.json")"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks puts back the missing hook alone, with no link, status line or mod" \
+   "0|$(jq -S 'del(.statusLine)' <<< "$before")|" \
+   "$?|$(jq -S . "$HK/.claude/settings.json")|$(ls -d "$HK/only" "$HK/claude-ran" 2>/dev/null)"
+unset -f hko
+unset hk_seen
 
 # M5: a dangling settings.json symlink used to pass the file-exists guard,
 # and the seed write followed it -- writing outside ~/.claude entirely, at

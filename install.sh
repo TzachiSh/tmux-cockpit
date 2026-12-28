@@ -9,6 +9,11 @@
 #                                     the cockpit-events mod (docs/mod.md)
 #   ./install.sh --hooks --wrap-statusline [--dry-run]  the same, and a statusLine of the user's own
 #                                     runs after cockpit's agent-context, on its stdout (#2115)
+#   ./install.sh --hooks --only=<hooks|statusline|mod> [--dry-run | --seen=<sum>]  that part alone:
+#                                     no link, no download. --seen: stop when settings.json is not
+#                                     the one whose sum the dry run printed (#3168)
+#   ./install.sh --check --entries    the doctor's hooks, statusline and mod rows for the one Claude
+#                                     folder, by tabs: level, row, found, fix, the part a repair takes
 #   ./install.sh --uninstall --hooks [--dry-run]  also remove exactly what --hooks added
 #   ./install.sh --hooks --remove [--dry-run]     remove only what --hooks added, keep the links
 set -uo pipefail
@@ -30,9 +35,11 @@ COMMANDS=(tm tmux-branch tmux-open-path)
 
 USAGE='usage: install.sh [--check] [--uninstall] [--hooks [--dry-run]]
        install.sh --hooks --wrap-statusline [--dry-run]  also wrap your own statusLine
+       install.sh --hooks --only=<hooks|statusline|mod> [--dry-run | --seen=<sum>]  that part alone
+       install.sh --check --entries                 what --check says of these three, by tabs
        install.sh --uninstall --hooks [--dry-run]   also drop cockpit'"'"'s hooks, statusLine and mod
        install.sh --hooks --remove [--dry-run]      drop only what --hooks added, keep the links'
-uninstall=0; hooks=0; dry=0; check=0; remove=0; wrap=0; links=1
+uninstall=0; hooks=0; dry=0; check=0; remove=0; wrap=0; links=1; only=''; seen=''; entries=0
 for a in "$@"; do case "$a" in
     "") ;;
     -h|--help) printf '%s\n' "$USAGE"; exit 0 ;;
@@ -42,6 +49,9 @@ for a in "$@"; do case "$a" in
     --hooks)     hooks=1 ;;
     --wrap-statusline) wrap=1 ;;
     --dry-run)   dry=1 ;;
+    --only=hooks|--only=statusline|--only=mod) only=${a#*=} ;;
+    --seen=?*)   seen=${a#*=} ;;
+    --entries)   entries=1 ;;
     *) printf 'unknown option: %s\n\n%s\n' "$a" "$USAGE" >&2; exit 2 ;;
 esac; done
 # Flag combinations that would silently ignore one half are refused.
@@ -56,6 +66,15 @@ esac; done
     exit 2; }
 # --hooks --remove: the hook removal below, with the links left alone.
 [ "$remove" -eq 1 ] && { uninstall=1; links=0; }
+# --only: the merge below for that part, with no link and no download.
+[ -n "$only" ] && links=0
+[ "$entries" -eq 1 ] && [ "$check" -eq 0 ] && { printf -- '--entries needs --check\n' >&2; exit 2; }
+[ -n "$only" ] && [ "$hooks$uninstall$remove" != 100 ] && {
+    printf -- '--only goes with a --hooks merge\n' >&2; exit 2; }
+[ "$wrap" -eq 1 ] && [ -n "$only" ] && [ "$only" != statusline ] && {
+    printf -- '--wrap-statusline changes the statusLine, not the %s\n' "$only" >&2; exit 2; }
+[ -n "$seen" ] && { [ -z "$only" ] || [ "$dry" -eq 1 ]; } && {
+    printf -- '--seen goes with --only and a write\n' >&2; exit 2; }
 [ "$dry" -eq 1 ] && [ "$hooks" -eq 0 ] && { printf -- '--dry-run needs --hooks\n' >&2; exit 2; }
 
 
@@ -80,8 +99,15 @@ esac; done
 # The exit is the worst row: 0 ok or skip, 1 warn, 2 fail. skip is 0 because a
 # bare shell cannot answer some rows.
 worst=0
-row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
+# Under --entries a row goes to a program, which also reads the last field: what --only takes to put
+# the row right, wrap for --only=statusline --wrap-statusline, or nothing when no run of this can.
+row() {                       # row <ok|skip|warn|fail> <what> <found> [fix] [hooks|statusline|wrap|mod]
     local m
+    if [ "$entries" -eq 1 ]; then
+        m=$(printf '%s\n' "$2" "$3" "${4:-}" | tr '\t' ' ' | paste -s -d '\t' -)
+        printf '%s\t%s\t%s\n' "$1" "$m" "${5:-}"
+        return
+    fi
     case "$1" in
         ok)   m='  ok  ' ;;
         skip) m=' skip ' ;;
@@ -117,11 +143,11 @@ hooks_row() {                 # hooks_row <row> <prefix>
     case "$ch_rc:${ch_n:-0}" in
         3:*) row fail "$1" "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
         6:*) row fail "$1" "$ch_set $one" 'keep one JSON object in it' ;;
-        0:0) row warn "$1" "0 cockpit hooks merged${ch_old:+, retired: $ch_old}" "$2install.sh --hooks" ;;
+        0:0) row warn "$1" "0 cockpit hooks merged${ch_old:+, retired: $ch_old}" "$2install.sh --hooks" hooks ;;
         0:*) hkmsg="$ch_n cockpit hooks merged${ch_lack:+, none for: $ch_lack}"
              hkmsg="$hkmsg${ch_old:+, retired: $ch_old}"
              if [ -z "$ch_lack$ch_old" ]; then row ok "$1" "$hkmsg"
-             else row warn "$1" "$hkmsg" "re-run $2install.sh --hooks"
+             else row warn "$1" "$hkmsg" "re-run $2install.sh --hooks" hooks
              fi ;;
         *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$ch_ex" \
                   "$ours_jq"' $ex[0] | example_ok' >/dev/null 2>&1; then
@@ -173,6 +199,91 @@ changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1|w>
         *) printf 'cockpit hooks' ;;
     esac
 }
+
+# claude_rows <suffix> <prefix>: what --check says of the Claude folder claude_cfg, its hooks,
+# statusLine and mod. For an account's folder the rows end with <suffix>, /<name>, and their fixes
+# start with <prefix> (#2062).
+one="does not hold one JSON value"
+claude_rows() {               # <suffix> <prefix>
+    local slst mst mrc mfix jqv
+    jqv=$(jq --version 2>/dev/null)
+    # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example, and
+    # hooks_row says what it found. The statusline row reads the ch_set it sets, and the mod
+    # row its ch_rc, ch_n and ch_set.
+    claude_hooks_read "$DIR"
+    hooks_row "hooks$1" "$2"
+    # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
+    # session's title (#2091). --hooks sets it only where there is none, so the user's own is
+    # kept (#1813). sl_state reads only its command, so the row cannot tell whether the user's
+    # own runs agent-context itself (#2430): a skip, as it is no fault, that names the wrap, which
+    # runs the user's own after agent-context, and a wrapped one is ok (#2115).
+    # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
+    slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
+    case $?:$slst in
+        3:*) row fail "statusline$1" "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+        6:*) row fail "statusline$1" "$ch_set $one" 'keep one JSON object in it' ;;
+        0:ours) row ok "statusline$1" "cockpit's agent-context" ;;
+        0:wrapped) row ok "statusline$1" "your own, run after cockpit's agent-context" ;;
+        0:theirs) row skip "statusline$1" \
+                      "your own in $ch_set: cockpit cannot tell if it runs agent-context" \
+                      "if not: $2install.sh --hooks --wrap-statusline" wrap ;;
+        0:none) row warn "statusline$1" 'not set' "$2install.sh --hooks" statusline ;;
+        *) row fail "statusline$1" "cannot read $ch_set" "jq . $ch_set says why" ;;
+    esac
+    # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. It
+    # waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
+    # from a filter it rejected or a file it could not read, leaves it a skip.
+    if [ "$ch_rc" != 0 ]; then row skip "mod$1" 'hooks count unreadable'
+    elif [ "${ch_n:-0}" = 0 ]; then row skip "mod$1" 'no cockpit hooks yet'
+    elif ! mod_names; then row fail "mod$1" "cannot read $mf" 'restore the checkout from git'
+    else
+        # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
+        # come first: what the row reads is as Claude Code's settings reference gives it
+        # (docs/mod.md), marketplaces that are objects with a source object that names its
+        # kind (#2134), and plugins whose value for the mod is a boolean. Of these keys only
+        # an entry's source and its kind are required:
+        # any other that is absent is no fault, while one that is there and null is a wrong
+        # type like any other. On a fault the filter prints the first such key and ends with
+        # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
+        # which this filter does not call. A read that fails any other way is a failed read,
+        # not a mod that is not there (#2034).
+        mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
+                def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
+                    | if type != "object" then "extraKnownMarketplaces"
+                      else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
+                        | if type != "object" then $k
+                          elif (.source | type) != "object" then "\($k).source"
+                          elif (.source | no_kind) then "\($k).source.source"
+                          else empty end end),
+                  (select(has("enabledPlugins")) | .enabledPlugins
+                    | if type != "object" then "enabledPlugins"
+                      else select(has($p) and (.[$p] | type) != "boolean")
+                        | "enabledPlugins.\($p)" end);
+                (first(wrong) | ., ("" | halt_error(7))),
+                ([.extraKnownMarketplaces // {} | to_entries[]
+                  | .value.source + {name: .key}] | mod_where($n; $d))
+                + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
+              "$ch_set" 2>/dev/null); mrc=$?
+        case $mrc:$mst in
+            3:*) row fail "mod$1" "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+            7:*) row fail "mod$1" "$ch_set: $mst has the wrong type" 'fix or remove it' ;;
+            0:ours:true) row ok "mod$1" "$pl from this checkout" ;;
+            0:ours:false) row warn "mod$1" "$pl disabled" "$2claude plugin enable $pl@$mk" mod ;;
+            0:ours:null|0:none:*) row warn "mod$1" "$pl not installed" "$2install.sh --hooks" mod ;;
+            0:*) mfix="not this checkout; $2claude plugin marketplace remove $mk,"
+                 row warn "mod$1" "$mk is ${mst%:*}" "$mfix then $2install.sh --hooks" ;;
+            *) row fail "mod$1" "cannot read $ch_set" "jq . $ch_set says why" ;;
+        esac
+    fi
+}
+
+if [ "$entries" -eq 1 ]; then
+    if ! claude_here; then row skip hooks 'no Claude Code'
+    elif ! command -v jq >/dev/null 2>&1; then row fail hooks 'jq missing' 'install jq'
+    else claude_rows '' ''
+    fi
+    exit 0
+fi
 
 if [ "$check" -eq 1 ]; then
     printf 'tmux-cockpit doctor\n\n'
@@ -379,87 +490,16 @@ set*\ @catppuccin_window_current_text\ *)
         fi
     fi
 
-    # hooks_row's words, for the hooks row and the account rows below. Exit 6 is one_value's, and
-    # the statusline row says it as the hooks row does (#2035).
-    one="does not hold one JSON value"
-    jqv=$(jq --version 2>/dev/null)
     if ! claude_here; then
         row skip hooks 'no Claude Code'
         row skip mod 'no Claude Code'
     elif ! command -v jq >/dev/null 2>&1; then row skip hooks 'jq missing'
     else
-        # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example, and
-        # hooks_row says what it found. The statusline row reads the ch_set it sets, and the mod
-        # row its ch_rc, ch_n and ch_set, so the account folders are read after both (#2062).
-        claude_hooks_read "$DIR"
-        hooks_row hooks ''
-        # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
-        # session's title (#2091). --hooks sets it only where there is none, so the user's own is
-        # kept (#1813). sl_state reads only its command, so the row cannot tell whether the user's
-        # own runs agent-context itself (#2430): a warn whose fix, where it does not, is the wrap,
-        # which runs the user's own after agent-context, and a wrapped one is ok (#2115).
-        # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
-        slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
-        case $?:$slst in
-            3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
-            6:*) row fail statusline "$ch_set $one" 'keep one JSON object in it' ;;
-            0:ours) row ok statusline "cockpit's agent-context" ;;
-            0:wrapped) row ok statusline "your own, run after cockpit's agent-context" ;;
-            0:theirs) row warn statusline \
-                          "your own in $ch_set: cockpit cannot tell if it runs agent-context" \
-                          'if not: install.sh --hooks --wrap-statusline' ;;
-            0:none) row warn statusline 'not set' 'install.sh --hooks' ;;
-            *) row fail statusline "cannot read $ch_set" "jq . $ch_set says why" ;;
-        esac
-        # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. It
-        # waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
-        # from a filter it rejected or a file it could not read, leaves it a skip.
-        if [ "$ch_rc" != 0 ]; then row skip mod 'hooks count unreadable'
-        elif [ "${ch_n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
-        elif ! mod_names; then row fail mod "cannot read $mf" 'restore the checkout from git'
-        else
-            # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
-            # come first: what the row reads is as Claude Code's settings reference gives it
-            # (docs/mod.md), marketplaces that are objects with a source object that names its
-            # kind (#2134), and plugins whose value for the mod is a boolean. Of these keys only
-            # an entry's source and its kind are required:
-            # any other that is absent is no fault, while one that is there and null is a wrong
-            # type like any other. On a fault the filter prints the first such key and ends with
-            # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
-            # which this filter does not call. A read that fails any other way is a failed read,
-            # not a mod that is not there (#2034).
-            mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
-                    def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
-                        | if type != "object" then "extraKnownMarketplaces"
-                          else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
-                            | if type != "object" then $k
-                              elif (.source | type) != "object" then "\($k).source"
-                              elif (.source | no_kind) then "\($k).source.source"
-                              else empty end end),
-                      (select(has("enabledPlugins")) | .enabledPlugins
-                        | if type != "object" then "enabledPlugins"
-                          else select(has($p) and (.[$p] | type) != "boolean")
-                            | "enabledPlugins.\($p)" end);
-                    (first(wrong) | ., ("" | halt_error(7))),
-                    ([.extraKnownMarketplaces // {} | to_entries[]
-                      | .value.source + {name: .key}] | mod_where($n; $d))
-                    + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
-                  "$ch_set" 2>/dev/null); mrc=$?
-            case $mrc:$mst in
-                3:*) row fail mod "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
-                7:*) row fail mod "$ch_set: $mst has the wrong type" 'fix or remove it' ;;
-                0:ours:true) row ok mod "$pl from this checkout" ;;
-                0:ours:false) row warn mod "$pl disabled" "claude plugin enable $pl@$mk" ;;
-                0:ours:null|0:none:*) row warn mod "$pl not installed" 'install.sh --hooks' ;;
-                0:*) mfix="not this checkout; claude plugin marketplace remove $mk,"
-                     row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
-                *) row fail mod "cannot read $ch_set" "jq . $ch_set says why" ;;
-            esac
-        fi
+        claude_rows '' ''
     fi
     # #2062: each account's folder but the one the hooks row read, as the board lists them
-    # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), a
-    # hooks/<name> row each, read as the hooks row reads its own, whose fix names the folder
+    # (cockpit-tui accounts dirs, the one rule for which ~/.claude-<name> is an account), with a
+    # hooks/<name>, a statusline/<name> and a mod/<name> row each, whose fix names the folder
     # quoted (shq). They are read with no main folder too: a box can hold accounts alone, and the
     # hooks row's skip says nothing of them. A board tui_check refuses lists none. A board too old
     # for accounts dirs, or a list with no answer within TUI_BOUND, warns in accounts_unread's
@@ -476,8 +516,7 @@ set*\ @catppuccin_window_current_text\ *)
     else
         for ca_k in "${!ca_dirs[@]}"; do
             claude_cfg=${ca_dirs[$ca_k]}
-            claude_hooks_read "$DIR"
-            hooks_row "hooks/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") "
+            claude_rows "/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") "
         done
     fi
 
@@ -652,7 +691,7 @@ install_rm() { rm -f -- ${tmp:+"$tmp"}; }
 cleanup_traps install_rm
 
 rc=0
-if [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ]; then
+if [ "$uninstall" -eq 0 ] && [ "$links" -eq 1 ] && [ "$dry" -eq 0 ]; then
     mkdir -p "$BIN" || { printf 'cannot create %s\n' "$BIN" >&2; exit 1; }
 fi
 
@@ -665,7 +704,8 @@ link_one() {                  # <link> <target>
 
     if [ "$uninstall" -eq 1 ]; then
         if [ -L "$link" ] && [ "$(link_target "$link")" = "$target" ]; then
-            if rm -- "$link"; then
+            if [ "$dry" -eq 1 ]; then printf 'dry-run: would remove %s\n' "$link"
+            elif rm -- "$link"; then
                 printf 'removed  %s\n' "$link"
             else
                 printf 'FAILED   %s (cannot remove the link)\n' "$link" >&2
@@ -684,7 +724,9 @@ link_one() {                  # <link> <target>
         printf 'SKIP     %s is a symlink to %s, not ours\n' "$link" "$(link_target "$link")" >&2
         return 0
     fi
-    if ln -sfn "$target" "$link" 2>/dev/null; then
+    if [ "$dry" -eq 1 ]; then
+        [ -L "$link" ] || printf 'dry-run: would link %s -> %s\n' "$link" "$target"
+    elif ln -sfn "$target" "$link" 2>/dev/null; then
         printf 'linked   %-24s -> %s\n' "$link" "$target"
     else
         printf 'FAILED   %s (cannot create the link)\n' "$link" >&2
@@ -692,20 +734,16 @@ link_one() {                  # <link> <target>
     fi
 }
 
-if [ "$links" -eq 0 ]; then
-    :
-elif [ "$dry" -eq 0 ]; then
+if [ "$links" -eq 1 ]; then
 for c in "${COMMANDS[@]}"; do link_one "$BIN/$c" "$DIR/scripts/$c"; done
 # Skills only where Claude Code is installed, so a plain shell box gets no stray dir.
 if claude_here; then
-    [ "$uninstall" -eq 0 ] && mkdir -p "$claude_cfg/skills" 2>/dev/null
+    [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ] && mkdir -p "$claude_cfg/skills" 2>/dev/null
     for s in "$DIR"/skills/*/; do    # [ -d ]: an empty skills/ leaves the glob unexpanded
         [ -d "$s" ] || continue
         s=${s%/}; link_one "$claude_cfg/skills/${s##*/}" "$s"
     done
 fi
-else
-    printf 'dry-run: skipping the symlink step\n'
 fi
 cockpit_saved_file; kept=$REPLY
 if [ "$uninstall" -eq 1 ] && [ "$links" -eq 1 ] && [ -e "$kept" ]; then
@@ -713,8 +751,10 @@ if [ "$uninstall" -eq 1 ] && [ "$links" -eq 1 ] && [ -e "$kept" ]; then
 fi
 
 # Required (#199): a release through the user's gh login, else a source build.
-if [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ]; then
-    "$DIR/scripts/tui-fetch" --required || rc=1
+if [ "$uninstall" -eq 0 ] && [ "$links" -eq 1 ]; then
+    fetch=(--required)
+    [ "$dry" -eq 0 ] || fetch+=(--dry-run)
+    "$DIR/scripts/tui-fetch" "${fetch[@]}" || rc=1
 fi
 
 # settings.json as the merged and removed lines name it: the path given, and when that is a link,
@@ -747,6 +787,70 @@ settings_one() {              # <settings.json, as named to the user>
     exit 1
 }
 
+# What a run would change in settings.json: the diff of the two keys it writes, so that no other
+# line of the file is printed. Every value of the user's stays, but jq prints the whole file, so
+# one with other spacing is laid out anew, and the preview says so.
+show_change() {               # <settings.json after the change> <merged|... removed>
+    local two='{hooks, statusLine} | with_entries(select(.value != null))' a b
+    a=$(jq "$two" <<< "$orig") && b=$(jq "$two" <<< "$1") || {
+        printf 'cannot preview %s; it is untouched\n' "$settings" >&2; exit 1; }
+    if ! command -v diff >/dev/null 2>&1; then
+        printf 'diff not found; hooks and statusLine would be:\n%s\n' "$b"
+    else
+        diff -u -L "$settings" -L "$settings ($2)" <(printf '%s\n' "$a") <(printf '%s\n' "$b")
+        [ $? -le 1 ] || printf 'diff failed; hooks and statusLine would be:\n%s\n' "$b"
+    fi
+    [ "$fresh" -eq 0 ] || return 0
+    printf 'dry-run: would first copy the file to %s.bak-<date>\n' "$settings"
+    [ "$(jq . <<< "$orig")" = "$orig" ] ||
+        printf 'dry-run: every other value stays, and the file gets the spacing of jq\n'
+}
+
+# The sum of the text a run read, by which --seen knows the file the user saw.
+settings_sum() { cksum <<< "$orig" | tr ' ' -; }
+
+# Claude Code rewrites settings.json unlocked on every approval, so each write looks again first:
+# the file still holds the text this run read, and one that was not there is still not there, nor a
+# link, wherever it leads. Then it keeps a copy, whose name is bak, never over an older one.
+bak='' bak_note=' (a new file, no backup)'
+settings_copy() {
+    local now same=1
+    if [ "$fresh" -eq 1 ]; then
+        [ ! -e "$real" ] && [ ! -L "$real" ] || same=0
+    else
+        now=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
+        [ "$now" = "$orig" ] || same=0
+    fi
+    [ "$same" -eq 1 ] || {
+        printf '%s changed since this run started, so nothing is written: run it again\n' \
+            "$settings" >&2
+        exit 1; }
+    [ "$fresh" -eq 0 ] || return 0
+    bak="$settings.bak-$(date +%Y%m%d-%H%M%S)"
+    while [ -e "$bak" ] || [ -L "$bak" ]; do bak=$bak.1; done
+    cp -p -- "$real" "$bak" || {
+        printf 'cannot write the backup %s; %s untouched\n' "$bak" "$settings" >&2; exit 1; }
+    bak_note=" (backup: $bak)"
+}
+# A sibling temp file renamed over $real, so an interrupted write never truncates it. cp -p keeps
+# the mode mktemp would tighten to 0600, and a new file gets the mode the umask gives one. Its
+# folder is made here, after the last check.
+settings_write() {            # <the new text>
+    settings_copy
+    [ "$fresh" -eq 0 ] || mkdir -p "${settings%/*}" || exit 1
+    own_tmpfile tmp "$real.XXXXXX" || {
+        printf 'write failed; %s untouched (own_tmpfile: %s)\n' "$settings" \
+            "$own_tmpfile_why" >&2
+        exit 1; }
+    if [ "$fresh" -eq 1 ]; then
+        chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$tmp"
+    else
+        cp -p -- "$real" "$tmp"
+    fi && printf '%s\n' "$1" > "$tmp" && mv -- "$tmp" "$real" \
+        || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
+    tmp=''
+}
+
 # The cockpit-events mod (docs/mod.md), through claude's own plugin CLI. The marketplace is this
 # checkout, a local folder, so Claude Code loads the mod in place, beside the core it runs. A
 # marketplace of that name is ours only when it is this folder: another one is named and left.
@@ -762,16 +866,23 @@ mod_call() {                  # <claude args>...: its stdout in mod_out, else FA
     return 1
 }
 mod_step() {                  # install | remove
-    local mf mk pl at
+    local mf mk pl at on=''
     mod_names || { printf 'FAILED   cannot read the mod marketplace %s\n' "$mf" >&2; rc=1; return; }
     if ! command -v claude >/dev/null 2>&1; then
         printf 'mod       no claude on PATH; %s@%s skipped (docs/mod.md)\n' "$pl" "$mk"
+        [ -z "$only" ] || rc=1
         return
     fi
+    # The repair of the mod alone turns on one that is off, and leaves one that is right.
+    [ "$only" != mod ] || on=$(jq -r --arg p "$pl@$mk" '.enabledPlugins[$p]?' <<< "$orig")
     if [ "$dry" -eq 1 ] && [ "$1" = install ]; then
         printf 'dry-run: would run claude plugin marketplace add %s --scope user,' "$DIR"
         printf ' unless a %s marketplace is there\n' "$mk"
-        printf 'dry-run: would run claude plugin install %s@%s --scope user\n' "$pl" "$mk"
+        if [ "$on" = false ]; then
+            printf 'dry-run: would run claude plugin enable %s@%s --scope user\n' "$pl" "$mk"
+        else
+            printf 'dry-run: would run claude plugin install %s@%s --scope user\n' "$pl" "$mk"
+        fi
         return
     elif [ "$dry" -eq 1 ]; then
         printf 'dry-run: would run claude plugin marketplace remove %s --scope user,' "$mk"
@@ -792,11 +903,17 @@ mod_step() {                  # install | remove
            rc=1; return ;;
     esac
     case $1:$at in
-        install:none) mod_call plugin marketplace add "$DIR" --scope user || return ;;
-        install:ours) ;;
+        install:none)
+            [ -z "$only" ] || settings_copy
+            mod_call plugin marketplace add "$DIR" --scope user || return ;;
+        install:ours)
+            [ "$on" != true ] || {
+                printf 'mod       already installed, nothing to do\n'; return; }
+            [ -z "$only" ] || settings_copy ;;
         install:*)
             printf 'SKIP     the %s marketplace is %s, not this checkout; %s@%s not installed\n' \
                 "$mk" "$at" "$pl" "$mk" >&2
+            [ -z "$only" ] || rc=1
             return ;;
         remove:none) printf 'mod       no %s marketplace, nothing to remove\n' "$mk"; return ;;
         remove:ours)
@@ -808,16 +925,27 @@ mod_step() {                  # install | remove
                 "$mk" "$at" >&2
             return ;;
     esac
-    mod_call plugin install "$pl@$mk" --scope user &&
-        printf 'mod       %s@%s from %s (run /reload-plugins in a session already open)\n' \
-            "$pl" "$mk" "$DIR"
+    if [ "$on" = false ]; then set -- enable; else set -- install; fi
+    mod_call plugin "$1" "$pl@$mk" --scope user &&
+        printf 'mod       %s@%s from %s (run /reload-plugins in a session already open)%s\n' \
+            "$pl" "$mk" "$DIR" "${bak:+ (backup: $bak)}"
 }
 
+
+# The last lines of a merge, after the mod's would-run lines. A run of one part ends here, and its
+# preview gives the sum that --seen takes.
+hooks_end() {
+    [ "$dry" -eq 0 ] || printf 'dry-run: nothing written\n'
+    [ -n "$only" ] || return 0
+    [ "$dry" -eq 0 ] || printf 'seen      %s\n' "$(settings_sum)"
+    exit "$rc"
+}
 
 if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     command -v jq >/dev/null 2>&1 || { printf 'jq is required for --hooks (the manual removal in docs/install.md still works)\n' >&2; exit 1; }
     claude_cfg_dir || { printf 'neither CLAUDE_CONFIG_DIR nor HOME is set; cannot locate settings.json\n' >&2; exit 1; }
     settings="$claude_cfg/settings.json"
+    fresh=0
     if [ ! -e "$settings" ]; then
         # -e is false on a cycle too: that is no absent file, and it is said (#1288).
         if [ -L "$settings" ] && ! resolve_link "$settings" >/dev/null; then
@@ -859,30 +987,12 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     if [ "$(printf '%s' "$stripped" | jq -S -c .)" = "$(printf '%s' "$orig" | jq -S -c .)" ]; then
         printf 'hooks     no cockpit hooks or statusLine in %s, nothing to remove\n' "$settings"
     elif [ "$dry" -eq 1 ]; then
-        if command -v diff >/dev/null 2>&1; then
-            diff -u -L "$settings" -L "$settings ($what removed)" <(printf '%s\n' "$orig") <(printf '%s\n' "$stripped")
-            [ $? -le 1 ] || printf 'diff failed; result would be:\n%s\n' "$stripped"
-        else
-            printf 'diff not found; result would be:\n%s\n' "$stripped"
-        fi
+        show_change "$stripped" "$what removed"
         printf 'dry-run: nothing written\n'
     else
-        now=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
-        if [ "$now" != "$orig" ]; then
-            printf '%s changed since this run started (a concurrent writer raced the removal); nothing written -- re-run to remove from the current content\n' "$settings" >&2
-            exit 1
-        fi
-        bak="$settings.bak-$(date +%Y%m%d-%H%M%S)"
-        cp -p -- "$real" "$bak" || { printf 'cannot write the backup %s; %s untouched\n' "$bak" "$settings" >&2; exit 1; }
-        own_tmpfile tmp "$real.XXXXXX" || {
-            printf 'write failed; %s untouched (own_tmpfile: %s)\n' "$settings" \
-                "$own_tmpfile_why" >&2
-            exit 1; }
-        cp -p -- "$real" "$tmp" && printf '%s\n' "$stripped" > "$tmp" && mv -- "$tmp" "$real" \
-            || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
-        tmp=''
-        printf 'removed   %s from %s (backup: %s)\n' "$what" \
-            "$(settings_name "$settings" "$real")" "$bak"
+        settings_write "$stripped"
+        printf 'removed   %s from %s%s\n' "$what" \
+            "$(settings_name "$settings" "$real")" "$bak_note"
     fi
     mod_step remove
     exit "$rc"
@@ -890,8 +1000,6 @@ fi
 
 if [ "$hooks" -eq 1 ]; then
     command -v jq >/dev/null 2>&1 || { printf 'jq is required for --hooks (the manual merge in README still works)\n' >&2; exit 1; }
-    have_diff=1
-    command -v diff >/dev/null 2>&1 || have_diff=0
     claude_cfg_dir || { printf 'neither CLAUDE_CONFIG_DIR nor HOME is set; cannot locate settings.json\n' >&2; exit 1; }
     settings="$claude_cfg/settings.json"
     fresh=0
@@ -915,6 +1023,13 @@ if [ "$hooks" -eq 1 ]; then
         fresh=1
     fi
     settings_one "$settings"
+
+    [ -z "$seen" ] || [ "$seen" = "$(settings_sum)" ] || {
+        printf '%s changed since it was shown, so nothing is written: look at it again\n' \
+            "$settings" >&2
+        exit 1; }
+
+    [ "$only" != mod ] || { mod_step install; hooks_end; }
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "" and drops each hook's timeout, so a line of
@@ -951,18 +1066,18 @@ if [ "$hooks" -eq 1 ]; then
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=
             (map(.hooks |= map(select([retired($k)?] != [true])))
              | map(select((.hooks | length) > 0))))) as $h
-        | $theirs + { hooks: (
+        | $theirs + if $only == "statusline" then {} else { hooks: (
             $h + ($mine | with_entries(
                 .key as $k
                 | .value = (($h[$k] // []) + [ .value[]
                     | select(. as $e | (($h[$k] // []) | map(norm) | index($e | norm)) == null) ])
               ))
-          ) }
-        + (($theirs | sl_state) as $s | if $s == "none" then {statusLine: $line}
+          ) } end
+        + (($theirs | sl_state) as $s | if $only == "hooks" then {} elif $s == "none" then {statusLine: $line}
            elif $s == "theirs" and $wrap == "1"
            then {statusLine: ($theirs.statusLine | .command |= wrap($line.command))}
            else {} end)' \
-          --arg dir "$DIR" --arg pre "$pre" --arg wrap "$wrap" "$DIR/examples/claude-hooks.json" \
+          --arg dir "$DIR" --arg pre "$pre" --arg wrap "$wrap" --arg only "$only" "$DIR/examples/claude-hooks.json" \
           <(printf '%s' "$orig")) \
         || { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
 
@@ -971,9 +1086,10 @@ if [ "$hooks" -eq 1 ]; then
     [ "$(printf '%s' "$merged" | jq -S -c '.hooks // {}')" = "$(printf '%s' "$orig" | jq -S -c '.hooks // {}')" ] &&
         hk_same=1
     slc=0
-    case $wrap:$sl in
+    case $only:$wrap:$sl in
+        hooks:*) ;;
         *:none) slc=1 ;;
-        1:theirs) slc=w ;;
+        *:1:theirs) slc=w ;;
     esac
     if [ "$hk_same" -eq 1 ] && [ "$slc" = 0 ]; then
         already_merged=1
@@ -984,66 +1100,22 @@ if [ "$hooks" -eq 1 ]; then
 
     if [ "$dry" -eq 1 ]; then
         if [ "$already_merged" -eq 1 ]; then
-            printf 'hooks     already merged, nothing to do\n'
-        elif [ "$have_diff" -eq 1 ]; then
-            diff -u -L "$settings" -L "$settings (merged)" <(printf '%s\n' "$orig") <(printf '%s\n' "$merged")
-            rc_diff=$?
-            # 1 means "they differ"; only above that is diff failing.
-            [ "$rc_diff" -le 1 ] || printf 'diff failed; merged result would be:\n%s\n' "$merged"
-        else
-            printf 'diff not found; merged result would be:\n%s\n' "$merged"
+            printf '%-9s already merged, nothing to do\n' "${only:-hooks}"
+        else show_change "$merged" merged
         fi
     elif [ "$already_merged" -eq 1 ]; then
-        printf 'hooks     already merged, nothing to do\n'
+        printf '%-9s already merged, nothing to do\n' "${only:-hooks}"
     else
-        # Claude Code rewrites settings.json unlocked on every approval: abort
-        # rather than clobber a write that landed while this was merging.
-        if [ "$fresh" -eq 1 ]; then
-            # One that is there now is another writer's, and so is a link, wherever it leads.
-            if [ -e "$real" ] || [ -L "$real" ]; then raced=1; else raced=0; fi
-        else
-            now=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
-            if [ "$now" != "$orig" ]; then raced=1; else raced=0; fi
-        fi
-        if [ "$raced" -eq 1 ]; then
-            printf '%s changed since this run started (a concurrent writer raced the merge); nothing written -- re-run --hooks to merge the current content\n' "$settings" >&2
-            exit 1
-        fi
-        # Only the first backup is kept: a later one would hold our hooks already. A new file has
-        # nothing to back up, and its folder is made here, after the last check of the merge.
-        if [ "$fresh" -eq 1 ]; then
-            bak_note=' (a new file, no backup)'
-            mkdir -p "${settings%/*}" || exit 1
-        elif [ -e "$settings.bak" ]; then
-            bak_note=' (existing backup kept, not overwritten)'
-        else
-            cp -- "$settings" "$settings.bak" || exit 1
-            bak_note=" (backup: $settings.bak)"
-        fi
-        # A sibling temp file renamed over $real, so an interrupted write never
-        # truncates it; cp -p keeps the mode mktemp would tighten to 0600, and a new file gets
-        # the mode the umask gives one.
-        own_tmpfile tmp "$real.XXXXXX" || {
-            printf 'write failed; %s untouched (own_tmpfile: %s)\n' "$settings" \
-                "$own_tmpfile_why" >&2
-            exit 1; }
-        if [ "$fresh" -eq 1 ]; then
-            chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$tmp"
-        else
-            cp -p -- "$real" "$tmp"
-        fi && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
-            || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
-        tmp=''
+        settings_write "$merged"
         printf 'merged    %s into %s%s\n' "$what" \
             "$(settings_name "$settings" "$real")" "$bak_note"
     fi
-    [ "$sl" != theirs ] || [ "$wrap" -eq 1 ] ||
+    [ "$sl" != theirs ] || [ "$wrap" -eq 1 ] || [ "$only" = hooks ] ||
         printf 'status    your own statusLine in %s is kept, and cockpit cannot tell if it %s\n' \
             "$settings" \
             "runs agent-context: if not, install.sh --hooks --wrap-statusline runs it after cockpit's"
-    mod_step install
-    # After the mod's would-run lines, so a preview still ends on this line.
-    [ "$dry" -eq 0 ] || printf 'dry-run: nothing written\n'
+    [ -n "$only" ] || mod_step install
+    hooks_end
 fi
 
 [ "$uninstall" -eq 1 ] && exit "$rc"
