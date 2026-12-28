@@ -21,6 +21,8 @@ pub enum About {
     DeleteTemplate(Id, String),
     /// Esc leaves a changed template form (#2922).
     FormLeave,
+    /// `^S` saves a template with no places, and `a` adds one (#3109).
+    FormStatic,
     /// `^S` saves a template with a secret in it.
     FormSecret,
     /// `^S` replaces the template of the same name, whose file held this.
@@ -37,13 +39,17 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
-            About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
+            About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
 
-    /// Whether a no is all that a key does. Else it also does what it does with no question.
-    pub fn spends(&self) -> bool {
-        !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
+    /// Whether a no is all that `k` does. Else it also does what it does with no question.
+    pub fn spends(&self, k: KeyEvent) -> bool {
+        match self {
+            About::Draft(_) | About::Discard | About::SendToShell => false,
+            About::FormStatic => k.code != KeyCode::Char('a') || k.modifiers.contains(KeyModifiers::CONTROL),
+            _ => true,
+        }
     }
 }
 
@@ -78,7 +84,7 @@ impl Again {
     pub fn answer(self, k: KeyEvent) -> Press {
         if self.about.yes(k) {
             Press::Yes(self.about)
-        } else if self.about.spends() {
+        } else if self.about.spends(k) {
             Press::Spent
         } else {
             Press::Free
@@ -94,7 +100,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
-    const NAMES: [&str; 7] = ["draft", "discard", "shell", "delete", "leave", "secret", "replace"];
+    const NAMES: [&str; 8] = ["draft", "discard", "shell", "delete", "leave", "static", "secret", "replace"];
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -149,6 +155,12 @@ mod tests {
                 form("", "t.json");
                 KeyEvent::from(KeyCode::Esc)
             }
+            "static" => {
+                let mut f = Form::new("the same".into(), "/w".into());
+                f.name = "t".into();
+                (a.view, a.form) = (View::Form, Some(f));
+                ctrl('s')
+            }
             "secret" => {
                 form("AKIAABCDEFGHIJKLMNOP", "other.json");
                 ctrl('s')
@@ -168,7 +180,7 @@ mod tests {
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
             "leave" => a.form.is_none(),
-            "secret" => d.join("t.json").exists(),
+            "static" | "secret" => d.join("t.json").exists(),
             _ => std::fs::read_to_string(d.join("t.json")).unwrap() != "old",
         }
     }

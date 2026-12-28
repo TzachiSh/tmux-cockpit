@@ -24,6 +24,8 @@ const ROWS_MAX: usize = 100;
 const ASKED_MAX: usize = 12;
 /// The longest text `p` sends, in bytes.
 const SENT_MAX: usize = 64 * 1024;
+/// What a template with no places does (#3109).
+pub const SAME_TEXT: &str = "no places, so it gives this same text every time";
 /// In the text of a saved template each place is one character from here on, as its file does not
 /// hold what the place stood for. The block is for private use, and a file with one is refused.
 const SLOTS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{100063}';
@@ -257,7 +259,7 @@ impl Field {
         match self {
             Field::Template => "the template's name: letters, digits and dashes",
             Field::About => "what it is for, in one line",
-            Field::Value => "a value from the text, as it is written there",
+            Field::Value => "the words that become a place, as the text has them",
             Field::Name => "the place's name: letters, digits and _",
             Field::Question => "the question that asks for it",
             Field::Default => "the default answer",
@@ -678,6 +680,16 @@ impl Form {
         self.filled(|r| format!("<<{}>>", r.name))
     }
 
+    /// What the form says while it has no values.
+    pub fn none_yet(&self) -> String {
+        match (&self.from, self.tablet) {
+            (Some(_), false) => format!("{SAME_TEXT}: a makes words of it a place"),
+            (Some(_), true) => format!("{SAME_TEXT}: tap add a place to change that"),
+            (None, false) => "no places yet: a makes words of the text a place, p asks for some".into(),
+            (None, true) => "no places yet: tap add a place, or find values to ask for some".into(),
+        }
+    }
+
     /// The rows that have a place, which are the ones saved.
     fn used(&self) -> Vec<&Row> {
         let n = self.places();
@@ -845,7 +857,7 @@ impl Form {
         }
         let last = self.rows.len().saturating_sub(1);
         match k.code {
-            KeyCode::Char('s') if ctrl => return self.save(templates, false, None),
+            KeyCode::Char('s') if ctrl => return self.save(templates, None),
             KeyCode::Esc if self.esc_asks() => {
                 let how = if self.tablet {
                     "tap that button again, or esc, to leave it, anything else stays"
@@ -860,11 +872,11 @@ impl Form {
             KeyCode::Down => self.sel = (self.sel + 1).min(last),
             KeyCode::Tab => self.whole = Some(0),
             KeyCode::Char('p') if self.from.is_some() => {
-                return Act::Warn("a saved template does not hold the values its places stood for: a adds one by hand".into());
+                return Act::Warn("p looks for values only before the first save: a adds a place by hand".into());
             }
             KeyCode::Char('p') if self.text.len() > SENT_MAX => {
                 return Act::Warn(format!(
-                    "the text is over {} KB, too long to send: a adds a value by hand",
+                    "the text is over {} KB, too long to send: a adds a place by hand",
                     SENT_MAX / 1024
                 ));
             }
@@ -897,9 +909,9 @@ impl Form {
         Act::Stay
     }
 
-    /// Saves, or asks first: about a secret unless `secret_ok`, and about a template of the same
-    /// name unless `over` is that file.
-    pub fn save(&mut self, templates: Option<&Path>, secret_ok: bool, over: Option<&str>) -> Act {
+    /// Saves, or asks first: with no places, then about a secret, then about a template of the same
+    /// name. `yes` is the question that was just answered, so none before it is asked again.
+    pub fn save(&mut self, templates: Option<&Path>, yes: Option<&About>) -> Act {
         let Some(templates) = templates else {
             return Act::Warn("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
         };
@@ -908,8 +920,16 @@ impl Form {
             let save = if self.tablet { "save" } else { "^S" };
             return Act::Warn(format!("name the template first, then {save}"));
         }
+        if yes.is_none() && self.used().is_empty() {
+            let how = if self.tablet {
+                "tap add a place, or save as it is"
+            } else {
+                "a adds a place, ^S again saves it as it is"
+            };
+            return Act::Ask(About::FormStatic, format!("{SAME_TEXT}. {how}"));
+        }
         let found = self.secrets();
-        if !secret_ok && !found.is_empty() {
+        if matches!(yes, None | Some(About::FormStatic)) && !found.is_empty() {
             let how = if self.tablet {
                 "tap save again, or ^S, to save it, anything else does not"
             } else {
@@ -918,6 +938,10 @@ impl Form {
             return Act::Ask(About::FormSecret, format!("this would save {}. {how}", found.join(", ")));
         }
         let (id, title) = (self.id(), self.id().title());
+        let over = match yes {
+            Some(About::FormReplace(seen)) => Some(seen.as_str()),
+            _ => None,
+        };
         // an edit replaces its own file unasked, while it is as it was when the form opened on it
         let own = self.saves_over();
         let gone = || std::fs::symlink_metadata(id.file(templates)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
@@ -1013,7 +1037,7 @@ mod tests {
         own_leaf(&d, euid()).unwrap();
         let file = d.join("t.json");
         std::fs::write(&file, "old").unwrap();
-        let mut f = Form::new("text".into(), "/w".into());
+        let mut f = Form::new("text in /w".into(), "/w".into());
         f.name = "t".into();
         let mut a = App::new("%0", Capture::default());
         (a.view, a.form, a.templates) = (View::Form, Some(f), Some(d.clone()));
@@ -1072,7 +1096,7 @@ mod tests {
                 None,
             );
         }
-        assert!(matches!(f.save(Some(&d), false, None), Act::Leave(_)));
+        assert!(matches!(f.save(Some(&d), None), Act::Leave(_)));
         let first = read();
         let mut a = App::new("%0", Capture::default());
         a.templates = Some(d.clone());
@@ -1115,7 +1139,7 @@ mod tests {
         std::fs::write(&file, &first).unwrap();
         (f.about, f.from) = ("ours".into(), None);
         f.only(Ok(here.clone()));
-        assert!(matches!(f.save(Some(&d), false, None), Act::Leave(_)));
+        assert!(matches!(f.save(Some(&d), None), Act::Leave(_)));
         let ours = first.replace("\"description\": \"\"", "\"description\": \"ours\"");
         assert_eq!(both(), [ours.clone(), first.clone()]);
         (a.cap.cmd, a.cap.work.dir) = ("bash".into(), here);
