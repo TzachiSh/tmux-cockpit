@@ -2347,7 +2347,14 @@ impl App {
             }
         };
         let paid = matches!(act, Do::Prompt | Do::Again);
-        Button { act, name, line, paid }
+        let opens = act == Do::More;
+        Button {
+            act,
+            name,
+            line,
+            paid,
+            opens,
+        }
     }
 
     /// The model of the call on screen.
@@ -3608,7 +3615,9 @@ impl App {
             return self.view = View::Result { label, text, scroll };
         }
         match k.code {
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => self.row_key(k.code, View::Result { label, text, scroll }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Result { label, text, scroll })
+            }
             KeyCode::Esc => self.leave(),
             _ => self.view = View::Result { label, text, scroll },
         }
@@ -3650,7 +3659,9 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(last),
             KeyCode::Char(c @ '1'..='9') if (c as usize - '1' as usize) < items.len() => sel = c as usize - '1' as usize,
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => return self.row_key(k.code, View::Steps { label, items, sel, done }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                return self.row_key(k.code, View::Steps { label, items, sel, done });
+            }
             KeyCode::Esc => return self.leave(),
             _ => {}
         }

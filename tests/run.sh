@@ -5605,10 +5605,10 @@ sst run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
-sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 11*'
-sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 11*Menu *'
-sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 11*'
-sso send-keys 5h; until_cap "$SSO" s '*of 105*'
+sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 12*'
+sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 12*Menu *'
+sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 12*'
+sso send-keys 5h; until_cap "$SSO" s '*of 106*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
