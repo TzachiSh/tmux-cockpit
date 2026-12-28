@@ -461,6 +461,19 @@ impl Run {
         let k = self.qstack.last().map_or(0, |s| s.at) + 1;
         (k, k + self.ahead.len())
     }
+
+    /// What an answer to the question on screen costs. A write that asks with no questions left makes
+    /// one more call by itself ([`App::write_now`]).
+    pub fn cost(&self) -> &'static str {
+        let (last, write) = (self.rounds >= self.max, matches!(self.flow, Flow::Write { .. }));
+        match (self.ahead.is_empty(), last, write) {
+            (false, _, true) => "An answer sends nothing yet. g is one paid call, or two if Claude still asks.",
+            (false, _, false) => "An answer sends nothing yet. g is one paid call.",
+            (true, true, true) => "One paid call, or two if Claude still asks.",
+            (true, false, true) => "One paid call. With g two, if Claude still asks.",
+            (true, _, false) => crate::buttons::COST,
+        }
+    }
 }
 
 /// How the turn of a change begins. The old text is in it.
