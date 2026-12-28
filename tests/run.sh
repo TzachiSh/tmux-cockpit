@@ -5670,7 +5670,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 112*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 114*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5689,7 +5689,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 112*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 114*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5730,7 +5730,7 @@ sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 112*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 114*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
