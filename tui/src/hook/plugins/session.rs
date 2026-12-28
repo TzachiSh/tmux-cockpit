@@ -110,7 +110,8 @@ impl Plugin for Session {
                     by_cockpit: new_process && had.restarted == Some(true),
                     mail: matches!(e.source, Some("resume" | "clear")),
                     named,
-                    desc: session::desc(&seen, &had),
+                    // cockpit's own can hold a branch's name, which is not cockpit's text
+                    desc: session::desc(&seen, &had).filter(|_| !had.desc_auto),
                 })
             }
             _ => None,

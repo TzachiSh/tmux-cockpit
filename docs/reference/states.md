@@ -1294,12 +1294,18 @@ the user has, each prompt carries one line that asks for them. At the end of a t
 `@cockpit_role_auto` and `@cockpit_desc_auto` mark the two as cockpit's. The Claude's own takes the mark off,
 and so does a name you type. The write tests in its own tmux call that the value is still missing or
 cockpit's, so one given meanwhile stays. A failed one is in tui.log, and the next `Stop` tries again. An older
-session gets both at the end of its next turn. A layout save does not keep the marks: after a restore the two
-count as the Claude's.
+session gets both at the end of its next turn. A layout save leaves cockpit's own out, and after a restore they are
+filled in anew.
+
+In the default permission mode the tool and the command ask you first. No hook tells cockpit which request you
+refused, so the prompt's line says that a refusal ends it for that session, and cockpit's own values stay. The
+line itself comes with each prompt. An allow rule ends the question
+([pickers-and-menus.md](../pickers-and-menus.md)).
 
 The start note says the name an agent or the user set, at a start, a resume, a `/clear`, a fork and after a
-compaction. It also says when another pane of the project has the same name, and when a name has a number
-only because of another project's pane (#3110). A `claude -p` and a claude another agent started get
+compaction, and the description, but not one of cockpit's, which can hold a branch's name. It also says when
+another pane of the project has the same name. When a name has a number, no other pane of the project has that
+word, and one of another project has it plain, the note says to take it without the number (#3110). A `claude -p` and a claude another agent started get
 no such words and no name, and the command refuses them. A subagent runs its commands in the same claude with
 the same environment, so the command cannot tell it apart. The name tool can, and refuses it.
 

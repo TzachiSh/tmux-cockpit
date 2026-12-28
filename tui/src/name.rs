@@ -615,9 +615,12 @@ impl Named {
     }
 
     /// The line each prompt carries until the claude or the user gave the pane a name and a description
-    /// (#3112).
+    /// (#3112). No hook says which request the user refused, so the line says that a refusal ends it.
     pub(crate) fn ask(&self, cmd: &str) -> String {
-        format!("Cockpit: name and describe this pane now: {}.", self.how(cmd))
+        format!(
+            "Cockpit: name and describe this pane now: {}. If the user refused that in this session, do not try again.",
+            self.how(cmd)
+        )
     }
 
     /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as
@@ -631,24 +634,25 @@ impl Named {
 }
 
 /// What the start note says of the panes beside `pane`, named `name` by its claude or, with `users`, by the
-/// user (#3110): that another one of its project has the name, or that the name has a number only as a
-/// pane of another project held the plain one.
-pub(crate) fn beside_words(pane: &str, name: &str, users: bool) -> Result<&'static str, String> {
+/// user (#3110): that another one of its project has the name, or that its number sets it apart from none
+/// there: a pane of another project holds the plain name, and none of its own has that word.
+pub(crate) fn beside_words(pane: &str, name: &str, users: bool) -> Result<String, String> {
     let names = data::pane_names()?;
     let near: Vec<String> = beside(&names, pane).map(|p| p.name.clone()).collect();
     if near.iter().any(|n| same(n) == same(name)) {
         return Ok(match users {
-            true => " Another pane of this project has that name too, so a message to it is refused.",
-            false => " Another pane of this project has that name too, so a message to it is refused: take a new one.",
+            true => " Another pane of this project has that name too, so a message to it is refused.".into(),
+            false => " Another pane of this project has that name too, so a message to it is refused: take a new one.".into(),
         });
     }
+    let word = |n: &str| same(n.trim_end_matches(|c: char| c.is_ascii_digit()));
     let plain = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    let all: Vec<String> = names.iter().filter(|p| p.id != pane).map(|p| p.name.clone()).collect();
-    let numbered = !users && plain != name && !plain.is_empty() && free(plain, &all) == name && free(plain, &near) == plain;
+    let elsewhere = names.iter().any(|p| p.id != pane && same(&p.name) == same(plain));
+    let numbered = !users && plain != name && !plain.is_empty() && elsewhere && !near.iter().any(|n| word(n) == same(plain));
     Ok(if numbered {
-        " Its number came from another project's pane, so take the name without it."
+        format!(" No other pane of this project is a {plain}, so take the name without the number.")
     } else {
-        ""
+        String::new()
     })
 }
 

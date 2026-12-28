@@ -900,9 +900,9 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
         let beside = match named {
             Named::Agent(n) => crate::name::beside_words(&note.pane, n, false),
             Named::User(n) => crate::name::beside_words(&note.pane, n, true),
-            Named::No | Named::Cockpits => Ok(""),
+            Named::No | Named::Cockpits => Ok(String::new()),
         };
-        if let Some(words) = named.words(&cmd, note.desc.as_deref(), beside.as_ref().map_or("", |w| w)) {
+        if let Some(words) = named.words(&cmd, note.desc.as_deref(), beside.as_deref().unwrap_or_default()) {
             text.push(' ');
             text.push_str(&words);
             said = true;
