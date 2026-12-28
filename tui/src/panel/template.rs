@@ -1,6 +1,6 @@
-//! A template made from an entry of the panel's History (#2922, epic #2919): the entry's text with
-//! named places, and a question and a default for each. The form picks the places, and [`save`]
-//! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
+//! A template (#2922, epic #2919): a text with named places, and a question and a default for each.
+//! "Reuse it" makes one (reuse.rs), the form changes a saved one, and [`save`] writes one 0600 JSON
+//! file. docs/panel.md, "Templates", holds the format.
 use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
@@ -303,7 +303,7 @@ pub type Shape = (Option<Field>, bool, usize, bool);
 #[derive(Clone)]
 pub struct Form {
     text: String,
-    /// The folder the entry was written in.
+    /// What stands for the project's folder in the text.
     folder: String,
     pub name: String,
     pub about: String,
@@ -315,9 +315,7 @@ pub struct Form {
     /// The whole text is shown, from this line.
     pub whole: Option<usize>,
     changed: bool,
-    /// Claude's changes are in it (#3124), which were paid for.
-    made: bool,
-    /// The saved template it edits, and its file as it was read.
+    /// The saved template it edits, and its file as it was read. None for a new one, which no form shows.
     pub from: Option<(Id, String)>,
     /// The words of a question name the button to tap.
     pub tablet: bool,
@@ -326,48 +324,23 @@ pub struct Form {
 }
 
 impl Form {
-    /// The form on an entry's `text`. The folder it was written in is proposed when the text has it.
-    pub fn new(text: String, folder: String) -> Self {
-        // clean as an insert would send it, and as `restore` reads it back
-        let mut f = Self {
-            text: sanitize(&text),
-            folder: sanitize(&folder),
-            name: String::new(),
-            about: String::new(),
-            owner: Owner::Every,
-            rows: vec![],
-            sel: 0,
-            typing: None,
-            whole: None,
-            changed: false,
-            made: false,
-            from: None,
-            tablet: false,
-            saves: "^S",
-        };
-        let row = Row {
-            on: true,
-            name: "folder".into(),
-            question: "Which folder?".into(),
-            value: f.folder.clone(),
-            default: f.folder.clone(),
-            slot: false,
-        };
-        // `/` alone would be every path's first letter
-        if f.folder.len() > 1 && f.has(&row.value) {
-            f.rows.push(row);
-        }
-        f
-    }
-
-    /// The form on a text Claude made reusable: `text` has a character of [`SLOTS`] for each of `rows`.
+    /// The form on a text that was made reusable: `text` has a character of [`SLOTS`] for each of `rows`.
     pub fn reused(text: String, rows: Vec<Row>) -> Self {
         let folder = rows.iter().find(|r| r.name == "folder").map(|r| r.value.clone());
         Self {
             text,
+            folder: folder.unwrap_or_default(),
+            name: String::new(),
+            about: String::new(),
+            owner: Owner::Every,
             rows,
-            made: true,
-            ..Self::new(String::new(), folder.unwrap_or_default())
+            sel: 0,
+            typing: None,
+            whole: None,
+            changed: false,
+            from: None,
+            tablet: false,
+            saves: "^S",
         }
     }
 
@@ -386,7 +359,7 @@ impl Form {
 
     /// Whether leaving it would lose something, a line that is being typed too.
     pub fn unsaved(&self) -> bool {
-        self.changed || self.made || self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f))
+        self.changed || self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f))
     }
 
     pub fn esc_asks(&self) -> bool {
@@ -410,7 +383,6 @@ impl Form {
             "sel": self.sel,
             "typing": typing,
             "changed": self.changed,
-            "made": self.made,
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
         })
     }
@@ -432,13 +404,9 @@ impl Form {
             typing: None,
             whole: None,
             changed: o.flag("changed")?,
-            made: o.flag("made")?,
-            from: match o.take("from")? {
-                Value::Null => None,
-                v => {
-                    let [id, file] = tuple(v)?;
-                    Some((Id::restore(id)?, text(file)?))
-                }
+            from: {
+                let [id, file] = tuple(o.take("from")?)?;
+                Some((Id::restore(id)?, text(file)?))
             },
             tablet: false,
             saves: "^S",
@@ -532,7 +500,7 @@ impl Form {
         }
         Self::restore(json!({
             "text": whole, "folder": folder, "name": id.name, "about": about, "for": id.owner.state(),
-            "rows": rows, "sel": 0, "typing": null, "changed": false, "made": false, "from": [id.state(), file],
+            "rows": rows, "sel": 0, "typing": null, "changed": false, "from": [id.state(), file],
         }))
     }
 
@@ -607,13 +575,8 @@ impl Form {
             say("  question", &r.question);
             say("  default", &r.default);
         }
-        // a saved template's own text has no value to read where a place is
-        let text = if self.from.is_some() || self.made {
-            &self.marked()
-        } else {
-            &self.text
-        };
-        out.push_str(&format!("\nThe text:\n{text}"));
+        // the text itself has no value to read where a place is
+        out.push_str(&format!("\nThe text:\n{}", self.marked()));
         out
     }
 
@@ -651,11 +614,10 @@ impl Form {
 
     /// What the form says while it has no values.
     pub fn none_yet(&self) -> String {
-        match (&self.from, self.tablet) {
-            (Some(_), false) => format!("{SAME_TEXT}: a makes words of it a place"),
-            (Some(_), true) => format!("{SAME_TEXT}: tap add a place to change that"),
-            (None, false) => "no places yet: a makes words of the text a place".into(),
-            (None, true) => "no places yet: tap add a place".into(),
+        if self.tablet {
+            format!("{SAME_TEXT}: tap add a place to change that")
+        } else {
+            format!("{SAME_TEXT}: a makes words of it a place")
         }
     }
 
@@ -970,24 +932,31 @@ fn save(templates: &Path, id: &Id, t: &Value, over: Option<&str>) -> Result<Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::panel::app::{App, Tap, Tile, View};
     use crate::panel::capture::Capture;
     use crossterm::event::KeyModifiers;
+
+    /// The form on the saved template `name`, whose text is `body`.
+    pub(crate) fn opened(name: &str, body: &str) -> Form {
+        let file = json!({"schema_version": 1, "name": name, "description": "", "body": [body], "vars": []});
+        let (owner, name) = (Owner::Every, name.into());
+        Form::edit(&Id { owner, name }, file.to_string()).unwrap()
+    }
 
     /// A value is cut only as a whole word, the longest one wins, and text that looks like a mark
     /// stays text (#2922).
     #[test]
     fn a_template_holds_the_text_with_its_values_cut_out() {
         let text = "in /w/app and /w/app-2, 3 of 13 at 3.5: {{x}} app main app.";
-        let mut f = Form::new(text.into(), "/w/app".into());
-        for v in ["3", "app", "app main"] {
+        let mut f = opened("t", text);
+        for v in ["/w/app", "3", "app", "app main"] {
             f.take(Field::Value, v).unwrap();
         }
         let body = json!([
-            "in ", {"var": "folder"}, " and /w/app-2, ", {"var": "value_1"}, " of 13 at 3.5: {{x}} ",
-            {"var": "value_3"}, " ", {"var": "value_2"}, "."
+            "in ", {"var": "value_1"}, " and /w/app-2, ", {"var": "value_2"}, " of 13 at 3.5: {{x}} ",
+            {"var": "value_4"}, " ", {"var": "value_3"}, "."
         ]);
         assert_eq!((f.json()["body"].clone(), f.places()), (body, vec![1, 1, 1, 1]));
         assert_eq!(f.filled(|r| r.value.clone()), text);
@@ -1002,7 +971,8 @@ mod tests {
         own_leaf(&d, euid()).unwrap();
         let file = d.join("t.json");
         std::fs::write(&file, "old").unwrap();
-        let mut f = Form::new("text in /w".into(), "/w".into());
+        let mut f = opened("other", "text in /w");
+        f.take(Field::Value, "/w").unwrap();
         f.name = "t".into();
         let mut a = App::new("%0", Capture::default());
         (a.view, a.form, a.templates) = (View::Form, Some(f), Some(d.clone()));
@@ -1027,7 +997,7 @@ mod tests {
     #[test]
     fn a_double_tap_drops_no_row_of_a_form() {
         let mut a = App::new("%0", Capture::default());
-        (a.view, a.form) = (View::Form, Some(Form::new("v3 now".into(), "/w".into())));
+        (a.view, a.form) = (View::Form, Some(opened("t", "v3 now")));
         let rows = |a: &App| a.form.as_ref().map_or(0, |f| f.rows.len());
         for c in ['a', 'v', '3', '\n', '\n', '\n'] {
             a.key(KeyEvent::from(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }));
@@ -1053,17 +1023,17 @@ mod tests {
         own_leaf(&d, euid()).unwrap();
         let file = d.join("t.json");
         let read = || std::fs::read_to_string(&file).unwrap();
-        let mut f = Form::new("Deploy v3 to /w now".into(), "/w".into());
-        f.name = "t".into();
-        f.key(KeyEvent::from(KeyCode::Char('a')), false, None);
-        for c in ['v', '3', '\n', '\n', '\n', '\n'] {
-            f.key(
-                KeyEvent::from(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }),
-                false,
-                None,
-            );
-        }
-        assert!(matches!(f.save(Some(&d), None), Act::Leave(_)));
+        let var =
+            |name: &str, default: &str, folder: bool| json!({"name": name, "question": "Which?", "default": default, "folder": folder});
+        let saved = json!({
+            "schema_version": 1, "name": "t", "description": "",
+            "body": ["Deploy ", {"var": "value_1"}, " to ", {"var": "folder"}, " now"],
+            "vars": [var("folder", "/w", true), var("value_1", "v3", false)],
+        });
+        let (owner, name) = (Owner::Every, "t".into());
+        let mut f = Form::edit(&Id { owner, name }, saved.to_string()).unwrap();
+        let anew = About::FormReplace(String::new());
+        assert!(matches!(f.save(Some(&d), Some(&anew)), Act::Leave(_)));
         let first = read();
         let mut a = App::new("%0", Capture::default());
         a.templates = Some(d.clone());
@@ -1104,7 +1074,7 @@ mod tests {
         let own = Owner::Only(here.clone()).dir(&d).join("t.json");
         let both = || [&own, &file].map(|p| std::fs::read_to_string(p).unwrap_or_default());
         std::fs::write(&file, &first).unwrap();
-        (f.about, f.from) = ("ours".into(), None);
+        f.about = "ours".into();
         f.only(Ok(here.clone()));
         assert!(matches!(f.save(Some(&d), None), Act::Leave(_)));
         let ours = first.replace("\"description\": \"\"", "\"description\": \"ours\"");

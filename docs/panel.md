@@ -373,13 +373,17 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or un
 template with no places. From More it starts with no changes, and no model is called.
 
 - The arrows move by word, and `Shift` with an arrow takes more words. In tablet mode you tap the
-  first word and then the last one. The marks around the words stay in the text.
+  first word and then the last one, and a swipe between them only scrolls. The marks around the
+  words stay in the text.
 - "Make it a place" asks for its name and its question, and "Starts with" has the words you picked.
   This window's own folder, project or branch gets that name, and the pane fills it.
 - The words become the place wherever they stand as whole words. The button says how many times
   that is.
-- Words that are in a place already can't be picked, and a secret has a place from the start.
-- It is one more change in the list, to correct or take back. "Try again" keeps it.
+- Words that are in a place already can't be picked, and a secret has a place from the start. Take a
+  change back first to pick its words anew. While your new place has them, the old change stays in the
+  list and can't be put back in. The panel says which place that is.
+- It is one more change in the list, to correct or take back. "Try again" keeps it. Where Claude's
+  new answer has a change of the same words, that one comes in as taken back.
 
 ### A template with no places
 
@@ -1389,7 +1393,7 @@ then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `busy_back` and `run`. Six more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `kept`, when the History has the text of the run; `form`, the template form, when the view is one; `reuse`, a text's
-changes with Claude's reply, if there is one, and where the words are that you picked, each as it was corrected or taken back, and what is typed in an open one and for
+changes with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
 boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and

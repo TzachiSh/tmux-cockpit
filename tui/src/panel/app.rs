@@ -26,7 +26,7 @@ use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -281,6 +281,8 @@ pub enum View {
         to: usize,
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
+        /// The first line on screen after a swipe or a tap. None, it follows the keys.
+        scroll: Option<usize>,
     },
     /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
     Delete {
@@ -633,6 +635,8 @@ pub struct App {
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
     pub cells: RefCell<Vec<words::Cell>>,
+    /// The first line of the body that the last frame drew.
+    pub top: Cell<usize>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
     /// "Reuse it" (#3124), from its button until the template is saved.
@@ -714,6 +718,7 @@ impl App {
             fill: None,
             wrapped: RefCell::default(),
             cells: RefCell::default(),
+            top: Cell::default(),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1099,12 +1104,20 @@ impl App {
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
+                // the second half of a double tap: the last word is still to come
+                if more && i == a {
+                    return;
+                }
                 let more = more && self.picks().is_some_and(|p| p.joined(a, i));
                 self.view = View::Words {
                     from: if more { a } else { i },
                     to: i,
                     tapped: !more,
+                    scroll: Some(self.top.get()),
                 };
+                if more {
+                    self.wait.guard_taps(now);
+                }
                 return;
             }
             // a tap on the picked change opens it, but not the second half of a double tap
@@ -1281,12 +1294,19 @@ impl App {
     }
 
     /// The wheel is Up and Down, except in a text box, where those keys move the
-    /// cursor (Compose) or do nothing: a scroll is never read as an edit.
+    /// cursor (Compose) or do nothing: a scroll is never read as an edit. Where words are picked it
+    /// only scrolls.
     pub fn wheel(&mut self, up: bool) {
         if self.help.is_none() && matches!(self.view, View::Compose | View::Input { .. }) {
             return;
         }
-        self.key(KeyEvent::from(if up { KeyCode::Up } else { KeyCode::Down }));
+        let code = if up { KeyCode::Up } else { KeyCode::Down };
+        // these keys pick there
+        let read = self.scrolled(code, self.top.get());
+        if let (None, View::Words { scroll, .. }) = (self.help, &mut self.view) {
+            return *scroll = read;
+        }
+        self.key(KeyEvent::from(code));
     }
 
     /// Queues `text` for the event loop, which copies it and says so.
@@ -1568,7 +1588,10 @@ impl App {
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
-        if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
+        if let View::Question { scroll: s @ Some(_), .. }
+        | View::Reuse { scroll: s @ Some(_), .. }
+        | View::Words { scroll: s @ Some(_), .. } = &mut self.view
+        {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
         }
     }
@@ -2342,6 +2365,7 @@ impl App {
                 from: at,
                 to: at,
                 tapped: false,
+                scroll: None,
             },
             0,
         );
@@ -2380,12 +2404,14 @@ impl App {
                 from: next,
                 to: next,
                 tapped: false,
+                scroll: None,
             };
         } else if p.joined(from, next) {
             self.view = View::Words {
                 from,
                 to: next,
                 tapped: false,
+                scroll: None,
             };
         } else {
             self.say(Level::Info, "a place is there already, so the words stop at it");
@@ -2526,16 +2552,9 @@ impl App {
                 }
             }
             Act::Leave(saved) => {
-                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
-                self.view = View::History;
-                if edited.is_some() {
-                    self.view = View::Home { sel: 0 };
-                    self.open_shelf(edited.as_ref());
-                } else if self.past.is_none() {
-                    // a panel that came back on the form has not read the history yet
-                    self.view = View::Home { sel: 0 };
-                    self.open_history();
-                }
+                let edited = self.form.take().map(|f| f.id());
+                self.view = View::Home { sel: 0 };
+                self.open_shelf(edited.as_ref());
                 if let Some(said) = saved {
                     self.say(Level::Info, said);
                 }

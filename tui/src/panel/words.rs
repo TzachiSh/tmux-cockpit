@@ -1,10 +1,11 @@
 //! Picking the words of a text that become a place (#3164): one word is lit, and more next to it can be
 //! taken. Words that an edit has already are drawn as it left them and can't be picked.
 use super::reuse::{Part, Plan, spaced};
+use super::view::width;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::ops::Range;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// A word that can be picked.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,21 +81,24 @@ impl Picks {
             let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
             let (mut runs, mut col): (Vec<(String, bool)>, usize) = (vec![], 0);
             let (mut blanks, mut before) = (String::new(), false);
-            for c in text.chars() {
-                let wide = c.width().unwrap_or(0);
-                if c.is_whitespace() {
-                    blanks.push(c);
+            for g in text.graphemes(true) {
+                let wide = width(g);
+                let n = g.chars().filter(|c| !c.is_whitespace()).count();
+                if n == 0 {
+                    blanks.push_str(g);
                     col += wide;
                     continue;
                 }
                 let Some(i) = ink.next() else { break };
+                // the rest of what is drawn as one
+                ink.by_ref().take(n - 1).for_each(drop);
                 while next.next_if(|w| w.show.end <= i).is_some() {}
                 if let Some(w) = next.peek()
                     && w.show.contains(&i)
                 {
-                    let n = self.words.len() - next.len();
+                    let at = self.words.len() - next.len();
                     match cells.len() {
-                        k if k == n => cells.push((row, col, col + wide)),
+                        k if k == at => cells.push((row, col, col + wide)),
                         _ => {
                             if let Some(cell) = cells.last_mut().filter(|c: &&mut Cell| c.0 == row) {
                                 cell.2 = col + wide;
@@ -108,7 +112,7 @@ impl Picks {
                     _ => runs.push((s.into(), on)),
                 };
                 push(&std::mem::take(&mut blanks), here && before);
-                push(c.encode_utf8(&mut [0; 4]), here);
+                push(g, here);
                 before = here;
                 col += wide;
             }
