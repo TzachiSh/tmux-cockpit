@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# cockpit-settings — the popup of the menu's Settings… row: every setting with its value now (#3130).
+#   cockpit-settings
+# scripts/key-popup opens it. It loads lib/tui.sh as cockpit-info does, for tui_glyphs: the binary
+# reads only its environment.
+set -u
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# shellcheck source=lib/tui.sh
+. "${d%/*}/lib/tui.sh" || exit 1
+
+tui_glyphs
+tui_glyphs_export
+exec "$COCKPIT_TUI_BIN" settings screen

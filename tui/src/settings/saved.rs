@@ -2,7 +2,7 @@
 //! folder, `{"schema":1,"set":{"@cockpit_panel_key":"g"}}`. `cockpit-tui settings load`, which
 //! `cockpit.tmux` runs before it reads an option, sets each value there, so a saved value wins over
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
-use super::{ALL, Change, Setting, When, refused, safe};
+use super::{ALL, Change, Setting, When, or_unset, refused, safe};
 use crate::branch::semi_esc;
 use crate::data::{WriteError, every_global, readonly, tmux_write_said};
 use crate::store::{Held, hold, shown};
@@ -368,17 +368,46 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     })
 }
 
-/// Where the value `now` of `option` comes from, for the list of all settings. Empty for a plain default.
-pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> String {
-    let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
-    let set = !now.is_empty() && now != s.default;
+/// Where a value comes from. Its texts are [`safe`].
+pub(super) enum Source {
+    Default,
+    Conf,
+    /// The settings file, and what tmux.conf says when that is another value.
+    Screen(Option<String>),
+    /// tmux.conf or a later command, and what the settings file says.
+    Later(String),
+}
+
+impl Source {
+    /// For a column of a list.
+    pub(super) fn short(&self) -> &'static str {
+        match self {
+            Source::Default => "default",
+            Source::Conf | Source::Later(_) => "tmux.conf",
+            Source::Screen(_) => "this screen",
+        }
+    }
+
+    /// In full, and empty for a default.
+    pub(super) fn said(&self) -> String {
+        match self {
+            Source::Default => String::new(),
+            Source::Conf => "from tmux.conf".into(),
+            Source::Screen(None) => "from the screen".into(),
+            Source::Screen(Some(conf)) => format!("from the screen, tmux.conf says {conf}"),
+            Source::Later(saved) => format!("from tmux.conf after the load, the screen says {saved}"),
+        }
+    }
+}
+
+pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> Source {
     match was.get(s.option) {
-        Some(w) if w.set == now => match &w.before {
-            Some(b) if !b.is_empty() && b != s.default && b != now => format!("from the screen, tmux.conf says {}", safe(b)),
-            _ => "from the screen".into(),
-        },
-        Some(w) => format!("from tmux.conf after the load, the screen says {}", or_unset(&w.set)),
-        None if set => "from tmux.conf".into(),
-        None => String::new(),
+        Some(w) if w.set == now => Source::Screen(match &w.before {
+            Some(b) if !b.is_empty() && b != s.default && b != now => Some(safe(b)),
+            _ => None,
+        }),
+        Some(w) => Source::Later(or_unset(&w.set)),
+        None if !now.is_empty() && now != s.default => Source::Conf,
+        None => Source::Default,
     }
 }
