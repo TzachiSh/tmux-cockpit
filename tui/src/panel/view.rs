@@ -1394,13 +1394,18 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             };
         }
         // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
-        View::Refused { lines, .. } => {
+        View::Refused { lines, verb, .. } => {
             let armed = asked(&About::SendToShell);
             b.head.extend(many("not sent", w, "", bold));
             for l in lines {
                 b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
             }
-            let yes = if armed { "again sends it" } else { "send anyway" };
+            let (yes, tap) = match (*verb, armed) {
+                ("paste", true) => ("again inserts it", "insert!"),
+                ("paste", false) => ("insert anyway", "insert"),
+                (_, true) => ("again sends it", "send!"),
+                (_, false) => ("send anyway", "send"),
+            };
             b.more = true;
             let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
             let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
@@ -1408,9 +1413,9 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 // armed, yes moves to the far end: a double tap on "send" lands on back. Short
                 // words, so three buttons fit in 40 columns.
                 b.big = if armed {
-                    vec![("back".into(), esc), ("copy".into(), key('c')), ("send!".into(), key('y'))]
+                    vec![("back".into(), esc), ("copy".into(), key('c')), (tap.into(), key('y'))]
                 } else {
-                    vec![("send".into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
+                    vec![(tap.into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
                 };
                 vec![]
             } else {

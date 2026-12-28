@@ -71,3 +71,32 @@ marked_read() {  # marked_read ARGS... FORMAT
     done
     return 2
 }
+
+# Whether the claude in front of a pane is on a menu, where a text is an answer and Enter takes the lit
+# row (#3198): 1 or empty. The one rule for all that types into a pane, asked in the tmux command
+# that types, as a menu opens at any time. As a cut test reads "no menu", the caller ends its own in
+# #{pid}, and takes a test without that end for no answer.
+# Its hooks say so with needs-input. A question in the normal box ends the turn, so its state is done.
+# The screen says so where they can not: a claude without them, a menu that a slash command opened, or
+# one drawn before its hook has run. It is a lit numbered row, with the rows "1. Yes" and "2." or with
+# the line of a menu's keys. An earlier prompt "1. Yes, ..." is a lit row too, but mostly has no "2."
+# below it. One that has reads as a menu while it is on the screen, as the other mistake is worse.
+# With another program in front (@cockpit_lent) the state is that of the claude behind it.
+# shellcheck disable=SC2034  # read by the scripts that source this
+AGENT_MENU='#{||:#{&&:#{!:#{E:@cockpit_lent}},#{==:#{@panestate},needs-input}},#{&&:#{C/r:^[ │]*[❯>] *[0-9]+[.] },#{||:#{&&:#{C/r:^[ │]*[❯>]? *1[.] +Yes},#{C/r:^[ │]*[❯>]? *2[.] }},#{C/r:(Esc to (cancel|exit|go back)|Enter to (select|confirm))}}}}'
+AGENT_MENU="#{&&:#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{@cockpit_claude_pid},#{!:#{E:@cockpit_lent}}}},$AGENT_MENU}"
+
+# Runs tmux's <commands> on <pane> only while the claude in it is on no menu, tested in the same
+# command. 1: a menu, nothing ran. 2: tmux cut each of three tests, nothing ran. 3: tmux failed, its
+# error in REPLY.
+off_menu() {                  # <pane> <commands>
+    local n=0
+    REPLY=''
+    while [ $((n += 1)) -le 3 ]; do
+        REPLY=$(tmux if-shell -F -t "$1" "#{&&:#{!:$AGENT_MENU},#{pid}}" "$2" \
+            "if-shell -F -t $1 '#{&&:$AGENT_MENU,#{pid}}' { display-message -p menu } { display-message -p again }" 2>&1) ||
+            return 3
+        case $REPLY in menu) return 1 ;; again) ;; *) return 0 ;; esac
+    done
+    return 2
+}

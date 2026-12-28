@@ -259,7 +259,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # A cut test runs no arm of its own and answers "again", the one answer that asks again, up to three
     # times in all: an answer that is lost after an arm ran is empty, so no review goes twice.
     local agent='#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}}' lent='#{E:@cockpit_lent}'
-    local idle='#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}'
+    local idle="#{&&:#{!=:#{@panestate},running},#{!:$AGENT_MENU}}"
     local asks=0 ran
     while ran=$(tmux if-shell -F -t "$pane" "#{&&:#{&&:$agent,#{&&:#{!:$lent},$idle}},#{pid}}" "$paste_arm" \
         "if-shell -F -t $pane '#{&&:#{&&:$agent,$lent},#{pid}}' { $lent_arm } {

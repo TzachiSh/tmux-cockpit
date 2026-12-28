@@ -837,9 +837,9 @@ impl App {
     /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
     /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
     /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
-    /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
-    /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
-    /// ask twice.
+    /// the text's line count, with a tab and `menu` when Claude is on one (#3198), then the box's
+    /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
+    /// may run line by line ([`line_hazard`]) makes y ask twice.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
@@ -864,7 +864,7 @@ impl App {
         let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
         let verb = if verb == "send" { "send" } else { "paste" };
         let runs = is_shell(front) || line_hazard(n, front);
-        let shell = front.is_empty() || runs;
+        let shell = front.is_empty() || runs || head.next() == Some("menu");
         let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
         if runs {
             lines.push(format!("{} may run each line as a command.", sanitize(front)));
@@ -880,7 +880,7 @@ impl App {
 
     /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
     /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
-    /// view the send came from. Any other key leaves the box as it is. With a shell in front y
+    /// view the send came from. Any other key leaves the box as it is. On a menu, or with a shell in front, y
     /// only asks, and the y that answers comes to [`App::send_anyway`].
     fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, back: Box<View>) {
         match k.code {
@@ -891,10 +891,11 @@ impl App {
         }
         self.view = View::Refused { lines, verb, shell, back };
         if k.code == KeyCode::Char('y') {
-            let how = if self.tablet {
-                "tap send! to send it all the same, anything else does not"
-            } else {
-                "y again sends it all the same, any other key does not"
+            let how = match (self.tablet, verb) {
+                (true, "paste") => "tap insert! to insert it all the same, anything else does not",
+                (true, _) => "tap send! to send it all the same, anything else does not",
+                (false, "paste") => "y again inserts it all the same, any other key does not",
+                (false, _) => "y again sends it all the same, any other key does not",
             };
             self.ask_first(About::SendToShell, how.into());
         }
@@ -1804,12 +1805,9 @@ impl App {
     }
 
     /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked
-    /// for it, so a multi-line one into anything else can run line one, and an open menu takes typed
-    /// text as its answer.
+    /// for it, so a multi-line one into anything else can run line one. An open menu is cockpit-panel's
+    /// to test, as it pastes (#3198): the screen this panel read is from its opening.
     fn asks_first(&self, text: &str) -> Option<&'static str> {
-        if self.session == Some(Session::WaitingChoice) {
-            return Some("Claude waits on a menu, which would take the text as its answer");
-        }
         self.line_warning(text).map(|_| "the pane may run each line at once")
     }
 
@@ -4610,7 +4608,6 @@ impl App {
     /// What the confirm says before an insert (`send` false) or a send.
     pub fn warnings(&self, text: &str, send: bool) -> Vec<String> {
         let mut w: Vec<String> = match self.session {
-            Some(Session::WaitingChoice) => vec!["⚠ Claude Code is waiting on a menu choice: typing now answers that menu".into()],
             Some(Session::Working) if send => vec!["Claude Code is still working; the prompt waits in its input".into()],
             _ => vec![],
         };
