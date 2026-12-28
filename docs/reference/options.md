@@ -66,7 +66,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit, at the end of a turn. | key or auto | at the next end of a turn |
+| `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
 | `@cockpit_pool` | unset | **Accounts to switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
 | `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board and the accounts warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 | `@cockpit_warn_7d` | `3` | **Warn at, week.** The board and the accounts warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
@@ -85,12 +85,12 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_bg_poll` | `10` | **Background check.** The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload. | a whole number from 1, or off | at the next check of the poller |
 | `@cockpit_rewake_cap` | `10` | **Goal turns.** How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook. | a whole number of up to 9 digits | at the next end of a turn |
 | `@cockpit_trace` | `errors` | **Hook trace.** Which hook calls leave a line in the trace. Errors is only the calls that went wrong. | on, off or errors | at the next hook call |
-| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off or observe | at the next hook call |
-| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off or observe | at the next hook call |
-| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off or observe | at the next hook call |
-| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off or observe | at the next hook call |
-| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe | at the next hook call |
-| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe | at the next hook call |
+| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
