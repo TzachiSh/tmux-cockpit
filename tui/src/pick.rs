@@ -30,7 +30,6 @@ const MAX_INPUT: usize = 8 << 20;
 const MAX_PREVIEW: u64 = 64 << 10;
 
 pub struct Row {
-    /// Empty for a heading, which is never selected and shows while a row under it does.
     /// Raw bytes: a path need not be UTF-8, and the caller gets exactly what it sent.
     pub key: Vec<u8>,
     pub text: String,
@@ -67,6 +66,8 @@ pub struct Pick {
     pub prompt: String,
     /// What ends the prompt, before the query.
     pub mark: &'static str,
+    /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
+    pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
@@ -194,20 +195,12 @@ pub fn answer(out: &mut impl Write, o: &Outcome) -> i32 {
     }
 }
 
-/// Case-insensitive substring over the display text; the indexes that match, each with its heading.
+/// Case-insensitive substring over the display text; the indexes that match.
 pub fn filter(rows: &[Row], q: &str) -> Vec<usize> {
     let q = q.to_lowercase();
-    let mut shown = vec![];
-    let mut heading = None;
-    for (i, row) in rows.iter().enumerate() {
-        if row.key.is_empty() {
-            heading = Some(i);
-        } else if q.is_empty() || row.text.to_lowercase().contains(&q) {
-            shown.extend(heading.take());
-            shown.push(i);
-        }
-    }
-    shown
+    (0..rows.len())
+        .filter(|&i| q.is_empty() || rows[i].text.to_lowercase().contains(&q))
+        .collect()
 }
 
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -294,6 +287,7 @@ impl Pick {
             help: None,
             prompt: clean(&o.prompt),
             mark: ">",
+            count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
@@ -303,10 +297,6 @@ impl Pick {
             filter: true,
             below: 0,
         }
-    }
-
-    fn heading(&self, at: usize) -> bool {
-        self.shown.get(at).is_some_and(|&i| self.rows[i].key.is_empty())
     }
 
     /// New rows for a list that is open, a refresh. The query stays; the
@@ -331,12 +321,9 @@ impl Pick {
     pub fn clamp(&mut self, area: Rect) {
         let room = self.room(area).max(1);
         self.sel = self.sel.min(self.shown.len().saturating_sub(1));
-        // each heading has a row under it
-        self.sel += usize::from(self.heading(self.sel));
         self.top = self.top.min(self.shown.len().saturating_sub(room));
-        let first = self.sel - usize::from(room > 1 && self.sel > 0 && self.heading(self.sel - 1));
-        if first < self.top {
-            self.top = first;
+        if self.sel < self.top {
+            self.top = self.sel;
         } else if self.sel >= self.top + room {
             self.top = self.sel + 1 - room;
         }
@@ -395,19 +382,22 @@ impl Pick {
             KeyCode::F(1) => self.help = Some(0),
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
                 if let Some(s) = chrome::scroll(code, self.sel, last, self.room(area)) {
-                    let up = s > 0 && s < self.sel && self.heading(s);
-                    self.sel = s - usize::from(up);
+                    self.sel = s;
                 }
             }
             KeyCode::Home => self.sel = 0,
             KeyCode::End => self.sel = last,
             KeyCode::Backspace if self.filter => {
-                self.query.pop();
-                self.requery(area);
+                // with nothing to delete the selection stays where it is
+                if self.query.pop().is_some() {
+                    self.requery(area);
+                }
             }
             KeyCode::Char('u') if ctrl && self.filter => {
-                self.query.clear();
-                self.requery(area);
+                if !self.query.is_empty() {
+                    self.query.clear();
+                    self.requery(area);
+                }
             }
             // Shift is how a capital arrives; Ctrl and Alt make a chord, not a letter
             KeyCode::Char(c) if self.filter && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
@@ -447,7 +437,7 @@ impl Pick {
             MouseEventKind::Down(MouseButton::Left) => {
                 let inside = g.list.contains((m.column, m.row).into());
                 let i = self.top + (m.row.saturating_sub(g.list.y)) as usize;
-                if inside && i < self.shown.len() && !self.heading(i) {
+                if inside && i < self.shown.len() {
                     self.sel = i;
                 }
             }
@@ -462,9 +452,6 @@ impl Pick {
                 self.sel = self
                     .sel
                     .clamp(self.top, (self.top + room.max(1) - 1).min(self.shown.len().saturating_sub(1)));
-                if self.heading(self.sel) {
-                    self.sel = if self.sel > self.top { self.sel - 1 } else { self.sel + 1 };
-                }
             }
             _ => {}
         }
@@ -618,15 +605,14 @@ fn pad(r: Rect) -> Rect {
 
 fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let (accent, value) = (Style::new().fg(th.accent), Style::new().fg(th.value));
-    let rows = |of: &[usize]| of.iter().filter(|&&i| !p.rows[i].key.is_empty()).count();
-    let count = if p.shown.is_empty() {
+    let count = if let Some(count) = &p.count {
+        count.clone()
+    } else if p.shown.is_empty() {
         "0/0".to_string()
+    } else if p.query.is_empty() {
+        format!("{}/{}", p.sel + 1, p.shown.len())
     } else {
-        let at = format!("{}/{}", rows(&p.shown[..=p.sel]), rows(&p.shown));
-        match p.query.is_empty() {
-            true => at,
-            false => format!("{at} of {}", p.rows.iter().filter(|r| !r.key.is_empty()).count()),
-        }
+        format!("{}/{} of {}", p.sel + 1, p.shown.len(), p.rows.len())
     };
     let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(count.width() as u16 + 1)]).areas(r);
     let prompt = th.g.trunc(&p.prompt, (left.width as usize / 2).max(1));

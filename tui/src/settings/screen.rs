@@ -1,5 +1,6 @@
-//! `cockpit-tui settings screen` (#3130): every setting in a list to search, with its value, its default
-//! and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133).
+//! `cockpit-tui settings screen` (#3130): every setting in a tree of groups to search, with its value, its
+//! default and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133),
+//! checks every value again and puts one problem right at a time (#3137).
 use super::saved::{self, Undo};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
@@ -15,34 +16,115 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-/// Narrower than this a row has the name and the value alone, and the lines below the list say the rest.
-const WIDE: usize = 60;
 /// The list keeps this many rows, whatever the lines below it need.
 const LIST_MIN: usize = 3;
-/// From this height on there is a blank line above the columns and one above the lines below the list.
+/// From this height on there is a blank line above the list and one above the lines below the list.
 const TALL: u16 = 30;
 /// The lines below the list for most settings, so the list moves only for a long value.
 const BELOW: usize = 5;
+/// The most columns of a name, its indent with it.
+const NAME: usize = 40;
+
+struct Group {
+    name: &'static str,
+    about: &'static str,
+    inside: &'static [Group],
+}
+
+const fn group(name: &'static str, about: &'static str) -> Group {
+    Group { name, about, inside: &[] }
+}
+
+/// These two list settings that have a group of their own too, and are left out when they are empty.
+const PROBLEMS: Group = group("Problems", "What the check says is wrong. A setting here is in its own group too.");
+const CHANGED: Group = group(
+    "Changed by you",
+    "Every setting with another value than its default. Each is in its own group too.",
+);
+/// The groups as they are shown.
+const TREE: [Group; 8] = [
+    group(super::KEYS, "The keys after the prefix that open cockpit's screens."),
+    group(super::LOOK, "Cockpit's status bar, its icons and its places to tap."),
+    group(super::WINDOWS, "How large the popups are, and what opens a file."),
+    group(super::PANEL, "How the panel looks, how hard its Claude thinks and what it keeps."),
+    group(super::ACCOUNTS, "When cockpit switches to another account, and when it warns."),
+    group(super::LAYOUTS, "How often cockpit saves your windows, and how many saves it keeps."),
+    Group {
+        name: "Advanced",
+        about: "Settings that few people need: the hooks, the colours and the download.",
+        inside: &[
+            group(super::BACKGROUND, "What the hooks do, and what runs while no screen is open."),
+            group(
+                super::COLOURS,
+                "The colours of the bar and the screens, for a dark and a light terminal.",
+            ),
+            group(super::DOWNLOAD, "Which cockpit-tui is fetched, and from where."),
+        ],
+    },
+    Group {
+        name: "Only to look at",
+        about: "What changes cockpit too, but is no setting of it.",
+        inside: &[
+            group(
+                super::ENVIRONMENT.0,
+                "Environment variables that cockpit reads, as tmux passes them on.",
+            ),
+            group(
+                super::FILES.0,
+                "The files cockpit reads, and whether each is there. Never what is in them.",
+            ),
+            group(super::FIXED.0, "Limits that no setting moves."),
+        ],
+    },
+];
+
+/// One row of the list, with how deep it is in the tree.
+#[derive(Clone, Copy)]
+enum Node {
+    Group(&'static Group, usize),
+    /// An index into `all`.
+    Setting(usize, usize),
+    /// An index into `wrong`, for an option that is no setting.
+    Stray(usize, usize),
+    /// The group of what a search found under it: the group it is in, if any, and its own name.
+    Found(&'static str, &'static str),
+    Gap,
+}
+
+impl Node {
+    fn depth(self) -> usize {
+        match self {
+            Node::Group(_, d) | Node::Setting(_, d) | Node::Stray(_, d) => d,
+            Node::Found(..) | Node::Gap => 0,
+        }
+    }
+
+    /// A row that is only read is never chosen.
+    fn only_read(self) -> bool {
+        matches!(self, Node::Found(..) | Node::Gap)
+    }
+}
 
 /// What a button does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
+    /// Opens or closes a group.
+    Turn,
     Change,
     /// Shows a row that nothing changes, whole.
     Whole,
     Reset,
     ResetAll,
+    /// Reads every value again and shows what is wrong.
+    Check,
+    /// Puts the chosen problem right.
+    Fix,
     /// Closes the screen.
     Close,
     /// Saves the word that is chosen, or the text of the box.
     Save,
     /// Saves the command that was shown.
     Sure,
-    /// Opens the diagnostic, or reads every value again for it.
-    Check,
-    /// Puts the chosen problem right.
-    Fix,
-    Next,
     /// Resets each value that the list named.
     AllOfThem,
     Back,
@@ -63,8 +145,6 @@ enum View {
     Command(String),
     /// What a reset of all changes.
     All(Vec<Undo>),
-    /// The problems, and the chosen one.
-    Check(usize),
 }
 
 /// A change that the loop makes once the screen says so.
@@ -79,7 +159,15 @@ enum Do {
 const FEET: usize = 4;
 
 struct Screen {
+    /// The search line and the scrolling. Its rows are those of `nodes`.
     pick: Pick,
+    nodes: Vec<Node>,
+    /// The open group of each level.
+    open: [Option<&'static str>; 2],
+    /// The chosen row from before a search.
+    kept: Place,
+    /// A group was opened just now, so what is in it has to come on the screen.
+    opened: bool,
     all: Vec<Entry>,
     wrong: Vec<Found>,
     /// Places to tap in place of keys.
@@ -98,22 +186,15 @@ struct Screen {
     wait: Wait<Seen>,
 }
 
+/// A row by the group it stands in and its own name, as its number changes with the values.
+type Place = (&'static str, String);
+
 /// What a second Enter or tap must not answer unread: the view, the changes tried and the help.
 type Seen = (std::mem::Discriminant<View>, usize, bool);
 
 /// A variable that is set is no change of a setting, and its source says that it is set.
 fn changed(e: &Entry) -> bool {
     e.changed && !e.option.is_empty()
-}
-
-/// The title's row is over the list's area.
-fn under_title(area: Rect) -> Rect {
-    let title = area.height.min(1);
-    Rect {
-        y: area.y + title,
-        height: area.height - title,
-        ..area
-    }
 }
 
 /// The rows between the list and the lines below it: "more below", and a blank one with room for it.
@@ -126,39 +207,6 @@ fn cell(th: &Theme, text: &str, w: usize) -> String {
     let text = th.g.trunc(text, w);
     let gap = w.saturating_sub(text.width());
     text + &" ".repeat(gap)
-}
-
-/// The widths of the name, the value, the default and the source in a row of `w`. A narrow row has no last two.
-fn columns(w: usize) -> [usize; 4] {
-    let w = w.saturating_sub(3);
-    if w + 3 < WIDE {
-        let name = w * 3 / 5;
-        return [name, w - name, 0, 0];
-    }
-    let from = 12;
-    let name = (w * 2 / 5).min(32);
-    let default = (w - from - name) * 2 / 5;
-    [name, w - from - name - default, default, from]
-}
-
-/// The list's rows, each group under its heading.
-fn rows(all: &[Entry]) -> Vec<Row> {
-    let mut rows = vec![];
-    let mut group = "";
-    for (i, e) in all.iter().enumerate() {
-        if e.group.0 != group {
-            group = e.group.0;
-            rows.push(Row {
-                key: vec![],
-                text: group.into(),
-            });
-        }
-        rows.push(Row {
-            key: i.to_string().into_bytes(),
-            text: format!("{} {} {group} {}", e.name, e.option, e.about),
-        });
-    }
-    rows
 }
 
 fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
@@ -178,10 +226,14 @@ impl Screen {
             preview: None,
             copy: false,
         };
-        let mut pick = Pick::new(rows(&all), &opts, None);
+        let mut pick = Pick::new(vec![], &opts, None);
         pick.mark = ":";
-        Self {
+        let mut s = Self {
             pick,
+            nodes: vec![],
+            open: [None; 2],
+            kept: ("", String::new()),
+            opened: false,
             all,
             wrong,
             tablet,
@@ -193,19 +245,24 @@ impl Screen {
             todo: None,
             tries: 0,
             wait: Wait::default(),
-        }
+        };
+        s.list();
+        s
     }
 
     fn shown(&self) -> Seen {
         (std::mem::discriminant(&self.view), self.tries, self.pick.help.is_some())
     }
 
-    /// The row that is chosen.
-    fn chosen(&self) -> Option<&Entry> {
-        self.pick.shown.get(self.pick.sel).and_then(|&i| self.entry(&self.pick.rows[i]))
+    /// The setting that is chosen.
+    fn entry(&self) -> Option<&Entry> {
+        match self.chosen()? {
+            Node::Setting(i, _) => self.all.get(i),
+            _ => None,
+        }
     }
 
-    fn open(&mut self, view: View, lit: usize) {
+    fn show(&mut self, view: View, lit: usize) {
         (self.view, self.lit, self.top, self.read) = (view, lit, 0, false);
     }
 
@@ -221,22 +278,26 @@ impl Screen {
     }
 
     fn buttons(&self) -> Vec<Button<Act>> {
-        let e = self.chosen();
+        let e = self.entry();
         let s = e.and_then(|e| e.setting);
         let when = s.map(|s| self.counts(s)).unwrap_or_default();
         let back = || button(Act::Back, "Cancel", "Nothing changes.".into());
         let mut all = vec![];
         match (&self.view, e, s) {
             (View::List, Some(e), s) => {
+                let fix = self.wrong(e).and_then(fix);
                 match s {
                     Some(s) if s.change != Change::Never => {
+                        let fixes = fix.is_some();
+                        all.extend(fix.map(|(name, line)| button(Act::Fix, name, line)));
                         let how = if s.allowed.words().is_empty() {
                             "Opens a box to type the value in."
                         } else {
                             "Shows the values to pick from."
                         };
                         all.push(button(Act::Change, "Change", how.into()));
-                        all.extend(self.reset(e));
+                        // without a saved value it would do what the fix does
+                        all.extend(self.reset(e).filter(|_| !fixes || e.back.is_some()));
                     }
                     _ => all.push(button(
                         Act::Whole,
@@ -244,26 +305,21 @@ impl Screen {
                         "Shows all of its text. Nothing here changes it.".into(),
                     )),
                 }
-                all.push(button(Act::Check, "Check all", "Lists what is wrong, and changes nothing.".into()));
+                all.push(self.check());
                 self.reset_all(&mut all);
             }
-            (View::Check(at), ..) => {
-                let f = self.wrong.get(*at);
-                if let Some(f) = f
-                    && let Some((name, line)) = fix(f)
-                {
-                    all.push(button(Act::Fix, name, line));
+            (View::List, None, _) => {
+                match self.chosen() {
+                    Some(Node::Group(g, d)) if self.open[d] == Some(g.name) => {
+                        all.push(button(Act::Turn, "Close group", format!("Closes {}.", g.name)));
+                    }
+                    Some(Node::Group(g, _)) => all.push(button(Act::Turn, "Open", format!("Shows what is in {}.", g.name))),
+                    Some(Node::Stray(i, _)) => all.extend(fix(&self.wrong[i]).map(|(name, line)| button(Act::Fix, name, line))),
+                    _ => {}
                 }
-                if f.is_some_and(|f| self.row_of(f).is_some()) {
-                    all.push(button(Act::Change, "Change", "Another value for this one.".into()));
-                }
-                if self.wrong.len() > 1 {
-                    all.push(button(Act::Next, "Next problem", String::new()));
-                }
-                all.push(button(Act::Check, "Check again", "Reads every value again.".into()));
-                all.push(button(Act::Back, "Back", String::new()));
+                all.push(self.check());
+                self.reset_all(&mut all);
             }
-            (View::List, None, _) => self.reset_all(&mut all),
             (View::Whole, ..) => all.push(button(Act::Back, "Back", String::new())),
             (View::Both, Some(e), _) => {
                 all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
@@ -311,11 +367,20 @@ impl Screen {
         all
     }
 
+    fn check(&self) -> Button<Act> {
+        let on = matches!(self.chosen(), Some(Node::Group(g, _)) if g.name == PROBLEMS.name);
+        let name = if on { "Check again" } else { "Check all" };
+        button(Act::Check, name, "Reads every value again, and changes nothing.".into())
+    }
+
     fn reset(&self, e: &Entry) -> Option<Button<Act>> {
         let line = match &e.back {
             Some((then, "default")) => format!("Back to {then}, the default."),
             Some((then, from)) => format!("Back to {then}, from {from}."),
-            None if e.changed => format!("Saves {}, the default. tmux.conf still says {}.", e.default, e.now),
+            None if e.changed => {
+                let s = e.setting?;
+                format!("Saves {}, the default. tmux.conf still says {}.", s.shown(s.default), e.now)
+            }
             None => return None,
         };
         Some(button(Act::Reset, "Reset", line))
@@ -333,58 +398,19 @@ impl Screen {
 
     /// Whether the screen closes.
     fn act(&mut self, act: Act) -> bool {
-        match (act, &self.view) {
-            (Act::Check, _) => {
-                self.said = self.read().err().map(Err);
-                self.open(View::Check(0), 0);
-                return false;
-            }
-            (Act::Next, View::Check(at)) => {
-                let next = (at + 1) % self.wrong.len().max(1);
-                self.view = View::Check(next);
-                // the same button, wherever it is for this problem
-                self.lit = self.buttons().iter().position(|b| b.act == Act::Next).unwrap_or(0);
-                return false;
-            }
-            (Act::Fix, View::Check(at)) => {
-                match self.wrong.get(*at).map(|f| (f.fix, f.option.clone(), f.now.clone())) {
-                    // a command is shown whole before it is saved
-                    Some((Fix::Meant(s), _, now)) if s.change == Change::AfterShowing => {
-                        self.go_to(s.option);
-                        self.open(View::Command(now), 0);
-                    }
-                    Some((Fix::Meant(s), name, now)) => self.todo = Some(Do::Meant(name, s.option, now)),
-                    Some((Fix::Default(s), ..)) => self.todo = Some(Do::Set(s.option, s.default.into())),
-                    _ => {}
-                }
-                return false;
-            }
-            (Act::Change, View::Check(at)) => {
-                if let Some(option) = self.wrong.get(*at).and_then(|f| self.row_of(f)).map(|e| e.option) {
-                    self.go_to(option);
-                }
-            }
-            (Act::Back, _) => {
-                self.open(View::List, 0);
-                return false;
-            }
+        match (act, self.chosen()) {
+            (Act::Close, _) => return true,
+            (Act::Back, _) => self.show(View::List, 0),
+            (Act::ResetAll, _) => self.list_all(),
+            (Act::Check, _) => self.check_all(),
+            (Act::Fix, _) => self.fix(),
+            (Act::Turn, Some(Node::Group(g, depth))) => self.turn(g, depth),
             _ => {}
         }
-        let Some(i) = self.pick.shown.get(self.pick.sel).copied() else {
-            if act == Act::ResetAll {
-                self.list_all();
-            }
-            return act == Act::Close;
-        };
-        let e = std::str::from_utf8(&self.pick.rows[i].key)
-            .ok()
-            .and_then(|k| k.parse::<usize>().ok());
-        let Some(e) = e.and_then(|i| self.all.get(i)) else { return false };
+        let Some(e) = self.entry() else { return false };
         let s = e.setting;
         match (act, s) {
-            (Act::Close, _) => return true,
-            (Act::Whole, _) => self.open(View::Whole, 0),
-            (Act::ResetAll, _) => self.list_all(),
+            (Act::Whole, _) => self.show(View::Whole, 0),
             (Act::Change, Some(s)) => {
                 let hidden = e.back.as_ref().is_some_and(|(_, from)| *from != "default");
                 let words = s.allowed.words();
@@ -397,7 +423,7 @@ impl Screen {
                 } else {
                     View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
                 };
-                self.open(view, 0);
+                self.show(view, 0);
             }
             (Act::Reset, Some(s)) => {
                 self.todo = Some(match e.back {
@@ -411,7 +437,7 @@ impl Screen {
                 }
                 View::Box(text, _) if s.change == Change::AfterShowing && !text.is_empty() => {
                     let text = text.clone();
-                    self.open(View::Command(text), 0);
+                    self.show(View::Command(text), 0);
                 }
                 View::Box(text, _) | View::Command(text) => self.todo = Some(Do::Set(s.option, text.clone())),
                 _ => {}
@@ -426,9 +452,61 @@ impl Screen {
         false
     }
 
+    /// Reads every value again, says what it found and shows it.
+    fn check_all(&mut self) {
+        if let Err(why) = self.read() {
+            self.said = Some(Err(why));
+            return;
+        }
+        let n = self.wrong.len();
+        if n == 0 {
+            self.said = Some(Ok("Every value is one that cockpit takes.".into()));
+            return;
+        }
+        let fine = super::ALL.iter().filter(|s| !self.wrong.iter().any(|f| f.option == s.option));
+        let s = if n == 1 { "" } else { "s" };
+        self.said = Some(Ok(format!("{n} problem{s}, {} settings are fine.", fine.count())));
+        self.go_into(&[PROBLEMS.name]);
+        self.go_back(&("", PROBLEMS.name.into()));
+    }
+
+    fn fix(&mut self) {
+        let found = match self.chosen() {
+            Some(Node::Setting(i, _)) => self.wrong(&self.all[i]),
+            Some(Node::Stray(i, _)) => self.wrong.get(i),
+            _ => None,
+        };
+        let Some((fix, name, now)) = found.map(|f| (f.fix, f.option.clone(), f.now.clone())) else {
+            return;
+        };
+        match fix {
+            // a command is shown whole before it is saved
+            Fix::Meant(s) if s.change == Change::AfterShowing => {
+                let inner = TREE.iter().flat_map(|g| g.inside.iter().map(move |i| (g, i)));
+                match inner.into_iter().find(|(_, i)| i.name == s.group) {
+                    Some((g, i)) => self.go_into(&[g.name, i.name]),
+                    None => self.go_into(&[s.group]),
+                }
+                self.go_back(&(s.group, s.name.into()));
+                self.show(View::Command(now), 0);
+            }
+            Fix::Meant(s) => self.todo = Some(Do::Meant(name, s.option, now)),
+            Fix::Default(s) => self.todo = Some(Do::Set(s.option, s.default.into())),
+            Fix::None => {}
+        }
+    }
+
+    /// The whole tree again, with these groups open.
+    fn go_into(&mut self, groups: &[&'static str]) {
+        self.pick.query.clear();
+        self.open = [groups.first().copied(), groups.get(1).copied()];
+        self.opened = true;
+        self.list();
+    }
+
     fn list_all(&mut self) {
         match saved::undo() {
-            Ok(list) => self.open(View::All(list), 1),
+            Ok(list) => self.show(View::All(list), 1),
             Err(why) => self.said = Some(Err(why)),
         }
     }
@@ -441,15 +519,14 @@ impl Screen {
             Some(Do::Set(option, v)) => saved::set(option, &v, true).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
+            Some(Do::Reset(options)) => saved::reset(&options),
             Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
-            Some(Do::Reset(options)) => saved::reset(&options),
         };
         self.tries += 1;
-        let checks = matches!(self.view, View::Check(_));
         if done.is_ok() {
-            self.open(if checks { View::Check(0) } else { View::List }, 0);
+            self.show(View::List, 0);
         }
         self.said = Some(done.map(|t| t.trim_end().to_string()));
         if let Err(why) = self.read() {
@@ -457,46 +534,244 @@ impl Screen {
         }
     }
 
+    /// Reads every value again. The light stays on its row, or goes to the next one when that is gone.
     fn read(&mut self) -> Result<(), String> {
-        let (all, wrong) = read()?;
-        // the next frame's `fit` puts the chosen row in sight
-        self.pick.set_rows(rows(&all), Rect::default());
-        (self.all, self.wrong) = (all, wrong);
+        let place = self.place(self.pick.sel);
+        let after = self.parent(self.pick.sel).map_or(0, |p| self.pick.sel - p);
+        (self.all, self.wrong) = read()?;
+        self.list();
+        self.go_back(&place);
+        if self.place(self.pick.sel) != place {
+            let (group, is) = (self.pick.sel, |s: &Self, at| {
+                s.parent(at) == Some(s.pick.sel) && !s.nodes[at].only_read()
+            });
+            self.pick.sel = [group + after, group + after.saturating_sub(1)]
+                .into_iter()
+                .find(|&at| at < self.nodes.len() && is(self, at))
+                .unwrap_or(group);
+        }
         Ok(())
-    }
-
-    /// The row of the setting that `f` names, when a button may change it.
-    fn row_of(&self, f: &Found) -> Option<&Entry> {
-        self.all
-            .iter()
-            .find(|e| e.option == f.option && e.setting.is_some_and(|s| s.change != Change::Never))
-    }
-
-    /// Chooses the row of `option` in the whole list.
-    fn go_to(&mut self, option: &str) {
-        self.pick.query.clear();
-        self.pick.shown = pick::filter(&self.pick.rows, "");
-        let at = |i: &usize| self.entry(&self.pick.rows[*i]).is_some_and(|e| e.option == option);
-        self.pick.sel = self.pick.shown.iter().position(at).unwrap_or(0);
-    }
-
-    fn entry(&self, row: &Row) -> Option<&Entry> {
-        self.all.get(std::str::from_utf8(&row.key).ok()?.parse::<usize>().ok()?)
     }
 
     fn wrong(&self, e: &Entry) -> Option<&Found> {
         self.wrong.iter().find(|f| !e.option.is_empty() && f.option == e.option)
     }
 
-    /// What the chosen setting is, in lines of `w`.
+    /// The rows right under a group.
+    fn under(&self, g: &Group, depth: usize) -> Vec<Node> {
+        let of = |is: &dyn Fn(&Entry) -> bool| {
+            let found = self.all.iter().enumerate().filter(|(_, e)| is(e));
+            found.map(|(i, _)| Node::Setting(i, depth)).collect()
+        };
+        if g.name == PROBLEMS.name {
+            let row = |(i, f): (usize, &Found)| match self.all.iter().position(|e| e.option == f.option) {
+                Some(at) => Node::Setting(at, depth),
+                None => Node::Stray(i, depth),
+            };
+            self.wrong.iter().enumerate().map(row).collect()
+        } else if g.name == CHANGED.name {
+            of(&changed)
+        } else {
+            of(&|e| e.group.0 == g.name)
+        }
+    }
+
+    /// Every setting in a group, those of the groups inside it too.
+    fn holds(&self, g: &Group) -> Vec<Node> {
+        let inside = g.inside.iter().flat_map(|g| self.holds(g));
+        self.under(g, 0).into_iter().chain(inside).collect()
+    }
+
+    fn branch(&self, g: &'static Group, depth: usize, out: &mut Vec<Node>) {
+        out.push(Node::Group(g, depth));
+        if self.open[depth] == Some(g.name) {
+            for inner in g.inside {
+                self.branch(inner, depth + 1, out);
+            }
+            out.extend(self.under(g, depth + 1));
+        }
+    }
+
+    fn tree(&self) -> Vec<Node> {
+        let mut out = vec![];
+        for g in [&PROBLEMS, &CHANGED] {
+            if !self.under(g, 0).is_empty() {
+                self.branch(g, 0, &mut out);
+            }
+        }
+        if !out.is_empty() {
+            out.push(Node::Gap);
+        }
+        for g in &TREE {
+            self.branch(g, 0, &mut out);
+        }
+        out
+    }
+
+    /// What the search finds, each setting under its group.
+    fn found(&self) -> Vec<Node> {
+        let q = self.pick.query.to_lowercase();
+        let mut out = vec![];
+        let mut add = |of: &'static str, g: &'static Group| {
+            let rows = self.under(g, 0).into_iter().filter(|n| {
+                let Node::Setting(i, _) = *n else { return false };
+                let e = &self.all[i];
+                format!("{} {} {} {}", e.name, e.option, g.name, e.about)
+                    .to_lowercase()
+                    .contains(&q)
+            });
+            let rows: Vec<Node> = rows.collect();
+            if !rows.is_empty() {
+                out.push(Node::Found(of, g.name));
+                out.extend(rows);
+            }
+        };
+        for g in &TREE {
+            add("", g);
+            g.inside.iter().for_each(|inner| add(g.name, inner));
+        }
+        out
+    }
+
+    /// Makes the rows anew, after the search or an open group changed.
+    fn list(&mut self) {
+        self.nodes = if self.pick.query.is_empty() { self.tree() } else { self.found() };
+        let row = |i: usize| Row {
+            key: i.to_string().into_bytes(),
+            text: String::new(),
+        };
+        self.pick.rows = (0..self.nodes.len()).map(row).collect();
+        self.pick.shown = (0..self.nodes.len()).collect();
+    }
+
+    fn chosen(&self) -> Option<Node> {
+        self.nodes.get(self.pick.sel).copied()
+    }
+
+    /// The row of the group that row `at` is in.
+    fn parent(&self, at: usize) -> Option<usize> {
+        let depth = self.nodes.get(at)?.depth();
+        let around = |n: &Node| matches!(n, Node::Found(..)) || matches!(n, Node::Group(_, d) if *d < depth);
+        self.nodes[..at].iter().rposition(around)
+    }
+
+    fn place(&self, at: usize) -> Place {
+        let around = match self.parent(at).map(|p| self.nodes[p]) {
+            Some(Node::Group(g, _)) => g.name,
+            Some(Node::Found(_, name)) => name,
+            _ => "",
+        };
+        let own = match self.nodes.get(at) {
+            Some(Node::Group(g, _)) => g.name.into(),
+            Some(Node::Setting(i, _)) => self.all[*i].name.into(),
+            Some(Node::Stray(i, _)) => self.wrong[*i].option.clone(),
+            Some(Node::Found(..) | Node::Gap) | None => String::new(),
+        };
+        (around, own)
+    }
+
+    /// Chooses the row at `place`, or else the group it was in, or else the first row.
+    fn go_back(&mut self, place: &Place) {
+        let find = |is: &dyn Fn(&Place) -> bool| (0..self.nodes.len()).find(|&i| is(&self.place(i)));
+        let at = find(&|p| p == place).or_else(|| find(&|p| p.1 == place.0));
+        self.pick.sel = at.unwrap_or(0);
+        self.step_off(0);
+    }
+
+    /// Opens a group or closes it. The light stays on it.
+    fn turn(&mut self, g: &'static Group, depth: usize) {
+        self.opened = self.open[depth] != Some(g.name);
+        self.open[depth..].fill(None);
+        if self.opened {
+            self.open[depth] = Some(g.name);
+        }
+        self.list();
+        let at = |n: &Node| matches!(n, Node::Group(o, _) if o.name == g.name);
+        self.pick.sel = self.nodes.iter().position(at).unwrap_or(0);
+    }
+
+    /// From a row that is only read to the next one, on the way from `was`.
+    fn step_off(&mut self, was: usize) {
+        if self.chosen().is_some_and(Node::only_read) {
+            let up = self.pick.sel > 0 && self.pick.sel < was;
+            self.pick.sel = if up { self.pick.sel - 1 } else { self.pick.sel + 1 };
+        }
+    }
+
+    /// A key of the list. Whether it closes the screen.
+    fn list_key(&mut self, k: KeyEvent, area: Rect) -> bool {
+        let was = self.pick.sel;
+        let searched = !self.pick.query.is_empty();
+        if k.code == KeyCode::Right && matches!(self.chosen(), Some(Node::Setting(..) | Node::Stray(..))) {
+            self.show(View::Whole, 0);
+            return false;
+        }
+        if !searched {
+            match (k.code, self.chosen()) {
+                (KeyCode::Right, Some(Node::Group(g, d))) => {
+                    match self.open[d] == Some(g.name) {
+                        true => self.pick.sel += 1,
+                        false => self.turn(g, d),
+                    }
+                    return false;
+                }
+                (KeyCode::Left, Some(Node::Group(g, d))) if self.open[d] == Some(g.name) => {
+                    self.turn(g, d);
+                    return false;
+                }
+                (KeyCode::Left, Some(_)) => {
+                    self.pick.sel = self.parent(was).unwrap_or(was);
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        let before = self.pick.query.clone();
+        if self.pick.key(k, area) == Outcome::Cancel {
+            return true;
+        }
+        if self.pick.query != before {
+            if !searched {
+                self.kept = self.place(was);
+            }
+            self.list();
+            match self.pick.query.is_empty() {
+                true => self.go_back(&self.kept.clone()),
+                false => (self.pick.sel, self.pick.top) = (0, 0),
+            }
+        }
+        self.step_off(was);
+        false
+    }
+
+    /// What the chosen row is, in lines of `w`.
     fn about(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
-        let Some(e) = self.chosen() else { return vec![] };
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let (value, meta, needs) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.needs));
+        let e = match self.chosen() {
+            Some(Node::Group(g, _)) => return many(&format!("{}: {}", g.name, g.about), w, "", value),
+            Some(Node::Stray(i, _)) => {
+                let f = &self.wrong[i];
+                let mut out = many(&format!("! {} {}: {}.", f.option, f.wrong, f.right), w, "", needs);
+                out.extend(many(&format!("Now: {}", super::or_unset(&f.now)), w, "", value));
+                return out;
+            }
+            Some(Node::Setting(i, _)) => &self.all[i],
+            Some(Node::Found(..) | Node::Gap) | None => return vec![],
+        };
         let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
         if let Some(f) = self.wrong(e) {
-            out.extend(many(&format!("! It {}: {}.", f.wrong, f.right), w, "", Style::new().fg(th.needs)));
+            out.extend(many(&format!("! It {}: {}.", f.wrong, f.right), w, "", needs));
         }
-        let was = if e.was.is_empty() { String::new() } else { format!(" ({})", e.was) };
+        let mut was = vec![e.was.as_str()];
+        if !e.option.is_empty() && !e.changed {
+            was.push("the default");
+        }
+        was.retain(|w| !w.is_empty());
+        let was = if was.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", was.join(", "))
+        };
         out.extend(many(&format!("Now: {}{was}", e.now), w, "", value));
         if let Some(s) = e.setting {
             let when = match s.change {
@@ -513,9 +788,6 @@ impl Screen {
 
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        let list = under_title(area);
-        // off a heading, so that the lines measured are those of a setting
-        self.pick.clamp(list);
         let w = usize::from(area.width).saturating_sub(2);
         let feet = buttons::draw(th, &self.buttons(), self.lit, w, FEET).0.len();
         if let View::Command(text) = &self.view {
@@ -533,46 +805,103 @@ impl Screen {
             }
         }
         let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
-        // the search, the columns and the footer have a row each
-        let room = usize::from(list.height).saturating_sub(2 + gaps(area) + LIST_MIN);
+        // the search and the footer have a row each
+        let room = usize::from(area.height).saturating_sub(1 + gaps(area) + LIST_MIN);
         self.pick.below = need.min(room) as u16;
-        let [name, now, default, from] = columns(usize::from(area.width).saturating_sub(2));
-        let mut head = format!("  {}{}", cell(th, "Setting", name), cell(th, "Now", now));
-        if from > 0 {
-            head += &format!("{}From", cell(th, "Default", default));
+        self.pick.header = "\n".repeat(gaps(area) - 1);
+        self.pick.help_len = help(th).len();
+        let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..))).count();
+        let all = self.all.len();
+        self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
+            (true, _) => format!("{all} in all"),
+            (false, Some(to)) => format!("{}/{} of {all}", settings(to), settings(&self.nodes)),
+            (false, None) => format!("0 of {all}"),
+        });
+        self.pick.clamp(area);
+        let (sel, rows) = (self.pick.sel, usize::from(pick::geo(area, &self.pick).list.height));
+        if std::mem::take(&mut self.opened) {
+            let depth = self.nodes[sel].depth();
+            let inside = self.nodes[sel + 1..].iter().take_while(|n| n.depth() > depth).count();
+            self.pick.top = self.pick.top.max((sel + 1 + inside).saturating_sub(rows).min(sel));
         }
-        self.pick.header = "\n".repeat(gaps(area) - 1) + &head;
-        self.pick.clamp(list);
+        // the group of what was found shows with the first row under it
+        if rows > 1 && self.pick.top == sel && sel > 0 && matches!(self.nodes[sel - 1], Node::Found(..)) {
+            self.pick.top -= 1;
+        }
     }
 
-    fn row(&self, th: &Theme, row: &Row, chosen: bool, w: usize) -> Line<'static> {
-        let Some(e) = self.entry(row) else {
-            let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-            return Line::styled(format!(" {}", th.g.trunc(&row.text, w)), st);
+    /// The mark before a name: whether something is wrong there, and whether a value is changed.
+    fn mark(&self, th: &Theme, wrong: bool, changed: bool) -> Span<'static> {
+        let (text, colour) = match (wrong, changed) {
+            (true, _) => ("!", th.needs),
+            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.accent),
+            _ => (" ", th.value),
         };
-        let wrong = self.wrong(e).is_some();
-        let mark = match (wrong, changed(e), th.g.ascii) {
-            (true, ..) => "!",
-            (_, true, true) => "*",
-            (_, true, false) => "●",
-            _ => " ",
+        Span::styled(text, Style::new().fg(colour))
+    }
+
+    fn row(&self, th: &Theme, node: Node, chosen: bool, w: usize) -> Line<'static> {
+        let light = Span::styled(if chosen { th.g.active } else { " " }, Style::new().fg(th.accent));
+        let (mark, name, now, colour) = match node {
+            Node::Gap => return Line::default(),
+            Node::Found(of, name) => {
+                let name = if of.is_empty() { name.into() } else { format!("{of}: {name}") };
+                let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
+                return Line::styled(format!(" {}", th.g.trunc(&name, w)), st);
+            }
+            Node::Group(g, depth) => {
+                let holds = self.holds(g);
+                let open = self.open[depth] == Some(g.name);
+                let any = |is: &dyn Fn(&Entry) -> bool| holds.iter().any(|n| matches!(n, Node::Setting(i, _) if is(&self.all[*i])));
+                let own = [PROBLEMS.name, CHANGED.name].contains(&g.name);
+                let mark = match open || own {
+                    true => self.mark(th, false, false),
+                    false => self.mark(th, any(&|e| self.wrong(e).is_some()), any(&changed)),
+                };
+                let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
+                if chosen {
+                    st = st.add_modifier(Modifier::BOLD);
+                }
+                let count = format!(" {}", holds.len());
+                let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
+                return Line::from(vec![
+                    light,
+                    Span::raw(" ".repeat(2 * depth)),
+                    mark,
+                    Span::styled(th.g.trunc(&name, w.saturating_sub(2 + 2 * depth + count.width())), st),
+                    Span::styled(count, Style::new().fg(th.meta)),
+                ]);
+            }
+            Node::Setting(i, _) => {
+                let e = &self.all[i];
+                let wrong = self.wrong(e).is_some();
+                let colour = if wrong { th.needs } else { th.value };
+                (self.mark(th, wrong, changed(e)), e.name.to_string(), e.now.clone(), colour)
+            }
+            Node::Stray(i, _) => (
+                self.mark(th, true, false),
+                self.wrong[i].option.clone(),
+                "no setting".into(),
+                th.needs,
+            ),
         };
-        let colour = if wrong { th.needs } else { th.value };
         let mut st = Style::new().fg(colour);
         if chosen {
             st = st.add_modifier(Modifier::BOLD);
         }
-        let [name, now, default, from] = columns(w);
-        // a column's last cell stays empty, so two long texts don't run together
-        let col = |text: &str, w: usize| cell(th, &th.g.trunc(text, w.saturating_sub(1)), w);
+        let indent = 2 * node.depth();
+        // the light, the mark and a blank cell after it
+        let w = w.saturating_sub(3);
+        let of_name = (w * 3 / 5).min(NAME);
+        let room = of_name.saturating_sub(indent);
+        // the last cell stays empty, so two long texts don't run together
+        let name = cell(th, &th.g.trunc(&name, room.saturating_sub(1)), room);
         Line::from(vec![
-            Span::styled(if chosen { th.g.active } else { " " }, Style::new().fg(th.accent)),
-            Span::styled(mark, Style::new().fg(if wrong { th.needs } else { th.accent })),
-            Span::styled(format!(" {}{}", col(e.name, name), col(&e.now, now)), st),
-            Span::styled(
-                format!("{}{}", col(&e.default, default), cell(th, e.from, from)),
-                Style::new().fg(if wrong { th.needs } else { th.meta }),
-            ),
+            light,
+            Span::raw(" ".repeat(indent)),
+            mark,
+            Span::styled(format!(" {name}"), st),
+            Span::styled(th.g.trunc(&now, w - of_name), st),
         ])
     }
 
@@ -584,13 +913,24 @@ impl Screen {
         (lines, at)
     }
 
+    /// The place of the text under the list, over `feet` rows of buttons.
+    fn text_at(&self, area: Rect, feet: usize) -> Rect {
+        let below = pick::geo(area, &self.pick).below;
+        let over = gaps(area) as u16;
+        Rect {
+            y: below.y + over,
+            height: below.height.saturating_sub(over + feet as u16),
+            ..below
+        }
+    }
+
     /// The text of an open view, and under it the lines that have to stay in sight.
     fn page(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-        let e = self.chosen();
+        let e = self.entry();
         let mut info = match &self.view {
-            View::All(_) | View::Check(_) => vec![],
+            View::All(_) => vec![],
             View::Command(text) => whole(text, w, value),
             _ => self.about(th, w),
         };
@@ -598,12 +938,12 @@ impl Screen {
         match &self.view {
             View::Both => {
                 if let Some(e) = e
-                    && let Some((conf, _)) = &e.back
+                    && let (Some((conf, _)), Some(s)) = (&e.back, e.setting)
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
                     main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.needs)));
-                    main.extend(many(&format!("Default    {}", e.default), w, "", value));
+                    main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
                 }
             }
             View::Words(at) => {
@@ -634,24 +974,6 @@ impl Screen {
                     info.extend(many(&line, w, "", value));
                 }
             }
-            View::Check(at) => {
-                for (i, f) in self.wrong.iter().enumerate() {
-                    let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
-                    let line = format!("{cur} ! {}: {}", name_of(&f.option), super::safe(&f.now));
-                    info.push(Line::styled(th.g.trunc(&line, w), st));
-                }
-                if let Some(f) = self.wrong.get(*at) {
-                    main.extend(many(
-                        &format!("{} {}.", pick::clean(&f.option), f.wrong),
-                        w,
-                        "",
-                        Style::new().fg(th.needs),
-                    ));
-                    main.extend(many(&format!("What is right: {}.", f.right), w, "", value));
-                } else {
-                    main.push(Line::styled("Every value is one that cockpit takes.", value));
-                }
-            }
             View::List | View::Whole | View::Command(_) => {}
         }
         (info, main)
@@ -676,36 +998,29 @@ impl Screen {
 
     fn render(&self, f: &mut Frame, th: &Theme) {
         let area = f.area();
-        let list = under_title(area);
         let owned = |ps: &[(&str, &str)]| ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
         let leave = if matches!(self.view, View::List) { "closes" } else { "goes back" };
         let mut hints = vec![(th.g.key_tab, "moves on"), (th.g.key_enter, "does what is lit"), ("esc", leave)];
         if matches!(self.view, View::List) {
             hints.extend([("type", "search"), ("F1", "keys")]);
         }
-        let help = [
-            ("any key", "adds to the search"),
-            ("⌫  ^U", "delete a letter / clear the search"),
-            (th.g.key_updown, "one row"),
-            ("PgUp PgDn", "a page"),
-            ("Home End", "first / last"),
-            ("tab", "the next button"),
-            ("enter", "does what the lit button says"),
-            ("click, wheel", "choose a row / scroll"),
-            ("esc", "back, or close"),
-        ];
         let hints = owned(if self.tablet { &[] } else { &hints });
-        let row = |r: &Row, chosen: bool, w: usize| self.row(th, r, chosen, w);
+        let node = |r: &Row| {
+            std::str::from_utf8(&r.key)
+                .ok()
+                .and_then(|k| self.nodes.get(k.parse::<usize>().ok()?))
+        };
+        let row = |r: &Row, chosen: bool, w: usize| node(r).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
             title: Some("settings"),
             hints: Some(hints.clone()),
-            help: Some(owned(&help)),
+            help: Some(owned(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
         // the card for a small window and the help take the whole area
-        if pick::too_small(list) || self.pick.help.is_some() {
-            pick::render_with(f, if pick::too_small(list) { area } else { list }, &self.pick, th, &look);
+        if pick::too_small(area) || self.pick.help.is_some() {
+            pick::render_with(f, area, &self.pick, th, &look);
             return;
         }
         let w = usize::from(area.width).saturating_sub(2);
@@ -724,29 +1039,29 @@ impl Screen {
         };
         let said = self.said_lines(th, area);
         let title = match self.view {
-            View::List => self.title(),
+            View::List => String::new(),
             View::All(_) => "Reset all: what would change".into(),
-            View::Check(_) => {
-                let n = self.wrong.len();
-                let fine = super::ALL
-                    .iter()
-                    .filter(|s| !self.wrong.iter().any(|f| f.option == s.option))
-                    .count();
-                format!("Check: {n} problem{}, {fine} settings are fine", if n == 1 { "" } else { "s" })
-            }
-            _ => self.chosen().map_or("", |e| e.name).into(),
+            _ => self.place(self.pick.sel).1,
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
         if matches!(self.view, View::List) {
-            pick::render_with(f, list, &self.pick, th, &look);
-            let g = pick::geo(list, &self.pick);
+            pick::render_with(f, area, &self.pick, th, &look);
+            let g = pick::geo(area, &self.pick);
             let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
             let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
             lines.resize(gaps(area), Line::default());
             // what a change did stands in for the text, as both may not fit
-            let text = if said.is_empty() { self.about(th, w) } else { said };
-            let room = usize::from(g.below.height).saturating_sub(gaps(area) + feet.len());
+            let (text, more) = if said.is_empty() {
+                (self.about(th, w), th.g.key_right)
+            } else {
+                (said, "")
+            };
+            let room = usize::from(self.text_at(area, feet.len()).height);
+            let is_cut = text.len() > room;
             lines.extend(cut(th, text, 0, room));
+            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
+                last.spans.push(Span::styled(format!(" {more}"), bold));
+            }
             f.render_widget(Paragraph::new(lines), pad(g.below));
         } else {
             let (info, mut main) = self.page(th, w);
@@ -759,12 +1074,7 @@ impl Screen {
                 main = main.into_iter().skip(first).take(most).collect();
             }
             let mut lines = vec![Line::default()];
-            let top = match self.view {
-                // the chosen one stays in sight over the line that says how many are left
-                View::Check(at) if info.len() > room => (at + 2).saturating_sub(room),
-                _ => self.top,
-            };
-            lines.extend(cut(th, info, top, room));
+            lines.extend(cut(th, info, self.top, room));
             if !main.is_empty() {
                 lines.push(Line::default());
                 lines.extend(main);
@@ -786,25 +1096,14 @@ impl Screen {
         f.render_widget(Paragraph::new(feet), pad(feet_at));
     }
 
-    fn title(&self) -> String {
-        let mut title = format!("Settings: {} changed", self.all.iter().filter(|e| changed(e)).count());
-        match self.wrong.len() {
-            0 => {}
-            1 => title += ", 1 problem",
-            n => title += &format!(", {n} problems"),
-        }
-        title
-    }
-
     /// Whether the key closes the screen.
     fn key(&mut self, th: &Theme, k: KeyEvent, area: Rect) -> bool {
-        let list = under_title(area);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && k.code == KeyCode::Char('c') {
             return true;
         }
-        if pick::too_small(list) || self.pick.help.is_some() {
-            return self.pick.key(k, list) == Outcome::Cancel;
+        if pick::too_small(area) || self.pick.help.is_some() {
+            return self.pick.key(k, area) == Outcome::Cancel;
         }
         self.said = None;
         let buttons = self.buttons();
@@ -816,23 +1115,21 @@ impl Screen {
             return buttons.get(self.lit).is_some_and(|b| self.act(b.act));
         }
         if matches!(self.view, View::List) {
-            let before = self.pick.shown.get(self.pick.sel).copied();
-            let closes = self.pick.key(k, list) == Outcome::Cancel;
+            let before = self.place(self.pick.sel);
+            let closes = self.list_key(k, area);
             // the lit button was meant for the row before
-            if self.pick.shown.get(self.pick.sel).copied() != before {
+            if self.place(self.pick.sel) != before {
                 self.lit = 0;
             }
             return closes;
         }
-        if k.code == KeyCode::Esc {
-            self.open(View::List, 0);
+        if k.code == KeyCode::Esc || (k.code == KeyCode::Left && matches!(self.view, View::Whole)) {
+            self.show(View::List, 0);
             return false;
         }
         let (n, room) = self.page_room(th, area);
-        let words = self.chosen().and_then(|e| e.setting).map_or(0, |s| s.allowed.words().len());
+        let words = self.entry().and_then(|e| e.setting).map_or(0, |s| s.allowed.words().len());
         match (&mut self.view, k.code) {
-            (View::Check(at), KeyCode::Up) => (*at, self.lit) = (at.saturating_sub(1), 0),
-            (View::Check(at), KeyCode::Down) => (*at, self.lit) = ((*at + 1).min(self.wrong.len().saturating_sub(1)), 0),
             (View::Words(at), KeyCode::Up) => *at = at.saturating_sub(1),
             (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
             (View::Box(text, cur), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
@@ -849,10 +1146,9 @@ impl Screen {
 
     /// Whether the tap closes the screen.
     fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64) -> bool {
-        let list = under_title(area);
         let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
         // no key has to be there in tablet mode: the help and the small card close with a tap too
-        if pick::too_small(list) {
+        if pick::too_small(area) {
             return tap && self.tablet;
         }
         if self.pick.help.is_some() {
@@ -865,7 +1161,7 @@ impl Screen {
             if !self.wait.takes_tap() {
                 return false;
             }
-            self.said = None;
+            let said = self.said.take().is_some();
             let hit = |r: &Rect| r.contains((m.column, m.row).into());
             if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
                 let was = std::mem::replace(&mut self.lit, i);
@@ -876,13 +1172,15 @@ impl Screen {
                 }
                 return self.buttons().get(i).is_some_and(|b| self.act(b.act));
             }
+            let text_at = self.text_at(area, self.feet(th, area).0.len());
+            let lines = self.about(th, usize::from(area.width).saturating_sub(2)).len();
+            if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
+                self.show(View::Whole, 0);
+                return false;
+            }
         }
         if matches!(self.view, View::List) {
-            let before = self.pick.sel;
-            self.pick.mouse(m, list);
-            if self.pick.sel != before {
-                self.lit = 0;
-            }
+            self.list_mouse(m, area);
         } else if tap {
             // the words are the page's last lines over the buttons
             let (_, main) = self.page(th, usize::from(area.width).saturating_sub(2));
@@ -903,11 +1201,54 @@ impl Screen {
         false
     }
 
+    fn list_mouse(&mut self, m: MouseEvent, area: Rect) {
+        let was = self.pick.sel;
+        let rows = pick::geo(area, &self.pick).list;
+        self.pick.mouse(m, area);
+        let tapped = matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && rows.contains((m.column, m.row).into());
+        // below the last row there is none to tap
+        let on_row = self.pick.top + usize::from(m.row.saturating_sub(rows.y)) == self.pick.sel;
+        match self.chosen() {
+            Some(n) if n.only_read() && tapped => self.pick.sel = was,
+            Some(Node::Group(g, depth)) if tapped && on_row => self.turn(g, depth),
+            _ => self.step_off(was),
+        }
+        if self.pick.sel != was {
+            self.lit = 0;
+        }
+    }
+
     fn paste(&mut self, text: &str) {
         if let View::Box(to, cur) = &mut self.view {
             self.said = None;
             put(to, cur, &pasted(text, false));
         }
+    }
+}
+
+fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("any key", "adds to the search"),
+        ("⌫  ^U", "delete a letter / clear the search"),
+        (th.g.key_updown, "one row"),
+        ("PgUp PgDn", "a page"),
+        ("Home End", "first / last"),
+        (th.g.key_right, "open a group / go into it / read all on a setting"),
+        (th.g.key_left, "close a group / go to the one around it / back"),
+        ("tab", "the next button"),
+        ("enter", "does what the lit button says"),
+        ("click, wheel", "choose a row, open or close a group / scroll"),
+        ("esc", "back, or close"),
+    ]
+}
+
+/// The button that puts `f` right, and what it does.
+fn fix(f: &Found) -> Option<(&'static str, String)> {
+    let named = |s: &Setting, v: &str| format!("{} to {}", s.name, s.shown(v));
+    match f.fix {
+        Fix::Default(s) => Some(("Use the default", format!("Sets {}. The others stay.", named(s, s.default)))),
+        Fix::Meant(s) => Some(("Use the right name", format!("Sets {}. The others stay.", named(s, &f.now)))),
+        Fix::None => None,
     }
 }
 
@@ -925,24 +1266,6 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
     let mut out: Vec<Line<'static>> = text.into_iter().skip(top).take(room - 1).collect();
     out.push(crate::chrome::more(th, left - (room - 1)));
     out
-}
-
-/// The plain name of `option`, or the option itself when no setting has it.
-fn name_of(option: &str) -> String {
-    super::ALL
-        .iter()
-        .find(|s| s.option == option)
-        .map_or_else(|| pick::clean(option), |s| s.name.into())
-}
-
-/// The button that puts `f` right, and what it does.
-fn fix(f: &Found) -> Option<(&'static str, String)> {
-    let named = |s: &Setting, v: &str| format!("{} to {}", s.name, s.shown(v));
-    match f.fix {
-        Fix::Default(s) => Some(("Use the default", format!("Sets {}. The others stay.", named(s, s.default)))),
-        Fix::Meant(s) => Some(("Use the right name", format!("Sets {}. The others stay.", named(s, &f.now)))),
-        Fix::None => None,
-    }
 }
 
 fn read() -> Result<(Vec<Entry>, Vec<Found>), String> {

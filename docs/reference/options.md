@@ -104,7 +104,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board and the accounts warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 | `@cockpit_warn_7d` | `3` | **Warn at, week.** The board and the accounts warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 
-### Layout saves
+### Saved layouts
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
