@@ -5503,9 +5503,17 @@ is "and a popup size is wrong for the check just when bash refuses it" "" "$(
         [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
     done)"
 sek set -gu @cockpit_popup_width
+# tui-fetch judges a pin's version, and real tags of the repo are among these
+is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
+    for v in cockpit-tui-v{0.8.4,0.8.5-rc.1,0.8.5-rc.4,99.0.0,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
+        sek set -g @cockpit_tui_version "$v"
+        HOME="$SED" TMUX="$SEE" COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" >/dev/null 2>&1; a=$?
+        [ "$a" = "$(se_check | grep -c tui_version)" ] || echo "$v"
+    done)"
+sek set -gu @cockpit_tui_version
 is "a colour is wrong where the bar or the screens do not draw it, and names of an older cockpit give no line" \
     "thm_fg,thm_needs,thm_surface," "$(
-    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg default \; \
+    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg Default \; \
         set -g @thm_bg_light AliceBlue \; set -g @thm_surface ffffff \; set -g @thm_fg red \; set -g @thm_needs '#fff'
     se_check | cut -f2 | grep -v '_mode\|trace\|switch\|warn_5h\|_key\|statusbar' | tr -d '@' | sort | tr '\n' ',')"
 # and the agents list by the load
