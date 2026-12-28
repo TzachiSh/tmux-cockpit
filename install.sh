@@ -826,8 +826,8 @@ show_change() {               # <settings.json after the change> <merged|... rem
         [ $? -le 1 ] || printf 'diff failed; hooks and statusLine would be:\n%s\n' "$b"
     fi
     copy_said
-    [ "$fresh" -eq 1 ] || [ "$(jq . <<< "$orig")" = "$orig" ] ||
-        printf 'dry-run: every other value stays, and the file gets the spacing of jq\n'
+    [ "$fresh" -eq 1 ] || printf 'dry-run: only hooks and statusLine are shown, and every other value stays%s\n' \
+        "$([ "$(jq . <<< "$orig")" = "$orig" ] || printf ', in the spacing of jq')"
 }
 
 copy_said() {

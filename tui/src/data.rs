@@ -126,25 +126,25 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
     Ok(options_and_reads("option read", names, None, &[]).map_err(|f| f.why)?.0)
 }
 
-/// The window options that [`every_global`] reads too. Each is asked by its name, as the list of all of them can
+/// The window options and the server option that [`every_global`] reads too, each with its flags. Each is asked by its name, as the list of all of them can
 /// hold a user option that `-g` has with another value. With `-q`, a name that tmux's time limit cut prints
 /// nothing and fails nothing, so [`every_global`] finds it missing and the read is made again.
-const WINDOW_OPTIONS: [&str; 2] = ["automatic-rename", "automatic-rename-format"];
+const OTHER_OPTIONS: [(&str, &str); 3] = [("-gwq", "automatic-rename"), ("-gwq", "automatic-rename-format"), ("-sq", "theme")];
 
 /// Every global tmux option that is set, by name, with its value: [`global_options`]'s read with no names, and
-/// [`WINDOW_OPTIONS`].
+/// [`OTHER_OPTIONS`].
 pub(crate) fn every_global() -> Result<Vec<(String, String)>, String> {
     let format = format!("{}{READ_END}", option_record("#{option_name}"));
     let parse = |out: &str| {
         let line = |l: &str| unended(l)?.split_once('\u{1f}').map(|(n, v)| (n.to_string(), v.to_string()));
         let all: Option<Vec<_>> = out.strip_suffix('\n').unwrap_or(out).split('\n').map(line).collect();
         // tmux always has these, so one that is not there was cut
-        let whole = |all: &Vec<(String, String)>| WINDOW_OPTIONS.iter().all(|o| all.iter().any(|(n, _)| n == o));
+        let whole = |all: &Vec<(String, String)>| OTHER_OPTIONS.iter().all(|(_, o)| all.iter().any(|(n, _)| n == o));
         all.filter(whole).ok_or_else(|| Parsed::Cut(cut_words("option read")))
     };
     let mut argv = vec!["show-options", "-g", "-F", &format];
-    for o in WINDOW_OPTIONS {
-        argv.extend([";", "show-options", "-gwq", "-F", &format, o]);
+    for (flags, o) in OTHER_OPTIONS {
+        argv.extend([";", "show-options", flags, "-F", &format, o]);
     }
     let read = reread(&argv, "option read", None, parse);
     read.map(|(all, _)| all).map_err(|e| match e {
