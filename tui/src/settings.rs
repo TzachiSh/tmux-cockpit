@@ -98,6 +98,7 @@ const SIZE: Allowed = Allowed::Rule("columns or rows from 3, as 100, or a share 
 const NO_HOOK: &str = "no hook of cockpit works";
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
+const CHECK: When = When::Next("check of the poller");
 const HOOK: When = When::Next("hook call");
 
 const fn key(option: &'static str, name: &'static str, about: &'static str, default: &'static str) -> Setting {
@@ -194,10 +195,10 @@ pub static ALL: [Setting; 67] = [
     row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
     row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
 
-    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS).unit("minutes"),
+    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND).unit("seconds"),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", CHECK).of(BACKGROUND).unit("seconds"),
     row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
     row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::OneOf(&[("on", ""), ("off", ""), ("errors", "")], |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -781,13 +782,20 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     }
 }
 
+fn on_one_key(other: &str, k: &str) -> String {
+    format!("is on {k:?}, as {other} is, so only one of them works")
+}
+
 /// Whether tmux knows no key `v` of `option`.
 fn refused_key(option: &str, v: &str) -> bool {
     ALL.iter().any(|s| s.option == option && refused(s, v).is_some())
 }
 
-/// The settings on a key that another one has, with `now` the value of each option, and what is wrong.
-fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
+/// Two settings on one key: the one to name, the other and the key.
+type Clash = (&'static str, &'static str, String);
+
+/// Each two settings on one key, with `now` the value of each option.
+fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     // prefix b, the branch popup, has no option
     let mut keys = vec![("cockpit's branch popup", "b".to_string(), true)];
     let mut found = Vec::new();
@@ -797,14 +805,14 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
             continue;
         }
         let changed = k != s.default;
-        if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+        for (other, _, theirs) in keys.iter().filter(|(_, held, _)| *held == k) {
             // the changed one is named, and the later one when both are
             let (this, other) = if changed || !theirs {
                 (s.option, *other)
             } else {
                 (*other, s.option)
             };
-            found.push((this, format!("is on {k:?}, as {other} is, so only one of them works")));
+            found.push((this, other, k.clone()));
         }
         keys.push((s.option, k, changed));
     }
@@ -830,9 +838,12 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
         }
     }
-    for (option, wrong) in clashes(&now) {
+    let mut named = Vec::new();
+    for (option, other, k) in clashes(&now) {
+        let wrong = on_one_key(other, &k);
         // a key that tmux does not know is named already
-        if !refused_key(option, now(option)) {
+        if !named.contains(&option) && !refused_key(option, now(option)) {
+            named.push(option);
             let fix = ALL.iter().find(|s| s.option == option).map_or(Fix::None, Fix::default_of);
             add(false, option, wrong, "give one of them another key".into(), fix);
         }
