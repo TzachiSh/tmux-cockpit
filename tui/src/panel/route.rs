@@ -31,7 +31,15 @@ pub fn model_argv(model: &str) -> Vec<String> {
 
 /// `choice` is the user's pick (`auto` for none). `COCKPIT_PANEL_MODEL` beats both.
 pub fn route(flow: &Flow, choice: &str) -> Route {
-    let (rm, rwhy) = rule(flow);
+    choose(rule(flow), choice)
+}
+
+/// [`route`] for the template form's `p`, which has no flow.
+pub fn for_values(choice: &str) -> Route {
+    choose(("haiku", "finds the values of a text"), choice)
+}
+
+fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {
     if let Ok(m) = std::env::var("COCKPIT_PANEL_MODEL")
         && !m.is_empty()
     {

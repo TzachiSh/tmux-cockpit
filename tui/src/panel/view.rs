@@ -635,6 +635,18 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             ]);
             b.footer = pills(&pill);
         }
+        View::Busy if app.asks_values() => {
+            let model = app.values_model();
+            let spin = g.spin[(tick as usize) % g.spin.len()];
+            let what = format!("{spin} finding the values {d} {model} {d} {}s", tick / 10);
+            b.lines.extend(many(&what, w, "", Style::new().fg(th.running)));
+            b.lines.push(plain(""));
+            let hidden = app.form.as_ref().map_or(0, |f| f.sent().1);
+            b.lines
+                .extend(many(&format!("sent: the text and its folder, {hidden} hidden"), w, "", meta));
+            b.lines.push(styled(format!("times out at {} s", app.timeout.as_secs()), meta));
+            b.footer = pills(&[help, ("esc", "cancel")]);
+        }
         View::Busy => {
             let frames = g.spin;
             let (model, why) = run.map_or(("", ""), |r| (r.model.as_str(), r.why.as_str()));
@@ -974,9 +986,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // the footer has no room for every key
             let how = if app.tablet { "" } else { "  (g switches)" };
             b.head.push(styled(th.g.trunc(&format!("for: {}{how}", f.owner.whom()), w), meta));
+            // said before the first p: a call sends text away and costs money
+            if f.from.is_none() {
+                let p = format!("p sends the text and its folder to {}, known secrets hidden", app.values_model());
+                b.head.extend(many(&p, w, "", meta));
+            }
             b.head.push(plain(""));
             if f.rows.is_empty() {
-                b.lines = many("no values yet: a adds one from the text", w, "", meta);
+                b.lines = many("no values yet: a adds one from the text, p asks for them", w, "", meta);
             }
             for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
                 let here = i == f.sel;
@@ -1012,6 +1029,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[
                 ("^S", save.as_deref().unwrap_or("save")),
                 ("a", "add a value"),
+                (if f.from.is_none() { "p" } else { "" }, "find values"),
                 (some("space"), "on or off"),
                 (some(g.key_enter), "edit"),
                 (some("d"), "drop"),
@@ -1418,6 +1436,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("space", "make it a place, or leave it as text"),
             s(ret, "edit its name, question and default"),
             s("a", "add a value from the text"),
+            s("p", "ask the model for the values of a new template"),
             s("d", "drop it from the list"),
             s("n", "name the template, and say what it is for"),
             s("g", "for every project, or only for this pane's"),
@@ -1766,7 +1785,9 @@ pub fn run(app: &mut App) {
         app.poll();
         if sign != app.sign() {
             sign = app.sign();
-            crate::push::panel_sign(&app.pane, sign);
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Sign(sign));
+            }
         }
         if crate::push::pane_closed() {
             app.pane_closed();
