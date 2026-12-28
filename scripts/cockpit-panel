@@ -5,8 +5,8 @@
 #                               open for it (#3062): the panel key, the board and the viewer
 #   cockpit-panel -p <pane> -c <client> [--ask ...]     what that floating pane runs
 #   --ask                       the viewer's ? (#365): a question about lines a-b
-# ^Z in the panel hides it: the state is kept per pane and the next run on the
-# same pane brings it back (#278).
+# What is typed or answered is kept per pane as the panel ends, and the next run on the same
+# pane brings it back (#278, #2900).
 # The action comes back through a file, never $(…): ratatui paints on stdout.
 set -u
 
@@ -124,10 +124,10 @@ set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
     exit 0
 fi
 
-# A hidden panel is one file per pane, keyed on the server's pid too: a new
+# A hidden panel is one that ended with work in it. It is one file per pane, keyed on the server's pid too: a new
 # server hands out %0 again, and other -L servers share this directory. One the
 # binary would refuse as over a day old (its HIDE_AGE) goes here, any server's. With no pid
-# nothing opens (#3008): a new panel would take a hidden one's place, and ^Z could not keep it.
+# nothing opens (#3008): a new panel would take a hidden one's place, and could not keep its own.
 HDIR=$STATE/tmux-cockpit/panel dropped=''
 spid=$(marked_read display-message -p '#{pid}') || {
     tell "cockpit: could not read tmux, so no panel opened; try again"; exit 0; }
@@ -170,7 +170,7 @@ d=''
 # default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
-unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
+unsent_k=0 unsent_why=("the work kept for this pane could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
@@ -223,7 +223,7 @@ panel_rm() {
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
-        # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
+        # the way back, on the pane by its label, and the way to drop it
         hk=${pkey:+prefix $pkey}
         # the binary's own words, written before the .keep
         IFS=$'\t' read -r what drops < "$f.words"
@@ -594,33 +594,24 @@ else
     cid=$(claude_ask "$PANE"); rc=$?
     [ "$rc" -eq 0 ] || { tell "cockpit: $(claude_no "$rc" "$PANE")"; exit 0; }
 fi
-# the pane keeps one hidden panel: an ask opened beside it is told, so its ^Z refuses
+# the pane keeps one hidden panel: an ask opened beside it is told, so its own text goes to a buffer
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
 tui_glyphs   # #293: the binary reads only the env
 # #623: as it is; the binary keeps only the CLI's effort words, medium for the rest
 effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
-# #1121: the ^Z help names the key the hidden-panel message names, read the same way.
-# None noted passes none, and one from the caller's environment is dropped: the binary
-# then says "the panel key". The binary checks the value again before drawing it.
+# The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
-# #3012: a click may press the footer's copy where a plain drag selects nothing anyway: in a popup
-# that is no pane, with tmux's mouse on. In a pane, or with it off, taking the mouse would end the
-# drag that selects there.
-click=''
-[ -z "${COCKPIT_POPUP:-}" ] || [ -n "${TMUX_PANE:-}" ] ||
-    [ "$(tmux show-options -Aqv -t "$PANE" mouse 2>/dev/null)" != on ] || click=1
 while :; do
     rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
-    (   claude_unset_session; unset COCKPIT_PANEL_KEY
+    (   claude_unset_session
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
-        export COCKPIT_CLIENT="$CLIENT" COCKPIT_PANEL_CLICK="$click"
+        export COCKPIT_CLIENT="$CLIENT"
         tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
         [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1
-        [ -z "$pkey" ] || export COCKPIT_PANEL_KEY="$pkey"
         exec "$BIN" panel "$PANE" ${resume[@]+"${resume[@]}"} ${ask[@]+"${ask[@]}"} 2>>"$LOG"
     ) || {
         rc=$?
@@ -635,38 +626,6 @@ while :; do
         exit 0
     }
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
-    # No action line and a state file: ^Z hid the panel.
-    if [ ! -s "$f" ] && [ -s "$f.state" ]; then
-        # never over a panel already hidden here (a binary that missed the env)
-        if [ -e "$saved" ] || [ -L "$saved" ]; then
-            log "not hiding over the panel already hidden on $PANE"
-            tell "cockpit: a panel is already hidden on $(label_ask "$PANE"); this one is closed"
-            exit 0
-        fi
-        if mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
-            hidden_beside
-            # The key bound with the note "cockpit: panel", read from the binding as the
-            # jump notice reads its key (#1109): the record alone named a key moved by hand,
-            # stock find-window's f (#1112). Two noted: the recorded one (cockpit_noted_key,
-            # #1124). No noted key, or list-keys failing, leaves the generic words.
-            # Read again, not $pkey: the key may be rebound while the panel is open.
-            hk=$(cockpit_noted_key panel @cockpit_panel_bound)
-            if [ -n "$hk" ]; then hk="prefix $hk"; else hk="the panel key"; fi
-            msg="cockpit: hidden · $hk on $(label_ask "$PANE") brings it back"
-            # #2875: a step a refusal left is not in the hidden state once Esc left the steps, so
-            # panel_rm keeps it as for any exit, and its one note ends with this line
-            if compgen -G "$d/unsent.*" > /dev/null; then
-                panel_exit=${msg#cockpit: }
-                log "$msg"
-            elif [ -n "${COCKPIT_READONLY:-}" ]; then
-                log "readonly, not said: $msg"
-            else said "$msg"; fi
-        else
-            log "could not keep the hidden panel of $PANE at [$saved]"
-            tell "cockpit: could not keep the hidden panel; it is lost"
-        fi
-        exit 0
-    fi
     act || exit 0
     if [ -n "$reopen" ]; then
         resume=(--resume "$d/back" --last "$reopen")

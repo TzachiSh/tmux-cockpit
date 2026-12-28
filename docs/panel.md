@@ -3,7 +3,7 @@
 This page is how to use the panel, `prefix + f`, and the file viewer, `cockpit-tui view`:
 writing and explaining, the panel on a tablet, the text boxes, asking about code, code in the
 panel, explore first, batched questions, the flow renderer, what changed since you last looked,
-a small screen, tablet mode, hiding the panel, the markdown viewer, a code file, selecting and
+a small screen, tablet mode, what a closed panel keeps, the markdown viewer, a code file, selecting and
 asking, and the prompt basket.
 
 The panel asks a text-only `claude -p` about the pane you are in and pastes
@@ -53,12 +53,10 @@ file and the answer to a private temp file for the paste.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
   Home, the draft, the answer. On Home it closes the panel.
-- `^Z` hides the panel: its pane closes and keeps where you were (the draft and its cursor, the
-  question, the result, the steps, the answer). The next `prefix + f` on the
-  same pane brings it back as it was. Nothing is inserted or sent until you
-  press the key. Another pane's panel starts fresh and the hidden one stays.
-  Not while Claude is working: `esc` cancels the call first. A hidden panel is
-  dropped after 24 hours, or once its pane is gone.
+- To do something else, go to another pane or window: the panel stays open, and a
+  call goes on. To close it, `^C` or `Esc` at Home. What you typed and did not
+  send, and an answer you talked about, [come back](#what-a-closed-panel-keeps) at the next
+  `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template form, it does nothing and the
@@ -159,7 +157,7 @@ entry has none, or git did not answer in time, it is the folder.
 A row ends with the entry's project. Under `see all` it ends with the project and
 the name the window had when the panel opened on it, as in `shop · api`. Both
 names together take at most two fifths of the row, and longer ones are cut. A panel
-that came back from `^Z` reads the window's name again. An
+that came back reads the window's name again. An
 entry written before the panel kept the window's name shows its project alone.
 
 - Letters filter: an entry stays when its request, a question, an answer, its
@@ -285,13 +283,13 @@ key acts on the row you chose, never on the other one.
   it too, but never a link, a folder, a file over the size limit, one that is not
   UTF-8 text or one you may not read.
 
-**A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
-closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
+**A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a panel
+closed from outside, or a terminal that hangs up. The next panel on that pane
 opens on it, with the line that was being typed, and says how to drop it: `Esc` until
-the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
+the list shows. It is [kept as a draft is](#what-a-closed-panel-keeps), for a day.
 `^S` still asks before it replaces another template, and an edit's own file when that
 changed meanwhile. When
-another panel is already hidden on the pane, a tmux buffer gets it as text you can
+work is already kept for the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 
 ### Asking the model for the values
@@ -458,9 +456,8 @@ is.
   call read, from the repo (as an exploring write's does): `f` asks a follow-up in the same
   thread (the code and every turn are sent again. Nothing is kept between
   panels), and a `<prompt>` the answer ends with can be inserted into or sent
-  to the pane's agent. `^Z` hides it like any other panel, unless a panel is
-  hidden on the pane already: the pane keeps one, so the ask's `^Z` says so,
-  and `cockpit-panel` never moves a state over the one kept.
+  to the pane's agent. A pane keeps the work of one panel, so when it has some already,
+  what the ask holds goes to a tmux buffer as it closes.
 - **`c`, a draft for the agent** (#365 child 5, flow A). The answer's `c` opens
   Compose with the answer's `<prompt>`, or else, per the owner's D8, a template:
   `About <ref>: <question>`, then the answer's first paragraph. It is cleaned
@@ -522,7 +519,7 @@ tree-sitter were turned down for the binary's size.
 
 `^R` on Compose lets the next write read files in the pane's repo before it
 writes, so the prompt can name the real files and functions. It is off when the
-panel opens, stays as set until the panel closes, and `^Z` keeps it. The head
+panel opens, stays as set until the panel closes, and comes back with a kept draft. The head
 says `explore: on` (on a line of its own when narrow), Busy says `reading the
 folder, then writing`, and tablet mode has an `[ explore ]` button.
 
@@ -711,7 +708,7 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   the batch with the best-guess line, in the one call. A cancelled call comes
   back on the question `g` was pressed on, with the questions after it still to
   answer and the rounds given back.
-- **Hide.** `^Z` keeps the batch: each shown question's place in it, and the
+- **Closing** keeps the batch: each shown question's place in it, and the
   questions still to come (`ahead`). A state file from before batches has no
   place for a question and no `ahead`, and reads as one question a round.
 - **The rubric and the rig.** Rule 5 of `evals/panel/judge-rubric.txt` passes
@@ -1143,7 +1140,7 @@ In tablet mode:
   80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
-  typed, type, model, explore, hide, keys, home), wrapped to more rows when narrow. Ranges and
+  typed, type, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
   body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
@@ -1228,45 +1225,21 @@ is still sent, with a warn note that it may be cut.
 **Termux.** `examples/termux.properties` has an extra-keys row with a key that
 sends `prefix + f`.
 
-## Hiding the panel
+## What a closed panel keeps
 
-`^Z` hides the panel instead of closing it. Its pane
-closes and its whole working state is kept for that pane. The next `prefix f`
-on the same pane opens it again where it was. Picked because it is free in
-every view (no box types a control character, and no view binds it), reads as
-"suspend" to a terminal user, and is a `^` key, so tablet mode makes it a
-`[ hide ]` button like `^S` and `^T`. `^H` was not: many terminals send it for
-Backspace.
+A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
+pane brings it back, for a day.
 
-Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
-narrow footer drops it first. Busy, Confirm and any view with a
-question open leave it out.
-
-- **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
-  Explain's questions, Answer, Error, the template form, a template's boxes to fill in
-  and the text they made) with its selection and scroll, the draft
-  and its cursor, the output type, the model, the explore toggle (dropped,
-  with a note, if the pane is no longer local), and the run: the flow, the
-  turns, the question rounds and their stack, a batch's questions still to
-  come, the options, Explain's log, the
-  prompt for the agent, the model the call went to and why. A Confirm is kept
-  as the view it was opened from, so a resumed panel never opens on a yes. An
-  armed Answer comes back unarmed. The `?` overlay is not kept. The History's
-  list and the text `Tab` reads come back on Home. An entry opened from it comes
-  back as that result or steps, and `Esc` there goes to Home, not to the list.
-- **Not while Busy.** A running `claude -p` dies with the process, so `^Z`
-  then says `a call is out: esc cancels it, then ^Z hides` and changes
-  nothing. Saving the request and offering to run it again on the way back
-  was the other choice. Refusing is the safer one: a re-run is a second paid
-  call, its answer can differ, and it would go out on a screen captured
-  later than the one the question was about.
+- **Kept with the work:** the draft and its cursor, the output type, the model, the explore toggle
+  (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
+  question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
+  agent, the model the call went to and why.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft, a result or a step waits
   for its key. The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
-- **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
-  closed or killed from outside, and a terminal that hangs up all keep, as ^Z
-  does, a draft no write or fix has had back, the text of a one-line box
+- **What is kept (#2900).** Esc at Home, q, ^C, the panel
+  closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
   (an ask's question, an other answer, a correction), and a changed template form.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
@@ -1286,35 +1259,26 @@ question open leave it out.
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
-  it was written, as a ^Z state does.
+  it was written.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
-- **One state per pane.** `prefix f` on another pane opens a fresh panel and
-  the hidden one stays. The wrapper says `cockpit: hidden · prefix f on <label>
-  brings it back`: the pane by its label (#1407), and the prefix key bound with the
-  note `cockpit: panel`, read from
-  the binding, as the review notice reads the jump key; `@cockpit_panel_bound`
-  only picks between two noted keys, and with none the message says
-  `the panel key` (#1112).
-- **The help names the same key.** The `?` list's `^Z` row says
-  `hide; prefix <key> on this pane brings it back`, the key the wrapper passes as
-  `COCKPIT_PANEL_KEY` (#1121). The binary draws only 1 to 16 bytes of printable
-  ASCII without a space: tmux 3.8 names a keyboard key with all three modifiers
-  in at most 13 (`C-M-S-KPEnter`). A longer value, a control byte, a UTF-8 key
-  or no key at all gives `hide; the panel key on this pane brings it back`.
+- **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
+  The note names the pane by its label (#1407), and the prefix key bound with the note
+  `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
+  keys, and with none the note says `the panel key` (#1112).
 - **Stale state is dropped, with a note.** A file older than 24 h
-  (`action::HIDE_AGE`) is refused (`the hidden panel was dropped: it is older
+  (`action::HIDE_AGE`) is refused (`the kept work was dropped: it is older
   than 24 h`), and the wrapper also deletes any older than a day. A hidden
   panel whose pane is gone is deleted the next time the panel opens on any
-  pane of that server, which says `dropped a hidden panel whose pane is gone`
+  pane of that server, which says `dropped the work kept for a pane that is gone`
   or counts them. A corrupt file is refused whole, with the reason in the same note. What it
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
-- **Too much to keep** (over 1 MiB): `^Z` says so and the panel stays open.
+- **Too much to keep** (over 1 MiB): the text goes to a tmux buffer.
 
-**The state file.** The binary writes `$COCKPIT_ACTION.state` and no action
-line. The wrapper takes that pair as a hide and moves the file to
+**The state file.** The binary writes `$COCKPIT_ACTION.keep` as it ends with no action, and the wrapper
+moves the file to
 
 ```
 $XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.state
@@ -1378,7 +1342,7 @@ most five lines. A longer one is cut with the view's usual sign. The text is not
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first
   line, for `prefix =`.
 - Esc and Enter go back to the view, the draft or the steps as they were.
-- `?` lists the keys, ^Z hides the panel, and ^C closes it. Any way out keeps the text in a
+- `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
 In tablet mode the box has three big buttons, `send`, `copy` and `back`, short enough to

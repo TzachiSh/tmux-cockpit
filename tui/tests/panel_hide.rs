@@ -1,10 +1,9 @@
-//! The panel's hide and resume (#278): ^Z keeps the whole state in a version 2
-//! state file, and `--resume <file> --last hidden` brings it back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 2 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{hide_body, read_hidden, work, write_hidden};
+use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, work, write_text};
 use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::OutType;
@@ -77,21 +76,23 @@ fn global(name: &str) -> Id {
     }
 }
 
-/// The body a hide at `NOW` writes, as `act.state` in a fresh directory; the
+/// The body a panel that ends at `NOW` keeps, as `act.state` in a fresh directory; the
 /// file lives as long as the guard.
 fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
     let d = dir(tag);
     let body = cockpit_tui::panel::action::hide_body(a, NOW).expect("kept");
-    write_hidden(&d.join("act"), &body).unwrap();
-    let p = d.join("act.state");
+    let p = put(&d, &body);
     (d, p)
 }
 
-/// ^Z, the file, and a new panel on it: what the next `prefix f` shows.
+fn put(d: &Path, body: &str) -> PathBuf {
+    let p = d.join("act.state");
+    std::fs::write(&p, body).unwrap();
+    p
+}
+
+/// The file, and a new panel on it: what the next `prefix f` shows.
 fn round(a: &mut App, tag: &str) -> App {
-    ctrl(a, 'z');
-    assert!(a.hide && a.quit, "^Z closes the panel to hide it");
-    assert!(a.action.is_none() && a.resume.is_none(), "and acts on nothing");
     let (_d, p) = saved(a, tag);
     let mut b = app(&a.cap.cmd);
     b.templates = a.templates.clone();
@@ -138,7 +139,7 @@ fn a_failed_call_leaves_the_draft_unsent() {
 }
 
 /// Each key that would lose a draft typed and never sent only says so at its first press, on an
-/// answer and on a text that came back after ^Z. A text written from the draft does not ask (#2921).
+/// answer and on a text that came back. A text written from the draft does not ask (#2921).
 #[test]
 fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     let mut a = app("bash");
@@ -195,16 +196,20 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
 fn the_state_is_per_pane_private_and_never_overwritten() {
     let mut a = app("bash");
     key(&mut a, KeyCode::Char('2'));
-    ctrl(&mut a, 'z');
-    let (_d, p) = saved(&a, "pane");
-    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    typ(&mut a, "my words");
+    let d = dir("pane");
+    keep_set(Some(work(&a).unwrap().keep(d.join("act"))));
+    keep_once().unwrap().unwrap();
+    let (p, text) = (d.join("act.keep"), d.join("act.draft"));
+    for f in [&p, &text] {
+        assert_eq!(std::fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600, "{f:?}");
+    }
     // no pane id: it tells a person nothing (#1407)
-    assert_eq!(read_hidden(&p, "%4", NOW).err().unwrap(), "it is for another pane");
-    let body = cockpit_tui::panel::action::hide_body(&a, NOW).unwrap();
-    assert!(
-        write_hidden(&p.with_file_name("act"), &body).is_err(),
-        "created new, never over a file"
-    );
+    assert_eq!(read_hidden(&p, "%4", 0).err().unwrap(), "it is for another pane");
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    assert!(read_hidden(&p, "%3", now).is_ok());
+    assert!(write_text(&d.join("act"), "x").is_err(), "created new, never over a file");
+    assert_eq!(std::fs::read_to_string(&text).unwrap(), "my words");
 }
 
 /// #2970: a changed form that ^C closes comes back as it was, with the line that was being typed,
@@ -238,7 +243,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+        put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -295,7 +300,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
 }
 
 /// #2979: what a panel holds comes back whatever lies on top as it ends: a draft made from an
-/// answer with that answer behind it, an answer, a form. ^Z, ^C and a killed panel keep it for the
+/// answer with that answer behind it, an answer, a form. ^C and a killed panel keep it for the
 /// next panel, and a slot that is taken gives it as text. The words name each part.
 #[test]
 fn the_work_under_any_view_is_kept_each_way_out() {
@@ -338,7 +343,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     ];
     for (held, tops) in table {
         for top in tops {
-            for out in ["^Z", "^C", "killed", "taken"] {
+            for out in ["^C", "killed", "taken"] {
                 let at = format!("{top} over {held}, {out}");
                 let mut a = app("bash");
                 if held == "form" {
@@ -363,11 +368,10 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 boxed(&mut a, top);
                 a.hide_taken = out == "taken";
                 match out {
-                    "^Z" => ctrl(&mut a, 'z'),
                     "killed" => {}
                     _ => ctrl(&mut a, 'c'),
                 }
-                assert_eq!((a.quit, a.hide), (out != "killed", out == "^Z"), "{at}");
+                assert_eq!(a.quit, out != "killed", "{at}");
                 let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
                 let ((words, how), k) = (w.words(), w.keep("x".into()));
                 let want = match (held, *top) {
@@ -391,15 +395,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     assert!(k.body.is_none(), "{at}");
                     continue;
                 }
-                let body = match k.body {
-                    Some(mut j) if out != "^Z" => {
-                        j["saved"] = serde_json::json!(NOW);
-                        format!("cockpit-panel-state 2\n{j}\n")
-                    }
-                    _ => hide_body(&a, NOW).expect("kept"),
-                };
+                let mut j = k.body.expect("kept");
+                j["saved"] = serde_json::json!(NOW);
+                let body = format!("cockpit-panel-state 2\n{j}\n");
                 let d = dir("work");
-                write_hidden(&d.join("act"), &body).unwrap();
+                put(&d, &body);
                 let mut b = app("bash");
                 b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
                 assert!(note(&b).unwrap().contains(&format!("with the {want}; ")), "{at}: {:?}", note(&b));
@@ -489,7 +489,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+            put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -546,7 +546,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+        put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -620,7 +620,7 @@ fn a_template_is_filled_in_for_another_project() {
 
 /// #3030: a template is for every project or for one. A global one saved in A, and one from before
 /// this, lists and fills in B. One for A only lists in A and its worktree, never in B, a folder of
-/// the same last name. Two of one name stay two, also in a form or answers that come back after ^Z.
+/// the same last name. Two of one name stay two, also in a form or answers that come back.
 /// With the project not known none is saved for it.
 #[test]
 fn a_template_is_for_every_project_or_for_one() {
@@ -694,7 +694,7 @@ fn a_template_is_for_every_project_or_for_one() {
         key(&mut back, KeyCode::Enter);
         assert_eq!(result(&back), own, "{at:?}");
     }
-    // an edit that ^Z hid saves over the one it was opened on
+    // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);
     list(&mut p);
     ctrl(&mut p, 'e');
