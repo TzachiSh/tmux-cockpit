@@ -299,7 +299,7 @@ impl Screen {
             (View::List, None, _) => {
                 if let Some(Node::Group(g, d)) = self.chosen() {
                     all.push(match self.open[d] == Some(g.name) {
-                        true => button(Act::Turn, "Shut", format!("Shuts {}.", g.name)),
+                        true => button(Act::Turn, "Close group", format!("Closes {}.", g.name)),
                         false => button(Act::Turn, "Open", format!("Shows what is in {}.", g.name)),
                     });
                 }
@@ -611,6 +611,10 @@ impl Screen {
     fn list_key(&mut self, k: KeyEvent, area: Rect) -> bool {
         let was = self.pick.sel;
         let searched = !self.pick.query.is_empty();
+        if k.code == KeyCode::Right && matches!(self.chosen(), Some(Node::Setting(..) | Node::Stray(..))) {
+            self.show(View::Whole, 0);
+            return false;
+        }
         if !searched {
             match (k.code, self.chosen()) {
                 (KeyCode::Right, Some(Node::Group(g, d))) => {
@@ -712,6 +716,7 @@ impl Screen {
         let room = usize::from(area.height).saturating_sub(1 + gaps(area) + LIST_MIN);
         self.pick.below = need.min(room) as u16;
         self.pick.header = "\n".repeat(gaps(area) - 1);
+        self.pick.help_len = help(th).len();
         let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..))).count();
         let all = self.all.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
@@ -815,6 +820,17 @@ impl Screen {
         (lines, at)
     }
 
+    /// The place of the text under the list, over `feet` rows of buttons.
+    fn text_at(&self, area: Rect, feet: usize) -> Rect {
+        let below = pick::geo(area, &self.pick).below;
+        let over = gaps(area) as u16;
+        Rect {
+            y: below.y + over,
+            height: below.height.saturating_sub(over + feet as u16),
+            ..below
+        }
+    }
+
     /// The text of an open view, and under it the lines that have to stay in sight.
     fn page(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
@@ -895,19 +911,6 @@ impl Screen {
         if matches!(self.view, View::List) {
             hints.extend([("type", "search"), ("F1", "keys")]);
         }
-        let help = [
-            ("any key", "adds to the search"),
-            ("⌫  ^U", "delete a letter / clear the search"),
-            (th.g.key_updown, "one row"),
-            ("PgUp PgDn", "a page"),
-            ("Home End", "first / last"),
-            (th.g.key_right, "open a group / go into it"),
-            (th.g.key_left, "close a group / go to the one around it"),
-            ("tab", "the next button"),
-            ("enter", "does what the lit button says"),
-            ("click, wheel", "choose a row, open or close a group / scroll"),
-            ("esc", "back, or close"),
-        ];
         let hints = owned(if self.tablet { &[] } else { &hints });
         let node = |r: &Row| {
             std::str::from_utf8(&r.key)
@@ -918,7 +921,7 @@ impl Screen {
         let look = Look {
             title: Some("settings"),
             hints: Some(hints.clone()),
-            help: Some(owned(&help)),
+            help: Some(owned(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
@@ -945,7 +948,7 @@ impl Screen {
         let title = match self.view {
             View::List => String::new(),
             View::All(_) => "Reset all: what would change".into(),
-            _ => self.entry().map_or("", |e| e.name).into(),
+            _ => self.place(self.pick.sel).1,
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
         if matches!(self.view, View::List) {
@@ -955,9 +958,17 @@ impl Screen {
             let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
             lines.resize(gaps(area), Line::default());
             // what a change did stands in for the text, as both may not fit
-            let text = if said.is_empty() { self.about(th, w) } else { said };
-            let room = usize::from(g.below.height).saturating_sub(gaps(area) + feet.len());
+            let (text, more) = if said.is_empty() {
+                (self.about(th, w), th.g.key_right)
+            } else {
+                (said, "")
+            };
+            let room = usize::from(self.text_at(area, feet.len()).height);
+            let is_cut = text.len() > room;
             lines.extend(cut(th, text, 0, room));
+            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
+                last.spans.push(Span::styled(format!(" {more}"), bold));
+            }
             f.render_widget(Paragraph::new(lines), pad(g.below));
         } else {
             let (info, mut main) = self.page(th, w);
@@ -1019,7 +1030,7 @@ impl Screen {
             }
             return closes;
         }
-        if k.code == KeyCode::Esc {
+        if k.code == KeyCode::Esc || (k.code == KeyCode::Left && matches!(self.view, View::Whole)) {
             self.show(View::List, 0);
             return false;
         }
@@ -1057,7 +1068,7 @@ impl Screen {
             if !self.wait.takes_tap() {
                 return false;
             }
-            self.said = None;
+            let said = self.said.take().is_some();
             let hit = |r: &Rect| r.contains((m.column, m.row).into());
             if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
                 let was = std::mem::replace(&mut self.lit, i);
@@ -1067,6 +1078,12 @@ impl Screen {
                     return false;
                 }
                 return self.buttons().get(i).is_some_and(|b| self.act(b.act));
+            }
+            let text_at = self.text_at(area, self.feet(th, area).0.len());
+            let lines = self.about(th, usize::from(area.width).saturating_sub(2)).len();
+            if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
+                self.show(View::Whole, 0);
+                return false;
             }
         }
         if matches!(self.view, View::List) {
@@ -1114,6 +1131,22 @@ impl Screen {
             put(to, cur, &pasted(text, false));
         }
     }
+}
+
+fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("any key", "adds to the search"),
+        ("⌫  ^U", "delete a letter / clear the search"),
+        (th.g.key_updown, "one row"),
+        ("PgUp PgDn", "a page"),
+        ("Home End", "first / last"),
+        (th.g.key_right, "open a group / go into it / read all on a setting"),
+        (th.g.key_left, "close a group / go to the one around it / back"),
+        ("tab", "the next button"),
+        ("enter", "does what the lit button says"),
+        ("click, wheel", "choose a row, open or close a group / scroll"),
+        ("esc", "back, or close"),
+    ]
 }
 
 /// A command as it runs, with a character that would not show as its code.
