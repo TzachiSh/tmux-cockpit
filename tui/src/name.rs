@@ -163,7 +163,22 @@ pub(crate) fn restored(pane: &str, name: &str, agents: bool) -> Result<(), Write
         return Err(WriteError::Refused(format!("the name {held} is taken by {}", label(id))));
     }
     // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
-    put_back(pane, ROLE, &crate::branch::semi_esc(name.to_string()), agents.then_some(BY))
+    put_back(pane, ROLE, &crate::branch::semi_esc(name.to_string()), agents.then_some(BY))?;
+    window_looks(pane);
+    Ok(())
+}
+
+/// Has tmux work out the name of `pane`'s window, by the format cockpit.tmux sets: it looks only after
+/// the active pane has printed, and a pane named from outside may be idle. An `automatic-rename` set
+/// to on marks the window. It is set and taken off in one call, and only while it is on and the
+/// window has none of its own: tmux refuses `-o` on one that has, and drops the unset after it. The
+/// unset goes twice with `-q`, as a cut one would leave the `on` ([`data::twice_q`], #2774). A
+/// call that fails leaves the old name until the pane prints, and the pane has its name all the same.
+/// It is a call of its own, as that refusal would fail the call it is part of.
+pub(crate) fn window_looks(pane: &str) {
+    let off = format!("set-option -wqu -t {pane} automatic-rename");
+    let mark = format!("set-option -wo -t {pane} automatic-rename on ; {off} ; {off}");
+    let _ = data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{automatic-rename}", &mark]);
 }
 
 /// The same of its saved description, by [`described`].
@@ -195,7 +210,7 @@ fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), 
 fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE, ";", "set-option", "-pqu", "-t", pane, BY])
-            .map(drop)
+            .map(|_| window_looks(pane))
             .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
     }
     if let Some(why) = refused(name) {
@@ -211,7 +226,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     let mut args = data::twice_q(pane, &[(BY, None)]);
     args.extend([";", "set-option", "-p", "-t", pane, ROLE, name]);
     data::tmux_write_said(&args)
-        .map(drop)
+        .map(|_| window_looks(pane))
         .map_err(|e| format!("could not name {} {name}: {e}", label(pane)))
 }
 
@@ -327,6 +342,9 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
     let got = data::tmux_write_said(&["if-shell", "-F", "-t", &pane, &when, &body]).map_err(|e| e.to_string())?;
     let mut got = got.lines();
     let named = got.next() == Some(name.as_str());
+    if named && name != held {
+        window_looks(&pane); // the claude prints, but a panel in front of it may not
+    }
     let said = got.next();
     if named && desc.is_none() {
         Ok(name)

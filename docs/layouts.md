@@ -422,7 +422,7 @@ on top.
   `@cockpit_layout_interval off`, and the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
-  tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
+  tmux names it (`auto_name`, from `#{automatic-rename}`: `false` after
   `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
   name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
   pane's index, folder, `@cockpit_role` (cleaned as the board shows it), whether an agent set it (`role_agent`, #3064),

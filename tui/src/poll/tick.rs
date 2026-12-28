@@ -337,6 +337,7 @@ impl Tick {
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                crate::name::window_looks(id);
                 r.pstate.clear();
             }
             if !r.pstate.is_empty() && !ids.is_empty() {
