@@ -299,7 +299,7 @@ called. It shows the text and each place, with what the place starts with.
 - `Space` takes a place back, and what it starts with stands there as text. The file does not hold
   what a place stood for, so one that starts with nothing has to get that first.
 - "Add a place" is for words [you pick yourself](#a-place-by-hand). The other words of the text can't
-  be changed.
+  be changed. The places keep the order they have in the file, and a new one goes after them.
 - "Next: save it" has its name, what it is for and for whom. "Save" replaces the template's own file
   without asking. With another name, or for other projects, it saves a second one and says that the
   old one is still there. With no places it asks first, as the template gives the same text every time.
@@ -341,7 +341,7 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
   When it finds nothing that fits, the ones you had stay.
 - "Next: name it" asks for the name, what the template is for, and whether it is for every project or
-  only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
+  only this pane's. The name is letters, digits, `-` and `_`, and blanks become dashes. "Save" asks first when the template has no
   places or holds a secret.
 - When there is a template of that name already, "Keep both" saves the new one with a number after
   the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
@@ -1324,9 +1324,10 @@ pane brings it back, for a day.
   out or was cancelled leaves its draft kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and how each
   part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
-  `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops it`, for a template with answers typed
-  `filled template kept` and the same, for an answer `conversation kept` and
+  `prefix f` on the pane brings it back, the cursor at its end. For changes to a saved template it says
+  `changed template kept` and `Esc until the list drops it`, for those to a text `reusable text kept` and
+  `Esc until its text drops it`, for a template with answers typed `filled template kept` and
+  `Esc to the list drops it`, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
   and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
   the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
@@ -1396,10 +1397,11 @@ and not more than a minute in the future, every key present and none unknown, th
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). The form holds whom it is for, and it and the answers hold which template
-they were opened on, a project's or a global one. A form is refused when the template's name or a
-place's name is not one that can be typed, when a place is not in the text, when a value is there twice, when it has more
-than 100 values, or when it is under another view. Answers are refused when they do not fit their
+requires (#936, #1886). The changes to a saved template and the answers hold which template they were
+opened on, a project's or a global one. The template's file is read back under the rules it was opened
+with (`Form::read`), so one that opens can come back. Changes are refused when the words of a place are not
+in the text, when two that are on have the same words or one name, when a name is not one that can be
+typed, or when they are under another view. Answers are refused when they do not fit their
 template, when there is a run beside them, or under any view but those that `fill` names.
 A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.

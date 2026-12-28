@@ -39,11 +39,12 @@ pub fn kinds(text: &str) -> Vec<&'static str> {
     let mut s = text.to_string();
     let mut found = vec![];
     for (kind, m) in PASSES {
-        let mut n = 0;
-        s = pass(&s, &mut n, m);
-        if n > 0 && !found.contains(&kind) {
+        let new = pass(&s, &mut 0, m);
+        // a marker behind `password:` matches too, and there is nothing left to hide
+        if new != s && !found.contains(&kind) {
             found.push(kind);
         }
+        s = new;
     }
     found
 }

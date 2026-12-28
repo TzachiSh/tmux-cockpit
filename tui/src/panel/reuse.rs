@@ -48,8 +48,9 @@ pub struct Edit {
     pub on: bool,
     /// A person picked its words (#3164), so no reply of Claude's takes it away.
     pub mine: bool,
-    /// It is a place of the saved template that is edited (#3164). Off, what it starts with stands there.
-    pub saved: bool,
+    /// Which place of the saved template that is edited it is, in its file's order (#3164). Off, what
+    /// it starts with stands there.
+    pub saved: Option<usize>,
     /// It stands for the project's folder, also under another name.
     pub folder: bool,
     /// Where the old words are, more than once only for a place.
@@ -70,7 +71,7 @@ impl Edit {
 
     /// Taken back, it still puts words of its own in the text: what it starts with was changed.
     fn reworded(&self) -> bool {
-        !self.on && self.saved && self.first != self.old
+        !self.on && self.saved.is_some() && self.first != self.old
     }
 
     fn has(&self, r: &Range<usize>) -> bool {
@@ -88,7 +89,7 @@ impl Edit {
             why: String::new(),
             on: true,
             mine: true,
-            saved: false,
+            saved: None,
             folder: false,
             words: at[0].clone(),
             at,
@@ -216,7 +217,7 @@ impl Plan {
                 why: "a secret is never saved".into(),
                 on: true,
                 mine: false,
-                saved: false,
+                saved: None,
                 folder: false,
                 words: h.clone(),
                 at: vec![h],
@@ -301,6 +302,22 @@ impl Plan {
         Ok(self.edits.iter().position(there).unwrap_or(0))
     }
 
+    /// A person's own place read back from where its words are. As in [`Plan::picks`], only the place of
+    /// a secret keeps its words: `[hidden]` in a saved template is text.
+    fn mine(&self, v: Value) -> Result<Edit, String> {
+        let at = ranges(v)?;
+        let taken = |r: &Range<usize>| self.edits.iter().any(|e| e.kind == Kind::Hidden && e.has(r));
+        let words = at.first().and_then(|r| self.text.get(r.clone())).filter(|w| !w.trim().is_empty());
+        let fits = |i: usize| {
+            let r = &at[i];
+            self.text.get(r.clone()) == words && !taken(r) && (i == 0 || at[i - 1].end <= r.start)
+        };
+        if words.is_none() || !(0..at.len()).all(fits) {
+            return Err("a place whose words are not in the text".into());
+        }
+        Ok(Edit::picked(&self.text, at, String::new(), String::new(), String::new()))
+    }
+
     /// Whether the text is the same again with the old words of every edit that is on.
     fn fits(&self) -> bool {
         let old = |(_, p)| match p {
@@ -377,7 +394,7 @@ impl Plan {
             why: c.why.replace('\n', " "),
             on: true,
             mine: false,
-            saved: false,
+            saved: None,
             folder: false,
             at,
             words,
@@ -477,11 +494,13 @@ impl Plan {
 
     /// The form that names and saves it.
     pub fn form(&self) -> Form {
-        let places: Vec<_> = self.edits.iter().filter(|e| e.on && e.is_place()).collect();
+        let mut places: Vec<_> = self.edits.iter().filter(|e| e.on && e.is_place()).collect();
+        // a saved template keeps its order, and a new place goes after its own
+        places.sort_by_key(|e| e.saved.unwrap_or(usize::MAX));
         let folder = places
             .iter()
             .position(|e| e.folder)
-            .or(places.iter().position(|e| e.new == "folder"));
+            .or(places.iter().position(|e| e.saved.is_none() && e.new == "folder"));
         let rows: Vec<Row> = places
             .into_iter()
             .zip(SLOTS)
@@ -520,7 +539,7 @@ impl Plan {
             }
             edits.push(Edit {
                 mine: false,
-                saved: true,
+                saved: f.rows().iter().position(|q| q.name == r.name),
                 folder: f.is_folder(r),
                 ..Edit::picked(&text, vec![at], r.name.clone(), r.question.clone(), r.default.clone())
             });
@@ -539,7 +558,7 @@ impl Plan {
         if e.kind == Kind::Hidden {
             return Err("a secret is never saved, so its place stays".into());
         }
-        if e.saved && e.on && e.first.is_empty() {
+        if e.saved.is_some() && e.on && e.first.is_empty() {
             return Err("fill in \"Starts with\" first: those are the words that go in its place".into());
         }
         if !e.on
@@ -620,7 +639,7 @@ impl Reuse {
             done: None,
             one: None,
             name: Boxes::new(&[
-                ("Name", "letters, digits and dashes", ""),
+                ("Name", "letters, digits, - and _", ""),
                 ("What for", "one line, for you", ""),
                 ("For", "", &Owner::Every.whom()),
             ]),
@@ -755,7 +774,7 @@ impl Reuse {
     /// The template's name as it was typed, its blanks as dashes. `Err` says why it is none. The name
     /// leaves its box only through here.
     pub fn named(&self) -> Result<String, String> {
-        let name = sanitize(self.name.text(0)).replace([' ', '_'], "-");
+        let name = sanitize(self.name.text(0)).replace(' ', "-");
         template_name(&name).map(|()| name)
     }
 
@@ -788,12 +807,20 @@ impl Reuse {
 
     /// Leaving it would lose something: changes that were paid for, or what was typed on any of its screens.
     pub fn unsaved(&self) -> bool {
-        let made = |p: &Plan| match &self.from {
+        let mine = |p: &Plan| p.edits.iter().any(|e| self.asked() || e.mine);
+        let made = |p: &Plan| {
             // what a save would write, by what the file says
-            Some((id, file)) => Form::read(id, file).is_ok_and(|f| self.form().is_some_and(|now| now.json() != f.json())),
-            None => p.edits.iter().any(|e| self.asked() || e.mine),
+            let other =
+                |(id, file): &(Id, String)| Form::read(id, file).is_ok_and(|f| self.form().is_some_and(|now| now.json() != f.json()));
+            mine(p) || self.from.as_ref().is_some_and(other)
         };
         self.plan().is_some_and(made) || self.name.touched() || self.one.as_ref().is_some_and(|o| o.boxes.touched())
+    }
+
+    /// The saved template it edits, when a save goes over its own file.
+    pub fn over(&self) -> Option<&Id> {
+        let (id, _) = self.from.as_ref()?;
+        (id.owner == self.owner && self.named().as_ref() == Ok(&id.name)).then_some(id)
     }
 
     /// For a hidden panel's state, with `back` as its writer gives it. [`Reuse::restore`] reads it.
@@ -810,21 +837,6 @@ impl Reuse {
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
             "mine": mine, "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
         }))
-    }
-
-    /// A person's own place read back from where its words are.
-    fn mine(&self, v: Value) -> Result<Edit, String> {
-        let at = ranges(v)?;
-        let taken: Vec<_> = self.text.match_indices(HIDDEN).map(|(i, h)| i..i + h.len()).collect();
-        let words = at.first().and_then(|r| self.text.get(r.clone())).filter(|w| !w.trim().is_empty());
-        let fits = |i: usize| {
-            let r = &at[i];
-            self.text.get(r.clone()) == words && !taken.iter().any(|t| meet(r, t)) && (i == 0 || at[i - 1].end <= r.start)
-        };
-        if words.is_none() || !(0..at.len()).all(fits) {
-            return Err("a place whose words are not in the text".into());
-        }
-        Ok(Edit::picked(&self.text, at, String::new(), String::new(), String::new()))
     }
 
     /// The reply is checked again as when it came, so no odd state gets an edit past the checks.
@@ -846,10 +858,7 @@ impl Reuse {
             }
         };
         r.asking = false;
-        let mut mine = vec![];
-        for v in o.list("mine")? {
-            mine.push(r.mine(v)?);
-        }
+        let mine = o.list("mine")?;
         let reply = match o.take("reply")? {
             Value::Null => None,
             v => Some(text_of(v)?),
@@ -859,6 +868,7 @@ impl Reuse {
             (Some(_), _) => return Err("a reply on a saved template".into()),
             (None, _) => Plan::new(r.text.clone(), &r.here, reply.as_deref().unwrap_or(NO_EDITS))?,
         };
+        let mine: Vec<_> = mine.into_iter().map(|v| plan.mine(v)).collect::<Result<_, _>>()?;
         plan.edits.extend(mine);
         plan.sort();
         let edits = o.list("edits")?;

@@ -195,10 +195,10 @@ pub fn at(text: &str, i: usize, v: &str) -> bool {
 }
 
 pub fn template_name(s: &str) -> Result<(), String> {
-    let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b"-_".contains(&b);
     if s.is_empty() || s.len() > NAME_MAX || s.starts_with('-') || !s.bytes().all(ok) {
         return Err(format!(
-            "a name is 1 to {NAME_MAX} letters, digits and dashes, and does not start with a dash"
+            "a name is 1 to {NAME_MAX} letters, digits, - and _, and does not start with a dash"
         ));
     }
     Ok(())
@@ -256,8 +256,10 @@ impl Form {
     }
 
     /// The saved template `id`, whose file holds `file`. It is read whole or not at all, under the
-    /// rules of what is typed, so no name in it leads out of the templates' folder.
+    /// rules of what is typed, so no name in it leads out of the templates' folder. What opens and what
+    /// a closed panel brings back both go through here, so nothing opens that could not come back.
     pub fn read(id: &Id, file: &str) -> Result<Self, String> {
+        template_name(&id.name)?;
         let mut o = Obj::of(serde_json::from_str(file).map_err(|_| "not a whole JSON file")?)?;
         if o.num("schema_version")? != 1 {
             return Err("not a version 1 template".into());
@@ -516,7 +518,7 @@ mod tests {
         let place = |name: &str, default: &str| json!({"name": name, "question": "Which?", "default": default, "folder": name == "dir"});
         let t = json!({
             "schema_version": 1, "name": "t", "description": "",
-            "body": ["Deploy ", {"var": "rel"}, " to ", {"var": "dir"}, " now"], "vars": [place("rel", "v3"), place("dir", "")],
+            "body": ["Deploy ", {"var": "rel"}, " to ", {"var": "dir"}, " now"], "vars": [place("dir", ""), place("rel", "v3")],
         });
         let file = format!("{t:#}\n");
         std::fs::write(d.join("t.json"), &file).unwrap();
