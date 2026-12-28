@@ -36,8 +36,8 @@ cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input
 `notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id
 (`%N`). Unset or empty, it names no pane. Any other value is exit 1, with
 `cockpit-tui: hook: <value> is no pane id, so it wrote nothing` on stderr, before any
-tmux call or write, since tmux's `-t` also takes a session name (#2358). `acct-note` fails the
-same way. `agent-state session` alone takes an optional `%N` that replaces it. Out of a tmux pane
+tmux call or write, since tmux's `-t` also takes a session name (#2358). `statusline` fails the
+same way, after it printed its line. `agent-state session` alone takes an optional `%N` that replaces it. Out of a tmux pane
 (`TMUX` unset or `TMUX_PANE` unset or empty), a verb reads no option, writes nothing on tmux,
 and still writes its files. A verb for one event
 reads a payload that names no event as that event's. A payload that names another event is exit
@@ -115,8 +115,7 @@ state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.
 end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 In a pane, `agent-context` (the status line) says a lib that fails to load the same way (#2055,
-#2530). `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and
-`lib/pane.sh`, and then draws no status line. The text goes to the client, never to stdout,
+#2530). `agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The text goes to the client, never to stdout,
 which is the status line. Until the install is fixed, each fault comes back on each render. The
 fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
 `review-gate --concede` is the agent's own call: a lib it cannot load is said on its stderr, with
@@ -189,12 +188,12 @@ queued prompt starts after `Stop` reads `done` until its first tool call (#2799)
 
 ## Context fill and usage: the statusLine
 
-`scripts/agent-context` is a Claude Code `statusLine` shim: fed the statusline
-JSON on stdin, it records the pane's context-window fill as a percent in
+`scripts/agent-context` is a Claude Code `statusLine` shim: it hands the statusline
+JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pane's context-window fill as a percent in
 `@panestate_ctx` and prints a minimal `<model> · ctx NN%` line. It never blocks
-or errors at the agent: an unparseable payload, a missing `jq`, or a writer
+or errors at the agent: an unparseable payload or a writer
 that stalls is a silent no-op within a bounded read, the same contract
-`agent-state` holds for hooks.
+`agent-state` holds for hooks. Of a payload with text after its JSON value, that value is read.
 
 It also records the 5-hour and weekly allowance from the payload's `rate_limits`
 in `@panestate_rl`, which the board draws on the tile
@@ -205,7 +204,7 @@ minute it was read, then each window's used share in whole percent rounded up, f
 Claude Code sends `rate_limits` only after the session's first answer, and only on some
 plans. The status line page says it "appears only for claude.ai Pro, Max, and Ultra
 subscribers, or behind a Claude apps gateway that sets a spend limit for you"
-(https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The shim reads its
+(https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The verb reads its
 `five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
 context figure and neither window unsets the option. The minute is part of the value, so
 figures that stay the same are written once a minute at most.
@@ -217,9 +216,9 @@ with the `--name` flag or `/rename` when one exists, otherwise the AI-generated 
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
 when the session has neither a custom name nor an AI-generated title"
 (https://code.claude.com/docs/en/statusline, "Available data"). A payload with no name unsets the
-option. The shim's one `jq` run drops each code point below 32 from the name, a newline among
+option. The verb drops each code point below 32 from the name, a newline among
 them, and keeps 120. A name that ends in `;` is written whole (#1908). The read rides in the
-shim's one tmux call, with a context figure or without one: a run whose name the pane holds makes
+verb's one tmux call, with a context figure or without one: a run whose name the pane holds makes
 that one call, and a new name or a name gone adds one more, its set or its unset. A payload with
 no context figure yet, as early in a session, still writes the name and draws no status line.
 
@@ -249,7 +248,7 @@ and no status line, so a pane that runs only `claude -p` gets no title. #2091's 
 one started from a shell.
 
 A reading that moved is also kept for the pane's account (#1603), in
-`tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
+`tmux-cockpit/accounts/<name>` under the state folder, by the same verb.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
 folders the accounts are (docs/accounts.md, "Accounts"). With a single account the tile names
 none, but the reading is still kept under it, so the accounts picker shows it. A pane on no account
@@ -848,14 +847,15 @@ the job at once and not at its next tick.
 
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
 prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
-`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`). agent-context takes a run for a
+`[A-Za-z0-9_-]{1,64}` whole (`job_mark` in `tui/src/poll/tick.rs`). agent-context takes a run for a
 worker's when `CLAUDE_JOB_DIR` is set and `TMUX_PANE` is not. A spike on Claude Code 2.1.340
 (#2255) found `CLAUDE_JOB_DIR` set, with `TMUX_PANE` unset, in the status line run of a
 `claude --bg` job, of one shown by `claude attach`, of one sent from agent view and of a
 spare, and unset in a pane's session, in a session outside tmux and in one under tmux with
 `TMUX_PANE` unset. A pane on a tmux server started from a worker's shell inherits
 `CLAUDE_JOB_DIR`, so a run with a pane is a pane session's. A run that is not a worker's
-prints no marker, and one with no pane prints nothing, as before. The
+prints no marker, and one with no pane prints nothing. A worker with no usable board prints no line:
+it may not touch tmux to say why. The
 pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
 A pane with a marker binds the job whose `sessionId` it names, and nothing else binds: a
@@ -1208,7 +1208,7 @@ An old set can only keep an ended subagent reading as running, never the other w
 
 ## Auto mode at an account's closing edge
 
-A pane that is idle when its account closes ends no turn. The status line's `acct-note` keeps
+A pane that is idle when its account closes ends no turn. The status line keeps
 each account's newest reading, and reads the kept one before it writes (#1603). When the new
 reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
 them (`Said::closed`), it first writes the edge to `accounts/<account>.due`: the time of the try,
@@ -1226,12 +1226,12 @@ A start cancelled so leaves the file, so a later reading goes on from there. Whe
 no write, neither the edge nor the reading is kept.
 
 The run takes each pane the board names the account for through the per-pane move. A first reading,
-with nothing kept before it, counts as an edge when it closes the account. agent-context runs
-`acct-note` each time the reading moves: its minute stamp, a share or a reset. A turn's end runs
+with nothing kept before it, counts as an edge when it closes the account. The status line keeps
+a reading each time it moves: its minute stamp, a share or a reset. A turn's end runs
 `account-auto` while `@cockpit_switch` and `@cockpit_state_cmd` are set (above, #1604).
 The limits are in docs/accounts.md, "Auto mode".
 
-`acct-note` reads `@cockpit_switch` only at a try, after the reading is kept. A value
+The status line reads `@cockpit_switch` only at a try, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), a start that was cut three times or that tmux refused
 (`account <name> closed, but its switch did not start: <why>; a later reading tries again`), or one
@@ -1241,13 +1241,11 @@ hook with exit 1 and that reason, once for each edge,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with
 `the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
-reading is kept (#2351). No such value reaches `acct-note` from agent-context: an unset or empty
-`TMUX_PANE` draws no line, and any other value that `lib/pane.sh`'s `is_pane` refuses, `%1x`
-too, is said once on the client through `hook_fault`
-(`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line
-(#2521). agent-context drops the verb's exit and prints its status line as before.
+reading is kept (#2351). An unset or empty
+`TMUX_PANE` draws no line. With any other value that is no pane id, `%1x` too, the run still draws its
+line (#2521). agent-context exits 0 whatever the verb's exit is.
 
-Both decide the mode with the same function, `accounts::is_auto`: `acct-note` before its start, and
+Both decide the mode with the same function, `accounts::is_auto`: the status line before its start, and
 a turn's end in the `cockpit-tui accounts auto` it starts.
 
 ## A pane an agent named
@@ -1421,17 +1419,16 @@ claude above it either, and writes too. A process on the way that cannot be read
 `hook_run` shows the reason (exit 1). The variable needs Claude Code 2.1.172 or later: before that,
 a nested claude's hooks still write on the pane.
 
-`agent-context`, the status line, asks the same question before it writes on the pane, through
-`hook_run launch` as the hooks do. Claude Code sets the variable in "status line commands" too, so a
+`agent-context`, the status line, asks the same question before it writes on the pane, in the
+verb itself, as a sub verb does. Claude Code sets the variable in "status line commands" too, so a
 nested claude's status line, should one run, writes no context figure, allowance or title on the
 pane and prints nothing (#2091). It reads its payload first, so that `--pass` hands the payload on
 to the user's own status line before any guard (#2115). #2091's run on Claude Code 2.1.337 saw a
-`claude -p` run no status line at all. The question starts cockpit-tui once at each render, as
-each hook does. On the box that
-took a render's median from 18.94 ms to 21.90 ms, 20 renders each with one payload and each tree's
-release board (#2091). What the render adds is that start, for `hook launch`, which #2112's S0 slot
-timed at 2.08 ms at the median as a hook runs it, and the load of `lib/tui.sh` with `vnum.sh` and
-`fmt.sh`. An unset or relative `COCKPIT_TUI_BIN`, as a pane has it, adds one subshell more, the
+`claude -p` run no status line at all. A render starts cockpit-tui
+once, for the question, the writes and the line together (#1627). Three rounds of 30 renders each, with
+one payload that changes nothing and each tree's release board, took 8.7, 10.4 and 13.1 ms a render,
+against 12.9, 14.1 and 23.1 ms when the script ran `jq` and asked the question in a start of its own.
+An unset or relative `COCKPIT_TUI_BIN`, as a pane has it, adds one subshell more, the
 `cd -P` in `lib/tui.sh` that finds the board. #2121's probe measured it at fd4499cb, with the
 variable unset against absolute: 0.434 ms of the 22.411 ms render median, and 0.669 ms per load of
 `lib/tui.sh`. That is about 2% of a render, so the lib keeps it (#2121). A pane whose cockpit-tui is

@@ -4220,7 +4220,7 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
 }
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
-/// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
+/// the status line, which files its reading under the pane's account, and `None` for a
 /// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
 /// reports once the account mod sends the pane's model requests on another account's token, so it
 /// files none rather than one under the wrong account.
