@@ -499,7 +499,7 @@ pub fn filter_flags(out: &[u8]) -> Result<Vec<String>, NoFilters> {
 }
 
 /// tmux-review's BIGCAP: past this a file is never hashed, only reported.
-const BIGCAP: u64 = 32 * 1024 * 1024;
+pub(crate) const BIGCAP: u64 = 32 * 1024 * 1024;
 
 static IDX_SEQ: AtomicUsize = AtomicUsize::new(0);
 static SWEEP: Once = Once::new();

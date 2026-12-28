@@ -45,12 +45,12 @@ pub(crate) const KEPT: &str = "kept";
 pub(crate) const ITS: &str = "#{||:#{?#{@cockpit_role_by},#{==:#{@cockpit_role_by},#{@cockpit_claude_pid}},0},#{?#{@cockpit_desc_by},#{==:#{@cockpit_desc_by},#{@cockpit_claude_pid}},0}}";
 
 /// The longest name a user can type, and the longest an agent can give.
-const MAX: usize = 32;
-const OWN_MAX: usize = 16;
+pub(crate) const MAX: usize = 32;
+pub(crate) const OWN_MAX: usize = 16;
 
 /// The longest description, in terminal columns. A mark that takes no column of its own counts by the
 /// second limit, in characters, so no text hides a long one.
-const DESC_MAX: usize = 60;
+pub(crate) const DESC_MAX: usize = 60;
 const DESC_CHARS: usize = 2 * DESC_MAX;
 
 /// How long a call waits for the names' lock: another call holds it for a few tmux calls.
