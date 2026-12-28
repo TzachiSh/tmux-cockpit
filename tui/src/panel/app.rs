@@ -338,6 +338,8 @@ impl Run {
     }
 }
 
+const CLOSED: &str = "this pane has closed: nothing can be sent, x copies an answer";
+
 /// What a frame showed that a tap must not answer unread: the view, the question that is
 /// open by its number, the form's shape, the empty answers it was told of, and the help.
 type Seen = (
@@ -389,6 +391,8 @@ pub struct App {
     /// Opened again by the wrapper after an action: keys typed during the
     /// handover were meant for a screen not yet drawn.
     pub reopened: bool,
+    /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
+    pub closed: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
@@ -548,6 +552,7 @@ impl App {
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
+            closed: false,
             unhid: None,
             quit: false,
             last_step: None,
@@ -674,6 +679,9 @@ impl App {
     /// The refused text goes out after all: cockpit-panel reads the pane again first. A send from
     /// the steps keeps them, as any step's send does.
     fn send_anyway(&mut self, verb: &'static str, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.refused_out("anyway", back);
     }
@@ -1274,6 +1282,17 @@ impl App {
         self.exit();
     }
 
+    /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
+    /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
+    pub fn pane_closed(&mut self) {
+        let empty = matches!(self.view, View::Home { .. } | View::Compose) && super::action::work(self).is_none();
+        if empty && self.req.is_none() {
+            return self.exit();
+        }
+        self.closed = true;
+        self.say(Level::Warn, CLOSED);
+    }
+
     fn exit(&mut self) {
         if let Some(mut r) = self.req.take() {
             r.cancel();
@@ -1293,6 +1312,9 @@ impl App {
     }
 
     fn confirm(&mut self, text: String, send: bool, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         let warn = self.warnings(&text, send);
         self.view = View::Confirm {
             text,
@@ -1303,8 +1325,21 @@ impl App {
         };
     }
 
+    /// True once the panel's pane is gone: the send's view `back` stays and says why, as a send ends the
+    /// panel, and an answer in it with it.
+    fn stays_closed(&mut self, back: &View) -> bool {
+        if self.closed {
+            self.view = back.clone();
+            self.say(Level::Warn, CLOSED);
+        }
+        self.closed
+    }
+
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
+        if self.stays_closed(&back) {
+            return;
+        }
         self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
