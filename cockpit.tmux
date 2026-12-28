@@ -58,9 +58,9 @@ declare -F own_tmpdir >/dev/null ||
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
 # not expand the value again. A fixed problem leaves nothing behind: each load starts clean.
 tmux set-option -gu @cockpit_load_hint
-# [8] and [9] are cockpit's other hooks. [10] is also the layout save's, on window-linked,
-# window-unlinked, after-split-window, pane-exited and after-kill-pane. [11] is the tmux 3.8
-# warning's (tw_hook).
+# Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
+# gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
+# wake, [12] the open panels. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -444,7 +444,7 @@ fi
 # shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
 place="move-pane -t #{pane_id} #{?pane_active,$PANEL_PLACE,-X 100% -Y 0} ;"
 for h in "window-pane-changed $place" "window-resized resize-pane -t #{pane_id} $PANEL_SIZE ; $place"; do
-    tmux set-hook -g "${h%% *}[9]" \
+    tmux set-hook -g "${h%% *}[12]" \
         "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},${h#* },}}'"
 done
 
@@ -642,7 +642,7 @@ tmux set-option -g @cockpit_rename_cmd "$(shq "$DIR/scripts/tmux-rename")"
 Q_REN='##{@cockpit_rename_cmd}'
 rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
 Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{E:@cockpit_at}' '#{client_name}'\\\""
-rows+=('Name this pane' n "command-prompt -p '(pane name)' -I '##{@cockpit_role}' \"$Q_NAME\"")
+rows+=('Name this pane' n "set -gF -t '#{E:@cockpit_at}' @cockpit_rename_to '##{@cockpit_role}' ; command-prompt -p '(pane name)' -I '##{@cockpit_rename_to}' \"$Q_NAME\"")
 # How many panes a window has but cockpit's own (#3062), read when the menu opens and by kill-menu. A
 # border or a tab must not read it: it walks the window's panes.
 tmux set-option -g @cockpit_panes '#{n:#{P:#{?#{E:@cockpit_own},,x}}}'
@@ -656,7 +656,7 @@ if [ -n "$kill_ok" ]; then
 else
     # the (y/n) comes first, as a phone's line cuts the end
     cannot='(y/n) it may hold other agents, cockpit cannot tell'
-    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{E:@cockpit_at}'\""
+    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{?#{@cockpit_for},#{@cockpit_for},#{pane_index}}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{E:@cockpit_at}'\""
     kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
 fi
 rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_pane")
@@ -941,9 +941,10 @@ tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
 # No mouse-mode guard: agent TUIs keep mouse reporting on, so a guard would hand
 # these chorded clicks to the agent. Plain gestures are never bound.
 # Bound from argv, not a sourced file: in a tmux "..." string shq()'s '\'' loses its \.
+# The line is read from the pane that was clicked, and all else is for the pane it is for (#3062).
 pick_on() {
     tmux bind-key -n "$1" select-pane -t= '\;' set -pF -t= @cockpit_click_line '#{mouse_line}' \
-        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' #{pane_id}"
+        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' '#{E:@cockpit_at}' '#{pane_id}'"
 }
 pick_on C-DoubleClick1Pane
 # Ctrl+right-click: no terminal link handler claims it, unlike Ctrl+left on an OSC 8 link.
