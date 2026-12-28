@@ -271,5 +271,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
+| settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |

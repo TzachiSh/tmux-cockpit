@@ -33,6 +33,8 @@ pub mod pick;
 pub mod push;
 pub mod refs;
 pub mod theme;
+// every setting in one table (#3119), epic #3113
+pub mod settings;
 
 // branch popup (#246)
 pub mod branch;

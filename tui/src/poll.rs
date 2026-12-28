@@ -350,7 +350,7 @@ pub fn poll_main(args: &[String]) -> i32 {
 /// What an [`INTERVAL`] read gives: the seconds to the next tick, None for off (@cockpit_bg_poll:
 /// 10 when unset, 0, no number or one past u64), and whether the timed
 /// layout save is due by [`due`], which only `timer` runs.
-fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
+pub(crate) fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
     let read = read.strip_suffix('\n').unwrap_or(read);
     let mut f = read.splitn(4, '\x1f');
     let (now, poll, ival) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));

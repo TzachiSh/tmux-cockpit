@@ -24,7 +24,7 @@ const USAGE: &str = "usage: cockpit-tui layout save [--auto event|--auto timer|-
        cockpit-tui layout restore <save>|latest";
 const SCHEMA: u64 = 4;
 /// The newest saves kept when `@cockpit_layout_keep` is unset.
-const KEEP: usize = 50;
+pub(crate) const KEEP: usize = 50;
 /// An hour and a day in ms: the clock hours and the days a prune keeps one save of.
 const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 86_400_000;
