@@ -14,12 +14,18 @@ lists every setting with its value now, its default and what it allows ([cli.md]
 A value in `$XDG_CONFIG_HOME/tmux-cockpit/settings.json`, else under `~/.config`, comes back after a tmux
 restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file:
 
+`cockpit-tui settings set <option> <value>` saves a value, and it counts at once or as the answer says.
+`settings reset <option>` takes it out again ([cli.md](cli.md#cockpit-tui-verbs)). The file can also be written by
+hand:
+
 ```json
 {"schema": 1, "set": {"@cockpit_panel_key": "g"}}
 ```
 
 - Each load of the plugin reads it before any option, so a change in the file counts after `prefix R`. A line
   below `run-shell` in `tmux.conf` still wins.
+- A `set` or `reset` also gives every other saved value its place again, as a load does. A second tmux server
+  gets the change at its next load.
 - Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
   deleted from `tmux.conf` is known until tmux restarts, and when `tmux.conf` gets the very value that is
   saved, the older one comes back until the next `prefix R`.

@@ -260,7 +260,7 @@ fn safe(v: &str) -> String {
 /// The table as `cockpit-tui settings` prints it, `now` each setting's value as tmux has it, in the order of
 /// [`ALL`], empty when unset. A `*` marks a value that is not the default. A value is the user's text, so it is
 /// drawn as [`safe`] leaves it.
-fn text(now: &[String]) -> String {
+fn text(now: &[String], marks: &saved::Marks) -> String {
     let mut out = String::new();
     let mut group = "";
     for (s, now) in ALL.iter().zip(now) {
@@ -271,10 +271,17 @@ fn text(now: &[String]) -> String {
         }
         let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
         let changed = !now.is_empty() && now != s.default;
-        let (mark, was) = match changed {
-            true => ("*", format!(" (default {})", or_unset(s.default))),
-            false => (" ", String::new()),
+        let mut was = vec![saved::source(s, now, marks)];
+        if changed {
+            was.push(format!("default {}", or_unset(s.default)));
+        }
+        was.retain(|w| !w.is_empty());
+        let was = if was.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", was.join(", "))
         };
+        let mark = if changed { "*" } else { " " };
         let value = or_unset(if changed { now } else { s.default });
         let change = match s.change {
             Change::Free => "",
@@ -475,18 +482,32 @@ fn check() -> Result<String, String> {
 /// keys on one letter and an option that no setting has, and none when all is right. 1 with tmux's words on stderr
 /// when it did not give the values, 2 for another argument.
 pub fn main(args: &[String]) -> i32 {
-    let out = match args {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = match words[..] {
         [] => {
-            let options = ALL.map(|s| s.option);
+            let mut options = ALL.map(|s| s.option).to_vec();
+            options.push(saved::MARK);
             // the error names each option asked for, and that is every one
             crate::data::global_options(&options)
-                .map(|now| text(&now))
+                .map(|now| text(&now, &saved::marks(&now[ALL.len()])))
                 .map_err(|why| why.replace(&options.join(", "), "settings"))
         }
-        [word] if word == "check" => check(),
-        [word] if word == "load" => saved::load(),
+        ["check"] => check(),
+        ["load"] => saved::load(),
+        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4) {
+            Err(saved::No::ShowFirst(why)) => {
+                crate::out::err_line(why);
+                return 3;
+            }
+            Err(saved::No::Because(why)) => Err(why),
+            Ok(said) => Ok(said),
+        },
+        ["reset"] => saved::changed(),
+        ["reset", ..] => saved::reset(&args[1..]),
         _ => {
-            crate::out::err_line("cockpit-tui: settings takes no argument, check or load");
+            crate::out::err_line(
+                "cockpit-tui: settings takes no argument, check, load, set [--shown] <option> <value> or reset [<option>...]",
+            );
             return 2;
         }
     };
@@ -496,7 +517,13 @@ pub fn main(args: &[String]) -> i32 {
             0
         }
         Err(why) => {
-            crate::out::err_line(format_args!("cockpit-tui: {why}"));
+            // a screen shows the answer to its change as it is
+            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset"]) {
+                ""
+            } else {
+                "cockpit-tui: "
+            };
+            crate::out::err_line(format_args!("{who}{why}"));
             1
         }
     }
