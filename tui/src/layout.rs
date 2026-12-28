@@ -1339,7 +1339,7 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
         Err(Unlisted::Cut) => return Err(Refused::Cut),
         Err(Unlisted::Failed(why)) => return Err(why.into()),
     };
-    // never left out quietly: each outcome names them
+    // the line of each outcome names them, and the save's record does not
     let left = match left_out {
         0 => String::new(),
         n => format!("; {}", left_out_rows(n)),
