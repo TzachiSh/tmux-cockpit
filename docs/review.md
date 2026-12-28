@@ -80,10 +80,10 @@ real window (`new-window -n board`) instead.
 The order is that question's answer: agents grouped by session, blocked ones
 first (see the board's own docs). A blocked pane is listed even with a clean
 tree. There is nothing to review there, only someone to unblock. The row's
-`where` is `repo⑂branch`, plus ` · wt <name>` in a linked worktree, which
-tells two worktrees of the same repo apart. A detached HEAD reads `@<short sha>`.
-A narrow row drops the repo first, then cuts a worktree's name and then drops
-it, and drops the branch last.
+name says the project, and its branch cell is `⑂branch`, plus ` · wt <name>` in a
+linked worktree whose folder the name does not show. That tells two worktrees of
+one repo apart. A detached HEAD reads `@<short sha>`. A narrow row cuts a
+worktree's name first, then drops it, and drops the branch last.
 
 The row's leading column carries the review mark: `◆` a finished diff nobody has read
 yet (the `Stop` gate flagged it), `↵` a review already pasted into that pane

@@ -285,6 +285,11 @@ pub fn sub(
             _ => None,
         })
     });
+    // an ended claude's name goes with it, and so its window's (#3064)
+    let gone = cx.pane.filter(|_| {
+        use crate::panestate::{End, Req};
+        r.state.iter().any(|s| matches!(s, Req::Ended(e, ..) if *e != End::Keep))
+    });
     let relay = cx.pane.is_some()
         && r.state
             .iter()
@@ -315,6 +320,7 @@ pub fn sub(
                 .saturating_add(u32::from(cx.pane.is_some() && (!r.tmux.is_empty() || r.state.len() > lone)))
                 .saturating_add(u32::try_from(lone).unwrap_or(u32::MAX))
                 .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
+                .saturating_add(u32::from(gone.is_some()))
                 .saturating_add(u32::from(relay))
                 .saturating_add(u32::from(cx.pane.is_some() && ended.is_some()))
                 .saturating_add(r.calls),
@@ -340,6 +346,9 @@ pub fn sub(
             Err(e) => Err(e.to_string()),
         }
     });
+    if let Some(pane) = gone {
+        crate::name::window_looks(pane);
+    }
     let poked = wake.map(|dir| crate::push::poke(&dir));
     // a woken poller's tick heals its dir's panes; with none woken, or a poke that failed, the hook heals them
     let refused = match &poked {
