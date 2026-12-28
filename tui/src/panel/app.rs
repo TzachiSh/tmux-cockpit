@@ -2189,9 +2189,10 @@ impl App {
 
     /// The filled text is about to be used. False when an empty answer is to be seen first. The history
     /// gets it once for the same answers.
-    fn uses_fill(&mut self) -> bool {
+    fn uses_fill(&mut self, by: Do) -> bool {
+        let name = (by != Do::Put).then(|| self.button(by, &View::Fill).name);
         let Some(f) = &mut self.fill else { return false };
-        if let Some(empty) = f.gap() {
+        if let Some(empty) = f.gap(name) {
             self.say(Level::Warn, empty);
             return false;
         }
@@ -2616,26 +2617,16 @@ impl App {
         }
     }
 
-    /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, put and send each
-    /// lose a draft typed into Compose and never sent, so the first press only says so and the
-    /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
-    /// the history, or a panel that was hidden or refused. A text written from the draft itself
-    /// loses nothing: that draft was asked.
+    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where a draft typed
+    /// into Compose and never sent is, so the first press only says so and the second, `warned`, goes
+    /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
     fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
         let (drops, name) = match (&self.view, c) {
-            (View::Result { .. } | View::Steps { .. } | View::More { .. }, KeyCode::Enter) => {
-                let no_cmd = |v: &View| matches!(v, View::Steps { items, sel, .. } if items.get(*sel).is_none_or(|s| s.cmd.is_empty()));
-                let act = self.act_lit();
-                let sends = matches!(act, Some(Do::Put | Do::Send)) && !no_cmd(super::action::under(&self.view));
-                (sends || act == Some(Do::Edit), "Enter".to_string())
-            }
-            (View::Answer { .. }, KeyCode::Char(c)) => {
-                let sends = matches!(c, 'i' | 's') && self.run.as_ref().is_some_and(|r| r.ready.is_some());
-                (sends || (c == 'c' && self.answer_drafts()), c.to_string())
-            }
+            (_, KeyCode::Enter) => (self.act_lit() == Some(Do::Edit), "Enter"),
+            (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
             _ => return false,
         };
-        if !drops || warned || !self.unsent_draft() || self.draft == self.filled {
+        if !drops || warned || !self.has_draft() {
             return false;
         }
         self.ask_first(
@@ -3144,7 +3135,7 @@ impl App {
         let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
         self.view = here;
         match act {
-            Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill() => {}
+            Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill(act) => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
             Do::Put => self.insert(text, self.view.clone()),
             Do::Send => self.confirm(text, true, self.view.clone()),
@@ -3390,6 +3381,11 @@ impl App {
     /// A typed draft no write or fix has had back yet (#2900).
     pub fn unsent_draft(&self) -> bool {
         !self.draft.trim().is_empty() && self.draft != self.draft_asked
+    }
+
+    /// An unsent draft that is more than a copy of a text that was on screen.
+    pub fn has_draft(&self) -> bool {
+        self.unsent_draft() && self.draft != self.filled
     }
 
     /// A write or a fix has had this very draft back (#2900), as a hidden body records it.

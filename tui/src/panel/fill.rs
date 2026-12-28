@@ -88,12 +88,14 @@ impl Fill {
         self.form.rows()
     }
 
-    /// Where the answer `i` comes from, for the person to see which may be another project's.
-    pub fn source(&self, i: usize) -> &'static str {
+    /// Where the answer `i` comes from, for the person to see which may be another project's. `now` is what
+    /// the window has now: the answers may be from before a switch of the branch.
+    pub fn source(&self, i: usize, now: &Here) -> &'static str {
         let (r, a) = (&self.rows()[i], &self.boxes.all[i].text);
         match self.form.own(r) {
             _ if a.is_empty() => "empty",
-            Some(own) if a == self.here.get(own) => "this pane",
+            Some(own) if a == now.get(own) => "this pane",
+            Some(own) if a == self.here.get(own) => "kept",
             None if *a == r.default => "the template's",
             _ => "typed",
         }
@@ -124,28 +126,31 @@ impl Fill {
         ))
     }
 
-    /// Before the text goes out: `None` when every box is answered. Else it names an empty one, and goes
-    /// to it from another box.
-    pub fn gap(&mut self) -> Option<String> {
-        for (named, l) in self.named.iter_mut().zip(&self.boxes.all) {
-            *named &= l.text.is_empty();
+    /// Before the text goes out by the button `name`, or by the first one with none: `None` when every box
+    /// is answered. Else it goes to an empty one and names it.
+    pub fn gap(&mut self, name: Option<&str>) -> Option<String> {
+        for i in 0..self.named.len() {
+            self.named[i] = self.left_empty(i);
         }
         let i = (0..self.named.len()).find(|&i| self.boxes.all[i].text.is_empty() && !self.named[i])?;
         self.named[i] = true;
-        if self.boxes.on().is_some() {
-            self.boxes.pick(i);
-        }
-        let how = if self.tablet {
-            "tap that button again, or Enter,"
-        } else {
-            "Enter again"
+        self.boxes.pick(i);
+        let how = match name {
+            Some(n) => format!("\"{n}\" again"),
+            None if self.tablet => "tap that button again, or Enter,".into(),
+            None => "Enter again".into(),
         };
         Some(format!("{} is empty: type it, or {how} to leave it so", self.rows()[i].name))
     }
 
+    /// The answer `i` was named as empty and still is.
+    fn left_empty(&self, i: usize) -> bool {
+        self.named[i] && self.boxes.all[i].text.is_empty()
+    }
+
     /// How many empty boxes it has named, each of which the next press leaves so.
     pub fn gaps(&self) -> usize {
-        self.named.iter().filter(|n| **n).count()
+        (0..self.named.len()).filter(|&i| self.left_empty(i)).count()
     }
 
     /// The answers as text a person can read, for a tmux buffer.

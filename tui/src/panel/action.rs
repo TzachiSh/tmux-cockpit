@@ -425,6 +425,22 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     (!none).then_some(w)
 }
 
+/// What a panel that ends with an action keeps for the next one: a draft that is not the text it was
+/// about. From Compose the action was about the draft itself.
+pub fn left(app: &App) -> Option<Work<'_>> {
+    let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
+    (app.has_draft() && !used).then_some(Work {
+        app,
+        typed: None,
+        reuse: None,
+        fill: None,
+        draft: &app.draft,
+        run: None,
+        before: None,
+        talk: None,
+    })
+}
+
 impl Work<'_> {
     /// All of it as text, a blank line between.
     pub fn text(&self) -> String {

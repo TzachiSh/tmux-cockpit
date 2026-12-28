@@ -178,7 +178,8 @@ A drag over the panel's text copies it too, while Claude writes as well. See
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
 a message, a corrected text, the prompt an Explain or an ask offers for the
 agent, and a [template you filled in](#filling-in-a-template). It is kept once it
-is on screen, also when you only read it and close the panel. An Explain's or an ask's answer itself is not kept.
+is on screen, also when you only read it and close the panel. The text of a template is kept when
+a button uses it. An Explain's or an ask's answer itself is not kept.
 
 **The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
@@ -199,9 +200,10 @@ entry written before the panel kept the window's name shows its project alone.
 - `Enter` opens it as when it was written, so its buttons put, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
-- Putting, sending or editing it can lose a draft you typed into Compose and did not
-  send. The first `Enter` then says so, and `Enter` again goes on. Another key asks
-  anew. It is the same on any result or steps, and for `c`, `i` and `s` on an answer. A text
+- When you put or send it, a draft you typed into Compose and did not send is
+  [kept](#what-a-closed-panel-keeps) for the next open.
+- Editing it can lose such a draft. The first `Enter` then says so, and `Enter` again goes on.
+  Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
   written from that very draft does not ask. A filled [template](#templates) that
   "Edit it here" put in Compose is such a draft when you typed an answer in it.
 - `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
@@ -395,12 +397,14 @@ The text changes with each letter, and what you see is what goes out. No model i
   and you can type over it. What the window does not have leaves the box empty. An empty
   folder says why: the pane may run on another machine, or tmux gives no folder.
 - Every other box holds the template's default. Beside each answer the screen says where it
-  comes from: `this pane`, `the template's`, `typed` or `empty`. The template's can be a path or a
+  comes from: `this pane`, `the template's`, `typed` or `empty`. `kept` is what the window had
+  when you began, such as the branch before a switch. The template's can be a path or a
   name of the project it was made in. In a narrow window the answer is under its question.
 - `Tab` and the arrows go through the boxes and then the buttons. `PgUp` and `PgDn` scroll a long text.
 - "Put in pane" and "Send now" do what they do for a written prompt, and `Enter` in a box
   presses the first. "More" has "Copy" and "Edit it here".
 - When a box is empty, the first press goes to it and names it, and the next one leaves it empty.
+  After "Send now" or a row of More, press that one again, as `Enter` in the box puts the text in the pane.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
 - A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
@@ -1325,6 +1329,7 @@ pane brings it back, for a day.
   (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
+  When a text goes to the pane while Compose holds such a draft of another text, the draft is kept too.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made

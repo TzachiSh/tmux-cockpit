@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, work, write_text};
+use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, left, read_hidden, work, write_text};
 use cockpit_tui::panel::app::{App, Do, InputKind, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
@@ -115,6 +115,17 @@ fn round(a: &mut App, tag: &str) -> App {
     b
 }
 
+/// The next panel opens on `draft`, which was in Compose while another text went to the pane.
+fn draft_left(a: &App, draft: &str) {
+    let k = left(a).expect("a draft is left").keep("x".into());
+    assert_eq!(k.text, draft);
+    let d = dir("left");
+    let p = put(&d, &format!("cockpit-panel-state 6\n{}\n", k.body.unwrap()));
+    let mut b = app(&a.cap.cmd);
+    b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
+    assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
+}
+
 /// A button of the row on a result, or of its More, and Enter on it (#3117).
 fn act(a: &mut App, what: Do) {
     let there = |n: Option<usize>| n.unwrap_or_else(|| panic!("{what:?} is not there"));
@@ -218,23 +229,47 @@ fn a_failed_call_leaves_the_draft_unsent() {
 /// answer and on a text that came back. A text written from the draft does not ask (#2921).
 #[test]
 fn a_draft_never_sent_is_lost_only_on_a_second_key() {
-    let mut a = app("bash");
-    key(&mut a, KeyCode::Char('2'));
-    typ(&mut a, "my words");
-    key(&mut a, KeyCode::Esc);
-    a.view = View::Result {
-        label: "Prompt".into(),
-        text: "theirs".into(),
-        scroll: 0,
+    let drafted = || {
+        let mut a = app("bash");
+        key(&mut a, KeyCode::Char('2'));
+        typ(&mut a, "my words");
+        key(&mut a, KeyCode::Esc);
+        a
     };
-    let mut b = round(&mut a, "unsent");
-    let mut e = app("bash");
-    key(&mut e, KeyCode::Char('2'));
-    typ(&mut e, "my words");
-    key(&mut e, KeyCode::Esc);
-    key(&mut e, KeyCode::Char('3'));
-    key(&mut e, KeyCode::Char('1'));
-    e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
+    let result = || {
+        let mut a = drafted();
+        a.view = View::Result {
+            label: "Prompt".into(),
+            text: "theirs".into(),
+            scroll: 0,
+        };
+        round(&mut a, "unsent")
+    };
+    let answer = || {
+        let mut e = drafted();
+        key(&mut e, KeyCode::Char('3'));
+        key(&mut e, KeyCode::Char('1'));
+        e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
+        e
+    };
+    // another text goes to the pane at once, and the next panel has the draft
+    type Goes = fn(&mut App);
+    let goes: [Goes; 4] = [
+        |a| act(a, Do::Put),
+        |a| act(a, Do::Send),
+        |a| key(a, KeyCode::Char('i')),
+        |a| key(a, KeyCode::Char('s')),
+    ];
+    for (i, go) in goes.into_iter().enumerate() {
+        let mut a = if i < 2 { result() } else { answer() };
+        go(&mut a);
+        if a.action.is_none() {
+            key(&mut a, KeyCode::Char('y'));
+        }
+        assert_eq!(a.action.as_ref().map(|x| x.text.as_str()), Some("theirs"), "{i}");
+        draft_left(&a, "my words");
+    }
+    let (mut b, mut e) = (result(), answer());
     // each asks for itself: the warning for one act is no yes to the next
     let asks = |a: &mut App, by: &str, press: &mut dyn FnMut(&mut App)| {
         press(a);
@@ -242,13 +277,9 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
         let want = format!("{by} again goes on");
         assert!(note(a).is_some_and(|n| n.ends_with(&want)), "{by}: {:?}", a.again());
     };
-    for c in ['c', 'i', 's', 'c'] {
-        asks(&mut e, &c.to_string(), &mut |a| key(a, KeyCode::Char(c)));
-    }
+    asks(&mut e, "c", &mut |a| key(a, KeyCode::Char('c')));
     key(&mut e, KeyCode::Char('c'));
-    for d in [Do::Put, Do::Send, Do::Edit] {
-        asks(&mut b, "Enter", &mut |a| act(a, d));
-    }
+    asks(&mut b, "Enter", &mut |a| act(a, Do::Edit));
     key(&mut b, KeyCode::Enter);
     for a in [&b, &e] {
         assert_eq!((a.draft.as_str(), &a.view), ("theirs", &View::Compose));
@@ -761,6 +792,12 @@ fn a_template_is_filled_in_for_another_project() {
         "{:?}",
         note(&a)
     );
+    // while the answers go to the pane, a draft typed in Compose waits for the next panel
+    key(&mut a, KeyCode::Esc);
+    a.draft = "my own words".into();
+    act(&mut a, Do::Put);
+    assert_eq!(a.action.as_ref().map(|x| x.text.as_str()), Some("פרוס v1 ב /new עם makev1"));
+    draft_left(&a, "my own words");
 }
 
 /// #3030: a template is for every project or for one. A global one saved in A, and one from before

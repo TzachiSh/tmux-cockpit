@@ -1255,8 +1255,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
             b.head.push(plain(""));
-            let no_folder = app.pane_folder().err();
-            let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i)).collect();
+            let (now, no_folder) = (app.here(), app.pane_folder().err());
+            let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i, &now)).collect();
             let ask = f.boxes.all.iter().map(|l| l.label.width()).max().unwrap_or(0) + 2;
             let src = from.iter().map(|s| s.width()).max().unwrap_or(0) + 2;
             // three columns, or the answer under its question with little room
