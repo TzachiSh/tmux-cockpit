@@ -4,7 +4,7 @@ use super::again::About;
 use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written};
 use super::envelope::{Flow, OutType};
 use super::request::Call;
-use super::reuse::{Edit, Kind, Plan, Reuse};
+use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::{Field, SAME_TEXT};
 use crate::buttons;
 use crate::highlight::{self, Role};
@@ -537,6 +537,34 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
     }
 }
 
+/// The columns of a box's label, and the least room for its text beside it.
+const LABEL: usize = 14;
+const VALUE: usize = 24;
+
+/// `text` in the room a [`labeled`] tile gives it.
+fn many_in(text: &str, st: Style) -> impl FnOnce(usize) -> Vec<Line<'static>> {
+    move |w| many(text, w, "", st)
+}
+
+/// A tile with a label, and the rows that `text` makes for their width beside it, or under it with little room.
+fn labeled(b: &mut Body, w: usize, (label, st): (&str, Style), text: impl FnOnce(usize) -> Vec<Line<'static>>) -> (usize, usize) {
+    let beside = w >= LABEL + VALUE;
+    let lead = if beside { LABEL } else { 2 };
+    let mut rows = text(w.saturating_sub(lead));
+    for (i, l) in rows.iter_mut().enumerate() {
+        let head = if beside && i == 0 {
+            format!("{label:<lead$}")
+        } else {
+            " ".repeat(lead)
+        };
+        l.spans.insert(0, Span::styled(head, st));
+    }
+    if !beside {
+        rows.insert(0, styled(label.to_string(), st));
+    }
+    push_tile(b, rows)
+}
+
 /// The least room for the old words of a place beside its name, in columns.
 const OLD_ROOM: usize = 24;
 
@@ -547,12 +575,16 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     b.lines = read(app, &plan.marked(g.place), w, value);
     b.lines.push(plain(""));
     if plan.edits.is_empty() {
-        let none = "Claude found nothing that changes from use to use. Saved, it gives this same text every time.";
+        let none = if plan.left.is_empty() {
+            "Claude found nothing that changes from use to use. Saved, it gives this same text every time."
+        } else {
+            "No change of Claude's fits your text. Saved, it gives this same text every time."
+        };
         b.lines.extend(many(none, w, "", value));
     }
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = |e: &Edit| e.new.replace('_', " ");
+    let name = |e: &Edit| spaced(&e.new);
     let places = plan.edits.iter().filter(|e| e.kind != Kind::Wording);
     let wide = places.clone().map(|e| name(e).width()).max().unwrap_or(0);
     let split = places.count();
@@ -615,9 +647,13 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
         b.lines.push(plain(""));
         let head = format!("Left out, {}: your words stay", count(plan.left.len(), "change"));
         b.lines.extend(many(&head, w, "", heading));
-        for (old, why) in &plan.left {
-            b.lines.push(styled(g.trunc(&format!("  \"{}\"", flat(old)), w), meta));
-            b.lines.extend(many(why, w, "     ", meta));
+        for (i, (old, why)) in plan.left.iter().enumerate() {
+            let mut rows = vec![styled(g.trunc(&format!("  \"{}\"", flat(old)), w), meta)];
+            rows.extend(many(why, w, "     ", meta));
+            let t = push_tile(b, rows);
+            if sel == plan.edits.len() + i {
+                b.sel = Some(t);
+            }
         }
     }
 }
@@ -1080,6 +1116,51 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
+        View::Change | View::Name => {
+            let Some(all) = app.boxes() else { return b };
+            b.head.push(plain(""));
+            if let Some(e) = app.reuse.as_ref().filter(|_| app.view == View::Change).and_then(Reuse::edit) {
+                let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
+                labeled(&mut b, w, ("Your words", label), many_in(&old, value));
+                if e.kind == Kind::Wording && !e.why.is_empty() {
+                    labeled(&mut b, w, ("Why", label), many_in(&e.why, meta));
+                }
+            }
+            for (i, l) in all.all.iter().enumerate() {
+                let here = all.on() == Some(i);
+                let st = if here { Style::new().fg(th.accent) } else { label };
+                let from = b.lines.len();
+                let mut at = 0;
+                let t = labeled(&mut b, w, (l.label, st), |w| {
+                    if here && !app.on_whom() {
+                        let (mut rows, row) = typed(g, &l.text, l.cur, w, value, cursor_style(th));
+                        at = row;
+                        if l.text.is_empty() && l.hint.width() + 2 <= w {
+                            rows[0].spans.push(Span::styled(format!(" {}", l.hint), meta));
+                        }
+                        return rows;
+                    }
+                    if l.text.is_empty() {
+                        return many(&format!("({})", l.hint), w, "", meta);
+                    }
+                    many(&l.text, w, "", if here { value.add_modifier(Modifier::BOLD) } else { value })
+                });
+                b.taps.push((t, Tap::Select(i)));
+                if here {
+                    b.sel = Some(t);
+                    let beside = w >= LABEL + VALUE;
+                    b.cursor = Some(from + at + usize::from(!beside));
+                }
+            }
+            let switch = if app.on_whom() { "space" } else { "" };
+            b.footer = pills(&[
+                ("Enter", "press"),
+                (g.key_tab, "next"),
+                (switch, "switch"),
+                ("F1", "keys"),
+                ("esc", "back"),
+            ]);
+        }
         View::Fill => {
             let Some(f) = &app.fill else { return b };
             b.head.push(styled(th.g.trunc(&format!("fill in: {}", f.id().title()), w), heading));
@@ -1433,10 +1514,12 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
-        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::unsaved) => {
+        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => {
             return Some(format!("Make it reusable {rule} check the changes"));
         }
         View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
+        View::Change => return Some(format!("Make it reusable {rule} one change")),
+        View::Name => return Some(format!("Make it reusable {rule} name it")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
         }
@@ -1572,6 +1655,24 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the text, asks when there are changes"),
             s("^C", "close the panel; the changes are kept"),
         ],
+        View::Change | View::Name => {
+            let mut all = vec![
+                s(
+                    &format!("{} {}", g.key_tab, g.key_updown),
+                    "the next box or button, or the one before",
+                ),
+                row[2].clone(),
+                s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+                s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
+                s("F1", "this help"),
+                s("esc", "back to the changes"),
+                s("^C", "close the panel; what you typed is kept"),
+            ];
+            if app.view == View::Name {
+                all.insert(1, s("space", "on \"For\": every project, or only this pane's"));
+            }
+            all
+        }
         View::More { .. } => vec![
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
             row[2].clone(),

@@ -30,7 +30,8 @@ pub enum About {
 }
 
 impl About {
-    fn yes(&self, k: KeyEvent) -> bool {
+    /// `enter`: the question came from a Save button, which Enter presses again.
+    fn yes(&self, k: KeyEvent, enter: bool) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let is = |c| k.code == KeyCode::Char(c);
         match self {
@@ -39,6 +40,7 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
+            About::FormStatic | About::FormSecret | About::FormReplace(_) if enter => k.code == KeyCode::Enter,
             About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
@@ -59,6 +61,7 @@ pub struct Again {
     pub words: String,
     /// It is a question of this view: in another one it is neither drawn nor answered.
     view: Discriminant<View>,
+    enter: bool,
 }
 
 /// What a key was to the question that was open.
@@ -72,8 +75,9 @@ pub enum Press {
 
 impl Again {
     pub fn new(about: About, words: String, view: &View) -> Self {
+        let enter = *view == View::Name;
         let view = std::mem::discriminant(view);
-        Self { about, words, view }
+        Self { about, words, view, enter }
     }
 
     pub fn here(&self, view: &View) -> bool {
@@ -82,7 +86,7 @@ impl Again {
 
     /// What `k` is to it.
     pub fn answer(self, k: KeyEvent) -> Press {
-        if self.about.yes(k) {
+        if self.about.yes(k, self.enter) {
             Press::Yes(self.about)
         } else if self.about.spends(k) {
             Press::Spent
