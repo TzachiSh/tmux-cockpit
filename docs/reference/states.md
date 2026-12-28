@@ -210,7 +210,7 @@ context figure and neither window unsets the option. The minute is part of the v
 figures that stay the same are written once a minute at most.
 
 It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
-status line and the pane border show for the pane (#2091). The name is the payload's
+status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
@@ -1259,9 +1259,8 @@ the same environment, so cockpit cannot tell it apart, and the note asks it not 
 
 `@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
 names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane is the
-way to name a pane by hand, as a `set-option` over an agent's name leaves the mark. The menu's Name this pane
-takes the mark off with the write, and an empty name there clears both, so the agent may name the
-pane again. The name and its mark live as long as that claude:
+way to name a pane by hand: it takes the mark off with the write, which a `set-option` over an agent's
+name does not. An empty name there clears both, so the agent may name the pane again. The name and its mark live as long as that claude:
 
 - `/clear`, `/resume` in the same process and a compaction keep them.
 - A restart by R or an account switch sets the mark to `kept` before the respawn, and the claude that
@@ -1276,7 +1275,7 @@ After a restart whose claude never starts, the name stays until another claude s
 The description is what the claude does now, in `@cockpit_desc`, with a mark of its own,
 `@cockpit_desc_by`, as the name may be the user's. It lives as an agent's name does. Its text has one
 rule, `described` in `tui/src/name.rs`, which the command, the start note and a layout restore go
-through: letters and digits of any language, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
+through: letters and digits of any language with their marks, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
 to 60 columns. Any other character is taken out, so no tmux style, format or job is in it. A text with
 no word left, or a longer one, is refused, and the old description stays. A restore leaves such a one
 out.
@@ -1508,13 +1507,25 @@ contract id is written. A pane whose value has another form publishes no session
 in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
 
 `cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
-the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a
-session `msg who` lists (#1668). The summary is one line of UTF-8, a final newline allowed, not
+the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` is a
+name or a session id that `msg who` lists (#1668, #3064). An id wins over a name of that form. Names are
+compared as when a pane gets one: without regard to case, spaces, hyphens and underscores. The name is
+looked up once, and the message is stored for the session it means at that moment, never for a pane, so
+a name that moves later takes no message with it. A send is refused, with nothing stored and the names
+that can receive, when no pane has the name, which an old name is too, when two panes have it, when its
+pane publishes no session or one that another pane runs too, and when no Claude runs there now. A Claude
+that left with `/exit` runs there no more, whoever named the pane, and one started again by hand or by an
+account switch is not there for a moment, so the refusal says to try again. While R restarts it, the name still
+means its session (`@cockpit_restarted`). When the `SessionEnd` of the claude before a restart runs after
+the next one's start, it takes off the mark the next one wrote: a send by name is then refused until the next prompt in
+that pane, with nothing stored, and the id still works. A message stored then, or for the id of a session
+that ended, waits, and the session is told of it when it is resumed (below). The summary is one line of UTF-8, a final newline allowed, not
 empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph separator
 (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
 the command it names (#1583). The summary and the body must be regular files. Once the message is
-stored, the send prints three lines: the new `msg_id`, the summary as stored, and the command that
-prints the body for the receiver, `<path> read --session <to> <msg_id>`. `<path>` is the
+stored, the send prints four lines: the new `msg_id`, the summary as stored, the command that
+prints the body for the receiver, `<path> read --session <to> <msg_id>`, and the sender, as `<name>
+(<id>)`, or as its id alone when its pane has no name or one that fails the summary's check. `<path>` is the
 `--launcher` path, written as one shell word by the rule of `shq` in scripts/lib/fmt.sh: in single
 quotes, each `'` and `\` outside them as `\'` and `\\`. scripts/cockpit-msg hands its own path,
 every link resolved, so the receiver's read runs through it and takes the store's folder by its rule
@@ -1599,7 +1610,7 @@ list --session <id> lists them.`, with the list command in backticks. A resume i
 a resume whose hook names no process, and a `/clear` get the time and that sentence alone, and with
 nothing unread no mail sentence. `startup`, `compact` and `fork` get none of it. The count is list's: the
 same walk of the links and the same read markers, so the note counts what list shows. A sender
-is named by its pane's label, as who prints it, in double quotes with any backtick or double quote
+is named by its pane's label, in double quotes with any backtick or double quote
 dropped, as a title another session wrote can hold them, the sender of the most messages first, then of
 the oldest, three at most and the rest counted, and by its session id when no pane of that list
 publishes it or its label is unread. The dispatcher makes the note once the writes are in, so a
@@ -1611,52 +1622,38 @@ A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` wi
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
-session, `<id>`, its branch, its work folder and its label split by tabs, in the order tmux lists
-the panes. A session two panes publish has a line for each. The panes are the ones the board lists,
-from one `list-panes`, so a pane of cockpit's own is none of them (#1248), and `send` checks its `<to>`
-against the same list (#1668). The label is the name cockpit's messages give the pane, as
-`cockpit-tui label %N` prints it, off the same read, and keeps its first 60 characters. It only
-helps a reader find the id: two panes can share a label, and `send` takes the id alone. While tmux
-does not answer the read of the agent list, which the label needs, the field is empty, and after the
-list one line on stderr says `cockpit-tui: msg: who leaves a label empty: tmux did not answer the
-read of the agent list, @cockpit_agents_glob` (#2683). The label is the last field, so a board older
-than it prints the same first three. A board that meets `TUI_MIN` may print those three fields
-alone, with no label, until a release with #2683 moves `TUI_MIN`. `$TMUX_PANE` must be in that list.
+session, `<name>`, its description, its project, its work folder and its session id split by tabs, in
+the order tmux lists the panes (#3064). A session two panes publish has a line for each. The panes are
+the ones the board lists, from one `list-panes`, so a pane of cockpit's own is none of them (#1248), and
+`send` looks its `<to>` up in the same list (#1668). `$TMUX_PANE` must be in that list. A pane with no
+name or description has an empty field. So has one whose name or description, set by hand, fails the
+check a summary has. The project is the name of the folder that holds the repo's shared git folder, so
+all worktrees of a repo have one project, and outside a repo it is the folder's own name. It is read
+with no git started, and is empty for a folder that is not on disk.
 The folder is the pane's work folder by the board's rule (`data::workdir::choose`, #1343) on the
 fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
 reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
 so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
 whole listing read again, up to three times, and a listing cut at each read is refused with
-`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). The
-branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
-without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
-detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
-repository, exit 128 with no `.git` in it or in a folder above it, prints `(no repo)` (#2662).
-A bare repo that git refuses, by `safe.bareRepository` or its owner, prints that too, with no line
-on stderr, as it has no `.git`.
-The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
-not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
-holds no space, so no branch prints as one of these. Any other git failure prints `(git failed)`,
-and the other sessions are listed all the same (#2944). Once the list is out, one line on stderr
-for each such pane says `cockpit-tui: msg: cannot read the branch of <folder>: <why>`: the first
-line git wrote, or its exit code when that line is empty, or the signal that ended it. A git that
-does not answer in 2 s is killed with its process group, and its line reads
-`git timed out after 2 s` (#2367). A
+`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). A
 tab in a field prints as a space, and a newline or other control, bidi, line separator or paragraph
 separator character is dropped. The list is written once every line is known, so a refusal before
 that write prints none of it. A write that fails partway, on a full disk say, can leave part of the
 list out, and exits 1 with `cannot print the list`.
 
+`cockpit-tui msg to <name>` prints the session id that a send to `<name>` goes to, by the same rule, or
+the same refusal. The send tool asks it once, and its wake count, the send and the wake all take that id.
+
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
-never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
+never repeats a `<to>` that failed its check: it shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
 there. With no list of the panes, who, send and list say why:
 `cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
 `tmux cut the pane listing three times` (#2718). When the read of the caller's own pane fails, the
 line is `cannot read pane %5: <why>`, tmux's own words or `tmux cut the read of pane %5 three times`
-(#2325). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+(#2325). A usage error exits 2. A send that cannot print its four lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.
