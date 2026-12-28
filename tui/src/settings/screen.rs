@@ -20,7 +20,7 @@ const LIST_MIN: usize = 3;
 /// From this height on there is a blank line above the columns and one above the lines below the list.
 const TALL: u16 = 30;
 /// The lines below the list for most settings, so the list moves only for a long value.
-const BELOW: usize = 5;
+const BELOW: usize = 6;
 
 struct Screen {
     pick: Pick,
@@ -112,7 +112,9 @@ impl Screen {
             return vec![];
         };
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
-        let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
+        let how = "Only shows now. Change: cockpit-tui settings set <option> <value>";
+        let mut out = many(how, w, "", meta);
+        out.extend(many(&format!("{}: {}", e.name, e.about), w, "", value));
         if let Some(f) = self.wrong(e) {
             out.extend(many(&format!("! It {}: {}.", f.wrong, f.right), w, "", Style::new().fg(th.needs)));
         }
@@ -130,6 +132,8 @@ impl Screen {
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
         let list = under_title(area);
+        // off a heading, so that the lines measured are those of a setting
+        self.pick.clamp(list);
         let need = self.about(th, usize::from(area.width).saturating_sub(2)).len().max(BELOW) + gaps(area);
         // the search, the columns and the footer have a row each
         let room = usize::from(list.height).saturating_sub(2 + gaps(area) + LIST_MIN);

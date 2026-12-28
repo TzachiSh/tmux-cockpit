@@ -14,4 +14,4 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 
 tui_glyphs
 tui_glyphs_export
-exec "$COCKPIT_TUI_BIN" settings screen
+"$COCKPIT_TUI_BIN" settings screen || any_key
