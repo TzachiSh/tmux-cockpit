@@ -304,10 +304,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// job's session, holds no session id, whose subagents cannot be read, whose claude runs in a
 /// sandbox ([`data::agents::mark_apart`], #3037), whose claude is not the one
 /// its hooks named in `@cockpit_claude_pid` (one started with its hooks off may hold another
-/// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, whose row a layout save cannot read, that the
-/// account mod bills, whose session runs in another pane too, and as the account ([`account`]), the
-/// start folder ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript and the
-/// flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in that order. Then, after
+/// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, that the
+/// account mod bills, and whose session [`resuming`] can't resume, in that order. Then, after
 /// all that no yes moves, one that may lose what `yes` does not cover
 /// ([`hand_yes`](crate::fleet::hand_yes)), in one refusal: a background command, unsent or queued
 /// text, and what its resume would go without that changes its session, a flag, bypassPermissions
@@ -363,47 +361,15 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         Verdict::Ask(doubt) => Some(doubt),
         Verdict::Free => None,
     };
-    let layout = read
-        .layout
-        .as_ref()
-        .ok_or_else(|| refused("tmux's row of it is not one a layout save reads"))?;
-    let resumed = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
     if !read.bill.is_empty() {
         return Err(refused(&bill_why(&read.bill)).into());
     }
-    if let Some(other) = elsewhere(&panes()?, &id, pane) {
-        return Err(refused(&format!("its session {} runs in {other} too", short(&id))).into());
-    }
-    let home = std::env::var("HOME").ok();
-    let dir = account(layout.cfg.as_deref(), home.as_deref(), &data::accounts::managed_root()).map_err(|why| refused(&why))?;
-    let folder = layout
-        .resume_dir
-        .clone()
-        .ok_or_else(|| refused("its hooks recorded no start folder for its session"))?;
-    if let Some(why) = crate::layout::restore::folder_reason(&folder, false) {
-        return Err(refused(&why).into());
-    }
-    crate::layout::restore::resumable(&dir, &id, &folder).map_err(|why| refused(&why))?;
-    let flags = Ok(resumed.args);
-    crate::layout::restore::check_flags(&flags).map_err(|why| refused(&why))?;
-    let left_out = resumed.left_out;
-    let state = std::env::var("XDG_STATE_HOME").ok();
-    let config = layout.cfg.as_deref().unwrap_or_default();
-    let line = resume_line(
-        &id,
-        config,
-        &flags,
-        &folder,
-        &crate::panel::request::claude_path(),
-        state.as_deref(),
-        home.as_deref(),
-    )
-    .map_err(|why| refused(&why))?
-    .ok_or_else(|| refused(&format!("{id:?} is no session id")))?;
+    let config = read.layout.as_ref().and_then(|l| l.cfg.as_deref());
+    let resuming = resuming(pane, &read, config).map_err(|why| refused(&why))?;
     // #2673: a yes to each thing the restart may lose, the switch's own rule, and to what changes
     // the session that the resume drops, all in one refusal, after every refusal no yes moves, so
     // a person who says yes is not refused for another reason after all
-    let state_seen = crate::fleet::hand_yes(pane, by, doubt, &resumed.changes, "restart")?;
+    let state_seen = crate::fleet::hand_yes(pane, by, doubt, &resuming.changes, "restart")?;
     let act = data::Act::Restart;
     // the board's claude at the key press, else this restart's own read
     let pressed = match seen {
@@ -420,42 +386,105 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
             Seen::Alone,
         ],
     )?;
-    let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
-        .map(String::from)
-        .to_vec();
-    // tmux(1): remain-on-exit-format is "the text shown at the bottom of exited panes when
-    // remain-on-exit is enabled". tmux 3.8's server_destroy_pane (server-fn.c:402-411) moves the
-    // cursor to the pane's last line and writes a linefeed there before it draws that text, which
-    // scrolls the screen's top line into the history: a claude that printed one line and exited
-    // would show only "Pane is dead". The empty line printed first is the one that goes, so
-    // claude's words and tmux's line both stay in view. The cost: one empty line above claude
-    // after a good restart.
-    // tmux runs the line with its default shell, and fish, dash, bash and zsh each read `echo;`
-    // alike, as they read the rest of the line ([`in_folder`]).
-    args.extend(respawn_args(pane, &folder, &format!("echo; {line}")));
-    // the account mod's marks were the old claude's: a new claude's mod writes its own at its
-    // start, after this call, and one with no mod leaves none that names the old claude
-    for o in data::MOD_RECORD {
-        args.extend([";", "set-option", "-pqu", "-t", pane, o].map(String::from));
-    }
-    // #2671: after the respawn, in its call and behind its gate, the new process's id, so the mark
-    // holds for that one process. tmux expands #{pane_pid} when the set runs, after the respawn
-    // forked. Twice with -q, as data::twice_q does: a cut set fails quietly, and a cut value is
-    // empty, which matches no process.
-    for _ in 0..2 {
-        args.extend([";", "set-option", "-pqF", "-t", pane, data::RESTARTED, "#{pane_pid}"].map(String::from));
-    }
+    let args = resuming.args(pane);
     crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "", "restart").map_err(|e| match e.exit() {
         4 => Unrestarted::Unsure(e.to_string()),
         _ => Unrestarted::Refused(e.to_string()),
     })?;
     awaited(pane, &id, &p.claude)?;
-    let left = if left_out.is_empty() {
+    let left = if resuming.left_out.is_empty() {
         String::new()
     } else {
-        format!(", without {}", left_out.join(", "))
+        format!(", without {}", resuming.left_out.join(", "))
     };
     Ok(format!("cockpit: {pane} restarted and resumed session {}{left}", short(&id)))
+}
+
+/// A session [`resuming`] found it can resume in its own pane, and what the resume leaves out.
+struct Resuming {
+    folder: String,
+    /// what the pane runs ([`resume_line`])
+    line: String,
+    /// as [`Resumed`](crate::layout::Resumed) has them
+    left_out: Vec<String>,
+    changes: Vec<String>,
+}
+
+/// The session `read` saw in `pane`, resumed there under the account whose recorded config dir is
+/// `config`, or why it can't be: its row or its flags cannot be read, it runs in another pane too,
+/// or the account ([`account`]), the start folder
+/// ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript or the flags
+/// ([`check_flags`](crate::layout::restore::check_flags)) refuse. It writes nothing.
+fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result<Resuming, String> {
+    use crate::layout::restore;
+    let id = &read.pane.sess;
+    let layout = read.layout.as_ref().ok_or("tmux's row of it is not one a layout save reads")?;
+    let resumed = crate::layout::resume_flags(layout)?;
+    if let Some(other) = elsewhere(&panes()?, id, pane) {
+        return Err(format!("its session {} runs in {other} too", short(id)));
+    }
+    let home = std::env::var("HOME").ok();
+    let dir = account(config, home.as_deref(), &data::accounts::managed_root())?;
+    let folder = layout
+        .resume_dir
+        .clone()
+        .ok_or("its hooks recorded no start folder for its session")?;
+    if let Some(why) = restore::folder_reason(&folder, false) {
+        return Err(why);
+    }
+    restore::resumable(&dir, id, &folder)?;
+    let flags = Ok(resumed.args);
+    restore::check_flags(&flags)?;
+    let state = std::env::var("XDG_STATE_HOME").ok();
+    let claude = crate::panel::request::claude_path();
+    let line = resume_line(
+        id,
+        config.unwrap_or_default(),
+        &flags,
+        &folder,
+        &claude,
+        state.as_deref(),
+        home.as_deref(),
+    )?
+    .ok_or_else(|| format!("{id:?} is no session id"))?;
+    Ok(Resuming {
+        folder,
+        line,
+        left_out: resumed.left_out,
+        changes: resumed.changes,
+    })
+}
+
+impl Resuming {
+    /// The one tmux call that restarts `pane` and resumes the session, as [`restart`] says.
+    fn args(&self, pane: &str) -> Vec<String> {
+        let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
+            .map(String::from)
+            .to_vec();
+        // tmux(1): remain-on-exit-format is "the text shown at the bottom of exited panes when
+        // remain-on-exit is enabled". tmux 3.8's server_destroy_pane (server-fn.c:402-411) moves the
+        // cursor to the pane's last line and writes a linefeed there before it draws that text, which
+        // scrolls the screen's top line into the history: a claude that printed one line and exited
+        // would show only "Pane is dead". The empty line printed first is the one that goes, so
+        // claude's words and tmux's line both stay in view. The cost: one empty line above claude
+        // after a good restart.
+        // tmux runs the line with its default shell, and fish, dash, bash and zsh each read `echo;`
+        // alike, as they read the rest of the line ([`in_folder`]).
+        args.extend(respawn_args(pane, &self.folder, &format!("echo; {}", self.line)));
+        // the account mod's marks were the old claude's: a new claude's mod writes its own at its
+        // start, after this call, and one with no mod leaves none that names the old claude
+        for o in data::MOD_RECORD {
+            args.extend([";", "set-option", "-pqu", "-t", pane, o].map(String::from));
+        }
+        // #2671: after the respawn, in its call and behind its gate, the new process's id, so the mark
+        // holds for that one process. tmux expands #{pane_pid} when the set runs, after the respawn
+        // forked. Twice with -q, as data::twice_q does: a cut set fails quietly, and a cut value is
+        // empty, which matches no process.
+        for _ in 0..2 {
+            args.extend([";", "set-option", "-pqF", "-t", pane, data::RESTARTED, "#{pane_pid}"].map(String::from));
+        }
+        args
+    }
 }
 
 /// #2671: [`restart`]'s wait for pane `pane`'s new claude after the respawn, `claude` the
