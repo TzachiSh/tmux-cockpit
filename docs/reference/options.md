@@ -59,6 +59,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_jump_key` | `u` | **Jump.** Goes to the next pane that waits for you, or that has a review to send or to read. | a tmux key name, or off | after a reload |
 | `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
 | `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
+| `@cockpit_branch_key` | `b` | **Branches.** Opens the branches of the pane's repo, where you switch to one. | a tmux key name, or off | after a reload |
 | `@cockpit_start_key` | `y` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
 | `@cockpit_move_key` | `M` | **Move the window.** Moves the window to another session, or to a new one. | a tmux key name, or off | after a reload |
 | `@cockpit_fullscreen_key` | `e` | **Full screen.** Hides the bar and the borders of the session, and shows them again. | a tmux key name, or off | after a reload |
@@ -269,7 +270,7 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | key | does |
 |-----|------|
 | tap the branch on the border | the branch popup, `cockpit-tui branch` |
-| `prefix + b` | the same popup, without the mouse |
+| `prefix + b` | the same popup, without the mouse. `@cockpit_branch_key` rebinds, `off` disables. The tap and the menu's Switch branch row work either way |
 | `prefix + a` | the menu: every cockpit and window action, one letter each, no Shift; `≡` on the border opens it too. `@cockpit_menu_key` rebinds, `off` disables |
 | `prefix + u` | jump to the pane that needs you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list, `@cockpit_pstate` not set or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
 | `prefix + s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), replacing stock `choose-tree`. `@cockpit_sessions_key` rebinds, `off` keeps stock |
@@ -317,6 +318,7 @@ set -g @cockpit_jump_key       u
 set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
+set -g @cockpit_branch_key     b       # the branch popup; off disables
 set -g @cockpit_start_key      y       # the accounts picker; off disables
 set -g @cockpit_popup_width    70%
 set -g @cockpit_popup_height   70%

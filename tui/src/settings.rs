@@ -138,7 +138,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub const ALL: [Setting; 66] = [
+pub const ALL: [Setting; 67] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -146,6 +146,7 @@ pub const ALL: [Setting; 66] = [
     key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
+    key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
     key("@cockpit_start_key", "Accounts", "Opens the accounts, where you start Claude on one of them.", "y"),
     key("@cockpit_move_key", "Move the window", "Moves the window to another session, or to a new one.", "M"),
     key("@cockpit_fullscreen_key", "Full screen", "Hides the bar and the borders of the session, and shows them again.", "e"),
@@ -565,6 +566,10 @@ const AGENTS: &str = "@cockpit_agents";
 /// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
 /// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
 fn meant(name: &str) -> Option<&'static str> {
+    // the width of the branch on the bar, which the load writes
+    if name == "@cockpit_branch_len" {
+        return None;
+    }
     let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
     (1..=2).contains(&near.0).then_some(near.1)
 }
@@ -636,8 +641,7 @@ fn refused_key(option: &str, v: &str) -> bool {
 
 /// The settings on a key that one before them has, with `now` the value of each option, and what is wrong.
 fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
-    // prefix b, the branch popup, has no option
-    let mut keys = vec![("cockpit's branch popup", "b".to_string())];
+    let mut keys: Vec<(&str, String)> = Vec::new();
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));

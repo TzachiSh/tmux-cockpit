@@ -385,6 +385,7 @@ rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
+brk=$(key @cockpit_branch_key b)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
@@ -395,7 +396,8 @@ ak=$(key @cockpit_start_key y)
 # a value's stray word ('q info:i') as a name's own key and kept the old key bound,
 # and tmux binds a key holding a space (' ', 'M- '), whose record then split (#1229).
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
-     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak")
+     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak"
+     branch "$brk")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -442,7 +444,7 @@ Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
-    tmux display-message "tmux-cockpit: the click gestures need 'set -g mouse on'; prefix+b still works"
+    tmux display-message "tmux-cockpit: the click gestures need 'set -g mouse on'; the keys work without it"
 fi
 
 # Browse folder is the menu's o row. That row and the path tap both send o to
@@ -483,9 +485,11 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
 # pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
-tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
+# The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
+tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
 - - ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+[ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
 # tm --popup opens the popup itself: its height follows the session count,
@@ -719,7 +723,7 @@ row 'Panel for this pane'         f "$pk"
 rows+=('What is each agent doing?' t 'switch-client -T cockpit ; send-keys -K t')
 rows+=('')
 rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit ; send-keys -K o')
-row '#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b b
+rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
 rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
@@ -1030,7 +1034,7 @@ else
 fi
 tmux bind-key -n MouseUp1Control1 switch-client -T cockpit '\;' send-keys -K m
 tmux bind-key -n MouseUp1Control2 switch-client -T cockpit '\;' send-keys -K o
-tmux bind-key -n MouseUp1Control3 switch-client -T prefix '\;' send-keys -K b
+tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
     "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window"
 tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
