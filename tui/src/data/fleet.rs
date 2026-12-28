@@ -443,10 +443,10 @@ pub fn bar_label(dir: &str, end: Instant) -> Option<String> {
 }
 
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
-/// worktree, where repo is the main checkout's (or a bare repo's) name, from the
+/// worktree, where repo is the project's name ([`crate::panel::project::name`]), from the
 /// absolute `common`; a detached HEAD is `@` and its short sha. What HEAD names and
 /// whether the worktree is linked are [`head_at`]'s (#2467).
-/// A worktree of a `--separate-git-dir` repo is named after that storage dir.
+/// A `--separate-git-dir` repo is named after that storage dir, and a bare one after its folder.
 pub fn loc_of(top: &str, common: &str, head: &HeadAt) -> String {
     if top.is_empty() {
         return String::new();
@@ -455,16 +455,10 @@ pub fn loc_of(top: &str, common: &str, head: &HeadAt) -> String {
         At::Branch(b) => b.clone(),
         At::Detached(s) => format!("@{s}"),
     };
+    let repo = crate::panel::project::name(common);
     if !head.linked {
-        return format!("{}⑂{at}", base(top));
+        return format!("{repo}⑂{at}");
     }
-    let repo = match common.trim_end_matches('/').strip_suffix("/.git") {
-        Some(main) => base(main),
-        None => {
-            let b = base(common);
-            b.strip_suffix(".git").filter(|r| !r.is_empty()).unwrap_or(b)
-        }
-    };
     format!("{repo}⑂{at}{WT}{}", base(top))
 }
 

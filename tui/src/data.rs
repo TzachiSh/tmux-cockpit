@@ -1602,7 +1602,7 @@ impl Pane {
         [&self.agent_name, &self.name]
             .into_iter()
             .find(|s| !s.is_empty())
-            .map_or("(no title)", |s| s.as_str())
+            .map_or(NO_TITLE, |s| s.as_str())
     }
 
     /// How a message or a title names the pane (#1407): its `session:window`, its name
@@ -1615,6 +1615,9 @@ impl Pane {
         }
     }
 }
+
+/// What [`Pane::label`] says for a pane with no title.
+pub const NO_TITLE: &str = "(no title)";
 
 /// The most characters of a spelled [`Label`] a start note prints (#2683).
 pub const LABEL_MAX: usize = 60;
@@ -1636,8 +1639,8 @@ impl Label {
     }
 }
 
-/// `role · title`, or `title` alone for a pane with no name (#1409): the one place a pane's
-/// name and its title are joined. The name goes first and never stands in for the title.
+/// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
+/// confirm or a title. The board's row, tile and header are `board::shown_label`'s. The name goes first and never stands in for the title.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
     if role.is_empty() {
         title.to_string()
