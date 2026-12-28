@@ -342,11 +342,12 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
+        ["closed", name, word, org] => accounts_closed(name, word, org),
         ["claude"] => return claude_main(None),
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | closed <name> <seconds>|unknown | claude [%N]]",
             );
             return 2;
         }
@@ -488,13 +489,46 @@ fn accounts_dirs() -> Result<(), String> {
 fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<Vec<String>, String> {
     let root = kept_root(&listed)?;
     let shown: Vec<(&str, String)> = listed.iter().map(|(n, d)| (n.as_str(), crate::store::shown(d))).collect();
-    let read = |n: &str| crate::data::accounts::reading(&root, n);
-    let lines = account_lines(
+    let now = crate::data::sessions::now();
+    let said = |n: &str| account_said(&root, &listed, n, now);
+    Ok(account_lines(
         &shown.iter().map(|(n, d)| (*n, d.as_str())).collect::<Vec<_>>(),
-        read,
+        said,
+    ))
+}
+
+/// Account `name` at `now`: its kept reading, and the plan limit the account mod saw (#3089). The
+/// one read of an account for the switch's pick, auto mode and `cockpit-tui accounts`. `listed` gives
+/// its folder, for the login the limit was met on.
+fn account_said(root: &Path, listed: &[(String, std::path::PathBuf)], name: &str, now: u64) -> crate::data::accounts::Said {
+    use crate::data::accounts::{limit, login_at, reading, said};
+    let login = || listed.iter().find(|(n, _)| n == name).map_or(Ok(None), |(n, d)| login_at(n, d));
+    said(
+        reading(root, name),
+        limit::left(root, name, now, login),
+        now,
+        crate::data::Lines::NONE,
+    )
+}
+
+/// `accounts closed <name> <word> <org>` (#3089): the account mod, through agent-state's
+/// `account-mod`, saw a plan limit answered on `name`'s token, which belongs to organization `org`,
+/// `-` for an answer that named none. It closes the account for `word`'s time
+/// ([`span`](crate::data::accounts::limit::span)) and the login it has now.
+fn accounts_closed(name: &str, word: &str, org: &str) -> Result<(), String> {
+    use crate::data::accounts::{limit, login_at, read};
+    let found = read()?;
+    let (dir, _) = account_run(&found, name)?;
+    let root = kept_root(&found.accounts)?;
+    let org = (org != "-").then_some(org);
+    limit::write(
+        &root,
+        name,
         crate::data::sessions::now(),
-    );
-    Ok(lines)
+        limit::span(word),
+        login_at(name, dir)?,
+        org,
+    )
 }
 
 /// Where `listed`'s readings are kept, the state folder's `tmux-cockpit/`, or why there is none:
@@ -562,16 +596,13 @@ fn picker(managed: &Path) -> i32 {
         }
         answers
     };
-    let home = accounts::home();
     let rows = found
         .accounts
         .into_iter()
         .map(|(name, dir)| {
             let reading = accounts::reading(&root, &name);
-            let email = home
-                .clone()
-                .and_then(|h| accounts::login(&accounts::account_config(std::path::Path::new(&h), &name, &dir)))
-                .map(|l| l.map(|l| l.email));
+            let limit = accounts::limit::left(&root, &name, crate::data::sessions::now(), || accounts::login_at(&name, &dir));
+            let email = accounts::login_at(&name, &dir).map(|l| l.map(|l| l.email));
             // #1817: a row has no room for why its config cannot be read, so the log has it
             if let Err(why) = &email {
                 crate::data::log(&format!("accounts pick: {name}: email unknown: {why}"));
@@ -580,6 +611,7 @@ fn picker(managed: &Path) -> i32 {
                 name,
                 email,
                 reading,
+                limit,
                 login: None,
             }
         })
@@ -1199,7 +1231,7 @@ impl Read {
     fn pick(&self, pane: &str, passed: &[String]) -> Result<(String, Way), Unswitched> {
         use crate::data::accounts;
         let next = accounts::next_open(&self.pool, &self.on, passed, |n| {
-            accounts::said(accounts::reading(&self.root, n), self.now, crate::data::Lines::NONE)
+            account_said(&self.root, &self.found.accounts, n, self.now)
         })
         .map_err(|e| {
             if passed.is_empty() {
@@ -1527,7 +1559,7 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 
 /// #1604: auto mode for one pane. `pane`'s claude moves to the next open account when its own
 /// account, as the board names it ([`account_bill_at`](crate::data::account_bill_at)), is closed by
-/// its kept reading, as [`said`](crate::data::accounts::said) reads it for the switch's own pick
+/// its kept reading or its plan limit, as [`account_said`] reads them for the switch's own pick
 /// ([`Said::closed`](crate::data::accounts::Said::closed)). The move is [`accounts_switch`]'s,
 /// with each of its refusals. A pane the board names no account for, `?` included, stays with
 /// nothing logged. A reading it cannot read, or that is no reading,
@@ -1588,13 +1620,14 @@ fn spent_test(bill: &str) -> String {
 /// unix second and the claude the draft mark was read for ([`spent_claude`]) or the hold read, with
 /// the bill auto mode read beside the account. `None` for any other outcome.
 fn auto_move(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<Option<(String, String)>, String> {
-    use crate::data::{Lines, accounts, accounts::Said, log};
+    use crate::data::{accounts, accounts::Said, log};
     let Some((on, bill)) = crate::data::account_bill_at(pane).filter(|(n, _)| n != accounts::UNSEEN) else {
         return Ok(None);
     };
-    let root = kept_root(&accounts::read()?.accounts)?;
+    let listed = accounts::read()?.accounts;
+    let root = kept_root(&listed)?;
     let now = crate::data::sessions::now();
-    let said = accounts::said(accounts::reading(&root, &on), now, Lines::NONE);
+    let said = account_said(&root, &listed, &on, now);
     let left = match (said.closed(), said) {
         (Some(left), _) => left,
         (None, s @ (Said::Unreadable(_) | Said::NotReading(_))) => {
@@ -2563,14 +2596,14 @@ fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &s
 /// a tile draws it. `no reading` for an account with none, and `reset since its reading` for one
 /// whose every window has reset since. A file that cannot be read, or whose text is not a
 /// reading, says so with the text.
-pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate::data::accounts::Kept, now: u64) -> Vec<String> {
-    use crate::data::{Lines, accounts::Said, accounts::said};
+fn account_lines(accounts: &[(&str, &str)], said: impl Fn(&str) -> crate::data::accounts::Said) -> Vec<String> {
+    use crate::data::accounts::Said;
     let w = accounts.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0);
     let dw = accounts.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
     accounts
         .iter()
         .map(|&(n, d)| {
-            let text = match said(reading(n), now, Lines::NONE) {
+            let text = match said(n) {
                 Said::Open(Some(open), closed) => {
                     let closed = closed.map(|s| format!("closed {}", fmt_dur(s)));
                     let parts = crate::board::allow_parts(&open).into_iter().map(|(s, _)| s);

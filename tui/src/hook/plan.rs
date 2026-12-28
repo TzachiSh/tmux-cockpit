@@ -144,7 +144,11 @@ pub fn note(
         Ok(Some(k)) if lower(k, reading) => return None,
         Ok(_) => {}
     }
-    let closed = |k: crate::data::accounts::Kept| crate::data::accounts::said(k, now, crate::data::Lines::NONE).closed().is_some();
+    let closed = |k: crate::data::accounts::Kept| {
+        crate::data::accounts::said(k, None, now, crate::data::Lines::NONE)
+            .closed()
+            .is_some()
+    };
     let edge = match (closed(Ok(Some(reading.to_string()))), due(&name)) {
         (true, _) if !closed(was) => Edge::Try(false),
         (true, Some(d)) if d.again(now) => Edge::Try(d.told),
