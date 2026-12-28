@@ -624,7 +624,7 @@ request, and the switch then keeps the conversation. The log says `its account m
 has no loaded mark of it yet`. `m` restarts such a claude.
 
 A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
-lost, by a turn that ended in an error (#2838, above), or by its claude's sandbox (#3037, above), says so: its tile reads
+lost, by a turn that ended in an error (#2838, above), by a conversation the restart would lose (#2902, above), or by its claude's sandbox (#3037, above), says so: its tile reads
 `spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
 word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and
 the claude it read the draft mark for, or after an error the claude its
