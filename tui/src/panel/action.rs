@@ -350,7 +350,7 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 /// lie over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Confirm { back, .. } | View::Refused { back, .. } | View::More { back, .. } => under(back),
+        View::Confirm { back, .. } | View::Refused { back, .. } | View::More { back, .. } | View::Delete { back } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -628,7 +628,13 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
 fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
         // `under` gives none of these
-        View::Busy | View::More { .. } | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } | View::Kinds { .. } => {
+        View::Busy
+        | View::More { .. }
+        | View::Delete { .. }
+        | View::Confirm { .. }
+        | View::Refused { .. }
+        | View::Basket { .. }
+        | View::Kinds { .. } => {
             return None;
         }
         View::Home { sel } => json!({"v": "home", "sel": sel}),

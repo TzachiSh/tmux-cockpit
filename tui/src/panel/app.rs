@@ -282,6 +282,10 @@ pub enum View {
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
     },
+    /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
+    Delete {
+        back: Box<View>,
+    },
     /// More on a result (#3117): [`App::more`] for the view it came from.
     More {
         sel: usize,
@@ -463,8 +467,11 @@ pub enum Do {
     Both,
     /// Saves it in the place of that one.
     Over,
-    /// Deletes the saved template on screen.
+    /// Asks whether to delete the saved template on screen.
     Delete,
+    /// The answers to that.
+    Stay,
+    Gone,
     /// On to picking words, for a place made by hand.
     Place,
     /// Makes the picked words a place.
@@ -1198,8 +1205,8 @@ impl App {
         Seen {
             view: std::mem::discriminant(&self.view),
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
-            // a double tap never answers the question its first tap asked
-            asked: self.again().map(|_| self.asks),
+            // a double tap never answers the question its first tap asked, also one asked anew on its screen
+            asked: (self.again().is_some() || matches!(self.view, View::Taken { .. })).then_some(self.asks),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
             help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
             tiny: self.tiny,
@@ -1409,11 +1416,12 @@ impl App {
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Change | View::Name => self.box_key(k, ctrl),
             View::Words { from, to, .. } => self.words_key(k, *from, *to),
-            View::Taken { .. } => match k.code {
+            View::Taken { .. } | View::Delete { .. } => match k.code {
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
                     self.note = None;
                     self.row_key(k.code, self.view.clone());
                 }
+                KeyCode::Esc if matches!(self.view, View::Delete { .. }) => self.keep_saved(),
                 KeyCode::Esc => self.view = View::Name,
                 _ => {}
             },
@@ -1465,18 +1473,7 @@ impl App {
                 }
             }
             About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
-            About::DeleteTemplate(id, seen) => {
-                let Some(dir) = self.templates.clone() else { return };
-                let done = shelf::delete(&dir, &id, &seen);
-                if self.fill.take().is_some() {
-                    self.view = View::Templates;
-                }
-                self.reload_shelf(&dir);
-                match done {
-                    Ok(()) => self.say(Level::Info, format!("deleted the template {}", id.title())),
-                    Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
-                }
-            }
+            About::DeleteTemplate(id, seen) => self.delete_template(&id, &seen),
             About::Leave if self.view == View::Fill => self.leave_fill(),
             About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::Leave if self.view == View::Change => self.back_to_changes(),
@@ -1571,7 +1568,7 @@ impl App {
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
             View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
-            View::Change | View::Name | View::Taken { .. } | View::Words { .. } => "done",
+            View::Change | View::Name | View::Taken { .. } | View::Delete { .. } | View::Words { .. } => "done",
             _ => "open",
         }
     }
@@ -2027,7 +2024,12 @@ impl App {
                     },
                     None => View::Fill,
                 };
+                // its text goes out from here. With places, the Enter that fills them says this
+                let stale = f.fixed().and_then(|_| f.stale(self.templates.as_deref()));
                 self.fill = Some(f);
+                if let Some(why) = stale {
+                    self.say(Level::Warn, why);
+                }
             }
             Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
         }
@@ -2086,17 +2088,22 @@ impl App {
         self.open_shelf(id.as_ref());
     }
 
-    /// Asks before the saved template on screen is deleted.
-    fn ask_delete(&mut self) {
-        let Some(f) = &self.fill else { return };
-        let (id, seen) = (f.id().clone(), f.file().to_string());
-        let how = if self.tablet {
-            "tap Delete again, or Enter, to delete it, anything else keeps it"
-        } else {
-            "Enter again deletes it, any other key keeps it"
-        };
-        let ask = format!("delete the template {}? {how}", id.title());
-        self.ask_first(About::DeleteTemplate(id, seen), ask);
+    /// Back to the text of the saved template, on "Put in pane".
+    fn keep_saved(&mut self) {
+        if let View::Delete { back } = &self.view {
+            (self.view, self.lit) = ((**back).clone(), 0);
+        }
+    }
+
+    /// Deletes the template `id` while its file still holds `seen`, and reads the list again.
+    fn delete_template(&mut self, id: &Id, seen: &str) {
+        let Some(dir) = self.templates.clone() else { return };
+        let done = shelf::delete(&dir, id, seen);
+        self.reload_shelf(&dir);
+        match done {
+            Ok(()) => self.say(Level::Info, format!("deleted the template {}", id.title())),
+            Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
+        }
     }
 
     /// "Reuse it" on `text`, which is on screen.
@@ -2436,11 +2443,23 @@ impl App {
             }
             Act::There(there) => {
                 let Some(dir) = &self.templates else { return };
-                let (id, free) = (f.id(), f.id().free(dir));
-                let again = matches!(self.view, View::Taken { .. });
+                let id = f.id();
+                // by the name that was typed: `ship-3` after `ship-2`, not `ship-2-2`
+                let free = self
+                    .reuse
+                    .as_ref()
+                    .and_then(Reuse::form)
+                    .map_or(id.clone(), |typed| typed.id())
+                    .free(dir);
+                let again = match &self.view {
+                    View::Taken { id: was, .. } if *was == id => Some(format!("{} was changed meanwhile", id.name)),
+                    View::Taken { .. } => Some(format!("{} was just taken", id.name)),
+                    _ => None,
+                };
                 (self.view, self.lit) = (View::Taken { id, there, free }, 0);
-                if again {
-                    self.say(Level::Warn, "nothing is saved: the file was changed meanwhile, so this asks again");
+                self.asks += 1;
+                if let Some(why) = again {
+                    self.say(Level::Warn, format!("nothing is saved: {why}, so this asks again"));
                 }
             }
             Act::Ask(about, words) => self.ask_first(about, words),
@@ -2829,6 +2848,8 @@ impl App {
                 )
             }
             Do::Delete => ("Delete", "Deletes the saved template. Asks first.".into()),
+            Do::Stay => ("No, go back", "Nothing is deleted.".into()),
+            Do::Gone => ("Yes, delete it", "The template is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
                 let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
                 let line = format!("Saves a new template. {how} switches between every project and only this pane's.");
@@ -2922,6 +2943,7 @@ impl App {
             View::Name => &[Do::Save],
             View::Words { .. } => &[Do::Pick],
             View::Taken { .. } => &[Do::Both, Do::Over],
+            View::Delete { .. } => &[Do::Stay, Do::Gone],
             View::Reuse { .. } if self.fixed().is_some() => &[Do::Place, Do::Again],
             View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
             View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
@@ -3023,21 +3045,29 @@ impl App {
             Do::Name => self.view = View::Name,
             Do::Save => self.save_named(None),
             Do::Both | Do::Over => {
-                let View::Taken { there, free, .. } = &self.view else { return };
-                let (there, free) = (there.clone(), free.name.clone());
+                let View::Taken { id, there, free } = &self.view else { return };
+                let (id, there, free) = (id.clone(), there.clone(), free.clone());
                 let Some(mut f) = self.reuse.as_ref().and_then(Reuse::form) else {
                     return;
                 };
                 // what Save asks before it looks for the name was answered on the way here
-                let yes = if act == Do::Over {
-                    About::Replace(there)
-                } else {
-                    f.name = free;
-                    About::Secret
+                let (to, yes) = match act {
+                    Do::Over => (id, About::Replace(there)),
+                    _ => (free, About::Secret),
                 };
+                (f.name, f.owner) = (to.name, to.owner);
                 self.save_new(f, Some(&yes));
             }
-            Do::Delete => self.ask_delete(),
+            Do::Delete => {
+                let back = Box::new(self.view.clone());
+                (self.view, self.lit) = (View::Delete { back }, 0);
+            }
+            Do::Stay => self.keep_saved(),
+            Do::Gone => {
+                let Some(f) = self.fill.take() else { return };
+                self.view = View::Templates;
+                self.delete_template(f.id(), f.file());
+            }
             Do::Place => {
                 if !matches!(self.view, View::Reuse { .. }) {
                     match self.new_reuse(&text).by_hand() {

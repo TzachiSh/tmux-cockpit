@@ -499,6 +499,17 @@ fn a_saved_template_is_made_reusable_beside_the_old_one() {
     press(&mut a, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(matches!(a.view, View::Taken { .. }));
     assert_eq!(std::fs::read_to_string(&old).unwrap(), other, "it is not the file asked about");
+    // the free name is another panel's by now: this asks about that one, and "Replace" is for it
+    let second = dir.join("ship-2.json");
+    std::fs::write(&second, "theirs too").unwrap();
+    press(&mut a, &[KeyCode::Enter]);
+    assert!(
+        matches!(&a.view, View::Taken { id, free, .. } if id.name == "ship-2" && free.name == "ship-3"),
+        "{:?}",
+        a.view
+    );
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "theirs too");
+    std::fs::remove_file(&second).unwrap();
     // a panel that ends there has the changes and the name
     std::fs::write(&state, hide_body(&a, 1_800_000_000).unwrap()).unwrap();
     mode(&state, 0o600);
