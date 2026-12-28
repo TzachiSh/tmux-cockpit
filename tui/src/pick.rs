@@ -388,12 +388,16 @@ impl Pick {
             KeyCode::Home => self.sel = 0,
             KeyCode::End => self.sel = last,
             KeyCode::Backspace if self.filter => {
-                self.query.pop();
-                self.requery(area);
+                // with nothing to delete the selection stays where it is
+                if self.query.pop().is_some() {
+                    self.requery(area);
+                }
             }
             KeyCode::Char('u') if ctrl && self.filter => {
-                self.query.clear();
-                self.requery(area);
+                if !self.query.is_empty() {
+                    self.query.clear();
+                    self.requery(area);
+                }
             }
             // Shift is how a capital arrives; Ctrl and Alt make a chord, not a letter
             KeyCode::Char(c) if self.filter && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {

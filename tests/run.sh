@@ -5593,28 +5593,60 @@ end_block "$KED" -L "$KEP"
 unset KEP KED KEF KEE ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
-echo "== the menu's Settings row opens every setting, and typing finds one (#3130) =="
+echo "== the menu's Settings row opens every setting, typing finds one, and Enter changes and resets it (#3130, #3133) =="
 if need_tmux "the settings screen"; then :; else
-SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SOCKS="$SOCKS $SST $SSO"; SSD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SSD/state"
+SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SSP="cockpit-ssp-$$"; SOCKS="$SOCKS $SST $SSO $SSP"; SSD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SSD/state"
 sst() { "$TMUX_REAL" -L "$SST" "$@"; }
 sso() { "$TMUX_REAL" -L "$SSO" "$@"; }
-HOME="$SSD" XDG_STATE_HOME="$SSD/state" COCKPIT_NO_AUTOSTART=1 \
-    fresh_server -L "$SST" -f /dev/null -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
-sst set -g @cockpit_warn_5h 20 \; set -g @cockpit_panel_mode tablet
-sst run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+printf 'set -g @cockpit_warn_5h 20\nset -g @cockpit_panel_mode tablet\nrun-shell "%s"\n' "$DIR/cockpit.tmux" > "$SSD/conf"
+ss_start() {
+    HOME="$SSD" XDG_STATE_HOME="$SSD/state" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$SST" -f "$SSD/conf" -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
+    until_out '?*' sst show -gqv @cockpit_menu_bound
+}
+ss_start
 attach_client "$SSO" 100 34 "$SST" s
-sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
-sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 12*'
-sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 12*Menu *'
-sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" s '*of 106*'
+sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 38*'
+sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
+sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
+is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
+sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 106*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
     grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+# the first Enter opens the box, and the ones held after it change nothing
+sleep 1
+for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
+until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
+is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
+sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35%*'
+ss_start
+is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv @cockpit_warn_5h)"
+HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket_path},#{pid},0')" \
+    "$COCKPIT_TUI_BIN" settings set @cockpit_warn_7d 25 >/dev/null 2>&1
+"$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
+attach_client "$SSO" 40 24 "$SST" s
+sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 106*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
+is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
+sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
+# the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
+sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
+sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
+is "Save comes at the end of a command, and an Enter sent before it was seen saves nothing" "1," \
+    "$(sso capture-pane -p | grep -c 'Save this command'),$(sst show -gqv @cockpit_editor)"
 end_block "$SSD" -L "$SST" -L "$SSO"
-unset SST SSO SSD ss_c; unset -f sst sso
+unset SST SSO SSP SSD ss_c; unset -f sst sso ss_start
 fi
 
 echo "== a claude names its own pane (#3064) =="
