@@ -92,7 +92,7 @@ impl Again {
 
 #[cfg(test)]
 mod tests {
-    use crate::panel::app::{App, Tap, Tile, View};
+    use crate::panel::app::{App, Do, Tap, Tile, View};
     use crate::panel::capture::Capture;
     use crate::panel::fill::Here;
     use crate::panel::reuse::Reuse;
@@ -137,7 +137,9 @@ mod tests {
         let place = r#"{"name":"v","question":"Which?","default":"v3","folder":false}"#;
         let k = match name {
             "draft" => {
-                (a.draft, a.view) = ("my words".into(), result);
+                let sel = a.more(&result).iter().position(|b| b.act == Do::Edit).unwrap();
+                let back = Box::new(result);
+                (a.draft, a.view) = ("my words".into(), View::More { sel, back });
                 KeyEvent::from(KeyCode::Enter)
             }
             "discard" => {
@@ -180,7 +182,7 @@ mod tests {
 
     fn went_on(name: &str, a: &App, d: &Path) -> bool {
         match name {
-            "draft" => a.action.is_some(),
+            "draft" => a.view == View::Compose,
             "discard" => a.view == View::Home { sel: 0 },
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
@@ -202,7 +204,7 @@ mod tests {
                 a.key(KeyEvent::from(KeyCode::Null));
             }),
             ("paste", |a, _| a.paste("hi")),
-            ("another key", |a, _| a.key(KeyEvent::from(KeyCode::Down))),
+            ("another key", |a, _| a.key(KeyEvent::from(KeyCode::Insert))),
             ("too small", |a, _| {
                 a.shrunk(true);
                 a.shrunk(false);

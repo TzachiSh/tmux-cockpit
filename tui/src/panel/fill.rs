@@ -1,42 +1,26 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
-//! default. The places named folder, project and branch start with this pane's own. No model is
-//! called, and nothing here writes a file.
-use super::action::{Obj, num, sanitize, text, tuple};
-use super::app::{boundary, edit};
+//! default, over the text they make (#3182). The places named folder, project and branch start with
+//! this pane's own. No model is called, and nothing here writes a file.
+use super::action::{Obj, sanitize, text, tuple};
+use super::boxes::{Boxes, Line};
 use super::template::{FILE_MAX, Form, Id, Row};
 use crate::board::read_small;
-use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 use std::path::Path;
-
-/// One question's box.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Answer {
-    pub text: String,
-    pub cur: usize,
-    /// Enter was pressed on it while it was empty, so the next one leaves it so.
-    asked: bool,
-}
-
-impl Answer {
-    fn new(text: String) -> Self {
-        let cur = text.len();
-        Self { text, cur, asked: false }
-    }
-}
 
 pub struct Fill {
     form: Form,
     /// The template, and its file as it was opened.
     from: (Id, String),
-    /// One for each place of the text, in the order of [`Fill::rows`].
-    pub answers: Vec<Answer>,
-    pub sel: usize,
-    /// Something was typed.
-    pub touched: bool,
+    /// What the window had for its own places when it was opened.
+    here: Here,
+    /// The answers: one box for each place of the text, in the order of [`Fill::rows`].
+    pub boxes: Boxes,
+    /// Which of them were named as empty, so the next press leaves them so.
+    named: Vec<bool>,
     /// The words of a question name the button to tap.
     pub tablet: bool,
-    /// The text the history has from these answers: Enter on the same ones adds no second entry.
+    /// The text the history has from these answers: using the same ones again adds no second entry.
     pub kept: Option<String>,
 }
 
@@ -68,13 +52,14 @@ impl Fill {
             Some(own) => sanitize(here.get(own)).replace('\n', " "),
             None => r.default.clone(),
         };
-        let answers = form.rows().iter().map(first).map(Answer::new).collect();
+        let firsts: Vec<_> = form.rows().iter().map(|r| (r.asks(), first(r))).collect();
+        let all: Vec<_> = firsts.iter().map(|(asks, first)| (*asks, "", first.as_str())).collect();
         Ok(Self {
-            form,
+            boxes: Boxes::new(&all),
+            named: vec![false; all.len()],
             from: (id.clone(), file),
-            answers,
-            sel: 0,
-            touched: false,
+            here: here.clone(),
+            form,
             tablet: false,
             kept: None,
         })
@@ -103,23 +88,28 @@ impl Fill {
         self.form.rows()
     }
 
-    /// Where the answer `i` comes from, for the person to see which are another project's.
-    /// `no_folder` is why the pane has none.
-    pub fn source(&self, i: usize, here: &Here, no_folder: Option<&str>) -> String {
-        let (r, a) = (&self.rows()[i], &self.answers[i].text);
-        match (self.form.own(r), no_folder) {
-            (Some(own), _) if !a.is_empty() && a == here.get(own) => "from this window".into(),
-            (Some("folder"), Some(why)) if a.is_empty() => why.into(),
-            _ if a.is_empty() => "empty".into(),
-            _ if *a == r.default => "the template's default".into(),
-            _ => "typed".into(),
+    /// Where the answer `i` comes from, for the person to see which may be another project's. `now` is what
+    /// the window has now: the answers may be from before a switch of the branch.
+    pub fn source(&self, i: usize, now: &Here) -> &'static str {
+        let (r, a) = (&self.rows()[i], &self.boxes.all[i].text);
+        match self.form.own(r) {
+            _ if a.is_empty() => "empty",
+            Some(own) if a == now.get(own) => "this pane",
+            Some(own) if a == self.here.get(own) => "kept",
+            None if *a == r.default => "the template's",
+            _ => "typed",
         }
+    }
+
+    /// The answer `i` is empty as the pane gave no folder for it.
+    pub fn no_folder(&self, i: usize) -> bool {
+        self.boxes.all[i].text.is_empty() && self.form.own(&self.rows()[i]) == Some("folder")
     }
 
     /// The template's text with each answer in its place, once: an answer is never read as a place.
     pub fn text(&self) -> String {
         let rows = self.rows();
-        let answer = |r: &Row| rows.iter().position(|q| q.name == r.name).map(|i| self.answers[i].text.clone());
+        let answer = |r: &Row| rows.iter().position(|q| q.name == r.name).map(|i| self.boxes.all[i].text.clone());
         self.form.filled(|r| answer(r).unwrap_or_default())
     }
 
@@ -136,56 +126,37 @@ impl Fill {
         ))
     }
 
-    /// Enter: `None` when every box is answered. Else it goes to an empty one, and names it.
-    pub fn enter(&mut self) -> Option<String> {
-        let i = self.answers.iter().position(|a| a.text.is_empty() && !a.asked)?;
-        self.answers[i].asked = true;
-        self.sel = i;
-        let how = if self.tablet { "tap fill again, or Enter," } else { "Enter again" };
+    /// Before the text goes out by the button `name`, or by the first one with none: `None` when every box
+    /// is answered. Else it goes to an empty one and names it.
+    pub fn gap(&mut self, name: Option<&str>) -> Option<String> {
+        for i in 0..self.named.len() {
+            self.named[i] = self.left_empty(i);
+        }
+        let i = (0..self.named.len()).find(|&i| self.boxes.all[i].text.is_empty() && !self.named[i])?;
+        self.named[i] = true;
+        self.boxes.pick(i);
+        let how = match name {
+            Some(n) => format!("\"{n}\" again"),
+            None if self.tablet => "tap that button again, or Enter,".into(),
+            None => "Enter again".into(),
+        };
         Some(format!("{} is empty: type it, or {how} to leave it so", self.rows()[i].name))
     }
 
-    /// How many empty boxes Enter has named, each of which the next Enter leaves so.
+    /// The answer `i` was named as empty and still is.
+    fn left_empty(&self, i: usize) -> bool {
+        self.named[i] && self.boxes.all[i].text.is_empty()
+    }
+
+    /// How many empty boxes it has named, each of which the next press leaves so.
     pub fn gaps(&self) -> usize {
-        self.answers.iter().filter(|a| a.asked).count()
-    }
-
-    /// Any key but Enter. Gives how many characters the box had no room for. `Err` leaves, or asks first in
-    /// these words.
-    pub fn key(&mut self, k: KeyEvent, ctrl: bool) -> Result<usize, Option<String>> {
-        let n = self.answers.len();
-        match k.code {
-            KeyCode::Esc if self.touched => {
-                let how = if self.tablet {
-                    "tap that button again, or esc, to drop them, anything else stays"
-                } else {
-                    "esc again drops them, any other key stays"
-                };
-                return Err(Some(format!("your answers are not used yet: {how}")));
-            }
-            KeyCode::Esc => return Err(None),
-            KeyCode::Tab | KeyCode::Down if n > 0 => self.sel = (self.sel + 1) % n,
-            KeyCode::BackTab | KeyCode::Up if n > 0 => self.sel = (self.sel + n - 1) % n,
-            _ => return Ok(self.typed(|text, cur| edit(text, cur, k, ctrl, false))),
-        }
-        Ok(0)
-    }
-
-    /// Runs `f` on the selected box and its cursor.
-    pub fn typed(&mut self, f: impl FnOnce(&mut String, &mut usize) -> usize) -> usize {
-        let Some(a) = self.answers.get_mut(self.sel) else { return 0 };
-        let was = a.text.clone();
-        let left_out = f(&mut a.text, &mut a.cur);
-        if a.text != was {
-            (self.touched, a.asked) = (true, false);
-        }
-        left_out
+        (0..self.named.len()).filter(|&i| self.left_empty(i)).count()
     }
 
     /// The answers as text a person can read, for a tmux buffer.
     pub fn plain(&self) -> String {
-        let one = |(r, a): (&Row, &Answer)| format!("{}: {}", r.name, a.text);
-        let all: Vec<String> = self.rows().iter().zip(&self.answers).map(one).collect();
+        let one = |(r, l): (&Row, &Line)| format!("{}: {}", r.name, l.text);
+        let all: Vec<String> = self.rows().iter().zip(&self.boxes.all).map(one).collect();
         format!(
             "Answers for the template {}\n{}\n\nThe text:\n{}",
             self.id().title(),
@@ -196,12 +167,10 @@ impl Fill {
 
     /// For a hidden panel's state, which [`Fill::restore`] reads.
     pub fn state(&self) -> Value {
-        let one = |a: &Answer| json!([a.text, a.cur]);
         json!({
             "template": [self.from.0.state(), self.from.1],
-            "answers": self.answers.iter().map(one).collect::<Vec<_>>(),
-            "sel": self.sel,
-            "touched": self.touched,
+            "here": [self.here.folder, self.here.project, self.here.branch],
+            "boxes": self.boxes.state(),
         })
     }
 
@@ -209,19 +178,15 @@ impl Fill {
     pub fn restore(v: Value) -> Result<Self, String> {
         let mut o = Obj::of(v)?;
         let [id, file] = tuple(o.take("template")?)?;
-        let mut f = Self::new(&Id::restore(id)?, text(file)?, &Here::default())?;
-        let answers = o.list("answers")?;
-        (f.sel, f.touched) = (o.num("sel")?, o.flag("touched")?);
+        let [folder, project, branch] = tuple(o.take("here")?)?;
+        let here = Here {
+            folder: text(folder)?,
+            project: text(project)?,
+            branch: text(branch)?,
+        };
+        let mut f = Self::new(&Id::restore(id)?, text(file)?, &here)?;
+        f.boxes.restore(o.take("boxes")?)?;
         o.done()?;
-        if answers.len() != f.answers.len() || f.sel >= answers.len().max(1) {
-            return Err("answers that do not fit the template".into());
-        }
-        for (a, v) in f.answers.iter_mut().zip(answers) {
-            let [t, cur] = tuple(v)?;
-            a.text = sanitize(&text(t)?);
-            // a template's own default may be longer than a box takes
-            a.cur = boundary(&a.text, num(cur)?);
-        }
         Ok(f)
     }
 }
