@@ -495,8 +495,8 @@ impl Resuming {
 /// session did not resume there. A dead pane is a resume that failed: it stays, with claude's
 /// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset: an unset
 /// tmux did not answer in 2 s is said as not known, as it may still land (#2695). An unset
-/// mark is no start yet: the new claude's SessionStart may not have written it, and the old
-/// claude's SessionEnd unsets the old one. A read tmux cut or did not answer is read again.
+/// mark, or the old one, is no start yet: the old one stays until the new claude's SessionStart
+/// writes its own, as the old claude's SessionEnd is refused after the respawn (#3070). A read tmux cut or did not answer is read again.
 fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
     use crate::layout::restore::{START_POLL, START_WAIT};
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();

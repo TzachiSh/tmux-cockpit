@@ -537,8 +537,8 @@ token-kept)
 # and retry, the draft mark's (#2806, #2673). A request writes no ask and sets no count of its own:
 # done clears the counts ahead of its guard, and off drops them with the marks. It writes no own
 # part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, when the
-# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude, which writes
-# nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
+# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude or
+# one that a restart or a switch replaced (#3070), which writes nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
 # hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
 # runs at the load.
 recount|sweep|request)
