@@ -4031,7 +4031,7 @@ pub fn restartable(p: &Pane) -> bool {
 /// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
-/// that cannot be read, one in a sandbox, one the account mod bills and flags a save cannot pass again
+/// that cannot be read, one in a sandbox, one with a bill a restart could not make again and flags a save cannot pass again
 /// are refused there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
 /// never of the board's, whose may not be read yet (#2876).
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
@@ -4054,7 +4054,7 @@ fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
 enum Refusal {
     /// the pane, its tmux row or the accounts could not be read
     Unreadable(String),
-    /// the account mod bills it ([`bill_why`](crate::resume::bill_why))
+    /// a restart could not bill it again as it is ([`bill_again`](crate::fleet::bill_again), #2868)
     Billed(String),
     /// flags a restart cannot pass again
     Flags(String),
@@ -4078,7 +4078,7 @@ const SKIPS: [&str; 9] = [
     "with typed text",
     "that may run a background command",
     "would lose part of its session",
-    "billed",
+    "with a bill a restart can't make again",
     "with flags cockpit can't pass on",
     "in a sandbox",
     "unreadable",
@@ -4090,7 +4090,7 @@ const SKIPS: [&str; 9] = [
 /// the row's own check ([`restart_read_ask`]), and one whose row R would ask about more than
 /// unsent text is skipped and counted ([`SKIPS`]): busy, without a session cockpit knows (no
 /// session id, or bound to a job), with typed text (a draft mark of 1), that may run a background
-/// command, would lose part of its session, billed, with flags cockpit can't pass on, in a sandbox, unreadable.
+/// command, would lose part of its session, with a bill a restart can't make again, with flags cockpit can't pass on, in a sandbox, unreadable.
 /// The first unreadable one is named with its reason, and each skip with a reason is logged. A
 /// pane whose draft mark cannot tell goes in with a yes to that text, named in the question. Panes
 /// that run no claude are not counted. `Err` is the note when nothing is left to restart, or when
@@ -4214,7 +4214,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
-/// sandbox, the account mod's bill ([`bill_why`](crate::resume::bill_why)), its flags
+/// sandbox, a bill it could not make again ([`bill_again`](crate::fleet::bill_again)), its flags
 /// ([`resume_flags`](crate::layout::resume_flags)) and flags a save cannot pass again
 /// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
 /// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
@@ -4226,7 +4226,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
         return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
     }
     if !read.bill.is_empty() {
-        return Err(Refusal::Billed(crate::resume::bill_why(&read.bill)));
+        crate::fleet::bill_again(&read.bill, &found.accounts).map_err(Refusal::Billed)?;
     }
     let layout = read
         .layout

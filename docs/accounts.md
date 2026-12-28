@@ -412,7 +412,8 @@ pane's bill at a turn's end and says so on the transcript, in a line that starts
 `so they go on its login.`
 
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
-is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
+is not `clear` or `resume` unsets them, and so does a restart, after which `R` alone writes the bill
+again ([R on a billed pane](#r-on-a-billed-pane)). A claude killed or crashed
 fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). The session hook
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
@@ -435,6 +436,20 @@ and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLA
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written`, and the mod says it as it says a write that
 failed.
+
+### R on a billed pane
+
+`R` on a pane the account mod bills restarts it and bills it to the same account again (#2868). The new
+claude's `SessionStart` drops the old bill, so the new one is written after it, and only once the
+account mod shows in that claude: its draft mark, `@cockpit_draft`, names it. When the mark is not
+there at the first look, the board's popup says `%N resumed, waiting for its account mod to bill it to
+<b> again (up to 10 s)`. Until the bill is written, a request goes out on the pane's login account, and
+the board shows that account.
+
+- With no mark in 10 s the pane stays on its login account, and the note says so and names `m`.
+- A switch in that time stands: `R` bills the pane only while it still runs that claude with no bill.
+- `R` restarts nothing when the account is gone, or when the mod would refuse its token file.
+- An account whose token was answered 401 is billed again as it was, and the mod still refuses it at the next prompt.
 
 ### A claude that `m`, `R` and a save leave
 

@@ -733,7 +733,6 @@ fn accounts_switch(
     ];
     seen.extend_from_slice(extra);
     let found = &read.found;
-    let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
     // #2696: the pick, and for a restart each refusal and the login check, all before any write,
     // so the match below only writes. An account claude says is not logged in is passed over and
     // the next open one picked.
@@ -838,27 +837,8 @@ fn accounts_switch(
     crate::data::unchanged(pane, act, &seen)?;
     match go {
         Go::Mod => {
-            let file = accounts_token::path_for(&next)?;
-            let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
-            let to = next.as_str();
-            // #2774: the bill is unset first and set last. One stall of the server cuts one copy
-            // of one set, which twice_q's other copy makes good; two stalls can cut both copies of
-            // a set. When both copies of the last set are lost, the unset first leaves the pane on
-            // its login account, never the old account's name with the new account's file. The
-            // order does not help when both copies of the file set are lost, the new name with the
-            // old file: the read back below finds that, and any other loss.
-            // #2673: the spent mark goes first, as the pane moves on
-            let sets = [
-                (crate::data::SPENT, None),
-                (bill[0], None),
-                (bill[1], Some(file)),
-                (bill[2], None),
-                (bill[0], Some(to)),
-            ];
-            crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
-                .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
-            let on = format!("on {to}");
-            bill_held(pane, to, Some((file, &["", on.as_str()][..])), &next, &format!("billed to {next}"))?;
+            let (file, _) = token_of(&next)?;
+            write_bill(pane, &next, &file, None)?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -869,7 +849,7 @@ fn accounts_switch(
         }
         Go::Clear => {
             // #2673: and the spent mark, as the pane moves on
-            let sets: Vec<_> = [crate::data::SPENT].into_iter().chain(bill).map(|o| (o, None)).collect();
+            let sets: Vec<_> = [crate::data::SPENT].into_iter().chain(BILLED).map(|o| (o, None)).collect();
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             bill_held(pane, "", None, &next, &format!("billed to its login account {next}"))?;
@@ -1015,6 +995,66 @@ pub(crate) fn gated_launch(
         });
     }
     Ok(())
+}
+
+/// #1817: what a switch writes of a pane's bill: the account, its token file, and what the mod said of
+/// the one before.
+const BILLED: [&str; 3] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
+
+/// #1817: bills `pane` to account `next`, whose token file is `file`, for the switch, and for R of a
+/// pane billed before (#2868), which names in `again` the claude it started: tmux then tests in the
+/// same call that the pane still runs that claude and has no bill, so a switch in between stands.
+/// `Ok(false)` when that test did not hold, with nothing written. Read back by [`bill_held`].
+pub(crate) fn write_bill(pane: &str, next: &str, file: &str, again: Option<&str>) -> Result<bool, Unswitched> {
+    // #2774: the bill is unset first and set last. One stall of the server cuts one copy
+    // of one set, which twice_q's other copy makes good; two stalls can cut both copies of
+    // a set. When both copies of the last set are lost, the unset first leaves the pane on
+    // its login account, never the old account's name with the new account's file. The
+    // order does not help when both copies of the file set are lost, the new name with the
+    // old file: the read back below finds that, and any other loss.
+    // #2673: the spent mark goes first, as the pane moves on
+    let sets = [
+        (crate::data::SPENT, None),
+        (BILLED[0], None),
+        (BILLED[1], Some(file)),
+        (BILLED[2], None),
+        (BILLED[0], Some(next)),
+    ];
+    let mut args: Vec<String> = crate::data::twice_q(pane, &sets).into_iter().map(String::from).collect();
+    if let Some(claude) = again {
+        // a mark of another shape never goes into the format
+        if crate::data::agents::split_key(claude).is_none() {
+            return Ok(false);
+        }
+        // the `1` is picked after both compares, so a test tmux's format time limit cuts writes nothing
+        let test = format!("#{{?#{{&&:#{{==:#{{@cockpit_claude_pid}},{claude}}},#{{==:#{{@cockpit_bill}},}}}},1,0}}");
+        let left = format!("display-message -p -l {}", crate::data::LEFT);
+        args = ["if-shell", "-F", "-t", pane, &test, &crate::data::branch_body(&args), &left]
+            .map(String::from)
+            .to_vec();
+    }
+    let said = crate::data::tmux_write_said(&args.iter().map(String::as_str).collect::<Vec<_>>())
+        .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
+    if again.is_some() && said.trim_end() == crate::data::LEFT {
+        return Ok(false);
+    }
+    let on = format!("on {next}");
+    bill_held(pane, next, Some((file, &["", on.as_str()][..])), next, &format!("billed to {next}"))?;
+    Ok(true)
+}
+
+/// #2868: the token file for billing a pane to `bill` again after R restarted it, or why the account
+/// mod could not bill it: `bill` is none of the accounts `listed`, or the mod would refuse its file
+/// ([`token_of`]).
+pub(crate) fn bill_again(bill: &str, listed: &[(String, std::path::PathBuf)]) -> Result<String, String> {
+    let why = |why: String| format!("the account mod bills it to {bill}, and a restart could not bill it so again: {why}");
+    if !listed.iter().any(|(n, _)| n == bill) {
+        return Err(why(format!("{bill} is no account any more")));
+    }
+    match token_of(bill).map_err(why)? {
+        (file, None) => Ok(file),
+        (_, Some(refused)) => Err(why(refused)),
+    }
 }
 
 /// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
@@ -1512,21 +1552,26 @@ enum Way {
     Unmarked(&'static str),
 }
 
+/// #1817: `next`'s token file at [`path_for`](accounts_token::path_for), and why the account mod would
+/// refuse it, by the one rule on its metadata that the mod asks too ([`kept`](accounts_token::kept),
+/// #2334). No token is read. Err when no config folder names the path.
+fn token_of(next: &str) -> Result<(String, Option<String>), String> {
+    let file = accounts_token::path_for(next)?;
+    let why = accounts_token::kept(&file)
+        .err()
+        .map(|why| format!("{next}'s setup-token file at {} is refused: {why}", crate::store::shown(&file)));
+    let file = file.into_os_string().into_string();
+    Ok((file.map_err(|f| format!("{}: not UTF-8", f.display()))?, why))
+}
+
 /// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when the account mod would refuse
-/// `next`'s token file at [`path_for`](accounts_token::path_for), by the one rule on its metadata
-/// that the mod asks too ([`kept`](accounts_token::kept), #2334), as the mod would refuse the bill
-/// at the pane's next prompt and that prompt would be lost. The switch never reads a token. Err when no config
-/// folder names the path.
+/// `next`'s token file ([`token_of`]), as the mod would refuse the bill
+/// at the pane's next prompt and that prompt would be lost.
 fn token_kept(way: Way, next: &str) -> Result<Way, String> {
     if way != Way::Mod {
         return Ok(way);
     }
-    let file = accounts_token::path_for(next)?;
-    let Err(why) = accounts_token::kept(&file) else {
-        return Ok(Way::Mod);
-    };
-    let shown = crate::store::shown(&file);
-    Ok(Way::Restart(format!("{next}'s setup-token file at {shown} is refused: {why}")))
+    Ok(token_of(next)?.1.map_or(Way::Mod, Way::Restart))
 }
 
 /// #2331: why a switch restarts a pane whose account mod is marked `held`.
