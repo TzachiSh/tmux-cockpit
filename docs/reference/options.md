@@ -1,8 +1,8 @@
 # Options and environment
 
-The cockpit tmux options and the environment variables cockpit-tui reads, then the keys and the
-options that rebind them, the review options, the popup size, agent names, the hook trace and
-the plugin switches. The account options are on [accounts.md](../accounts.md).
+Every setting of cockpit in one table, the options that need more words, and the environment
+variables cockpit-tui reads. Then the keys and the options that rebind them, the review options, the
+popup size, agent names, the hook trace and the plugin switches. The account options are on [accounts.md](../accounts.md).
 
 ## Options
 
@@ -39,10 +39,135 @@ hand:
 
 ### All options
 
+## Every setting
+
+A test keeps this part the same as the table in the code. Change a row in `tui/src/settings.rs`, then write
+the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml the_options_page`.
+
+<!-- settings -->
+
+### Keys
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_menu_key` | `a` | **Menu.** Opens cockpit's menu. | a tmux key name, or off | after a reload |
+| `@cockpit_board_key` | `w` | **Board.** Opens the board. | a tmux key name, or off | after a reload |
+| `@cockpit_panel_key` | `f` | **Panel.** Opens the panel on the pane. | a tmux key name, or off | after a reload |
+| `@cockpit_sessions_key` | `s` | **Sessions.** Opens the list of sessions. | a tmux key name, or off | after a reload |
+| `@cockpit_jump_key` | `u` | **Jump.** Goes to the next pane that waits for you, or that has a review to send or to read. | a tmux key name, or off | after a reload |
+| `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
+| `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
+| `@cockpit_start_key` | `y` | **Accounts.** Opens the accounts, where you start Claude on one of them. | a tmux key name, or off | after a reload |
+| `@cockpit_move_key` | `M` | **Move the window.** Moves the window to another session, or to a new one. | a tmux key name, or off | after a reload |
+| `@cockpit_fullscreen_key` | `e` | **Full screen.** Hides the bar and the borders of the session, and shows them again. | a tmux key name, or off | after a reload |
+| `@cockpit_reload_key` | `R` | **Reload.** Loads the tmux config and cockpit again. | a tmux key name, or off | after a reload |
+
+### Bar and look
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
+| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns. | on, off or auto | at once |
+| `@cockpit_icons` | `unicode` | **Icons on the borders.** The signs of the menu and the branch on a pane's border. | unicode, ascii or nerd | at once |
+| `@cockpit_glyphs` | `unicode` | **Icons on the screens.** The signs and borders of the board, the panel and the popups. | unicode, ascii or nerd | at the next opening of a screen |
+| `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
+
+### Popups and files
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
+| `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
+| `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
+| `@cockpit_md_view` | `on` | **Cockpit's viewer.** Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor. | on or off | at the next click |
+| `@cockpit_editor` | unset | **Editor.** The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR. | a shell command, run as it is written | at the next file |
+
+### Panel
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_panel_mode` | `auto` | **Panel layout.** Pc has keys, tablet has places to tap. Auto is tablet under Termux. | auto, pc or tablet | after a reload |
+| `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files. | low, medium, high, xhigh or max | at the next panel |
+| `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
+
+### Accounts
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
+| `@cockpit_pool` | unset | **Accounts to switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
+| `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board and the accounts warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
+| `@cockpit_warn_7d` | `3` | **Warn at, week.** The board and the accounts warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
+
+### Layout saves
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_layout_interval` | `15` | **Save every.** The minutes between two timed saves of the layout. | 1 to 999999, or off | at the next check of the poller |
+| `@cockpit_layout_keep` | `50` | **Saves kept.** How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others. | a whole number from 1 | at the next save |
+
+### Hooks and background
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_bg_poll` | `10` | **Background check.** The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload. | a whole number from 1, or off | at the next check of the poller |
+| `@cockpit_rewake_cap` | `10` | **Goal turns.** How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook. | a whole number of up to 9 digits | at the next end of a turn |
+| `@cockpit_trace` | `errors` | **Hook trace.** Which hook calls leave a line in the trace. Errors is only the calls that went wrong. | on, off or errors | at the next hook call |
+| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+
+### Download
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@cockpit_tui_fetch` | `off` | **Download at a load.** At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it. | on or off | after a reload |
+| `@cockpit_tui_version` | unset | **Version to download.** The release to download. Unset, it is the one this cockpit needs. | a release tag, as cockpit-tui-v1.2.3 | at the next download |
+
+### Colours
+
+| option | default | does | allowed | a change counts |
+|--------|---------|------|---------|-----------------|
+| `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, menus and popups. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Error.** An agent that failed. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_sel` | `#3a4252` | **Selected row.** Behind the selected row of a list. | #rrggbb | at the next opening of a screen |
+| `@thm_faint` | `#717885` | **Lines.** Frames and lines, never text. | #rrggbb | at the next opening of a screen |
+| `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_error_light` | `#9a4c00` | **Error, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_sel_light` | `#c8d1df` | **Selected row, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+
+<!-- /settings -->
+
+## Options in full
+
+What some of these options do in every case. A row that says (state) is no setting: cockpit writes it.
+
 | option | default | does |
 |--------|---------|------|
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
-| `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
+| `@cockpit_board_window` | `off` | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/accounts.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
@@ -120,7 +245,7 @@ describes.
 | `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note names as the command that lists the mail (#2672) and that names the pane (#3064). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
 | `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the `claude` binary cockpit runs: the panel's call, the accounts and restart commands, the agents lookup of the board and the info screen, and the poller's read. Unset or empty is `claude` on `PATH`. The poller reads it from the tmux server's environment |
-| `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
+| `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120. It does not change the calls with a time of their own: a question about code (300 s), a write that explores the folder first (90 s), an Explain that reads the folder (90 s at medium effort, 300 s above it) and the values of a template (60 s) |
 | `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps. `low` has none, `medium` 0.15 USD and 90 s, `high` and up 0.50 USD and 300 s. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |

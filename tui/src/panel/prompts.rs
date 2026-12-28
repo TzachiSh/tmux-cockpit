@@ -46,11 +46,9 @@ pub struct Ctx {
     pub bare_refs: bool,
 }
 
-/// `$XDG_CONFIG_HOME/tmux-cockpit/prompts`, where the user's own prompts are.
-pub(crate) fn dir() -> Option<std::path::PathBuf> {
-    let var = |k| std::env::var(k).ok();
-    let config = crate::store::xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config")?;
-    Some(config.join("tmux-cockpit/prompts"))
+/// `tmux-cockpit/prompts` in the config folder of [`crate::store::xdg_dir`], where the user's own prompts are.
+pub(crate) fn dir_in(config_home: Option<&str>, home: Option<&str>) -> Option<std::path::PathBuf> {
+    Some(crate::store::xdg_dir(config_home, home, ".config")?.join("tmux-cockpit/prompts"))
 }
 
 /// `name` is the file stem: write, write.examples, write.explore, explain, explain.explore,
@@ -58,7 +56,8 @@ pub(crate) fn dir() -> Option<std::path::PathBuf> {
 /// that exists but cannot be read falls back to `shipped`, and the note says why. With no
 /// config folder ([`crate::store::xdg_dir`]) there is no override (#1597).
 pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
-    let Some(p) = dir().map(|d| d.join(format!("{name}.txt"))) else {
+    let var = |k| std::env::var(k).ok();
+    let Some(p) = dir_in(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join(format!("{name}.txt"))) else {
         return (shipped.trim_end_matches('\n').to_string(), None);
     };
     let (text, note) = match std::fs::read_to_string(&p) {

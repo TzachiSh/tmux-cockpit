@@ -7,6 +7,7 @@
 //! `cockpit.tmux` and `scripts/lib`, so a load needs no binary, and a test below holds the two together.
 use crate::panel::request::Effort;
 use crate::panel::{app, ask};
+use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
@@ -266,7 +267,7 @@ pub enum Kind {
     /// An environment variable, as tmux passes it on, and what holds when it is unset.
     Environment(&'static str),
     /// A file or folder, by its existence alone: nothing in it is read, as one can hold a token.
-    File(fn() -> Option<PathBuf>),
+    File(fn(&Env) -> Option<PathBuf>),
     /// Files that tmux names itself, by this format of its own.
     Loaded(&'static str),
     /// A value that is fixed in the code.
@@ -289,7 +290,7 @@ const fn env(name: &'static str, unset: &'static str, about: &'static str) -> Sh
     }
 }
 
-const fn file(name: &'static str, path: fn() -> Option<PathBuf>, about: &'static str) -> Shown {
+const fn file(name: &'static str, path: fn(&Env) -> Option<PathBuf>, about: &'static str) -> Shown {
     Shown {
         kind: Kind::File(path),
         name,
@@ -305,33 +306,54 @@ const fn fixed(name: &'static str, value: fn() -> String, about: &'static str) -
     }
 }
 
-fn var(k: &str) -> Option<String> {
-    std::env::var(k).ok()
+/// The environment as tmux passes it on, which the popups of cockpit run with.
+pub struct Env(HashMap<&'static str, String>);
+
+impl Env {
+    fn var(&self, k: &str) -> Option<&str> {
+        self.0.get(k).map(String::as_str).filter(|v| !v.is_empty())
+    }
+
+    /// The config folder's variable, and the home folder.
+    fn config(&self) -> (Option<&str>, Option<&str>) {
+        (self.var("XDG_CONFIG_HOME"), self.var("HOME"))
+    }
 }
 
-/// `name` in the folder of Claude Code's own config.
-fn claudes(name: &str) -> Option<PathBuf> {
-    let (cfg, home) = (std::env::var_os("CLAUDE_CONFIG_DIR"), std::env::var_os("HOME"));
-    Some(crate::data::config_dir_for(cfg.as_deref(), home.as_deref())?.join(name))
+/// What only the paths of [`Kind::File`] need.
+const PLACES: [&str; 3] = ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"];
+
+/// Claude Code's own settings.
+fn claudes(e: &Env) -> Option<PathBuf> {
+    let os = |k| e.var(k).map(std::ffi::OsStr::new);
+    Some(crate::data::config_dir_for(os("CLAUDE_CONFIG_DIR"), os("HOME"))?.join("settings.json"))
 }
 
-fn tokens() -> Option<PathBuf> {
-    let one = crate::fleet::accounts_token::token_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), "any")?;
+fn tokens(e: &Env) -> Option<PathBuf> {
+    let (config, home) = e.config();
+    let one = crate::fleet::accounts_token::token_path(config, home, "any")?;
     one.parent().map(PathBuf::from)
 }
 
-fn rules() -> Option<PathBuf> {
-    let home = var("HOME");
-    let both = crate::ask::rules::paths_from(var("XDG_CONFIG_HOME").as_deref(), var("XDG_STATE_HOME").as_deref(), home.as_deref());
-    both.map(|(rules, _)| rules)
+fn rules(e: &Env) -> Option<PathBuf> {
+    let (config, home) = e.config();
+    crate::ask::rules::paths_from(config, e.var("XDG_STATE_HOME"), home).map(|(rules, _)| rules)
+}
+
+fn prompts(e: &Env) -> Option<PathBuf> {
+    let (config, home) = e.config();
+    crate::panel::prompts::dir_in(config, home)
+}
+
+fn templates(e: &Env) -> Option<PathBuf> {
+    let (config, home) = e.config();
+    crate::panel::template::dir_in(config, home)
 }
 
 /// revdiff's config, as `revdiff_config_excludes` in scripts/lib/review-diff.sh finds it.
-fn revdiff() -> Option<PathBuf> {
-    let set = |k| var(k).filter(|v| !v.is_empty());
-    set("REVDIFF_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config/revdiff/config")))
+fn revdiff(e: &Env) -> Option<PathBuf> {
+    let named = e.var("REVDIFF_CONFIG").map(PathBuf::from);
+    named.or_else(|| Some(PathBuf::from(e.var("HOME")?).join(".config/revdiff/config")))
 }
 
 /// A panel call's caps, in dollars and in time.
@@ -351,7 +373,7 @@ pub const SHOWN: [Shown; 38] = [
     env("COCKPIT_PANEL_MODEL", "haiku or sonnet, by the kind of call", "The model of each panel call."),
     env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
     env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
-    env("COCKPIT_TMUX", "tmux on PATH", "The tmux to run."),
+    env("COCKPIT_TMUX", "tmux on PATH", "The tmux to run. An empty one names none."),
     env("COCKPIT_TUI_BIN", "bin/cockpit-tui in the plugin's folder", "The board's program, as a full path."),
     env("COCKPIT_TUI_REPO", "the project's own", "The GitHub repo the board is downloaded from."),
     env("COCKPIT_TUI_RELEASES", "the repo's releases", "The address the board is downloaded from."),
@@ -364,12 +386,12 @@ pub const SHOWN: [Shown; 38] = [
     env("REVDIFF_EXCLUDE", "none", "Files that revdiff leaves out of a review."),
     env("CLAUDE_CONFIG_DIR", "~/.claude", "The folder of Claude Code's config and login."),
 
-    Shown { kind: Kind::Loaded("config_files"), name: "tmux config", about: "The files this tmux server loaded at its start." },
+    Shown { kind: Kind::Loaded("config_files"), name: "tmux config", about: "The files tmux looks for at its start, there or not." },
     file("Ask rules", rules, "The rules that answer some of Claude's questions, once you accepted them."),
-    file("Panel prompts", crate::panel::prompts::dir, "Your own prompts, in place of cockpit's."),
-    file("Templates", crate::panel::template::dir, "The panel's saved templates."),
+    file("Panel prompts", prompts, "Your own prompts, in place of cockpit's."),
+    file("Templates", templates, "The panel's saved templates."),
     file("Account tokens", tokens, "A login token for each account that has one. Only counted."),
-    file("Claude Code settings", || claudes("settings.json"), "Claude Code's own, with cockpit's hooks and status line."),
+    file("Claude Code settings", claudes, "Claude Code's own, with cockpit's hooks and status line."),
     file("revdiff config", revdiff, "The config of the tool that draws the reviews."),
 
     fixed("Panel call that reads files first", || caps(app::EXPLORE_BUDGET_USD, app::EXPLORE_TIMEOUT), "What one may cost and how long it may take."),
@@ -392,25 +414,35 @@ pub const SHOWN: [Shown; 38] = [
 const CONTEXT_FROM: u32 = 80;
 const TOUCH_UNDER: u32 = 100;
 
+/// Where the count of a folder's files stops.
+const MOST: usize = 1000;
+
 /// What is at `path`, by its existence alone: a folder with the count of the files under it.
 fn there(path: &Path) -> String {
-    fn count(dir: &Path) -> std::io::Result<usize> {
-        let mut n = 0;
+    fn count(dir: &Path, n: &mut usize) -> std::io::Result<()> {
         for e in std::fs::read_dir(dir)? {
+            if *n >= MOST {
+                break;
+            }
             let e = e?;
-            n += if e.file_type()?.is_dir() { count(&e.path())? } else { 1 };
+            if e.file_type()?.is_dir() { count(&e.path(), n)? } else { *n += 1 }
         }
-        Ok(n)
+        Ok(())
     }
+    let mut n = 0;
     let said = std::fs::metadata(path).and_then(|m| match m.is_dir() {
-        true => count(path).map(|n| if n == 1 { "1 file".into() } else { format!("{n} files") }),
+        true => count(path, &mut n).map(|()| match n {
+            1 => "1 file".into(),
+            MOST => format!("{MOST} files or more"),
+            n => format!("{n} files"),
+        }),
         false => Ok("there".into()),
     });
     let said = said.unwrap_or_else(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "none".into(),
         _ => format!("cannot be read: {e}"),
     });
-    format!("{said}, {}", crate::pick::clean(&path.to_string_lossy()))
+    format!("{said}, {}", safe(&path.to_string_lossy()))
 }
 
 /// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
@@ -438,7 +470,7 @@ fn asked() -> Vec<&'static str> {
         Kind::Loaded(format) => Some(format),
         Kind::File(_) | Kind::Fixed(_) => None,
     };
-    SHOWN.iter().filter_map(of).collect()
+    SHOWN.iter().filter_map(of).chain(PLACES).collect()
 }
 
 const ENVIRONMENT: Group = (
@@ -502,11 +534,12 @@ fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
 
 /// `passed` holds tmux's answer for each of [`asked`].
 fn shown(passed: &[String]) -> Vec<Entry> {
+    let env = Env(asked().into_iter().zip(passed.iter().cloned()).collect());
     let mut passed = passed.iter().map(|v| safe(v));
     let of = |s: &Shown| {
         let (group, changed, from, now, default) = match s.kind {
             Kind::Environment(unset) => match passed.next().unwrap_or_default() {
-                v if v.is_empty() => (ENVIRONMENT, false, "default", "unset".to_string(), unset),
+                v if v.is_empty() => (ENVIRONMENT, false, "default", "unset or empty".to_string(), unset),
                 v => (ENVIRONMENT, true, "environment", v, unset),
             },
             Kind::Loaded(_) => {
@@ -517,7 +550,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
                 FILES,
                 false,
                 "file",
-                path().map_or_else(|| "no home folder".into(), |p| there(&p)),
+                path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)),
                 "",
             ),
             Kind::Fixed(value) => (FIXED, false, "fixed", value(), ""),
@@ -952,6 +985,10 @@ mod tests {
         }
         assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));
+        let review = include_str!("../../scripts/lib/review-diff.sh");
+        assert!(review.contains(&format!("BIGCAP=$(( {} * 1024 * 1024 ))", crate::data::gitsafe::BIGCAP >> 20)));
+        let time = SHOWN.iter().find(|s| s.name == "COCKPIT_PANEL_TIMEOUT").unwrap().kind;
+        assert!(matches!(time, Kind::Environment(unset) if unset == crate::panel::request::TIMEOUT_SECS.to_string()));
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         held.push("@cockpit_agents");
         // the board's own: an unset option and the default read the same
@@ -983,6 +1020,60 @@ mod tests {
             assert!(held.contains(&s.option), "no check holds the default of {}", s.option);
         }
     }
+    /// The table as docs/reference/options.md has it, between its two `settings` markers.
+    fn page() -> String {
+        let cell = |v: &str| v.replace('|', "\\|");
+        let mut out = String::new();
+        let mut group = "";
+        for s in ALL {
+            if s.group != group {
+                group = s.group;
+                out.push_str(&format!(
+                    "\n### {group}\n\n| option | default | does | allowed | a change counts |\n"
+                ));
+                out.push_str("|--------|---------|------|---------|-----------------|\n");
+            }
+            let default = if s.default.is_empty() {
+                "unset".into()
+            } else {
+                format!("`{}`", cell(s.default))
+            };
+            let (about, allowed) = (cell(s.about), cell(&s.allowed.to_string()));
+            out.push_str(&format!(
+                "| `{}` | {default} | **{}.** {about} | {allowed} | {} |\n",
+                s.option, s.name, s.when
+            ));
+        }
+        out + "\n"
+    }
+
+    /// `COCKPIT_WRITE_DOCS=1` writes the table into the page.
+    #[test]
+    fn the_options_page_has_the_table() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/reference/options.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (before, rest) = text.split_once("<!-- settings -->\n").unwrap();
+        let (has, after) = rest.split_once("<!-- /settings -->\n").unwrap();
+        if std::env::var_os("COCKPIT_WRITE_DOCS").is_some() {
+            std::fs::write(&path, format!("{before}<!-- settings -->\n{}<!-- /settings -->\n{after}", page())).unwrap();
+        } else {
+            assert!(
+                has == page(),
+                "the page is behind the table: COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml the_options_page"
+            );
+        }
+        // the rows on what an option does in full name its default too
+        for row in before.lines().chain(after.lines()).filter(|l| l.starts_with("| `@cockpit_")) {
+            let cells: Vec<_> = row.split(" | ").collect();
+            for (o, d) in cells[0].trim_start_matches("| ").split(", ").zip(cells[1].split(", ")) {
+                if let Some(s) = ALL.iter().find(|s| s.option == o.trim_matches('`')) {
+                    let d = if d == "unset" { "" } else { d.trim_matches('`') };
+                    assert_eq!(d, s.default, "{o}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_option_the_code_names_is_a_setting_or_cockpits_own() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
