@@ -66,8 +66,9 @@
 #          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
 #                                          name published with it: cockpit-tui's workdir --set
 #                                          (#2118)
-#          agent-state token-kept <file>   cockpit-tui's accounts kept, for the account mod's
-#                                          token file: its sig, or why it is refused (#2334)
+#          agent-state token-kept <file> [<account>]   cockpit-tui's accounts kept, for the
+#                                          account mod's token file: its sig, with a word for the
+#                                          account's login (#3088), or why it is refused (#2334)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
 # Every @panestate write goes through cockpit-tui's tui/src/panestate.rs (#2112), the hook's, a
 # request's or the poller's, so the window and fleet counters follow it.
