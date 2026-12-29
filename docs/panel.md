@@ -1287,7 +1287,7 @@ In both modes:
   not act on it, such as the arrows, `esc` and what is typed. Any other key does, so a new
   screen has this rule without a line of its own.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
-  tiles, the options, the steps, each button. A tap runs
+  tiles, the options, the steps, each button, each hint of the key line that names one key. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:

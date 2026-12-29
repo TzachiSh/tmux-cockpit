@@ -173,7 +173,7 @@ pub enum Look {
     Wake,
     /// the panel's sign is now this ([`crate::panel::app::App::sign`])
     Sign(&'static str),
-    /// the panel's view has this name and this fact now, for its pane's border ([`crate::panel::view::title`])
+    /// the panel's view has this name and this fact now, for its pane's border (`title` in panel/view.rs)
     Title(String, String),
 }
 
@@ -207,6 +207,8 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
     std::thread::spawn(move || {
         let (mut sign, mut copied) = ("", None);
         let mut title: Option<(String, String)> = None;
+        // the panel may stay with what it holds, so its title goes on
+        let mut gone = false;
         // the label and the gauge of this one pane, not of each pane in the listing
         let mine = |f: &str| format!("#{{?#{{==:#{{pane_id}},{pane}}},{f},}}");
         let fields = [
@@ -218,26 +220,27 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
         ]
         .join("\u{1f}");
         loop {
-            let rows = crate::data::slot_listing("the panel's pane", &fields, '\u{1f}');
             title = title.filter(|(name, fact)| !write_title(&own, name, fact));
-            let done = rows.is_ok_and(|rows| {
-                let row = rows
-                    .iter()
-                    .find_map(|r| r.strip_prefix(&pane)?.strip_prefix('\u{1f}')?.split_once('\u{1f}'));
-                CLOSED.store(row.is_none(), Ordering::SeqCst);
-                row.is_none_or(|(on, shown)| {
-                    let signed = on == sign || write_sign(&own, &pane, sign);
-                    if copied.as_deref() != Some(shown) && write_shown(&own, shown) {
-                        copied = Some(shown.to_string());
+            let look = || crate::data::slot_listing("the panel's pane", &fields, '\u{1f}');
+            let done = gone
+                || look().is_ok_and(|rows| {
+                    let row = rows
+                        .iter()
+                        .find_map(|r| r.strip_prefix(&pane)?.strip_prefix('\u{1f}')?.split_once('\u{1f}'));
+                    gone = row.is_none();
+                    if gone {
+                        CLOSED.store(true, Ordering::SeqCst);
+                        // wakes the loop's read, as in `wait_loop`
+                        unsafe { libc::raise(libc::SIGWINCH) };
                     }
-                    signed && copied.as_deref() == Some(shown)
-                })
-            });
-            if CLOSED.load(Ordering::SeqCst) {
-                // wakes the loop's read, as in `wait_loop`
-                unsafe { libc::raise(libc::SIGWINCH) };
-                return;
-            }
+                    row.is_none_or(|(on, shown)| {
+                        let signed = on == sign || write_sign(&own, &pane, sign);
+                        if copied.as_deref() != Some(shown) && write_shown(&own, shown) {
+                            copied = Some(shown.to_string());
+                        }
+                        signed && copied.as_deref() == Some(shown)
+                    })
+                });
             match asked.recv_timeout(if done && title.is_none() { LOOK } else { RETRY }) {
                 Ok(Look::Sign(now)) => sign = now,
                 Ok(Look::Title(name, fact)) => title = Some((name, fact)),

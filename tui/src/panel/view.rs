@@ -431,9 +431,10 @@ fn digits(n: usize) -> String {
     }
 }
 
+/// The hints that have a key and say what it does.
 fn pills(xs: &[(&str, &str)]) -> Vec<(String, String)> {
     xs.iter()
-        .filter(|(k, _)| !k.is_empty())
+        .filter(|(k, does)| !k.is_empty() && !does.is_empty())
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
 }
@@ -524,14 +525,14 @@ fn bigs(th: &Theme, b: &Body, w: usize, big_tall: bool) -> (Vec<Line<'static>>, 
 }
 
 /// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
-/// bottom rows. Hits are relative to the rows' top left. With `buttons` on the screen Enter gets none.
-fn chips(th: &Theme, b: &Body, buttons: bool, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
+/// bottom rows. Hits are relative to the rows' top left.
+fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     let (mut lines, mut hits) = (vec![], vec![]);
     let mut row: Vec<Span<'static>> = vec![];
     let mut x = 0;
     for (k, v) in &b.footer {
-        // a digit's answer has a row of its own to tap
-        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(buttons && k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
+        // a digit's answer and what Enter does have a place of their own to tap
+        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
         let Some(tap) = key.map(Tap::Key) else { continue };
         let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
         let cw = chip.width();
@@ -1798,11 +1799,7 @@ fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) 
     let buttons = app.buttons(&app.view);
     let bold = Style::new().add_modifier(Modifier::BOLD);
     Page {
-        chips: if app.tablet {
-            chips(th, &body, !buttons.is_empty(), w)
-        } else {
-            (vec![], vec![])
-        },
+        chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
         asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
         row: buttons::measure(th, &buttons, w),
         buttons,
