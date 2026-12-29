@@ -1836,6 +1836,9 @@ impl Screen {
     }
 
     fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
+        if on.is_some() && !self.pick.takes_tap() {
+            return;
+        }
         let was = self.pick.sel;
         let tapped = on.is_some();
         let again = match on {
