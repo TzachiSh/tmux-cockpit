@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel ([`HIDE_HEAD`], #278).
-use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
+use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -315,6 +315,7 @@ pub struct Hidden {
     pub reuse: Option<Reuse>,
     /// The answer a draft was made from (#2979).
     pub compose_back: Option<View>,
+    pub asides: Vec<Aside>,
 }
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
@@ -354,6 +355,10 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     });
     if let Some(b) = before {
         j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
+    }
+    if !a.asides.is_empty() {
+        let all = a.asides.iter().map(|x| json!([kind_out(x.kind), x.about, x.text]));
+        j["asides"] = all.collect();
     }
     if a.kept && run.is_some() {
         j["kept"] = json!(true);
@@ -405,6 +410,8 @@ pub struct Work<'a> {
     app: &'a App,
     /// The one-line box with text in it.
     typed: Option<&'a View>,
+    /// The words of the boxes that Esc left.
+    asides: &'a [Aside],
     /// The changes Claude found for a template (#3124), or those to a saved one.
     reuse: Option<&'a Reuse>,
     /// The answers typed for a template (#2923), and the view they are shown on.
@@ -449,6 +456,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let w = Work {
         app,
         typed,
+        asides: &app.asides,
         reuse,
         fill,
         draft,
@@ -456,7 +464,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         before,
         talk,
     };
-    let none = typed.is_none() && reuse.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
+    let none = typed.is_none() && app.asides.is_empty() && reuse.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
     (!none).then_some(w)
 }
 
@@ -467,6 +475,7 @@ pub fn left(app: &App) -> Option<Work<'_>> {
     (!used && app.other_words()).then_some(Work {
         app,
         typed: None,
+        asides: &[],
         reuse: None,
         fill: None,
         draft: &app.draft,
@@ -487,8 +496,9 @@ impl Work<'_> {
         let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
         let talk = self.run.as_ref().zip(self.talk);
         let talk = talk.map(|(r, v)| conversation(r, v)).unwrap_or_default();
-        let all = [boxed, &reuse, &fill, self.draft, &talk];
-        all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+        let asides = self.asides.iter().map(|a| a.text.as_str());
+        let all = [boxed].into_iter().chain(asides).chain([&reuse, &fill, self.draft, &talk]);
+        all.filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// The view the next panel opens on: the typed line, the changes or the draft, and the
@@ -538,6 +548,12 @@ impl Work<'_> {
             (edits, "changed template", "Esc until the list", "Esc until the list"),
             (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
+            (
+                self.typed.is_none() && !self.asides.is_empty(),
+                "typed line",
+                "^U in its box",
+                "^U in its box",
+            ),
             (!self.draft.is_empty(), "words", alone, beside),
             (self.talk.is_some(), "conversation", "Esc until the box", "Esc until the box"),
         ];
@@ -683,6 +699,20 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     r
 }
 
+fn kind_out(k: InputKind) -> &'static str {
+    match k {
+        InputKind::Other => "other",
+        InputKind::Explain => "explain",
+        InputKind::FollowUp => "followup",
+        InputKind::Change => "change",
+    }
+}
+
+fn kind_in(s: &str) -> Result<InputKind, String> {
+    let all = [InputKind::Other, InputKind::Explain, InputKind::FollowUp, InputKind::Change];
+    all.into_iter().find(|k| kind_out(*k) == s).ok_or("an unknown box".into())
+}
+
 fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
         // `under` gives none of these
@@ -708,13 +738,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
-            let name = match kind {
-                InputKind::Other => "other",
-                InputKind::Explain => "explain",
-                InputKind::FollowUp => "followup",
-                InputKind::Change => "change",
-            };
-            json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?})
+            json!({"v": "input", "kind": kind_out(*kind), "text": text, "cur": cur, "back": view_out(back)?})
         }
         View::Result { label, text, scroll } => json!({"v": "result", "label": label, "text": text, "scroll": scroll}),
         View::Steps { label, items, sel, done } => {
@@ -966,13 +990,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         },
         // a box opens from a question, the asks or an answer: never from a box
         "input" if !nested => {
-            let kind = match o.text("kind")?.as_str() {
-                "other" => InputKind::Other,
-                "explain" => InputKind::Explain,
-                "followup" => InputKind::FollowUp,
-                "change" => InputKind::Change,
-                _ => return Err("an unknown box".into()),
-            };
+            let kind = kind_in(&o.text("kind")?)?;
             let text = o.text("text")?;
             let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
@@ -1144,6 +1162,14 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
             _ => return Err("a draft made from no answer".into()),
         },
     };
+    let mut asides = vec![];
+    if o.0.contains_key("asides") {
+        for a in o.list("asides")? {
+            let [kind, about, words] = tuple(a)?;
+            let (kind, about, text) = (kind_in(&text(kind)?)?, text(about)?, text(words)?);
+            asides.push(Aside { kind, about, text });
+        }
+    }
     let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
@@ -1209,5 +1235,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         fill,
         reuse,
         compose_back,
+        asides,
     })
 }

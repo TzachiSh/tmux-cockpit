@@ -891,14 +891,16 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
                     _ => "your follow-up question".into(),
                 },
-                InputKind::Change => format!("Claude writes the text again. One paid call to {}.", app.asks()),
+                InputKind::Change => String::new(),
             };
-            b.head.extend(many(&title, w, "", label));
+            if !title.is_empty() {
+                b.head.extend(many(&title, w, "", label));
+            }
             b.head.push(plain(""));
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
-            b.footer = pills(&[(g.key_enter, "send"), ("F1", "keys"), ("esc", "back")]);
+            b.footer = pills(&[("Enter", "press"), ("F1", "keys"), ("esc", "back, words are kept")]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1574,13 +1576,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             quit,
         ],
         View::Input { back, .. } => vec![
-            s(ret, "send"),
+            s(ret, "press the button"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
             s("Del", "delete the char after"),
             s("F1", "this help"),
-            s("esc", &format!("back to {}", named(Some(back)))),
+            s("esc", &format!("back to {}, your words stay in the box", named(Some(back)))),
             s("^C", "close the panel"),
         ],
         View::Result { .. } => vec![

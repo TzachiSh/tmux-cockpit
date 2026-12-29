@@ -80,6 +80,12 @@ file and the answer to a private temp file for the paste.
   question it is "Back to the question". The lit one is what is likely to help: other
   words after a call that stopped at its budget or still asked, else the same ones again.
   Where no call can help, as with a wrong setting, "Go back" is the only button.
+- **A box of one line** takes your own answer to Claude, a question about the screen or the code, a
+  follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
+  it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
+  `Esc` goes back and leaves your words in the box, until you send or delete them or leave the
+  conversation they belong to. A panel that closes keeps them too. From the first question about code,
+  which has nothing to go back to, they go in the panel's own box.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
@@ -104,7 +110,8 @@ file and the answer to a private temp file for the paste.
 - "Change it" on a text or steps that Claude wrote opens a box, "What should
   change?". The text is under it, any `Assumed:` lines first. Enter sends your words
   with the text, one paid call, and the new text takes its place. That takes one of
-  the 3 questions, but a change is still sent when none are left. If Claude asks
+  the 3 questions, but a change is still sent when none are left. It can then take two calls, and the
+  line says so. If Claude asks
   something first, `esc` goes back to the box with your words, and from there to the
   text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
   without a call, "Edit it here" under More puts the text in the box.
@@ -1382,7 +1389,8 @@ pane brings it back, for a day.
   `Esc to the list drops it`, for an answer `conversation kept` and
   `Esc until the box drops it`, and for both words and an answer `words and conversation kept`
   and `^U drops the words, Esc until the box drops the conversation`. Words that are not
-  the text on screen go with `^U in the box`, and the text of a one-line box is a `typed line`. When a call was out it
+  the text on screen go with `^U in the box`, and the text of a one-line box is a `typed line`, which goes
+  with `^U in its box` once `Esc` has left it. When a call was out it
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
@@ -1430,12 +1438,13 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 9 of the panel's state file: a `cockpit-panel-state 9` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
-`busy_back` and `run`. Five more
+`busy_back` and `run`. Six more
 keys are there only when they say something: `kept`, when the History has the text of the run; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
-when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
+when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; `asides`, the words left in one-line boxes, each with
+the box's kind and the question it answers, or nothing; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run

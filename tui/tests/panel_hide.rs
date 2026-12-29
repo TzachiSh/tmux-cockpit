@@ -709,6 +709,27 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             assert_eq!(text, k.text, "{at}");
             assert_eq!(text.matches("my own words").count(), 1, "{at}: {text}");
             assert!(with.iter().all(|w| text.contains(w)), "{at}: {text}");
+            // Esc leaves the words in the box, for a panel opened later too
+            let View::Input { kind, .. } = b.view else { unreachable!() };
+            key(&mut b, KeyCode::Esc);
+            put(&d, &hide_body(&b, NOW).unwrap());
+            b = app("bash");
+            b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+            assert_eq!(work(&b).unwrap().text().matches("my own words").count(), 1, "{at}");
+            match kind {
+                InputKind::Change => act(&mut b, Do::Change),
+                InputKind::FollowUp => typ(&mut b, "f"),
+                InputKind::Explain => typ(&mut b, "5"),
+                InputKind::Other => {
+                    let n = b.run.as_ref().unwrap().options.len() + 1;
+                    typ(&mut b, &n.to_string());
+                }
+            }
+            assert!(
+                matches!(&b.view, View::Input { text, .. } if text == "my own words") && b.asides.is_empty(),
+                "{at}: {:?}",
+                b.view
+            );
             key(&mut b, KeyCode::Enter);
             assert_eq!(b.view, View::Busy, "{at}: it can be sent again");
             let turns = &b.run.as_ref().unwrap().turns;
