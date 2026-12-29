@@ -173,6 +173,8 @@ pub enum Look {
     Wake,
     /// the panel's sign is now this ([`crate::panel::app::App::sign`])
     Sign(&'static str),
+    /// the panel's view has this name and this fact now, for its pane's border ([`crate::panel::view::title`])
+    Title(String, String),
 }
 
 /// #3062: watches the pane `pane` of the panel in the pane `own`, for the panel's life. It tells the panel
@@ -204,6 +206,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
     });
     std::thread::spawn(move || {
         let (mut sign, mut copied) = ("", None);
+        let mut title: Option<(String, String)> = None;
         // the label and the gauge of this one pane, not of each pane in the listing
         let mine = |f: &str| format!("#{{?#{{==:#{{pane_id}},{pane}}},{f},}}");
         let fields = [
@@ -216,6 +219,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
         .join("\u{1f}");
         loop {
             let rows = crate::data::slot_listing("the panel's pane", &fields, '\u{1f}');
+            title = title.filter(|(name, fact)| !write_title(&own, name, fact));
             let done = rows.is_ok_and(|rows| {
                 let row = rows
                     .iter()
@@ -234,12 +238,26 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
                 unsafe { libc::raise(libc::SIGWINCH) };
                 return;
             }
-            if let Ok(Look::Sign(now)) = asked.recv_timeout(if done { LOOK } else { RETRY }) {
-                sign = now;
+            match asked.recv_timeout(if done && title.is_none() { LOOK } else { RETRY }) {
+                Ok(Look::Sign(now)) => sign = now,
+                Ok(Look::Title(name, fact)) => title = Some((name, fact)),
+                _ => {}
             }
         }
     });
     Some(ask)
+}
+
+/// The view's name and fact on the panel's own pane `own`, for its border: true when tmux took them. tmux
+/// reads a format in them, so each `#` is doubled. Never the pane's own title, which wakes the poller.
+fn write_title(own: &str, name: &str, fact: &str) -> bool {
+    let plain = |s: &str| crate::branch::semi_esc(crate::pick::clean(s).replace('#', "##"));
+    let (name, fact) = (plain(name), plain(fact));
+    let sets = [
+        ("@cockpit_panel_title", Some(name.as_str())),
+        ("@cockpit_panel_fact", Some(fact.as_str())),
+    ];
+    crate::data::tmux_write_said(&crate::data::twice_q(own, &sets)).is_ok()
 }
 
 /// `sign` on the panel's own pane and on the pane it is for, whose border and board row show it: true when

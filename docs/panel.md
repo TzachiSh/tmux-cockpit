@@ -199,7 +199,7 @@ keys and clicks work while it is open:
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. Your words are kept.
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
-  panel stays and says `closed` in its title. Nothing can be sent then, and what you typed goes to a
+  panel stays and says `Closed` in its title. Nothing can be sent then, and what you typed goes to a
   tmux buffer as the panel closes.
 - The tab shows the pane's name, its state and its `◔NN%`. A new name or a new gauge shows there within
   30 s.
@@ -270,7 +270,7 @@ row keeps the first columns that fit, and always the project of an earlier promp
 - "Change" opens [the template's places](#changing-a-saved-template).
 - "Open it" shows an earlier prompt as when it was written, so its buttons put, send, copy and edit it.
   `Esc` goes back to the list. An insert or a send goes to the pane the panel was opened on, also for an
-  entry of another project. The title then says which one, as `Your prompt ── from acme/api ── for work`.
+  entry of another project. The title then says which one, as `Your prompt from acme/api, for work`.
 - "What you asked" opens an entry whole: its project and window, the request, each question with your
   answer, and the text.
 - "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
@@ -829,8 +829,7 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   question. One question stays `Reply::Question`, parsed exactly as before. A
   reply with more than `parse::MAX_BATCH` (3) keeps the first 3: the prompt
   orders them most important first, so the first are the ones worth asking.
-- **The screen.** The title counts the questions, `Claude asks ── 2 of at most 3
-  questions`, those of a batch one by one. Each takes the same keys as a lone one. An answer
+- **The screen.** The title counts the questions, `Claude asks 2 of at most 3`, those of a batch one by one. Each takes the same keys as a lone one. An answer
   before the last shows the next question at once, with no call. After the
   last, every answer goes back in one call, as turns in order: question 1,
   answer 1, question 2, answer 2.
@@ -1196,24 +1195,26 @@ when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
-The panel draws a line above and below its text and no bars beside it: tmux draws the pane's
-border, and a drag over several lines would copy the bars (#3062).
+The panel has the frame of cockpit's other screens (`chrome::Shell`) and draws no border: tmux draws the
+pane's. The title is in that border, the view's name in bold and then the pane or a short fact. The panel writes both to
+its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
+so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
 
 At 40x12 (a phone in portrait), Steps:
 
 ```
-── Your commands in step… ─ 3-4 of 4 ▲2
-Run it yourself in a terminal: this pane
-runs Claude, not a shell.
+ Run it yourself in a terminal: this
+ pane runs Claude, not a shell.
 
-▎2 Build again
-     $ cargo build --release
-▸ Write it as a prompt      Copy
-  Put in pane               More ▾
-Sends your words and this pane's screen
-(3 lines, 0 secrets hidden) to sonnet.
-One paid call.
- Enter press  ←→ move  ? keys  esc back
+      $ git pull
+ ▎2 Build again
+      $ cargo build --release
+ ▸ Put in pane      Send now
+   Change it        More ▾
+ Puts the text in Claude's box and
+ comes back here. You press Enter there
+ to send it.
+ Enter put in pane  ←→ move  esc back
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
@@ -1235,8 +1236,9 @@ One paid call.
   question, drops the scroll.
 - **Tiles** drop their description under 50 columns of text and cut it with an
   ellipsis above. A long option or step note wraps under itself.
-- **The top border** gives the title way first, with an ellipsis, then drops the
-  indicator's arrows. The `N-M of T` count is never cut, only dropped whole.
+- **The border** gives way in this order: the path, the branch, then the title's second part, which is cut in
+  the middle and goes under 12 columns. The `N-M of T` count stands at the right end of the key line, where
+  the hints leave it room. It is never cut.
 
 ## The panel in tablet mode
 
@@ -1325,8 +1327,6 @@ In tablet mode:
 At 40x20, a phone in portrait, a send of two lines:
 
 ```
-── Send it ── to bash? ─────────────────
-
   rm -rf target
   make
 
@@ -1344,7 +1344,6 @@ at once.
 
 Nothing is sent.
 [ keys ] [ back ]
-────────────────────────────────────────
 ```
 
 **Copy, in both modes.** Copy on a Result copies it, on Steps the selected
