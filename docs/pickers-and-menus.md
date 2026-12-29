@@ -289,8 +289,8 @@ command. Ctrl and Alt chords are not letters.
 
 | key | does |
 |-----|------|
-| letters | add to the filter |
-| `⌫` `^U` | delete a letter / clear the filter |
+| letters | add to the search |
+| `⌫` `^U` | delete a letter / clear the search |
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
 | `↵` | print the selected row's key, exit 0 |
