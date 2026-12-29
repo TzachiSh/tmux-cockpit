@@ -497,7 +497,9 @@ drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection
 drag_in="if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' \"$drag_on\""
 tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' {
     $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
-tmux bind-key -n MouseDragEnd1Pane "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
+# A press on a link of the Claude toolbar may come here too, as below, and its release then opens the link.
+to_link='#{m/r:^cockpit:(used|accounts)$,#{mouse_hyperlink}}'
+tmux bind-key -n MouseDragEnd1Pane if-shell -F "$to_link" 'set-option -g @cockpit_link_press late' '\;' "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
 drag_out+=("$drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
   tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
@@ -512,18 +514,24 @@ done
 # that pane (#3238). It acts on the press, so a double click opens once, and the program in the pane gets
 # none of it. The address is only compared, as any program can print one. @cockpit_links tells the toolbar
 # that its links work, so it draws none while MouseDown1Pane is the user's.
-to_used='#{==:#{mouse_hyperlink},cockpit:used}' to_link='#{m/r:^cockpit:(used|accounts)$,#{mouse_hyperlink}}'
-tmux bind-key -n MouseUp1Pane if-shell -F "$to_link" '' 'select-pane -t= ; send-keys -M'
+# The rest of a click belongs to whoever took its press, which @cockpit_link_press says: taken, by
+# cockpit, or late, for one that tmux made a drag end. That one went to the program, so its release does too.
+pressed="#{?$to_link,#{@cockpit_link_press},}"
+opens="set-option -g @cockpit_link_press taken ; select-pane -t= ; switch-client -T cockpit ;
+    if-shell -F '#{==:#{mouse_hyperlink},cockpit:used}' 'send-keys -K u' 'send-keys -K y'"
+tmux set-option -gu @cockpit_link_press
+tmux bind-key -n MouseUp1Pane if-shell -F "#{==:$pressed,taken}" '' \
+    "select-pane -t= ; send-keys -M ; if-shell -F '#{==:$pressed,late}' { $opens }"
 tmux bind-key -n MouseUp1Border select-pane -t=
 if err='' && read_keys clicks root; then
     links=off
     for k in MouseDown1Pane SecondClick1Pane DoubleClick1Pane TripleClick1Pane; do
-        opens=''
-        [ "$k" != MouseDown1Pane ] || opens="select-pane -t= ; switch-client -T cockpit ; if-shell -F '$to_used' 'send-keys -K u' 'send-keys -K y'"
-        if free_key "$k"; then
-            tmux bind-key -N "$(cockpit_key_note clicks)" -n "$k" if-shell -F "$to_link" "$opens" "${REPLY:-send-keys -M}"
-            [ -z "$opens" ] || links=on
-        fi
+        free_key "$k" || continue
+        case "$k" in
+            MouseDown1Pane) links=on; ours=("$to_link" "$opens") ;;
+            *) ours=("#{==:$pressed,taken}" '') ;;
+        esac
+        tmux bind-key -N "$(cockpit_key_note clicks)" -n "$k" if-shell -F "${ours[@]}" "${REPLY:-send-keys -M}"
     done
     tmux set-option -g @cockpit_links "$links"
 else
