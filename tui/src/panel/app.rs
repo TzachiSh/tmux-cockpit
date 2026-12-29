@@ -1308,8 +1308,8 @@ impl App {
         } else {
             self.window(self.top.get());
         }
-        // a list that no button stands for is only picked from
-        let reads = self.rows().is_none_or(|(sel, all)| self.lights(i, sel, &all, Some(now)));
+        // the lit row of any other list opens something
+        let reads = self.rows().is_some_and(|(sel, all)| self.lights(i, sel, &all, Some(now)));
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
