@@ -1445,7 +1445,7 @@ template that is filled in, its file's text, what the window had for its own pla
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-It is read again after each step that goes to the pane too, by `--last ok:<verb>|failed:<why>`. The read is strict (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
@@ -1486,6 +1486,9 @@ now and gives each reason, at most five lines, over the text. The text is not lo
 A menu can also open after the text is in the pane and before its Enter. The Enter is then not
 pressed, the note says so, and a copy of the text is in a tmux buffer.
 
+Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
+end, and what you selected there is no longer selected. A review pasted into a pane does the same.
+
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.
 
@@ -1497,9 +1500,8 @@ answer Claude. The closing note says that the text is in the pane and that Enter
 names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted. A step that went in
 this way counts as done, and the panel's note says that Enter was not pressed.
 
-The text goes in only while tmux brackets the paste, as each line break is an Enter without that. tmux
-brackets none in a pane that is scrolled back, nor for a program that did not ask for it. There the
-send is refused as above, and the text is kept.
+The text goes in only when Claude asked tmux for bracketed pastes, as each line break is an Enter without
+that. Else the send is refused as above, and the text is kept.
 
 cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
 can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their

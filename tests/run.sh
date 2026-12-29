@@ -2772,6 +2772,8 @@ esac
 
 # group: deliver
 echo "== tmux-review --deliver: the composed review lands typed-but-unsent =="
+# in copy mode, where tmux brackets no paste, so each line of the review would run (#3229)
+"$TMUX_REAL" -L "$RDS" copy-mode -t "$AP"
 rundeliver "$AP" "$RDSTORE"
 # The paste reaches the pane's tty after the delivery returns: wait for its last line to show.
 until_cap "$RDS" "$AP" '*fix this*'
@@ -3996,6 +3998,21 @@ pn_gone "$PNB"
 is "#3198: a menu that opens between the paste and the Enter gets no Enter, and a buffer keeps the text" \
     "0|panel says hi" "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'got:')|$(
         "$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
+
+# #3229: in copy mode tmux brackets no paste, so a line break is an Enter, and a key goes to the mode. The
+# stand-in shows each byte it gets.
+printf '<text>line one\nline two</text>' > "$PND/reply"
+PNC=
+for key in Tab BTab; do
+    pn_menu_send "printf '\\033[?2004h'; stty raw -echo; cat -v; :"
+    "$TMUX_REAL" -L "$PN" copy-mode -t "$PNA"
+    [ "$key" = Tab ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$key"
+    pn_enter
+    pn_gone "$PNB" || PNC="$PNC the panel stays"
+    PNC="$PNC|$(until_cap "$PN" "$PNA" '*line two*' >/dev/null; "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -F line)"
+done
+is "#3229: two lines for a pane in copy mode come as one paste, with one Enter for Send now and none for Put in pane" \
+    '|^[[200~line one^Mline two^[[201~^M|^[[200~line one^Mline two^[[201~' "$PNC"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"
