@@ -195,6 +195,17 @@ pub struct Drag {
     letter: Option<usize>,
 }
 
+/// The box that a drag marks in, as the last frame drew it.
+#[derive(Clone, Copy, Debug)]
+pub struct BoxAt {
+    pub on: Rect,
+    /// The first of its rows on the screen.
+    pub first: usize,
+    /// Whether the window can show more of its rows above and below.
+    pub above: bool,
+    pub below: bool,
+}
+
 /// What a tap on a recorded hit rect does: the key the element stands for, or
 /// an entry chosen by its index (`Pick` also presses Enter on it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -792,8 +803,10 @@ pub struct App {
     pub drag: Option<Drag>,
     /// What is marked in the box of a view, as a range of its text.
     pub mark: Option<(std::mem::Discriminant<View>, Range<usize>)>,
-    /// Where the last frame drew the box that a drag marks in, and the first of its rows on the screen.
-    pub box_at: Cell<Option<(Rect, usize)>>,
+    /// Marked text was deleted in the box of this view, and only typing came since: the way back stays on screen.
+    undo: Option<std::mem::Discriminant<View>>,
+    /// Where the last frame drew the box that a drag marks in.
+    pub box_at: Cell<Option<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
     /// How often a press only showed a row.
@@ -884,6 +897,7 @@ impl App {
             wheeled: None,
             text_at: Cell::default(),
             mark: None,
+            undo: None,
             box_at: Cell::default(),
             drag: None,
             seen: Cell::new(true),
@@ -1740,22 +1754,23 @@ impl App {
 
     /// The offset in the box at `at`. Above or under the rows on screen it is in the next one there.
     fn letter_at(&self, at: (u16, u16)) -> Option<usize> {
-        let ((on, first), (text, cur)) = (self.box_at.get()?, self.typing()?);
+        let (b, (text, cur)) = (self.box_at.get()?, self.typing()?);
         let row = match at.1 {
-            y if y < on.y => first.saturating_sub(1),
-            y => first + usize::from(y.min(on.bottom()) - on.y),
+            y if y < b.on.y => b.first - usize::from(b.above),
+            y if y >= b.on.bottom() => b.first + usize::from(b.on.height) - usize::from(!b.below),
+            y => b.first + usize::from(y - b.on.y),
         };
-        let col = usize::from(at.0.saturating_sub(on.x));
-        Some(super::view::under(text, cur, on.width.into(), (row, col)))
+        let col = usize::from(at.0.saturating_sub(b.on.x));
+        Some(super::view::under(text, cur, b.on.width.into(), (row, col)))
     }
 
     /// The left button went down at `at`: in the box a drag from there marks, and the release puts the cursor.
     pub fn box_pressed(&mut self, at: (u16, u16)) -> bool {
-        let on = self.box_at.get().filter(|b| b.0.contains(at.into()) && !self.quit);
-        let Some((on, i)) = on.and_then(|b| Some((b.0, self.letter_at(at)?))) else {
+        let on = self.box_at.get().map(|b| b.on).filter(|on| on.contains(at.into()) && !self.quit);
+        let Some((on, i)) = on.zip(self.letter_at(at)) else {
             return false;
         };
-        (self.again, self.mark) = (None, None);
+        (self.again, self.mark, self.undo) = (None, None, None);
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
         self.drag = Some(Drag {
@@ -1785,9 +1800,12 @@ impl App {
 
     /// The mouse moved to `at` with the button down. One column along a row is a click that slipped.
     pub fn dragged(&mut self, at: (u16, u16)) {
-        if let Some(d) = &mut self.drag
-            && (d.to.is_some() || at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1)
-        {
+        let Some(d) = &self.drag else { return };
+        let moved = match d.letter {
+            Some(from) => self.letter_at(at).is_some_and(|i| i != from),
+            None => at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1,
+        };
+        if let Some(d) = self.drag.as_mut().filter(|d| moved || d.to.is_some()) {
             d.to = Some(at.1.clamp(d.on.y, d.on.bottom() - 1));
             if let Some(from) = d.letter {
                 self.mark_to(from, at);
@@ -1798,7 +1816,7 @@ impl App {
     /// Marks the box from the letter at `from` to the one at `at`, both in it. Past an edge of what is on
     /// screen the window moves by a row.
     fn mark_to(&mut self, from: usize, at: (u16, u16)) {
-        let Some((i, (on, _))) = self.letter_at(at).zip(self.box_at.get()) else {
+        let Some((i, b)) = self.letter_at(at).zip(self.box_at.get()) else {
             return;
         };
         let Some((text, _)) = self.typing() else { return };
@@ -1806,9 +1824,9 @@ impl App {
         // past the end of the text there is nothing to mark
         self.mark = (!r.is_empty()).then(|| (std::mem::discriminant(&self.view), r));
         let top = self.top.get();
-        if at.1 < on.y {
+        if b.above && at.1 < b.on.y {
             self.window(top.saturating_sub(1));
-        } else if at.1 >= on.bottom() {
+        } else if b.below && at.1 >= b.on.bottom() {
             self.window((top + 1).min(self.bottom));
         }
     }
@@ -1960,6 +1978,10 @@ impl App {
         }
         let marked = self.marked_text().map(|m| m.2).filter(|_| boxed);
         self.mark = None;
+        let puts = boxed && self.puts(k, ctrl);
+        if !puts && k.code != KeyCode::Backspace {
+            self.undo = None;
+        }
         if boxed && ctrl && k.code == KeyCode::Char('u') {
             return self.clear_box(k);
         }
@@ -1967,9 +1989,8 @@ impl App {
             match k.code {
                 KeyCode::Backspace | KeyCode::Delete => return self.cut_marked(r),
                 KeyCode::Char('w') if ctrl => return self.cut_marked(r),
-                // what is typed takes its place
-                KeyCode::Char(c) if !ctrl || c == 'j' => self.cut_marked(r),
-                KeyCode::Enter if !k.modifiers.is_empty() => self.cut_marked(r),
+                // what is typed takes its place, and a key that sends or moves leaves it
+                _ if puts => self.cut_marked(r),
                 _ => {}
             }
         }
@@ -2014,6 +2035,26 @@ impl App {
                 View::Steps { label, items, sel, done } => self.steps_key(k, label, items, sel, done),
                 _ => unreachable!("matched above"),
             },
+        }
+        self.keep_undo();
+    }
+
+    /// Whether `k` puts something into the box: [`edit`] says so. A bare Enter presses the lit button.
+    fn puts(&self, k: KeyEvent, ctrl: bool) -> bool {
+        let mut text = String::new();
+        edit(&mut text, &mut 0, k, ctrl, self.view == View::Compose);
+        !text.is_empty() && (k.code != KeyCode::Enter || !k.modifiers.is_empty())
+    }
+
+    /// Whether marked text was just deleted here, and [`App::undo`] is still on offer.
+    pub fn undoes(&self) -> bool {
+        self.undo == Some(std::mem::discriminant(&self.view))
+    }
+
+    /// Typing drops a note, but not the one that tells how the deleted text comes back.
+    fn keep_undo(&mut self) {
+        if self.undoes() && self.note.is_none() {
+            self.say(Level::Info, "deleted, ^Z brings it back");
         }
     }
 
@@ -2090,6 +2131,7 @@ impl App {
             *cur = r.start;
             text.drain(r).collect()
         });
+        self.undo = self.brings_back().then(|| std::mem::discriminant(&self.view));
     }
 
     /// Runs `f`, which takes text out of the box on screen and returns it. The box keeps it for `^Z` (#3251).
@@ -2149,7 +2191,7 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
-        if let Some((.., r)) = self.marked_text() {
+        if let Some((.., r)) = self.marked_text().filter(|_| !pasted(s, false).is_empty()) {
             self.cut_marked(r);
         }
         self.mark = None;
@@ -2157,6 +2199,7 @@ impl App {
             return;
         };
         self.cap_note(dropped);
+        self.keep_undo();
         self.typed();
     }
 

@@ -2,7 +2,7 @@
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
 use super::app::{
-    App, Asked, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
+    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
 };
 use super::envelope::{Flow, OutType};
 use super::input::Input;
@@ -550,6 +550,7 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
 fn clears(app: &App, g: &Glyphs, text: Option<&str>) -> (&'static str, &'static str) {
     match text {
         Some(_) if app.marked_text().is_some() => (g.key_bksp, "delete"),
+        Some(_) if app.undoes() => ("^Z", "bring back"),
         Some(t) if !t.is_empty() => ("^U", "clear"),
         Some(_) if app.brings_back() => ("^Z", "bring back"),
         _ => ("", ""),
@@ -1575,7 +1576,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Input { back, .. } => vec![
             s(ret, "press the button"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
-            s("^Z", "bring back what ^U deleted"),
+            s("a drag", "marks: a key deletes that or writes over it"),
+            s("^Z", "bring back what ^U or a mark deleted"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
             s("Del", "delete the char after"),
@@ -1993,7 +1995,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             height: (to - from) as u16,
             ..inner
         };
-        (at, from - s)
+        BoxAt {
+            on: at,
+            first: from - s,
+            above: from > s,
+            below: to < e,
+        }
     }));
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
@@ -2019,7 +2026,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..inner
         },
     );
-    if let (Some((at, first)), Some((text, cur, m))) = (app.box_at.get(), app.marked_text()) {
+    if let (Some(BoxAt { on: at, first, .. }), Some((text, cur, m))) = (app.box_at.get(), app.marked_text()) {
         let rows = laid(text, cur, w).0;
         for (y, stops) in (at.y..at.bottom()).zip(rows.iter().skip(first)) {
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
@@ -2370,7 +2377,8 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
         s("^J", "new line, as Alt+Enter does"),
         s(g.key_tab, "the next button, then the rows under them"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
-        s("^Z", "bring back what ^U deleted"),
+        s("a drag", "marks: a key deletes that or writes over it"),
+        s("^Z", "bring back what ^U or a mark deleted"),
         s(lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
         s(g.key_updown, "the row above, below"),
         s("Home End", "line start, end; ^A ^E too"),

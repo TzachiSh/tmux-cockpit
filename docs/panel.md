@@ -550,7 +550,9 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 - A drag in the box of your prompt or of a one-line question marks letters, over wrapped rows too. Past the
   first or last row on the screen the text scrolls a row for each move of the mouse, not while it is still.
   The release copies what is marked and puts the cursor at its end. `⌫`, `Del` and `^W` then
-  delete it, and what you type or paste takes its place. `^Z` brings it back. Any other key or a click ends the mark.
+  delete it, and what you type or paste takes its place. `^Z` brings it back at the cursor, and what you
+  typed over it stays. The note and the key line name `^Z` while you go on typing, until another key or a click. A key that
+  sends or moves ends the mark and leaves the text, and so does a click.
   A click puts the cursor where it is. The other boxes, such as the answers of a template, have no such mark yet.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
@@ -1216,7 +1218,7 @@ One paid call.
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
-  the help key stay, but in a box with text or a cleared one `^U` or `^Z` stays before the help key, so at
+  the help key stay, but in a box `^U`, `^Z` or, with text marked, `⌫` stays before the help key, so at
   44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
