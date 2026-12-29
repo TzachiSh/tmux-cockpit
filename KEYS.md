@@ -90,14 +90,14 @@ as numbered code highlighted by its extension or `#!` line; the keys are the
 same for both: `/` finds, `n` `N` move between matches, `e` opens the editor at
 the selection's end, or at the top line when there is none. `v` selects lines (a
 tap drops an anchor, a second tap or a drag ends it); the move keys and `n` `N`
-move its end. `?` asks about the selection, or the top line: the launcher opens
+move its end. `c` asks Claude about the selection, or the top line: the launcher opens
 the panel on the pane with the question box, and the viewer comes back after;
 the answer's `c` makes it a draft for the pane's agent. `a` adds the selection,
 or the whole file, to the pane's prompt basket, and `y` copies its reference
 (`src/x.rs:40-72`). In the panel's text box, the line under "Write prompt" names
 the refs. "More" has "File references", which lists them, and "Put my words in
 as they are", which sends your text with its refs after a confirm. `esc` clears
-the selection, then the matches, and `h` or `F1` lists the rest. See
+the selection, then the matches, and `?` or `F1` lists the rest. See
 [docs/panel.md](docs/panel.md#the-markdown-viewer) and [a code
 file](docs/panel.md#a-code-file).
 

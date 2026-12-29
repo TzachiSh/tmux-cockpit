@@ -1531,10 +1531,10 @@ or `ask <a> <b>` (#365), goes to stdout.
 | `n` `N` | the next and the previous match, round the end |
 | `v` | select lines from the top row's line. The move keys, `g` `G` and `n` `N` then move its end, and `v` again ends it |
 | a tap, a second tap | the first drops a selection's anchor, the second ends it there. A drag selects, a shift-click extends |
-| `?` | ask about the selection, or the top line: close with `ask <a> <b>` (#365) |
+| `c` | ask Claude about the selection, or the top line: close with `ask <a> <b>` (#365) |
 | `e` | close, and open the file in the editor at the selection's end, else the top row's source line |
 | `u` | show or hide link addresses (markdown) |
-| `h` `F1` | the keys |
+| `?` `F1` | the keys |
 | `q` `esc` `^C` | close; `esc` first clears the selection, then the matches, and `^C` closes from the find field too |
 
 - **What it draws.** Headings with their `#`s, paragraphs, emphasis, strong,
@@ -1564,7 +1564,7 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
-  the frame. `e` still opens it in the editor. Control and bidi characters, and
+  the window. `e` still opens it in the editor. Control and bidi characters, and
   U+2028 and U+2029, are dropped from everything drawn, the title included, as
   `pick` drops them.
 - **NO_COLOR and ascii.** Without colour, inline code keeps its backticks and
@@ -1579,7 +1579,7 @@ file is shown whole as code, with no markdown read into it, so a `# comment`
 or a `*ptr` is drawn as written:
 
 ```
-╭ view-sample.rs ──────────────────────────────────────────────────────────────╮
+┌─ view-sample.rs ─────────────────────────────────────────────────────────────┐
 │  5 /// Counts each word, ignoring case. "# not a heading", *not emphasis*.   │
 │  6 pub fn count(text: &str) -> HashMap<String, usize> {                      │
 │  7     let mut out = HashMap::new();                                         │
@@ -1611,12 +1611,12 @@ or a `*ptr` is drawn as written:
 
 `v`, or a tap on a line, starts a line selection. The move keys (or a second
 tap, or a drag) set its other end. The selected rows carry `▎` in the frame's
-padding column, and the footer says which lines an ask would take
-(`6-12 · 7 lines`). The hints there are taps too. `?` closes the viewer with
+padding column, and the key line says which lines an ask would take
+(`6-12 · 7 lines`). The hints there are taps too. `c` closes the viewer with
 `ask <a> <b>`, the selection's lines (or the top line's), widened to the end of
 the last markdown block it touches with blank lines off the end. Only a launcher
-that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `? ask`
-offered: without it `?` leaves a note and the viewer stays, so a launcher that
+that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `c ask`
+offered: without it `c` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
