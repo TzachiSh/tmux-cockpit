@@ -83,7 +83,7 @@ older than `TUI_MIN` is refused before the picker opens, as `tm -r <save>` is.
 `tm` tells the picker what of tmux-resurrect's the server has, and the picker warns as `tm -r`
 does. With no server there is nothing to tell it yet, and the restore says so once it has
 started one. The menu's `Layouts…` row (`prefix + a l`) opens the same picker in a popup, and
-the board's `L` in the board's popup. There a refusal waits for a key, so its line is not lost
+the board's `L` in the board's popup. There a refusal waits for `Esc`, `q` or a tap, so its line is not lost
 as the popup closes. A stale binary's line goes to the client's status line, as in the sessions
 popup.
 
