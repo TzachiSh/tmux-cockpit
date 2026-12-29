@@ -328,7 +328,19 @@ pub enum View {
         line: String,
         /// One line on what to do about it, when the failure is a known one.
         hint: Option<String>,
+        cure: Cure,
     },
+}
+
+/// What may help after a call with no answer: the button that is lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cure {
+    /// The same words again.
+    Again,
+    /// Other words, as the same ones are likely to end the same way.
+    Words,
+    /// Nothing here: no call can be made.
+    Elsewhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,16 +456,23 @@ impl Run {
         (k, k + self.ahead.len())
     }
 
-    /// What an answer to the question on screen costs. A write that asks with no questions left makes
-    /// one more call by itself ([`App::write_now`]).
-    pub fn cost(&self) -> &'static str {
-        let (last, write) = (self.rounds >= self.max, matches!(self.flow, Flow::Write { .. }));
-        match (self.ahead.is_empty(), last, write) {
-            (false, _, true) => "An answer sends nothing yet. g is one paid call, or two if Claude still asks.",
-            (false, _, false) => "An answer sends nothing yet. g is one paid call.",
-            (true, true, true) => "One paid call, or two if Claude still asks.",
-            (true, false, true) => "One paid call. With g two, if Claude still asks.",
-            (true, _, false) => crate::buttons::COST,
+    /// What the next call costs, with a guess when it is one. A write that asks with no questions left
+    /// makes one more by itself, once ([`App::write_now`]).
+    pub fn cost(&self, guess: bool) -> &'static str {
+        let told = self.turns.last().is_some_and(|t| t.text.ends_with(WRITE_NOW));
+        let last = guess || self.rounds >= self.max;
+        if last && !told && matches!(self.flow, Flow::Write { .. }) {
+            buttons::COST_TWO
+        } else {
+            buttons::COST
+        }
+    }
+
+    /// The person's words that the call is about.
+    pub fn words(&self) -> &str {
+        match &self.flow {
+            Flow::Write { draft, .. } | Flow::Fix { draft } => draft,
+            _ => self.log.iter().rfind(|(you, _)| *you).map_or("", |(_, t)| t),
         }
     }
 }
@@ -521,6 +540,12 @@ pub enum Do {
     Templates,
     Earlier,
     Ask,
+    /// Ends the call that is out.
+    Cancel,
+    /// Makes the call that got no answer once more.
+    Retry,
+    /// Back to where that call came from.
+    Return,
 }
 
 /// How many templates and earlier prompts there are, or why that is not known.
@@ -1140,7 +1165,14 @@ impl App {
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
-            View::Question { sel, .. } => *sel = i,
+            View::Question { sel, .. } => {
+                let run = self.run.as_ref();
+                let pays = run.is_some_and(|r| i == r.options.len() + 1 || i < r.options.len() && r.ahead.is_empty());
+                // the first tap on a row that pays only selects it, so its line is read
+                if std::mem::replace(sel, i) != i && pays {
+                    return self.wait.guard_taps(now);
+                }
+            }
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
                 None => return,
@@ -1247,9 +1279,8 @@ impl App {
     /// must not answer the next screen too, so it waits as Enter does.
     fn calls(&self, k: KeyEvent) -> bool {
         match self.view {
-            View::Question { .. } => matches!(k.code, KeyCode::Char('1'..='4' | 'g')),
+            View::Question { .. } => matches!(k.code, KeyCode::Char('1'..='9')),
             View::ExplainAsk { .. } => matches!(k.code, KeyCode::Char('1'..='4')),
-            View::Error { .. } => k.code == KeyCode::Char('r'),
             _ => false,
         }
     }
@@ -1498,7 +1529,6 @@ impl App {
             (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
             (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
-            (View::Question { .. }, KeyCode::Char('o' | 'g') | KeyCode::Backspace) => false,
             (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
             _ => true,
         }
@@ -1529,11 +1559,19 @@ impl App {
     /// drops it, unless the move itself said something.
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
         if std::mem::discriminant(&self.view) != was {
-            self.lit = self.boxes().map_or(0, Boxes::lit);
+            self.lit = self.first_lit();
             self.count_rows();
             if self.said == said {
                 self.note = None;
             }
+        }
+    }
+
+    /// The lit button of a screen that comes up. While a call is out none is: an Enter must not end it.
+    fn first_lit(&self) -> usize {
+        match self.view {
+            View::Busy | View::Error { cure: Cure::Words, .. } => 1,
+            _ => self.boxes().map_or(0, Boxes::lit),
         }
     }
 
@@ -1657,11 +1695,14 @@ impl App {
                 KeyCode::Esc => self.view = View::Name,
                 _ => {}
             },
-            View::Busy => {
-                if k.code == KeyCode::Esc {
-                    self.cancel();
+            View::Busy | View::Error { .. } => match k.code {
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                    self.row_key(k.code, self.view.clone());
                 }
-            }
+                KeyCode::Esc if self.view == View::Busy => self.cancel(),
+                KeyCode::Esc => self.no_answer(),
+                _ => {}
+            },
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
             View::ExplainAsk { sel } => self.explain_ask_key(k, *sel),
             View::Answer { scroll } => self.answer_key(k, *scroll),
@@ -1681,13 +1722,6 @@ impl App {
                     _ => unreachable!("matched above"),
                 }
             }
-            View::Error { .. } => match k.code {
-                KeyCode::Char('r') => self.retry(),
-                KeyCode::Esc => {
-                    self.no_answer();
-                }
-                _ => {}
-            },
         }
     }
 
@@ -2355,7 +2389,6 @@ impl App {
                 let line = self.failed(&f);
                 // its own limit is not @cockpit_panel_timeout, which a timeout's advice names
                 let advice = hint(&f).filter(|_| !matches!(f, Fail::Timeout));
-                let advice = advice.map(|h| h.replace("r retries", "the lit button tries again"));
                 Some(advice.map_or(line.clone(), |h| format!("{line}; {h}")))
             }
         };
@@ -3151,12 +3184,37 @@ impl App {
                 };
                 ("Make it a place", format!("{how} {then}"))
             }
+            Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
+            Do::Cancel => (
+                "Cancel",
+                "Tab and then Enter cancels, and so does Esc. The call may be paid already.".into(),
+            ),
+            Do::Retry => {
+                let (qa, cost) = self.run.as_ref().map_or((false, ""), |r| (r.flow.is_qa(), r.cost(false)));
+                let what = if qa { "question" } else { "words" };
+                (
+                    "Try again",
+                    paid((format!("Sends the same {what} to {} again. {cost}", self.asks()), cost.into())),
+                )
+            }
+            Do::Return => {
+                let back = self.busy_back.as_ref();
+                let name = match back {
+                    _ if matches!(view, View::Error { cure: Cure::Elsewhere, .. }) => "Go back",
+                    None | Some(View::Compose | View::Input { kind: InputKind::Change, .. }) => "Change my words",
+                    Some(View::Input { kind: InputKind::Other, .. }) => "Change my answer",
+                    Some(View::Input { .. }) => "Change my question",
+                    Some(View::Question { .. }) => "Back to the question",
+                    _ => "Go back",
+                };
+                (name, format!("Goes back to {}. Nothing is sent.", super::view::named(back)))
+            }
             Do::More => {
                 let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('.')).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let paid = matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse);
+        let paid = matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry);
         let opens = act == Do::More;
         Button {
             act,
@@ -3224,6 +3282,9 @@ impl App {
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
             View::Compose if self.history.is_some() => &[Do::Write, Do::More, Do::Templates, Do::Earlier, Do::Ask],
             View::Compose => &[Do::Write, Do::More, Do::Templates, Do::Ask],
+            View::Busy => &[Do::Cancel],
+            View::Error { cure: Cure::Elsewhere, .. } => &[Do::Return],
+            View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
         };
         row.iter().map(|act| self.button(*act, view)).collect()
@@ -3424,6 +3485,9 @@ impl App {
                 }
             }
             Do::Edit => self.edit_here(text),
+            Do::Cancel => self.cancel(),
+            Do::Retry => self.retry(),
+            Do::Return => self.no_answer(),
             Do::Write => self.write(),
             Do::Fix => self.fix(),
             Do::AsIs if self.draft.trim().is_empty() => self.say(Level::Warn, "type something first"),
@@ -3576,12 +3640,12 @@ impl App {
         {
             // the line above names the cap; this says what to do about it
             return Some(match flow {
-                Flow::Explain => "reading the folder caps each call: r retries".into(),
-                Flow::Ask(_) => "no setting changes a question's limits: r retries, or esc and ask for less at once".into(),
-                _ => "explore caps each call: r retries, or esc back to the box, where More turns it off".into(),
+                Flow::Explain => "Reading the folder caps each call.".into(),
+                Flow::Ask(_) => "No setting changes a question's limits. Ask for less at once.".into(),
+                _ => "\"Read the project files first\" caps each call. More in the box turns it off.".into(),
             });
         }
-        let timeout = matches!(f, Fail::Timeout).then_some("r retries; a higher @cockpit_panel_timeout gives the next panel longer");
+        let timeout = matches!(f, Fail::Timeout).then_some("A higher @cockpit_panel_timeout gives the next panel longer.");
         timeout.or_else(|| hint(f)).map(String::from)
     }
 
@@ -3669,6 +3733,7 @@ impl App {
     fn busy(&mut self, back: View) {
         self.busy_back = Some(back);
         self.view = View::Busy;
+        self.lit = self.first_lit();
         self.pending = true;
         self.note = None;
         self.building = None;
@@ -3903,16 +3968,14 @@ impl App {
                 self.building = None;
                 self.pending = false;
                 crate::out::err_line(format_args!("cockpit-tui: {line}"));
-                self.view = View::Error { line, hint: None };
-                return;
+                return self.fault(line, None, Cure::Again);
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.building = None;
                 self.pending = false;
                 crate::out::err_line("cockpit-tui: the request's envelope was not built");
                 let line = "the request could not be built".to_string();
-                self.view = View::Error { line, hint: None };
-                return;
+                return self.fault(line, None, Cure::Again);
             }
         };
         self.pending = false;
@@ -4187,16 +4250,29 @@ impl App {
         self.req = None;
         self.started = None;
         if self.asks_reuse() {
+            self.lit = 0;
             return self.reuse_reply(a);
         }
+        self.replied(a);
+        self.lit = self.first_lit();
+    }
+
+    /// The call got no answer, and `cure` says which button is lit.
+    fn fault(&mut self, line: String, hint: Option<String>, cure: Cure) {
+        self.view = View::Error { line, hint, cure };
+        self.lit = self.first_lit();
+    }
+
+    fn replied(&mut self, a: Result<String, Fail>) {
         let out = match a {
             Ok(o) => o,
             Err(f) => {
-                self.view = View::Error {
-                    line: self.failed(&f),
-                    hint: self.fail_hint(&f),
+                let cure = match f {
+                    Fail::Setting(_) | Fail::Unread(_) => Cure::Elsewhere,
+                    Fail::Budget { .. } => Cure::Words,
+                    _ => Cure::Again,
                 };
-                return;
+                return self.fault(self.failed(&f), self.fail_hint(&f), cure);
             }
         };
         let Some(r) = self.run.as_mut() else { return };
@@ -4293,10 +4369,8 @@ impl App {
                 if let Some(r) = self.run.as_mut() {
                     (r.pending_turn, r.guessed_from) = (carried.pending, carried.from);
                 }
-                self.view = View::Error {
-                    line: "file edits are not supported in the panel".into(),
-                    hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
-                };
+                let hint = "Ask for a prompt or a command instead.";
+                self.fault("the panel can't take file edits".into(), Some(hint.into()), Cure::Words);
             }
         }
         // #2900: a written text or a fix has come back, so the draft it was asked from is no longer
@@ -4326,11 +4400,8 @@ impl App {
         let write = matches!(r.flow, Flow::Write { .. });
         let last = r.turns.last_mut().filter(|t| t.role == Role::User && pending);
         if !write || last.as_ref().is_some_and(|t| t.text.ends_with(WRITE_NOW)) {
-            self.view = View::Error {
-                line: format!("no questions left, and Claude still asks: {text}"),
-                hint: Some("esc goes back; put what it asks in your request and write again".into()),
-            };
-            return;
+            let line = format!("Claude has no questions left and still asks: {text}");
+            return self.fault(line, Some("Put the answer in your words.".into()), Cure::Words);
         }
         crate::out::err_line("cockpit-tui: a write asked with no questions left, retrying once");
         // into the turn in flight, so a cancel drops the answer with it
@@ -4490,7 +4561,7 @@ impl App {
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 self.view = View::Question {
-                    sel: (sel + 1).min(n.saturating_sub(1)),
+                    sel: (sel + 1).min(n + 1),
                     scroll: None,
                 }
             }
@@ -4504,17 +4575,26 @@ impl App {
                 let scroll = scroll.map(|s| s + page).filter(|&s| s < self.bottom);
                 self.view = View::Question { sel, scroll }
             }
-            KeyCode::Char(c @ '1'..='4') if (c as usize - '1' as usize) < n => self.pick_option(c as usize - '1' as usize),
-            KeyCode::Enter if n > 0 => self.pick_option(sel.min(n - 1)),
-            KeyCode::Char('o') | KeyCode::Enter => {
+            KeyCode::Char(c @ '1'..='9') => self.answer_row(c as usize - '1' as usize, n),
+            KeyCode::Enter => self.answer_row(sel, n),
+            KeyCode::Esc => self.back(),
+            _ => {}
+        }
+    }
+
+    /// Row `i` of a question with `n` options: an option, the person's own answer, or a guess.
+    fn answer_row(&mut self, i: usize, n: usize) {
+        match i {
+            _ if i < n => self.pick_option(i),
+            _ if i == n => {
                 self.view = View::Input {
                     kind: InputKind::Other,
                     text: String::new(),
                     cur: 0,
-                    back: Box::new(View::Question { sel, scroll: None }),
+                    back: Box::new(View::Question { sel: i, scroll: None }),
                 }
             }
-            KeyCode::Char('g') => {
+            _ if i == n + 1 => {
                 if let Some(r) = self.run.as_mut() {
                     r.guessed_from = Some(r.rounds);
                     r.rounds = r.max;
@@ -4532,10 +4612,34 @@ impl App {
                 }
                 self.send(BEST_GUESS.into(), View::Question { sel: 0, scroll: None });
             }
-            KeyCode::Backspace | KeyCode::Left => self.back(),
-            KeyCode::Esc => self.leave(),
             _ => {}
         }
+    }
+
+    /// What row `i` of the question on screen does and costs, whole and in few words.
+    pub fn answers(&self, i: usize) -> (String, &'static str) {
+        let Some(r) = &self.run else { return (String::new(), "") };
+        let more = match r.ahead.len() {
+            1 => "1 more question".into(),
+            n => format!("{n} more questions"),
+        };
+        let n = r.options.len();
+        match (r.ahead.is_empty(), i) {
+            (_, i) if i == n => ("Opens a box for your answer. Nothing is sent yet.".into(), "Nothing is sent yet."),
+            (true, i) if i < n => (format!("Answers and sends it to {}. {}", r.model, r.cost(false)), r.cost(false)),
+            (false, i) if i < n => (format!("Answers this one. Nothing is sent yet, {more}."), "Nothing is sent yet."),
+            (true, _) => (format!("Sends that to {}. {}", r.model, r.cost(true)), r.cost(true)),
+            (false, _) => (
+                format!("Claude decides this and {more}. Sends that to {}. {}", r.model, r.cost(true)),
+                r.cost(true),
+            ),
+        }
+    }
+
+    /// Whether Esc on a question goes to one before it.
+    pub fn asked_before(&self) -> bool {
+        let old = self.before.as_ref().map_or(0, |b| b.run.qstack.len());
+        self.run.as_ref().is_some_and(|r| r.qstack.len() > old + 1)
     }
 
     fn pick_option(&mut self, i: usize) {
@@ -4960,17 +5064,17 @@ fn line_hazard(n: usize, cmd: &str) -> bool {
 pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
         Fail::Timeout | Fail::Budget { .. } => return None,
-        Fail::Setting(_) => return Some("a changed setting counts when you open the panel again"),
-        Fail::Unread(_) => return Some("close the panel and open it again"),
+        Fail::Setting(_) => return Some("A changed setting counts when you open the panel again."),
+        Fail::Unread(_) => return Some("Close the panel and open it again."),
         Fail::Failed(t) => t.to_ascii_lowercase(),
     };
     let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));
     if has(&["not logged in", "/login", "invalid api key", "authentication", "oauth"]) {
-        Some("log in: run claude in a terminal and use /login, then r retries")
+        Some("Run claude in a terminal and use /login, then try again.")
     } else if has(&["rate limit", "rate_limit", "usage limit", "429", "overloaded"]) {
-        Some("a usage or rate limit: wait a minute, then r retries")
+        Some("A usage or rate limit. Wait a minute and try again.")
     } else if !t.starts_with("cannot write") && t.contains("(os error 2)") {
-        Some("claude is not installed here: install Claude Code, or set COCKPIT_CLAUDE to its path")
+        Some("Claude is not installed here. Install Claude Code, or set COCKPIT_CLAUDE to its path.")
     } else {
         None
     }

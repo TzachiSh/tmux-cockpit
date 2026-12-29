@@ -701,6 +701,7 @@ fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
         // `under` gives none of these
         View::Busy
+        | View::Error { .. }
         | View::More { .. }
         | View::Delete { .. }
         | View::Confirm { .. }
@@ -740,7 +741,6 @@ fn view_out(v: &View) -> Option<Value> {
         }
         View::ExplainAsk { sel } => json!({"v": "explainask", "sel": sel}),
         View::Answer { scroll, .. } => json!({"v": "answer", "scroll": scroll}),
-        View::Error { line, hint } => json!({"v": "error", "line": line, "hint": hint}),
     })
 }
 
@@ -1021,10 +1021,6 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         }
         "explainask" => View::ExplainAsk { sel: o.num("sel")? },
         "answer" => View::Answer { scroll: o.num("scroll")? },
-        "error" => View::Error {
-            line: o.text("line")?,
-            hint: o.opt_text("hint")?,
-        },
         x => return Err(format!("an unknown view {x}")),
     };
     o.done()?;
@@ -1201,7 +1197,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     }
     // the question and the answer are drawn from the run
     match (&view, &run) {
-        (View::Question { sel, .. }, Some(r)) if *sel < r.options.len().max(1) => {}
+        (View::Question { sel, .. }, Some(r)) if *sel < r.options.len() + 2 => {}
         (View::Answer { .. }, Some(_)) => {}
         (View::Question { .. } | View::Answer { .. }, _) => return Err("a view with no run to show".into()),
         // a change is one more round of a write

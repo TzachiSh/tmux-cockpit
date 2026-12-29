@@ -2,7 +2,7 @@
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
 use super::app::{
-    App, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
+    App, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
 };
 use super::envelope::{Flow, OutType};
 use super::request::Call;
@@ -226,6 +226,29 @@ fn read(app: &App, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
         *kept = (w, text.into(), wrap(&text.replace('\t', "    "), w));
     }
     kept.2.iter().map(|l| styled(l.clone(), st)).collect()
+}
+
+/// The person's words over a wait or a failure, the end of a long text only counted: what the screen
+/// says of the call stays on it.
+fn own(app: &App, g: &Glyphs, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    let mut lines = read(app, text, w, st);
+    if lines.len() > 6 {
+        let n = lines.len() - 5;
+        lines.truncate(5);
+        lines.push(styled(format!("  {} {n} more lines", g.ellipsis), st));
+    }
+    lines
+}
+
+/// The line under a question: what its selected row does and costs.
+fn answers(app: &App, th: &Theme, sel: usize, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
+    let (whole, few) = app.answers(sel);
+    let line = |t: &str| many(t, w, "", Style::new().fg(th.meta));
+    let said = line(&whole);
+    if text + 1 + said.len() <= room {
+        return [vec![plain("")], said].concat();
+    }
+    if said.len() <= room / 3 { said } else { line(few) }
 }
 
 /// [`many`] for text that may hold fenced code (#282): the rows are the same,
@@ -771,56 +794,39 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             ));
             b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
-        View::Busy if app.asks_reuse() => {
-            b.head.push(plain(""));
-            if let Some(r) = &app.reuse {
-                b.lines = read(app, &r.text, w, value);
-            }
-            // the wait's line stays on screen under a long text
-            if b.lines.len() > 6 {
-                let n = b.lines.len() - 5;
-                b.lines.truncate(5);
-                b.lines.push(styled(format!("  {} {n} more lines", g.ellipsis), meta));
-            }
-            b.lines.push(plain(""));
-            let spin = g.spin[(tick as usize) % g.spin.len()];
-            let secs = (tick / 10, app.timeout.as_secs());
-            let what = format!(
-                "{spin} {} reads your text, {} s. It stops by itself at {} s.",
-                app.reuse_model(),
-                secs.0,
-                secs.1
-            );
-            b.lines.extend(many(&what, w, "", Style::new().fg(th.running)));
-            b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
-            b.footer = pills(&[help, ("esc", "cancel")]);
-        }
         View::Busy => {
-            let frames = g.spin;
-            let (model, why) = run.map_or(("", ""), |r| (r.model.as_str(), r.why.as_str()));
-            let (what, flow) = match run.map(|r| &r.flow) {
-                Some(f @ Flow::Write { out, .. }) if app.explores(f) => (
-                    "reading the folder, then writing",
-                    format!("to write {}, explore first", what(*out)),
-                ),
-                Some(Flow::Write { out, .. }) => ("writing", format!("to write {}", what(*out))),
-                Some(Flow::Fix { .. }) => ("fixing the spelling", "fix spelling".into()),
-                Some(Flow::Ask(a)) => ("reading the code", format!("ask about {}", a.at)),
-                Some(f @ Flow::Explain) if app.explores(f) => ("reading the folder", "explain".into()),
-                _ => ("reading the screen", "explain".into()),
+            let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
+            let (model, words) = match (reuse, run) {
+                (Some(r), _) => (app.reuse_model(), r.text.as_str()),
+                (_, r) => r.map_or_else(Default::default, |r| (r.model.clone(), r.words())),
             };
-            let spin = frames[(tick as usize) % frames.len()];
-            b.lines.extend(many(
-                &format!("{spin} {what} {d} {model} {d} {}s", tick / 10),
-                w,
-                "",
-                Style::new().fg(th.running),
-            ));
+            b.lines = own(app, g, words, w, value);
+            b.lines.push(plain(""));
+            let does = match run.map(|r| &r.flow) {
+                _ if reuse.is_some() => "reading your text",
+                Some(f @ Flow::Write { .. }) if app.explores(f) => "reading the folder, then writing",
+                Some(Flow::Write { .. }) => "writing",
+                Some(Flow::Fix { .. }) => "fixing the spelling",
+                Some(Flow::Ask(_)) => "reading the code",
+                Some(f @ Flow::Explain) if app.explores(f) => "reading the folder",
+                _ => "reading the screen",
+            };
+            let spin = g.spin[(tick as usize) % g.spin.len()];
+            let mut line = format!("{spin} {model} is {does}, {} s.", tick / 10);
+            if !app.timeout.is_zero() {
+                line.push_str(&format!(" It stops by itself at {} s.", app.timeout.as_secs()));
+            }
+            b.lines.extend(many(&line, w, "", Style::new().fg(th.running)));
+            b.more = true;
+            b.footer = pills(&[help, ("esc", "cancel")]);
+            if reuse.is_some() {
+                b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
+                return b;
+            }
             // one row, however long the model's argument is: the tool's name and the path's end stay
             if let Some(now) = app.busy_now() {
                 b.lines.push(styled(g.trunc_middle(&now, w), meta));
             }
-            b.lines.push(plain(""));
             // split as the envelope counted it (#964): a write's path is the screen's (#937),
             // and only a write sends the repo block. An Ask sends its code, never the
             // screen (#965): the envelope counts the code's keys where a write's block goes.
@@ -848,38 +854,26 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     format!("screen {} lines, {screen} hidden{talk}{block}", app.screen_lines())
                 }
             };
-            let sent = format!("sent: {sent} {d} {flow}");
-            b.lines.extend(many(&sent, w, "", meta));
-            b.lines.extend(many(&format!("model {model}: {why}"), w, "", meta));
-            if !app.timeout.is_zero() {
-                b.lines.push(styled(format!("times out at {} s", app.timeout.as_secs()), meta));
-            }
-            // tick is tenths of a second, so 300 is 30 s
-            if tick >= 300 {
-                b.lines
-                    .push(styled(format!("still working{}", th.g.ellipsis), Style::new().fg(th.needs)));
-            }
-            b.more = true;
-            b.footer = pills(&[help, ("esc", "cancel")]);
+            b.lines.extend(many(&format!("Sent: {sent}."), w, "", meta));
         }
         View::Question { sel, .. } => {
             let Some(r) = run else { return b };
-            let (k, n) = r.place();
-            let rows: Vec<crate::chrome::Row> = r
-                .options
-                .iter()
-                .map(|o| crate::chrome::Row {
-                    label: o.label.clone(),
+            let fixed = ["Something else: type it", "You decide, and say what you assumed"];
+            let all = r.options.iter().map(|o| (o.label.as_str(), o.recommended));
+            let rows: Vec<crate::chrome::Row> = all
+                .chain(fixed.map(|x| (x, false)))
+                .map(|(label, best)| crate::chrome::Row {
+                    label: label.to_string(),
                     note: String::new(),
-                    mark: if o.recommended { star } else { " " }.to_string(),
-                    badge: None,
+                    mark: " ".to_string(),
+                    badge: best.then(|| "(Claude suggests this)".to_string()),
                     meta: vec![],
                     bar: vec![],
                     bar_full: 0,
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (k, n), &rows, *sel, w, w - tw);
+            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
             for (i, rows) in options.into_iter().enumerate() {
@@ -888,26 +882,9 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     b.sel = Some(t);
                 }
             }
-            if r.options.is_empty() {
-                b.lines.extend(many("no options: o types your answer", w, "", meta));
-            }
-            b.lines.push(plain(""));
-            let left = match n {
-                1 => format!("question {} of at most {}", r.rounds, r.max),
-                _ => format!("{} of at most {} questions asked", r.rounds, r.max),
-            };
-            b.lines.extend(many(&left, w, "", meta));
-            b.lines.extend(many(r.cost(), w, "", meta));
             b.count = true;
-            let n = digits(r.options.len().min(4));
-            b.footer = pills(&[
-                (&n, "pick"),
-                ("o", "other"),
-                ("g", "best guess"),
-                (g.key_bksp, "back"),
-                help,
-                ("esc", &back),
-            ]);
+            let esc = if app.asked_before() { "the question before" } else { &back };
+            b.footer = pills(&[(&digits(rows.len()), "answer"), (g.key_updown, "move"), help, ("esc", esc)]);
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
@@ -1423,14 +1400,15 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 pills(&[("y", yes), ("c", "copy"), help, ("esc", "back")])
             };
         }
-        View::Error { line, hint } => {
+        View::Error { line, hint, .. } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
             if let Some(h) = hint {
-                b.lines.push(plain(""));
                 b.lines.extend(many(h, w, "", value));
             }
+            b.lines.push(plain(""));
+            b.lines.extend(own(app, g, run.map_or("", |r| r.words()), w, meta));
             b.more = true;
-            b.footer = pills(&[("r", "retry"), help, ("esc", "back")]);
+            b.footer = row_hints(g.key_sides, &[]);
         }
     }
     if matches!(app.view, View::Answer { .. }) {
@@ -1485,6 +1463,23 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
         // the name in the title is the file's, also when another one is typed
+        View::Busy => match app.run.as_ref().map(|r| &r.flow) {
+            Some(Flow::Write { out, .. }) => format!("Writing {}", what(*out)),
+            Some(Flow::Fix { .. }) => "Fixing your spelling".into(),
+            Some(Flow::Ask(_)) => "Reading the code".into(),
+            Some(f) if app.explores(f) => "Reading the folder".into(),
+            _ => "Reading the screen".into(),
+        },
+        View::Question { .. } => {
+            let r = app.run.as_ref()?;
+            return Some(match r.max {
+                1 => "Claude asks".into(),
+                n => format!("Claude asks {rule} {} of at most {n} questions", r.rounds - r.ahead.len().min(r.rounds)),
+            });
+        }
+        View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
+        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => return Some("No answer".into()),
+        View::Error { .. } => return Some(format!("No answer {rule} your words are kept")),
         View::Reuse { .. } if app.edits().is_some() => return Some(format!("{} {rule} change the template", app.edits()?.name)),
         View::Change if app.edits().is_some() => return Some(format!("{} {rule} one place", app.edits()?.name)),
         View::Name if app.edits().is_some() => return Some(format!("{} {rule} save it", app.edits()?.name)),
@@ -1527,7 +1522,7 @@ fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
-fn named(v: Option<&View>) -> &'static str {
+pub(super) fn named(v: Option<&View>) -> &'static str {
     match v {
         None | Some(View::Compose) => "the box",
         Some(View::Question { .. }) => "the question",
@@ -1569,6 +1564,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel; what you typed is kept"),
         ],
         View::Busy => vec![
+            row[0].clone(),
+            row[2].clone(),
             help,
             s("esc", &format!("cancel, back to {}", named(app.busy_back.as_ref()))),
             s("q ^C", "cancel and close the panel"),
@@ -1576,13 +1573,10 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Question { .. } => vec![
             move_,
             s(ret, "answer the selected option"),
-            s(&digits(app.run.as_ref().map_or(0, |r| r.options.len()).min(4)), "answer by number"),
-            s("o", "type your own answer"),
-            s("g", "let Claude guess"),
-            s(&format!("{bksp} {}", g.key_left), "the previous question"),
+            s(&digits(app.run.as_ref().map_or(0, |r| r.options.len() + 2)), "answer by number"),
             s("PgUp PgDn", "scroll the question"),
             help,
-            s("esc", &left),
+            s("esc", if app.asked_before() { "the question before" } else { &left }),
             quit,
         ],
         View::Input { back, .. } => vec![
@@ -1792,7 +1786,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel"),
         ],
         View::Error { .. } => vec![
-            s("r", "try again"),
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
             help,
             s("esc", &format!("back to {}", named(app.busy_back.as_ref()))),
             quit,
@@ -1833,8 +1829,11 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut b = body(app, th, w, all, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
-        let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
+        if let View::Question { sel, .. } = app.view {
+            return (answers(app, th, sel, w, text, room), vec![]);
+        }
+        let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused

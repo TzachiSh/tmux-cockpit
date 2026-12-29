@@ -17,6 +17,8 @@ const QUIET_MS: u64 = 750;
 
 /// The last words of a paid button's line.
 pub const COST: &str = "One paid call.";
+/// The same where Claude may ask with no questions left, as the panel then asks once more by itself.
+pub const COST_TWO: &str = "One paid call, or two if Claude still asks.";
 
 pub struct Button<A> {
     pub act: A,
@@ -176,8 +178,10 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
 ///
 /// Those that are rows are a list under the line when all of it fits as boxes, and buttons like the others
 /// when it does not, so the lit one is on the screen at every size.
+///
+/// With `lit` past the last one none is lit, and the line is the first one's.
 pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-    let Some(on) = all.get(lit) else { return (vec![], vec![]) };
+    let Some(on) = all.get(lit).or(all.first()) else { return (vec![], vec![]) };
     let name = |b: &Button<A>| {
         if b.opens {
             format!("{} {}", b.name, th.g.opens)
