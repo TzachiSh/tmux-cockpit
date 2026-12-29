@@ -5,6 +5,7 @@ use super::app::{
     App, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
 };
 use super::envelope::{Flow, OutType};
+use super::input::Input;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::Form;
@@ -2112,14 +2113,10 @@ extern "C" fn on_stop(_: libc::c_int) {
     unsafe { libc::raise(libc::SIGWINCH) };
 }
 
-fn transient(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock)
-}
-
-/// Two keys closer than this are not typed by a person. In a paste that comes with no marks, each Enter
-/// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
-const NEAR_MS: u64 = 10;
-/// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
+/// Two keys that came closer than this are not typed by a person. In a paste that comes with no marks, each
+/// Enter comes with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
+pub(super) const NEAR_MS: u64 = 10;
+/// The last line end of such a paste may come alone, when the paste is split on its way. An Enter so
 /// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
 
@@ -2133,27 +2130,26 @@ pub enum Came {
     After,
 }
 
-/// When the last keys were read, to tell a paste that comes with no marks from typing.
+/// When the last keys came, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
-    key: u64,
-    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
-    burst: u64,
+    key: Option<u64>,
+    /// The last letter that came with another key. None after an Enter: one held down comes alone.
+    burst: Option<u64>,
 }
 
 impl Pace {
-    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
-    /// one waits right after it.
-    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
-        let after = waited || now < self.key + NEAR_MS;
+    /// How the key `k` came, at `now`. `more`: another one came right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, more: bool) -> Came {
+        let after = self.key.is_some_and(|at| now < at + NEAR_MS);
         let near = after || more;
-        let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
+        let late = k == KeyCode::Enter && self.burst.is_some_and(|at| now < at + SPLIT_MS);
         match k {
-            KeyCode::Enter => self.burst = 0,
-            KeyCode::Char(_) if near => self.burst = now,
+            KeyCode::Enter => self.burst = None,
+            KeyCode::Char(_) if near => self.burst = Some(now),
             _ => {}
         }
-        self.key = now;
+        self.key = Some(now);
         match (after || late, more) {
             (true, _) => Came::After,
             (_, true) => Came::First,
@@ -2199,13 +2195,16 @@ pub fn run(app: &mut App) -> bool {
         ..Call::from_env()
     };
     let born = std::time::Instant::now();
-    let ms = || born.elapsed().as_millis() as u64;
+    let ms = move || born.elapsed().as_millis() as u64;
     // #2900: where a hangup keeps the draft
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    let (mut pace, mut keyed) = (Pace::default(), false);
+    let mut pace = Pace::default();
+    let (mut input, reader) = Input::start(ms);
+    // a key that came before this was meant for the screen before
+    let mut from = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2235,6 +2234,10 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        if std::mem::take(&mut app.reopened) {
+            // before the draw, as the screen can be read before that is done. One of this very ms came first
+            from = ms() + 1;
+        }
         let drawn = term.draw(|f| {
             size = (f.area().width, f.area().height);
             tiny = too_small(f.area(), app.tablet);
@@ -2256,44 +2259,20 @@ pub fn run(app: &mut App) -> bool {
         if unkept {
             continue;
         }
-        if std::mem::take(&mut app.reopened) {
-            // a key typed before this first frame was shown is dropped, crossterm's queue too
-            crate::backend::flush_input();
-            while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                let _ = event::read();
-            }
-        }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let tick = app.ticks().then_some(100);
-        let unread = crate::backend::wake_unread();
-        // it came while the last key was handled and drawn, however long that took. A frame that no key
-        // asked for, such as a tick's, says nothing of the one that came during it
-        let waited = std::mem::take(&mut keyed) && matches!(event::poll(Duration::ZERO), Ok(true));
-        let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
-        let ev = if let Some(wait) = wait {
-            match event::poll(Duration::from_millis(wait)) {
-                Ok(true) => event::read().map(Some),
-                Ok(false) => {
-                    app.wait.no_input(ms(), unread);
-                    Ok(None)
-                }
-                Err(e) => Err(e),
+        let tick = app.ticks().then(|| ms() + 100);
+        match input.next(&mut app.wait, tick) {
+            Ok(Some((at, _))) if at < from => {}
+            Ok(Some((at, Event::Key(k)))) => {
+                let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
+                    break;
+                };
+                app.key_at(k, at, pace.came(k.code, at, more));
             }
-        } else {
-            event::read().map(Some)
-        };
-        match ev {
-            Ok(Some(Event::Key(k))) => {
-                let now = ms();
-                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.came(k.code, now, waited, more));
-                keyed = true;
-            }
-            Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
+            Ok(Some((_, Event::Paste(s)))) => app.paste(&s),
+            Ok(Some((at, Event::Mouse(m)))) if app.tablet => mouse(app, &page.2, m, at),
             Ok(_) => {}
-            Err(e) if transient(&e) => {}
             Err(_) => break,
         }
         if let Some(t) = app.copy.take() {
@@ -2308,6 +2287,11 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
+    // the reader ends first, and what is typed from here on is the next program's
+    drop(input);
+    // SAFETY: crossterm handles this signal, and wakes the reader by it
+    unsafe { libc::raise(libc::SIGWINCH) };
+    let _ = reader.join();
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     handed

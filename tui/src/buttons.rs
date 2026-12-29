@@ -44,7 +44,7 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// screen shows that an Enter must not answer unread. A loop
 /// - calls [`Wait::frame`] with the time straight after each draw, before anything slow,
 /// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
-///   [`Wait::no_input`] when the poll found nothing,
+///   [`Wait::no_input`] when the poll found nothing, or has [`panel::input`](crate::panel::input) do this,
 /// - asks [`Wait::takes_enter`] before an Enter, or another key that starts a paid call, and
 ///   [`Wait::takes_tap`] before a tap, and
 /// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
@@ -88,7 +88,7 @@ impl<S: PartialEq> Wait<S> {
     /// Whether an Enter at `now` is a new press. One held down keeps coming, so each that is not
     /// starts the wait again.
     pub fn takes_enter(&mut self, now: u64) -> bool {
-        self.since = self.since.map(|_| now);
+        self.since = self.since.map(|at| at.max(now));
         self.since.is_none()
     }
 
@@ -103,7 +103,7 @@ impl<S: PartialEq> Wait<S> {
 
     /// No Enter is a new press for a while from `now` on.
     pub fn start(&mut self, now: u64) {
-        self.since = Some(now);
+        self.since = self.since.max(Some(now));
     }
 
     /// The next Enter is a new press.
