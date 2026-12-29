@@ -3620,6 +3620,27 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
 is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+sleep 0.4   # a new screen takes no click for 300 ms
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
+kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%sM\033[<0;%sm' "$kby" "$kby")"
+until_cap "$KBO" o '*More for what you write*'
+is "a click on a button of the panel presses it, with no touch mode" "More for what you write" \
+    "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -o 'More for what you write')"
+# #3238: a link of the Claude toolbar, drawn by a stand-in that takes the mouse as Claude Code does.
+"$TMUX_REAL" -L "$KB" new-window -t two: "stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033]8;;cockpit:used\\033\\\\skills 3\\033]8;;\\033\\\\ plain'; exec cat > $(tq "$KBD/clicks")"
+until_cap "$KBO" o '*skills 3 plain*'
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'skills 3 plain' | cut -d: -f1)
+kb_click() { "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$kby" "$1" "$kby")"; }
+kb_click 3; until_cap "$KBO" o '*Find: *'; kbs="$? $(wc -c < "$KBD/clicks" | tr -d ' ')"
+"$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'; kb_click 12
+kb_got() { tr -cd 'Mm' < "$KBD/clicks"; }
+until_out Mm kb_got; kbs="$kbs $(kb_got)"
+"$TMUX_REAL" -L "$KB" bind-key -n MouseDown1Pane display-message mine \; run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+is "a click on a link of the toolbar opens its list, and any other is the program's or the user's" \
+    "0 0 Mm display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
+$("$TMUX_REAL" -L "$KB" show -gv @cockpit_links)"
+unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi

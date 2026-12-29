@@ -108,6 +108,14 @@ that pane and is handed on to it: when a popup ate an earlier release, tmux
 turns the next press into a drag end and the click would select nothing (#21,
 #53). A root `MouseUp1Pane` or `MouseUp1Border` of your own is replaced.
 
+A click on an underlined part of the Claude toolbar opens what it is about: a limit
+the accounts, `skills` and `mcp` the list of what the session used. The menu's `y` and `u` open the
+same. For this cockpit takes the root `MouseDown1Pane`, `SecondClick1Pane`, `DoubleClick1Pane` and
+`TripleClick1Pane`, each only while it does what tmux's own does, and hands on every other click as
+tmux would. A binding of your own stays. With your own `MouseDown1Pane`, or with `mouse` off, nothing
+in the toolbar is underlined and no click opens anything. A load of cockpit sees only the bindings
+before it, so with yours after cockpit in `tmux.conf` the underline shows until the next reload.
+
 A drag that selects text in a floating pane and ends outside it still copies
 (#3013). tmux hands a drag's end to what is under the mouse, so the root
 `MouseDragEnd1` key of every place tmux 3.8 names, from `Pane` and `Border` to
