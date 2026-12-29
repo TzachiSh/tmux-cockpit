@@ -222,12 +222,12 @@ entry written before the panel kept the window's name shows its project alone.
 - `Enter` opens it as when it was written, so its buttons put, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
-- When you put or send it, a draft you typed into Compose and did not send is
-  [kept](#what-a-closed-panel-keeps) for the next open.
-- Editing it can lose such a draft. The first `Enter` then says so, and `Enter` again goes on.
+- When you put or send it, the words in the box are
+  [kept](#what-a-closed-panel-keeps) for the next open, unless it was written from them.
+- Editing it can lose words in the box. The first `Enter` then says so, and `Enter` again goes on.
   Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
-  written from that very draft does not ask. A filled [template](#templates) that
-  "Edit it here" put in Compose is such a draft when you typed an answer in it.
+  written from those very words does not ask. A filled [template](#templates) that
+  "Edit it here" put in the box counts as your words when you typed an answer in it.
 - `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
   deleted it in between, the panel says so.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
@@ -1344,8 +1344,8 @@ pane brings it back, for a day.
   (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
-  The words go when you delete them, or when a text made from them goes to the pane. A text made from
-  something else leaves them kept.
+  The words go when you delete them, or when a text made from them goes to the pane, also one from the
+  earlier prompts or a step. A text made from something else leaves them kept.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or your words,
@@ -1405,12 +1405,11 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 7 of the panel's state file: a `cockpit-panel-state 7` line,
+It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
-`busy_back` and `run`. Five more
-keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `kept`, when the History has the text of the run; `reuse`, the
+`busy_back` and `run`. Four more
+keys are there only when they say something: `kept`, when the History has the text of the run; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
