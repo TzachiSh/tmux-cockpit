@@ -13,7 +13,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const HIDE_HEAD: &str = "cockpit-panel-state 10";
+const HIDE_HEAD: &str = "cockpit-panel-state 11";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -196,8 +196,9 @@ pub struct Hidden {
     pub asides: Vec<Aside>,
     /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
     pub gone: Vec<String>,
-    /// The work folder and the repo of the earlier prompt that the text is.
-    pub entry: Option<(String, Option<String>)>,
+    /// The work folder and the repo of the earlier prompt that the text is, and the name of its project when
+    /// that is another one than the pane's.
+    pub entry: Option<(String, Option<String>, Option<String>)>,
 }
 
 /// The screen that a panel left on `v` opens on again: `v`, but for what lies over another screen, and for
@@ -1075,8 +1076,9 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         Value::Null => None,
         _ if run.is_some() || view == View::Compose => return Err("an earlier prompt on another view".into()),
         v => {
-            let [dir, repo] = tuple(v)?;
-            Some((text(dir)?, Some(repo).filter(|r| !r.is_null()).map(text).transpose()?))
+            let [dir, repo, from] = tuple(v)?;
+            let some = |v: Value| Some(v).filter(|v| !v.is_null()).map(text).transpose();
+            Some((text(dir)?, some(repo)?, some(from)?))
         }
     };
     let mut asides = vec![];
