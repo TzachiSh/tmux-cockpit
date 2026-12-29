@@ -296,17 +296,14 @@ fn rigs_first(name: &str, path: &std::ffi::OsStr, dir: &Path) -> Result<PathBuf,
 #[allow(dead_code)]
 const SESSION: [&str; 3] = ["TMUX", "TMUX_PANE", "TMUX_COCKPIT_DIR"];
 
-/// What a refusal hands the reader to paste: a folder for TMUX_TMPDIR and what
-/// the runner clears, ahead of the command.
+/// cargo's runner, the one place that makes a test binary's clean environment.
 #[allow(dead_code)]
-const CLEARED: &str = "d=$(mktemp -d) && env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR -u COCKPIT_LOG \
-                       -u XDG_CACHE_HOME -u XDG_STATE_HOME TMUX_TMPDIR=\"$d\"";
+pub const RUNNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/claude-guard/runner");
 
 /// The message a check refuses with, three lines: what is set or unset and what
-/// that would do, the gate and a bare cargo run that clear it, and this binary
-/// alone. cargo's runner clears these for a test binary on the four targets
-/// .cargo/config.toml names (#1066), and clears nothing with
-/// COCKPIT_TEST_CLAUDE_GUARD=0 or on another target (#1090), so a run there
+/// that would do, the gate that clears it, and this binary alone, behind the
+/// runner. cargo starts a test binary through it on the four targets
+/// .cargo/config.toml names (#1066) and on no other (#1090), so a run there
 /// meets this from any shell: TMUX_TMPDIR is unset in one outside tmux too.
 #[allow(dead_code)]
 fn refusal(what: &str, why: &[String], risk: &str) -> String {
@@ -314,9 +311,10 @@ fn refusal(what: &str, why: &[String], risk: &str) -> String {
     format!(
         "{what} refused (#1066): {}. {risk}\n\
          Run make tui-test from the checkout: it clears these on the four targets \
-         .cargo/config.toml names (another: #1090). Or, in tui/: {CLEARED} cargo test\n\
-         This binary alone: {CLEARED} {}",
+         .cargo/config.toml names (another: #1090).\n\
+         This binary alone: {} {}",
         why.join(", "),
+        sh_quoted(RUNNER),
         sh_quoted(&exe.to_string_lossy())
     )
 }
