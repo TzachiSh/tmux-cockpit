@@ -3762,6 +3762,25 @@ until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
 is "Send now, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
+# #3215: a pasted line end is an Enter to a shell that does not bracket a paste, as dash. What is typed
+# after the paste joins the line only while that has not run.
+PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: 'exec sh')
+PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
+    "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
+until_cap "$PN" "$PNB" '*type what you want*' ||
+    bad "#3215: the panel opens" "type what you want" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l 'echo a line'
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-j C-j
+pn_enter Tab
+until_cap "$PN" "$PNB" '*as they are*No model*' >/dev/null
+pn_enter Down
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*echo a line*'
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" ' of mine' Enter
+until_cap "$PN" "$PNA" '*of mine*of mine*'
+is "#3215: words with a line end after them go into a shell that brackets no paste, and are not run" "1" \
+    "$(pn_count "$PNA" 'a line of mine')"
+
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
 # a claude its hooks named pastes into that claude in the same session while it is in front of
 # its terminal, whatever its folder by the send. The target is such a claude: a python named
