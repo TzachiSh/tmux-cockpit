@@ -650,7 +650,7 @@ fi
 
 # The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
 # menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
-menu_lit='bg=themeblue,fg=themeblack,bold'
+menu_lit='bg=themeblue,fg=themeblack'
 
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).

@@ -10,9 +10,10 @@ prompt that follows. revdiff is required: without it `r` says
 ([install](install.md) has the steps).
 
 revdiff's frames, file list and status line take cockpit's [colours](status-bar.md), the light set
-on a light terminal. The colours of the diff itself are revdiff's. A theme or a colour that you set in
-revdiff's config file or in a `REVDIFF_COLOR_` variable wins. Set the text and the background of the selected file together. A role that you set to a colour's
-name, not to `#rrggbb`, is left to revdiff.
+on a light terminal. The colours of the diff itself are revdiff's. A theme or a colour that you set
+in revdiff's config file or in a `REVDIFF_COLOR_` variable wins. Set the text and the background of
+the selected file together. A role that you set to a colour's name, not to `#rrggbb`, is left to
+revdiff. A role that is empty or has a space in it leaves all nine colours to revdiff.
 
 The board lists every agent pane, on every session, blocked ones first. Each row
 shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
