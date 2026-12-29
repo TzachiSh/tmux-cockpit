@@ -79,6 +79,27 @@ fn global(name: &str) -> Id {
     }
 }
 
+/// The titles of the templates in the Saved prompts list, by its own keys, and the first row picked again.
+fn listed(a: &mut App) -> Vec<String> {
+    let l = a.saved.as_mut().unwrap();
+    let mut all = vec![];
+    l.moved(KeyCode::Home, 1);
+    while let Some(title) = l.selected().map(|s| s.id.title())
+        && all.last() != Some(&title)
+    {
+        all.push(title);
+        l.moved(KeyCode::Down, 1);
+    }
+    l.moved(KeyCode::Home, 1);
+    all
+}
+
+fn screen(a: &App, w: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
+    t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
+    t.backend().to_string()
+}
+
 /// The body a panel that ends at `NOW` keeps, as `act.state` in a fresh directory; the
 /// file lives as long as the guard.
 fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
@@ -819,15 +840,15 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     key(&mut a, KeyCode::Char('5'));
                     typ(&mut a, if name == "a typed line" { "typed here" } else { "" });
                 }
-                "the templates" => act(&mut a, Do::Templates),
+                "the templates" => act(&mut a, Do::Saved),
                 "a filled template" => {
-                    from(&mut a, Do::Templates, 0);
+                    from(&mut a, Do::Saved, 0);
                     typ(&mut a, "x");
                 }
-                "a template with no places" => from(&mut a, Do::Templates, 1),
+                "a template with no places" => from(&mut a, Do::Saved, 1),
                 "a template's changes" => {
-                    act(&mut a, Do::Templates);
-                    ctrl(&mut a, 'e');
+                    act(&mut a, Do::Saved);
+                    act(&mut a, Do::Rework);
                 }
                 "the history" => act(&mut a, Do::Earlier),
                 "an earlier text" => from(&mut a, Do::Earlier, 0),
@@ -887,7 +908,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 continue;
             }
             let shown = match &a.view {
-                View::History | View::Templates | View::Error { .. } => View::Compose,
+                View::History | View::Saved | View::Error { .. } => View::Compose,
                 View::Reuse { sel, .. } => View::Reuse {
                     sel: *sel,
                     scroll: Some(0),
@@ -939,7 +960,7 @@ fn a_template_is_filled_in_for_another_project() {
     assert_eq!(a.view, View::Busy);
     key(&mut a, KeyCode::Esc);
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
@@ -1011,7 +1032,7 @@ fn a_template_is_filled_in_for_another_project() {
     act(&mut a, Do::Edit);
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     act(&mut a, Do::Edit);
     assert!(
         note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
@@ -1056,11 +1077,8 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let list = |p: &mut App| {
         p.view = View::Compose;
-        act(p, Do::Templates);
-        let rows = &p.shelf.as_ref().unwrap().pick.rows;
-        rows.iter()
-            .map(|r| String::from_utf8_lossy(&r.key).into_owned())
-            .collect::<Vec<_>>()
+        act(p, Do::Saved);
+        listed(p)
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
         // the folder is a place, so the save asks nothing (#3109)
@@ -1093,20 +1111,21 @@ fn a_template_is_for_every_project_or_for_one() {
     let old = std::fs::read_to_string(t.join("plan.json")).unwrap().replace("plan", "old");
     std::fs::write(t.join("old.json"), old).unwrap();
     let mut q = pane(&b);
-    assert_eq!(list(&mut q), ["global old", "global plan"]);
+    assert_eq!(list(&mut q), ["old for every project", "plan for every project"]);
     typ(&mut q, "pla");
-    assert_eq!(q.shelf.as_ref().unwrap().pick.shown, [1], "the name is searched");
+    assert_eq!(listed(&mut q), ["plan for every project"], "the name is searched");
     ctrl(&mut q, 'u');
-    typ(&mut q, "glob");
-    assert!(q.shelf.as_ref().unwrap().pick.shown.is_empty(), "the mark is not");
+    typ(&mut q, "every");
+    assert!(listed(&mut q).is_empty(), "whom it is for is not");
     ctrl(&mut q, 'u');
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
+    let three = ["plan for only app", "old for every project", "plan for every project"];
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
-        assert_eq!(list(&mut p), ["project plan", "global old", "global plan"], "{at:?}");
+        assert_eq!(list(&mut p), three, "{at:?}");
         key(&mut p, KeyCode::Enter);
         let back = round(&mut p, "owner-fill");
         assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
@@ -1114,7 +1133,7 @@ fn a_template_is_for_every_project_or_for_one() {
     // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);
     list(&mut p);
-    ctrl(&mut p, 'e');
+    act(&mut p, Do::Rework);
     act(&mut p, Do::Name);
     key(&mut p, KeyCode::Tab);
     typ(&mut p, "edited");
@@ -1123,20 +1142,20 @@ fn a_template_is_for_every_project_or_for_one() {
     let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
-    assert_eq!(p.shelf.as_ref().unwrap().selected().unwrap().form.as_ref().unwrap().about, "edited");
+    let first = p.saved.as_ref().unwrap().selected().unwrap();
+    assert_eq!(first.form.as_ref().unwrap().about, "edited");
     // a list that opened before git answered takes the project's in once it has
     let mut p = pane(&lane);
     p.cap.repo = Repo::start(lane.to_str().unwrap(), "", Duration::from_secs(20));
     list(&mut p);
     p.cap.repo.get();
     p.poll();
-    let rows = &p.shelf.as_ref().unwrap().pick.rows;
-    assert!(rows.len() == 3 && rows[0].key == b"project plan" && !p.ticks());
+    assert_eq!((listed(&mut p), p.ticks()), (three.map(String::from).to_vec(), false));
     // git gave no repo for a folder that is in one: nothing is saved under a guess
     let mut p = pane(&lane);
     p.cap.repo = Repo::ready("");
-    assert_eq!(list(&mut p), ["global old", "global plan"]);
-    assert!(note(&p).unwrap().contains("only the global templates are listed"));
+    assert_eq!(list(&mut p), three[1..]);
+    assert!(screen(&p, 120).contains("only the ones for every project are here"));
     (p.view, p.reuse) = (View::Name, Some(edit(&template("t", "3"))));
     key(&mut p, KeyCode::Tab);
     key(&mut p, KeyCode::Tab);
@@ -1172,11 +1191,6 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
-    let screen = |a: &App, w: u16| {
-        let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
-        t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
-        t.backend().to_string()
-    };
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
     act(&mut b, Do::Earlier);
     let own = screen(&b, 120);
