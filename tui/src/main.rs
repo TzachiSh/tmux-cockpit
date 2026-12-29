@@ -84,7 +84,7 @@ fn panel(args: &[String]) {
     a.basket_raw = cockpit_tui::basket::read_text(pane).unwrap_or_default();
     a.basket = cockpit_tui::basket::from_body(&a.basket_raw);
     a.claude = !a.basket.is_empty() && cockpit_tui::basket::is_claude(pane);
-    // the viewer's `?` (#365): the lines are read here, as the viewer showed them
+    // the viewer's `c` (#365): the lines are read here, as the viewer showed them
     if let cockpit_tui::panel::Start::Ask(f, l1, l2) = &start {
         match cockpit_tui::panel::ask::load(std::path::Path::new(f), *l1, *l2) {
             Ok(q) => a.ask_open(q),

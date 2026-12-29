@@ -377,7 +377,7 @@ unset suite_v
 # tests' own guard, set by .cargo/config.toml for cargo: dropped here for the suite alone.
 unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_EFFORT
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
-unset COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
+unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
 unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -3516,8 +3516,8 @@ until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kbs_run claude
 KA=$(mktmpd)
 KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
     "COCKPIT_ACTION=$(tq "$KA/act") $(tq "$COCKPIT_TUI_BIN") sessions")
-until_cap "$KB" "$KBW" '*session>*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
-until_cap "$KB" "$KBW" '*session> two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
+until_cap "$KB" "$KBW" '*Find: *'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
+until_cap "$KB" "$KBW" '*Find: two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
 is "the sessions popup counts the agent stopped behind another one" 0 \
     "$(until_cap "$KB" "$KBW" '*kill two? 2 agents, 1 stopped*'; echo $?)"
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
@@ -3588,6 +3588,23 @@ until_out 1 kb_wins Builder; kbs="$(kb_wins Builder) $((kbs - $(kb_wins claude))
 is "a window has its agent's name, one named by hand keeps its own, and so does the user's own format" "1 0 0 mine" \
     "$kbs $("$TMUX_REAL" -L "$KB" show -gv automatic-rename-format)"
 unset -f kb_wins
+# #3238: the panel takes the mouse itself, and tmux tells a pane nothing of a drag that left it.
+"$TMUX_REAL" -L "$KBO" send-keys -t o n   # the question about KBF is still open
+"$TMUX_REAL" -L "$KB" kill-pane -t "$KBF"
+"$TMUX_REAL" -L "$KB" run-shell "XDG_STATE_HOME=$(tq "$KBD/state") XDG_CONFIG_HOME=$(tq "$KBD") \
+    XDG_CACHE_HOME=$(tq "$KBD") $(tq "$DIR/scripts/cockpit-panel") --open -p $KBX -c x >/dev/null 2>&1"
+until_cap "$KBO" o '*Write it*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l 'words to copy'
+until_cap "$KBO" o '*words to copy*'
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'words to copy' | cut -d: -f1)
+kbs=$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;20;%sM\033[<32;30;%sM' "$kby" "$kby")"
+until_out '*48*' eval '"$TMUX_REAL" -L "$KBO" capture-pane -pe -t o | sed -n "${kby}p"' >/dev/null
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<32;30;30M\033[<0;30;30m')"
+until_out 'words to copy' "$TMUX_REAL" -L "$KB" show-buffer
+is "a drag over the panel's text copies it, also when let go on the bar, and the window stays" "words to copy $kbs" \
+    "$("$TMUX_REAL" -L "$KB" show-buffer 2>/dev/null) \
+$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
@@ -5242,8 +5259,8 @@ if [ ! -x "$DIR/bin/cockpit-tui" ]; then
     skip_ "tm sessions picker (no bin/cockpit-tui; run make tui)"
 elif need_tmux "tm sessions picker"; then :; else
 sv_server b; SVD=$(mktmpd)
-sv_tm "$SVD" --; sv_cap '*session>*3 sessions*'
-sv_key g a m; sv_cap '*1/1 of 3*'; sv_key Enter
+sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
+sv_key g a m; sv_cap '*Find: gam*1 of 1*'; sv_key Enter
 until_out gamma "$TMUX_REAL" -L "$SVS" list-clients -F '#{session_name}'
 is "enter on a row attaches the login shell to that session" "gamma" \
     "$("$TMUX_REAL" -L "$SVS" list-clients -F '#{session_name}' 2>/dev/null)"
@@ -5251,7 +5268,7 @@ is "enter on a row attaches the login shell to that session" "gamma" \
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 
 sv_server b2; SVD=$(mktmpd)
-sv_tm "$SVD" --; sv_cap '*session>*3 sessions*'
+sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
 sv_key f r e s h Space o n e; sv_cap '*fresh one*creates it*'; sv_key Enter
 until_out '*fresh_one*' "$TMUX_REAL" -L "$SVS" list-clients -F '#{session_name}'
 is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
@@ -5260,16 +5277,16 @@ is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 
 sv_server b3; SVD=$(mktmpd)
-sv_tm "$SVD" --; sv_cap '*session>*3 sessions*'
-sv_key g a m m a; sv_cap '*1/1 of 3*'; sv_key C-x; sv_cap '*kill gamma?*'; sv_key C-x
+sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*kill gamma?*'; sv_key C-x
 until_out 'alpha beta ' sv_names
 is "^X twice kills the session through tm" "alpha beta " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 
 sv_server b4; SVD=$(mktmpd)
-sv_tm "$SVD" --; sv_cap '*session>*3 sessions*'
-sv_key g a m m a; sv_cap '*1/1 of 3*'; sv_key F2; sv_cap '*rename> gamma*'
+sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key F2; sv_cap '*New name: gamma*'
 sv_key BSpace BSpace BSpace BSpace BSpace d e l t a Enter
 until_out 'alpha beta delta ' sv_names
 is "F2 renames the session through tm" "alpha beta delta " "$(sv_names)"
@@ -5461,14 +5478,14 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
     brn=$((brn+1))
     "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" \
         "'$DIR/scripts/tmux-branch' '$BRR'; echo BRDONE$brn=\$?" Enter
-    br_wait '*branch> ▏*1/[0-9]*'
+    br_wait '*Find: ▏*1 of [0-9]*'
 }
-# The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
-# "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
+# The filter's frame: the typed text and the count drawn for it, "<sel> of <k>", or
+# "0 of <n>" when nothing matches: the picker draws text and count in one frame, so the count is
 # the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
 # A row that presses ↵ waits for one match ($BR1), as the default takes any count.
-BR1='1/1 of [0-9]'
-br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
+BR1='1 of 1'
+br_filter() { br_type "$1" && br_wait "*Find: $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
 br_type() {
     "$TMUX_REAL" -L "$BRS" send-keys -t "$BRP" -l "$1" && return 0
@@ -5493,7 +5510,7 @@ if br_run "↵ on a remote-only branch creates a local one" && br_filter only-re
 fi
 git -C "$BRR" switch -q main
 
-if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr 0/0 &&
+if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr '0 of [0-9]' &&
     br_key M-Enter && br_done; then
     is "$BRL" "newbr" "$(br_cur "$BRR")"
 fi
@@ -5761,7 +5778,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 114*'
+sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5780,7 +5797,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 114*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*Find: _warn_5h*▎*Warn at, 5 hours*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5821,7 +5838,7 @@ sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 114*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*Find: cockpit_editor*▎*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5

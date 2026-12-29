@@ -121,6 +121,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | 6 | A claude back in front after another one in its shell gets its loaded mark again, so its switch loses no session | `a loaded mark that was lost is written again at a model request, by the claude the hooks named alone` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
+| 6 | Each session start writes the config folder with the session's id, a fork's too | `each_session_start_writes_the_config_folder` | tui/src/hook/plugins/pane_state.rs (inline) |
 | 6 | R on a billed pane bills it to the same account again, and leaves one whose token file the mod would refuse | `a_restart_bills_the_pane_to_the_account_it_billed_before` | tui/tests/resume.rs |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | A late hook of the claude R ended changes nothing on the pane (#3070) | `a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane` | tui/tests/resume.rs |
@@ -236,6 +237,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
 | lost work | Compose comes back with its draft, type and the model picked, or the option's when none was, and its cursor after a refused send | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
+| lost work | `^U` clears the whole box, and `^Z` brings all of it back | `a_cleared_box_is_empty_and_comes_back` | tui/tests/panel_hide.rs |
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back. When its pane has closed since, it goes to a tmux buffer | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent, and the words in the box are kept until a text made from them goes to the pane | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
@@ -275,6 +277,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
+| panel | `a drag over the panel's text copies it, also when let go on the bar, and the window stays` | tests/run.sh, the block of the board's and the menu's kill |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |

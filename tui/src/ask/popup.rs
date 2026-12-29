@@ -14,7 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
 
@@ -36,13 +36,11 @@ pub struct Popup {
     pub top: Vec<usize>,
 }
 
-/// The popup laid out for an area, by [`Popup::lay`] for its keys and its draw alike: the box,
-/// the text inside it, the step line's rows, the step's lines (a question's head and options,
+/// The popup laid out for an area, by [`Popup::lay`] for its keys and its draw alike: the
+/// text's room, the step line's rows, the step's lines (a question's head and options,
 /// or the check), each option's lines among them, the rows they get under the step line, and
 /// the first line shown.
 struct Laid {
-    frame: Rect,
-    foot: Rect,
     inner: Rect,
     steps: Vec<Line<'static>>,
     lines: Vec<Line<'static>>,
@@ -209,7 +207,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("1-9", "on the check, back to that question"),
         kv("↵", "jump to the pane"),
         kv("esc q", "close"),
-        kv("?", "this help"),
+        kv("? F1", "this help"),
     ]
 }
 
@@ -241,11 +239,11 @@ impl Popup {
     /// A key over `area`. The help takes any key but a scroll key as its close.
     pub fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step {
         if let Some(t) = self.help {
-            let rows = (area.height as usize).saturating_sub(2);
+            let rows = chrome::help_room(area);
             self.help = chrome::scroll(code, t, help_rows(&th.g).len().saturating_sub(rows), rows);
             return Step::Stay;
         }
-        if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || area.width < MIN_W || area.height < MIN_H {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || chrome::too_small(area, (MIN_W, MIN_H)) {
             return Step::Close;
         }
         let n = self.ask.questions.len();
@@ -435,13 +433,7 @@ impl Popup {
 
     /// The popup over `area`, as both [`Popup::key`] and [`Popup::render`] see it.
     fn lay(&self, th: &Theme, area: Rect) -> Laid {
-        let [frame, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        let inner = Block::new().borders(Borders::ALL).inner(frame);
-        let inner = Rect {
-            x: inner.x + 1,
-            width: inner.width.saturating_sub(2),
-            ..inner
-        };
+        let inner = chrome::areas(area, true).body;
         let w = inner.width as usize;
         let steps = self.steps(th, w);
         // the step line, then a blank one
@@ -468,8 +460,6 @@ impl Popup {
             _ => top,
         };
         Laid {
-            frame,
-            foot,
             inner,
             steps,
             lines,
@@ -480,8 +470,7 @@ impl Popup {
     }
 
     pub fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
-        if area.width < MIN_W || area.height < MIN_H {
-            chrome::floor(f, area, th, "ask", "make the window larger or rotate", "esc or q closes");
+        if chrome::small(f, area, th, (MIN_W, MIN_H)) {
             return;
         }
         if let Some(top) = self.help {
@@ -489,20 +478,27 @@ impl Popup {
             return;
         }
         let b = self.lay(th, area);
-        let block = Block::new()
-            .borders(Borders::ALL)
-            .border_set(th.g.round)
-            .border_style(Style::new().fg(th.label))
-            .title(Line::from(Span::styled(" ask ", Style::new().fg(th.accent))));
-        f.render_widget(Clear, area);
-        f.render_widget(block, b.frame);
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut hints = vec![kv("Enter", "jump")];
+        // the check step has no option to pick
+        if self.step < self.ask.questions.len() {
+            hints.extend([kv("space", "pick"), kv("c", "check")]);
+        }
+        hints.extend([kv(th.g.key_updown, "move"), kv("?", "keys"), kv("esc", "close")]);
+        let last = (b.top + b.rows).min(b.lines.len());
+        let shell = chrome::Shell {
+            title: Some(("Ask", "read-only, answer in the pane")),
+            hints,
+            count: if b.lines.len() > b.rows {
+                format!("{}-{last} of {}", b.top + 1, b.lines.len())
+            } else {
+                String::new()
+            },
+        };
+        shell.draw(f, area, th);
         let n = b.steps.len() as u16;
         let [steps, _, rest] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(0)]).areas(b.inner);
         f.render_widget(Paragraph::new(b.steps), steps);
         f.render_widget(Paragraph::new(b.lines.into_iter().skip(b.top).collect::<Vec<_>>()), rest);
-        let g = &th.g;
-        let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
-        let say = format!(" {}", g.trunc(&say, (area.width as usize).saturating_sub(1)));
-        f.render_widget(Paragraph::new(Line::from(Span::styled(say, Style::new().fg(th.value)))), b.foot);
     }
 }

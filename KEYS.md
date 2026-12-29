@@ -90,14 +90,14 @@ as numbered code highlighted by its extension or `#!` line; the keys are the
 same for both: `/` finds, `n` `N` move between matches, `e` opens the editor at
 the selection's end, or at the top line when there is none. `v` selects lines (a
 tap drops an anchor, a second tap or a drag ends it); the move keys and `n` `N`
-move its end. `?` asks about the selection, or the top line: the launcher opens
+move its end. `c` asks Claude about the selection, or the top line: the launcher opens
 the panel on the pane with the question box, and the viewer comes back after;
 the answer's `c` makes it a draft for the pane's agent. `a` adds the selection,
 or the whole file, to the pane's prompt basket, and `y` copies its reference
 (`src/x.rs:40-72`). In the panel's text box, the line under "Write prompt" names
 the refs. "More" has "File references", which lists them, and "Put my words in
 as they are", which sends your text with its refs after a confirm. `esc` clears
-the selection, then the matches, and `h` or `F1` lists the rest. See
+the selection, then the matches, and `?` or `F1` lists the rest. See
 [docs/panel.md](docs/panel.md#the-markdown-viewer) and [a code
 file](docs/panel.md#a-code-file).
 
@@ -114,6 +114,10 @@ A drag that selects text in a floating pane and ends outside it still copies
 pane's own copy-mode `MouseDragEnd1Pane`, yours if you bound it. Root bindings
 of your own for them are replaced. Over a pane that is in copy mode itself, tmux
 runs that pane's binding instead and nothing is copied.
+The panel takes the mouse itself, so these keys write it the release
+(`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
+With the panel in front, a drag let go on a tab stays in its window. A tab click that
+tmux took for a drag's end (#21) switches at its release, which a real drag has not.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.
