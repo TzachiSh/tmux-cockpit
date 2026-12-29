@@ -224,7 +224,7 @@ impl Taps {
 /// Where the parts of a screen stand. Its drawing and its scrolling take them from here.
 #[derive(Clone, Copy)]
 pub struct Areas {
-    first: Rect,
+    pub first: Rect,
     pub body: Rect,
     pub keys: Rect,
 }
