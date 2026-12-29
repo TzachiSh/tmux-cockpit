@@ -524,6 +524,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
+# The menu's Skills and MCP servers… row (#3238).
+tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
+'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
@@ -733,8 +736,11 @@ rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+# With both folder rows and the splits the menu is 26 rows high, and on a shorter client tmux 3.8 cuts its
+# last rows off, as a try at 110 by 24 showed. So a short client has no splits here either.
+no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
+rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
@@ -770,6 +776,7 @@ rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
+rows+=('Skills and MCP servers…' u 'switch-client -T cockpit ; send-keys -K u')
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
