@@ -301,7 +301,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
         now: String::new(),
         line,
         short: String::new(),
-        paid: false,
+        twice: false,
         opens: false,
         row: false,
     }
@@ -1818,13 +1818,11 @@ pub(super) fn main() -> i32 {
             return 1;
         }
     };
-    // a popup whose window is killed leaves a tty that reads EOF forever
-    crate::backend::exit_on_hangup(|| crate::backend::restore(crate::backend::Screen::Stdout, true));
-    let th = Theme::load();
-    if event::poll(std::time::Duration::ZERO).is_err() {
+    if crate::backend::open_input(|| crate::backend::restore(crate::backend::Screen::Stdout, true)).is_err() {
         crate::out::err_line("cockpit-tui: settings: no usable terminal");
         return 1;
     }
+    let th = Theme::load();
     let mut term = match crate::backend::init(true, true) {
         Ok(t) => t,
         Err(e) => {

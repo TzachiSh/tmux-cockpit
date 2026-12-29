@@ -3,11 +3,12 @@
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, left, read_hidden, work, write_text};
-use cockpit_tui::panel::app::{App, Do, InputKind, View};
+use cockpit_tui::panel::action::{Keep, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
+use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
+use cockpit_tui::panel::parse::Step;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
 use cockpit_tui::panel::saved::{Item, Key};
@@ -110,6 +111,11 @@ fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
     (d, p)
 }
 
+/// The body's one line, to put something odd in.
+fn json(body: &str) -> serde_json::Value {
+    serde_json::from_str(body.split_once('\n').unwrap().1).unwrap()
+}
+
 fn put(d: &Path, body: &str) -> PathBuf {
     let p = d.join("act.state");
     std::fs::write(&p, body).unwrap();
@@ -139,13 +145,41 @@ fn round(a: &mut App, tag: &str) -> App {
 
 /// The next panel opens on `draft`, which was in Compose while another text went to the pane.
 fn draft_left(a: &App, draft: &str) {
-    let k = left(a).expect("a draft is left").keep("x".into());
-    assert_eq!(k.text, draft);
-    let d = dir("left");
-    let p = put(&d, &format!("cockpit-panel-state 9\n{}\n", k.body.unwrap()));
+    let h = left(a).expect("a draft is left");
+    assert_eq!(h.text(), draft);
     let mut b = app(&a.cap.cmd);
-    b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
+    b.unhide_in(h, None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
+}
+
+fn wrote(a: &mut App, reply: &str) {
+    typ(a, "write it");
+    key(a, KeyCode::Enter);
+    a.reply(Ok(reply.into()));
+}
+
+fn asked(a: &mut App) {
+    act(a, Do::Ask);
+    key(a, KeyCode::Char('1'));
+    a.reply(Ok("All fine.\n<prompt>theirs</prompt>".into()));
+}
+
+/// The way a person has to a one-line box from the screen they are on.
+fn open_box(a: &mut App, kind: InputKind) {
+    match kind {
+        InputKind::Change => act(a, Do::Change),
+        InputKind::FollowUp => typ(a, "f"),
+        InputKind::Explain => {
+            if a.view == View::Compose {
+                act(a, Do::Ask);
+            }
+            typ(a, "5");
+        }
+        InputKind::Other => {
+            let n = a.run.as_ref().unwrap().options.len() + 1;
+            typ(a, &n.to_string());
+        }
+    }
 }
 
 /// A button of the row on a result, or of its More, and Enter on it (#3117).
@@ -282,6 +316,32 @@ fn replied(draft: &str, reply: &str) -> App {
     a
 }
 
+/// The panel that opens again after a step of `a` went holds what is kept for the next one: a panel that is
+/// killed before it opens loses nothing, and the step is marked in both. After a refused send it is not.
+fn comes_back(a: &App, at: &str) -> cockpit_tui::panel::action::Hidden {
+    let View::Steps { sel, .. } = a.view else {
+        panic!("{at}: {:?}", a.view)
+    };
+    let kept = left(a).unwrap_or_else(|| panic!("{at}: nothing is kept"));
+    let d = dir("back");
+    let p = put(&d, &hide_body(a, NOW).unwrap());
+    for (last, sent) in [("ok:paste", true), ("failed:the pane is gone", false)] {
+        let mut b = app("bash");
+        b.resumed(&p, last, NOW, &d.join("act"));
+        let View::Steps { done, .. } = &b.view else {
+            panic!("{at}: {:?}", b.view)
+        };
+        assert_eq!(done[sel], sent, "{at}, {last}");
+        let now = held(&b);
+        if sent {
+            assert_eq!((&now.view, &now.draft, now.text()), (&kept.view, &kept.draft, kept.text()), "{at}");
+        } else {
+            assert_eq!((&now.view, &now.draft, now.text()), (&a.view, &a.draft, held(a).text()), "{at}");
+        }
+    }
+    kept
+}
+
 /// #2900: a write that fails leaves its draft the person's unsent text; one whose text came back
 /// does not. The words are kept for the next panel both ways, until a text made from them goes to the pane.
 #[test]
@@ -293,15 +353,17 @@ fn a_failed_call_leaves_the_draft_unsent() {
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
     let mut b = replied("list the files", "<text>ls</text>");
     for x in [&a, &b] {
-        assert_eq!(work(x).expect("words kept").text(), "list the files");
+        assert!(held(x).text().starts_with("list the files"));
     }
     act(&mut b, Do::Put);
     assert!(b.action.is_some() && left(&b).is_none(), "the text went to the pane");
     let mut c = replied("list the files", "<command lang=\"bash\">ls</command>");
     act(&mut c, Do::Put);
-    for (last, words) in [("failed:gone", "list the files"), ("ok", "")] {
+    for (last, words) in [("failed:gone", "list the files"), ("ok:paste", "")] {
         let mut d = app("bash");
-        d.resumed("bash".into(), c.resume.clone().expect("the steps come back"), last);
+        let dir = dir("step");
+        let p = put(&dir, &hide_body(&c, NOW).expect("the steps come back"));
+        d.resumed(&p, last, NOW, &dir.join("act"));
         assert_eq!(d.draft, words, "a step {last}");
     }
 }
@@ -343,7 +405,7 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
         let mut a = if i < 2 { result() } else { answer() };
         go(&mut a);
         if a.action.is_none() {
-            key(&mut a, KeyCode::Char('y'));
+            act(&mut a, Do::Put);
         }
         assert_eq!(a.action.as_ref().map(|x| x.text.as_str()), Some("theirs"), "{i}");
         draft_left(&a, "my words");
@@ -403,7 +465,7 @@ fn the_state_is_per_pane_private_and_never_overwritten() {
     let mut a = app("bash");
     typ(&mut a, "my words");
     let d = dir("pane");
-    keep_set(Some(work(&a).unwrap().keep(d.join("act"))));
+    keep_set(Keep::of(&a, d.join("act")));
     keep_once().unwrap().unwrap();
     let (p, text) = (d.join("act.keep"), d.join("act.draft"));
     for f in [&p, &text] {
@@ -439,24 +501,23 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     }
     ctrl(&mut a, 'c');
     assert!(a.quit, "^C asks nothing");
-    let k = work(&a).unwrap().keep("x".into());
-    let (body, text) = (k.body, k.text);
+    let k = Keep::of(&a, "x".into()).unwrap();
+    let (body, text) = (k.body(NOW), k.text);
     for part in ["name: mine", "place: rel", "Place: version", "איזו גרסה \"one\"?", "v<<rel>>beta"] {
         assert!(text.contains(part), "{part} in {text}");
     }
-    let mut body = body.unwrap();
-    body["saved"] = serde_json::json!(NOW);
+    let body = json(&body.unwrap());
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 10\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
     b.templates = Some(d.to_path_buf());
     b.unhide_in(read(&body).unwrap(), None);
-    assert_eq!(work(&b).unwrap().text(), text);
-    assert!(note(&b).unwrap().contains("with the changed template; Esc until the list drops it"));
+    assert_eq!(held(&b).text(), text);
+    assert!(note(&b).unwrap().contains(": changed template"));
     std::fs::write(&file, "old").unwrap();
     act(&mut b, Do::Keep);
     act(&mut b, Do::Name);
@@ -470,7 +531,6 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         ("/reuse/mine", serde_json::json!([[[0, 9999]]])),
         ("/reuse/one/0", serde_json::json!(7)),
         ("/reuse", serde_json::json!(null)),
-        ("/busy_back", serde_json::json!({"v": "change"})),
     ] {
         let mut j = body.clone();
         *j.pointer_mut(at).unwrap_or_else(|| panic!("{at} in {body}")) = odd;
@@ -505,8 +565,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
             r.close(true).unwrap();
             assert!(r.plain().contains("password: [<<what>>]"), "{}", r.plain());
         }
-        let j = hide_body(&a, NOW).unwrap();
-        let j = serde_json::from_str(j.split_once('\n').unwrap().1).unwrap();
+        let j = json(&hide_body(&a, NOW).unwrap());
         let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).reuse.unwrap();
         assert_eq!(back.plain(), a.reuse.unwrap().plain(), "{keys:?}");
     }
@@ -542,20 +601,27 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         let back = Box::new(a.view.clone());
         match top {
             "confirm" => {
-                a.view = View::Confirm {
-                    text: "x".into(),
-                    send: true,
-                    warn: vec![],
+                a.view = View::Ask {
+                    what: Asked::Lines {
+                        text: "x\ny".into(),
+                        send: true,
+                    },
                     back,
                     scroll: 0,
                 }
             }
             "refused" => {
-                a.view = View::Refused {
-                    lines: vec!["why".into()],
-                    verb: "paste",
-                    shell: false,
+                a.view = View::Ask {
+                    what: Asked::Refused {
+                        lines: vec!["why".into()],
+                        verb: "paste",
+                        front: "vim".into(),
+                        risk: None,
+                        text: Some("x".into()),
+                        lost: false,
+                    },
                     back,
+                    scroll: 0,
                 }
             }
             "basket" => a.view = View::Basket { sel: 0 },
@@ -573,22 +639,22 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         ("form", &["", "help", "small"]),
         ("an answer, an older draft", &["", "typed"]),
     ];
-    for (held, tops) in table {
+    for (under, tops) in table {
         for top in tops {
             for out in ["^C", "killed", "taken"] {
-                let at = format!("{top} over {held}, {out}");
+                let at = format!("{top} over {under}, {out}");
                 let mut a = app("bash");
-                if held == "form" {
+                if under == "form" {
                     (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: Some(0) }, Some(edit(&template("mine", "3"))));
                     typ(&mut a, " ");
                 } else {
-                    if held.ends_with("older draft") {
+                    if under.ends_with("older draft") {
                         typ(&mut a, "older words");
                     }
                     act(&mut a, Do::Ask);
                     key(&mut a, KeyCode::Char('1'));
                     a.reply(Ok(said.into()));
-                    if held == "draft" {
+                    if under == "draft" {
                         key(&mut a, KeyCode::Char('c'));
                         typ(&mut a, " and שלום");
                     }
@@ -601,9 +667,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     _ => ctrl(&mut a, 'c'),
                 }
                 assert_eq!(a.quit, out != "killed", "{at}");
-                let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
-                let ((words, how), k) = (w.words(), w.keep("x".into()));
-                let want = match (held, *top) {
+                let k = Keep::of(&a, "x".into()).unwrap_or_else(|| panic!("{at}: nothing kept"));
+                let want = match (under, *top) {
                     ("draft", _) => "words and conversation",
                     ("answer", "typed") => "typed line and conversation",
                     ("answer", _) => "conversation",
@@ -611,33 +676,24 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     (_, "typed") => "typed line, words and conversation",
                     _ => "words and conversation",
                 };
-                // ^U is named for the words only where it is the text on screen
-                assert_eq!(
-                    how.contains("^U in the box drops the words"),
-                    held.ends_with("older draft"),
-                    "{at}: {how}"
-                );
-                assert_eq!(words, want, "{at}");
-                let whole = if held == "form" { "v3beta" } else { shown };
+                assert_eq!(k.words, format!("{want} kept\n"), "{at}");
+                let whole = if under == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
-                    assert!(k.body.is_none(), "{at}");
+                    assert!(k.body(NOW).is_none(), "{at}");
                     continue;
                 }
-                let mut j = k.body.expect("kept");
-                j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 9\n{j}\n");
                 let d = dir("work");
-                put(&d, &body);
+                put(&d, &k.body(NOW).expect("kept"));
                 let mut b = app("bash");
                 b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
-                assert!(note(&b).unwrap().contains(&format!("with the {want}; ")), "{at}: {:?}", note(&b));
-                assert_eq!(work(&b).unwrap().text(), k.text, "{at}");
-                if held == "form" {
+                assert!(note(&b).unwrap().ends_with(&format!(": {want}")), "{at}: {:?}", note(&b));
+                assert_eq!(held(&b).text(), k.text, "{at}");
+                if under == "form" {
                     assert!(matches!(b.view, View::Reuse { .. }), "{at}");
                     continue;
                 }
-                if held == "draft" {
+                if under == "draft" {
                     assert_eq!((&b.view, &b.draft), (&View::Compose, &draft), "{at}");
                     key(&mut b, KeyCode::Esc);
                 } else if matches!(b.view, View::Input { .. }) {
@@ -647,11 +703,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 key(&mut b, KeyCode::Esc);
                 key(&mut b, KeyCode::Esc);
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
-                assert_eq!(
-                    work(&b).map(|w| w.words().0),
-                    held.ends_with("draft").then(|| "words".into()),
-                    "{at}"
-                );
+                assert_eq!(held(&b).names().is_empty(), !under.ends_with("draft"), "{at}");
             }
         }
     }
@@ -659,7 +711,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     // questions of a write are kept with the answers given
     let asks = "<question>Which host?</question><option>a</option><question>Which port?</question>";
     let made = "<prompt>Fix it\n\nAssumed: the tests stay (they pass)</prompt>";
-    for (held, with) in [
+    for (from, with) in [
         ("explain", vec![]),
         ("follow-up", vec![shown]),
         ("change", vec![]),
@@ -668,16 +720,16 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     ] {
         for out in ["out", "failed", "refused", "cancelled"] {
             // <edit> is a refusal of a write, and an Explain's plain answer
-            if out == "refused" && !matches!(held, "change" | "answer" | "answer after a change") {
+            if out == "refused" && !matches!(from, "change" | "answer" | "answer after a change") {
                 continue;
             }
-            let at = format!("{held}, its call {out}");
-            let mut a = match held {
+            let at = format!("{from}, its call {out}");
+            let mut a = match from {
                 "answer" => replied("fix the deploy", asks),
                 "change" | "answer after a change" => replied("fix the deploy", made),
                 _ => app("bash"),
             };
-            match held {
+            match from {
                 "answer" => {
                     typ(&mut a, "2host nine");
                     key(&mut a, KeyCode::Enter);
@@ -693,7 +745,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 _ => {
                     act(&mut a, Do::Ask);
-                    if held == "follow-up" {
+                    if from == "follow-up" {
                         key(&mut a, KeyCode::Char('1'));
                         a.reply(Ok(said.into()));
                         typ(&mut a, "f");
@@ -715,11 +767,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 "cancelled" => key(&mut a, KeyCode::Esc),
                 _ => {}
             }
-            let k = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept")).keep("x".into());
-            let mut j = k.body.unwrap();
-            j["saved"] = serde_json::json!(NOW);
+            let k = Keep::of(&a, "x".into()).unwrap_or_else(|| panic!("{at}: nothing kept"));
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
+            put(&d, &k.body(NOW).unwrap());
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -727,10 +777,23 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 "{at}: {:?}",
                 b.view
             );
-            let text = work(&b).unwrap().text();
+            let text = held(&b).text();
             assert_eq!(text, k.text, "{at}");
             assert_eq!(text.matches("my own words").count(), 1, "{at}: {text}");
             assert!(with.iter().all(|w| text.contains(w)), "{at}: {text}");
+            // Esc leaves the words in the box, for a panel opened later too
+            let View::Input { kind, .. } = b.view else { unreachable!() };
+            key(&mut b, KeyCode::Esc);
+            put(&d, &hide_body(&b, NOW).unwrap());
+            b = app("bash");
+            b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+            assert_eq!(held(&b).text().matches("my own words").count(), 1, "{at}");
+            open_box(&mut b, kind);
+            assert!(
+                matches!(&b.view, View::Input { text, .. } if text == "my own words") && b.asides.is_empty(),
+                "{at}: {:?}",
+                b.view
+            );
             key(&mut b, KeyCode::Enter);
             assert_eq!(b.view, View::Busy, "{at}: it can be sent again");
             let turns = &b.run.as_ref().unwrap().turns;
@@ -774,6 +837,324 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     }
 }
 
+/// #3010: a panel closed with ^C on any screen opens on it again, with all that was typed or paid for,
+/// and one that holds nothing keeps nothing. After "Put in pane" only words that were not sent are left.
+#[test]
+fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
+    let d = dir("screens");
+    let (shelf, history) = (d.join("templates"), d.join("history"));
+    for p in [&shelf, &history] {
+        std::fs::create_dir(p).unwrap();
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(shelf.join("ask.json"), template("ask", "3")).unwrap();
+    let fixed = serde_json::json!({"schema_version": 1, "name": "fixed", "description": "", "body": ["no places"], "vars": []});
+    std::fs::write(shelf.join("fixed.json"), fixed.to_string()).unwrap();
+    let mut w = replied("the first", "<text>an earlier text</text>");
+    (w.history, w.cap.history_keep) = (Some(Ok(history.clone())), Some(String::new()));
+    w.reply(Ok("<text>an earlier text</text>".into()));
+    assert!(
+        !w.keep_written() && std::fs::read_dir(&history).unwrap().count() == 1,
+        "{:?}",
+        note(&w)
+    );
+    let many: String = (0..70).map(|i| format!("<step><cmd lang=\"bash\">run {i}</cmd></step>")).collect();
+    // a screen, whether a panel there with no words holds something, and what its text has
+    let table: [(&str, bool, &[&str]); 19] = [
+        ("box", false, &[]),
+        ("the questions", false, &[]),
+        ("an empty line", false, &[]),
+        ("a typed line", true, &["typed here"]),
+        ("the saved prompts", false, &[]),
+        ("a filled template", true, &["v3xbeta"]),
+        ("a template with no places", true, &["no places"]),
+        ("a template's changes", true, &["v<<rel>>beta"]),
+        ("an earlier text", true, &["an earlier text"]),
+        ("an answer", true, &["All fine."]),
+        ("a question", true, &["Which host?"]),
+        ("a question after Write it again", true, &["Fix it.", "Which host?"]),
+        ("a text after an answer", true, &["Fix it.", "Which host?", "You:\na"]),
+        ("steps that are all in the pane", false, &[]),
+        ("a text", true, &["Fix it."]),
+        ("what to change", true, &["typed here"]),
+        ("a command", true, &["ls -la"]),
+        ("many steps", true, &["run 69"]),
+        ("a failed call", true, &["write it"]),
+    ];
+    let mut sent = 0;
+    for (name, holds, has) in table {
+        for (older, put_in) in [("", false), ("older words", false), ("", true), ("older words", true)] {
+            let at = format!("{name}, {older:?}, put in the pane: {put_in}");
+            let fresh = || {
+                let mut a = app("bash");
+                (a.templates, a.history) = (Some(shelf.clone()), Some(Ok(history.clone())));
+                a
+            };
+            let mut a = fresh();
+            // a write goes out from the words in the box
+            let asks = ["a question", "a question after Write it again", "a text after an answer"].contains(&name);
+            let steps = ["a command", "many steps", "steps that are all in the pane"].contains(&name);
+            let writes = asks || steps || ["a text", "what to change", "a failed call"].contains(&name);
+            if writes && !older.is_empty() {
+                continue;
+            }
+            typ(&mut a, if writes { "write it" } else { older });
+            let from = |a: &mut App, row: Do, nth: usize| {
+                act(a, row);
+                (0..nth).for_each(|_| key(a, KeyCode::Down));
+                key(a, KeyCode::Enter);
+            };
+            match name {
+                "box" => {}
+                "the questions" => act(&mut a, Do::Ask),
+                "an empty line" | "a typed line" => {
+                    act(&mut a, Do::Ask);
+                    key(&mut a, KeyCode::Char('5'));
+                    typ(&mut a, if name == "a typed line" { "typed here" } else { "" });
+                }
+                "the saved prompts" => act(&mut a, Do::Saved),
+                "a filled template" => {
+                    from(&mut a, Do::Saved, 0);
+                    typ(&mut a, "x");
+                }
+                "a template with no places" => from(&mut a, Do::Saved, 1),
+                "a template's changes" => {
+                    act(&mut a, Do::Saved);
+                    act(&mut a, Do::Rework);
+                }
+                "an earlier text" => {
+                    // after the two templates, and Esc leads back to it
+                    from(&mut a, Do::Saved, 2);
+                    key(&mut a, KeyCode::Esc);
+                    assert_eq!((&a.view, &a.entry), (&View::Saved, &None), "{at}");
+                    key(&mut a, KeyCode::Enter);
+                    assert!(a.entry.is_some(), "{at}: {:?}", a.view);
+                }
+                "an answer" => asked(&mut a),
+                _ => {
+                    key(&mut a, KeyCode::Enter);
+                    a.reply(match name {
+                        "a failed call" => Err(Fail::Timeout),
+                        "a question" | "a text after an answer" => Ok("<question>Which host?</question><option>a</option>".into()),
+                        "a command" | "steps that are all in the pane" => Ok("<command lang=\"bash\">ls -la</command>".into()),
+                        "many steps" => Ok(format!("<steps>{many}</steps>")),
+                        _ => Ok("<prompt>Fix it.</prompt>".into()),
+                    });
+                    if name == "a question after Write it again" {
+                        act(&mut a, Do::Again);
+                        a.reply(Ok("<question>Which host?</question>".into()));
+                    }
+                    if name == "a text after an answer" {
+                        key(&mut a, KeyCode::Char('1'));
+                        a.reply(Ok("<prompt>Fix it.</prompt>".into()));
+                    }
+                    // as the panel that comes back after the last one went
+                    if let ("steps that are all in the pane", View::Steps { done, .. }) = (name, &mut a.view) {
+                        done.fill(true);
+                        a.draft.clear();
+                    }
+                    if name == "what to change" {
+                        act(&mut a, Do::Change);
+                        typ(&mut a, "typed here");
+                    }
+                }
+            }
+            if put_in {
+                // an answer has the key, and the question over it the button
+                if name == "an answer" {
+                    key(&mut a, KeyCode::Char('i'));
+                }
+                if a.action.is_none() {
+                    if !a.buttons(&a.view).iter().any(|b| b.act == Do::Put) {
+                        continue;
+                    }
+                    act(&mut a, Do::Put);
+                }
+                if matches!(a.view, View::Ask { .. }) {
+                    act(&mut a, Do::Yes);
+                }
+                assert!(a.action.is_some(), "{at}: {:?}", a.view);
+                sent += 1;
+                if name == "many steps" {
+                    comes_back(&a, &at);
+                    continue;
+                }
+                match older {
+                    "" => assert!(left(&a).is_none(), "{at}"),
+                    _ => draft_left(&a, older),
+                }
+                continue;
+            }
+            let shown = match &a.view {
+                View::Saved | View::Error { .. } => View::Compose,
+                View::Reuse { sel, .. } => View::Reuse {
+                    sel: *sel,
+                    scroll: Some(0),
+                },
+                v => v.clone(),
+            };
+            ctrl(&mut a, 'c');
+            assert!(a.quit, "{at}");
+            let kept = Keep::of(&a, "x".into());
+            assert_eq!(kept.is_some(), holds || !older.is_empty(), "{at}");
+            let Some(k) = kept else { continue };
+            for part in has.iter().copied().chain([a.draft.as_str()]) {
+                assert!(k.text.contains(part), "{at}: {part} in {}", k.text);
+            }
+            let d = dir("screen");
+            let p = put(&d, &k.body(NOW).unwrap_or_else(|| panic!("{at}: only its text is kept")));
+            let mut b = fresh();
+            b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
+            assert_eq!((&b.view, &b.draft, held(&b).text()), (&shown, &a.draft, k.text), "{at}");
+            // what a screen shows and `held` does not take is not in the picture
+            if shown == a.view {
+                (a.note, b.note) = (None, None);
+                // the line under a button is there only while it is lit
+                for lit in 0..b.buttons(&b.view).len().max(1) {
+                    (a.lit, b.lit) = (lit, lit);
+                    assert_eq!(screen(&b, 100), screen(&a, 100), "{at}");
+                }
+            }
+            if name == "an earlier text" {
+                key(&mut b, KeyCode::Esc);
+                assert_eq!(
+                    (&b.view, &b.entry),
+                    (&View::Saved, &None),
+                    "{at}: a template opened next is no text of it"
+                );
+            }
+        }
+    }
+    // steps of an earlier prompt, with older words in the box: neither takes the place of the other
+    let mut a = app("bash");
+    typ(&mut a, "older words");
+    let step = |cmd: &str| Step {
+        cmd: cmd.into(),
+        lang: "bash".into(),
+        note: String::new(),
+    };
+    a.view = View::Steps {
+        label: "Your commands in steps (bash)".into(),
+        items: vec![step("git status"), step("git diff")],
+        sel: 0,
+        done: vec![false; 2],
+    };
+    a.entry = Some(("/other".into(), None));
+    act(&mut a, Do::Put);
+    let h = comes_back(&a, "steps of an earlier prompt");
+    assert!(h.text().contains("older words") && h.text().contains("git diff"), "{}", h.text());
+    assert!(h.entry.is_some());
+
+    // four screens with and without older words, two texts and three lists of steps
+    assert_eq!(sent, 13, "each screen with \"Put in pane\" was sent from");
+
+    // words left in a one-line box with Esc, on each screen that leads to one, and what is sent from there
+    type Walk = (&'static str, &'static [InputKind], fn(&mut App));
+    let left_in: [Walk; 7] = [
+        ("the box", &[InputKind::Explain], |_| {}),
+        ("a text, and the box before it", &[InputKind::Explain, InputKind::Change], |a| {
+            wrote(a, "<prompt>Fix it.</prompt>")
+        }),
+        ("steps", &[InputKind::Change], |a| {
+            wrote(a, "<command lang=\"bash\">ls -la</command>")
+        }),
+        ("a question", &[InputKind::Other], |a| {
+            wrote(a, "<question>Which host?</question><option>a</option>")
+        }),
+        ("an answer", &[InputKind::FollowUp], |a| asked(a)),
+        ("a draft made from an answer", &[InputKind::FollowUp], |a| asked(a)),
+        ("a template with no places", &[InputKind::Explain], |a| {
+            act(a, Do::Saved);
+            key(a, KeyCode::Down);
+            key(a, KeyCode::Enter);
+        }),
+    ];
+    let words = |k: InputKind| format!("left in {k:?}");
+    for (name, kinds, go) in left_in {
+        for put_in in [false, true] {
+            let at = format!("words left on {name}, put in the pane: {put_in}");
+            let mut a = app("bash");
+            a.templates = Some(shelf.clone());
+            for k in kinds {
+                // a question about the screen is left in the first box, the others where they are asked
+                if *k != InputKind::Explain {
+                    go(&mut a);
+                }
+                open_box(&mut a, *k);
+                typ(&mut a, &words(*k));
+                key(&mut a, KeyCode::Esc);
+                if *k == InputKind::Explain {
+                    key(&mut a, KeyCode::Esc);
+                }
+            }
+            if name.starts_with("a template") {
+                go(&mut a);
+            }
+            if name.starts_with("a draft") {
+                key(&mut a, KeyCode::Char('c'));
+            }
+            let mut on = a.view.clone();
+            if let (true, View::Steps { done, .. }) = (put_in, &mut on) {
+                done.fill(true);
+            }
+            let h = if put_in {
+                match name {
+                    "a question" => continue,
+                    "the box" => {
+                        typ(&mut a, "as it is");
+                        act(&mut a, Do::AsIs);
+                    }
+                    "an answer" => {
+                        key(&mut a, KeyCode::Char('i'));
+                        act(&mut a, Do::Put);
+                    }
+                    "a draft made from an answer" => act(&mut a, Do::AsIs),
+                    _ => act(&mut a, Do::Put),
+                }
+                assert!(a.action.is_some(), "{at}: {:?}", a.view);
+                if name == "steps" {
+                    comes_back(&a, &at);
+                }
+                left(&a).unwrap_or_else(|| panic!("{at}: the words are lost"))
+            } else {
+                ctrl(&mut a, 'c');
+                held(&a)
+            };
+            let (d, text) = (dir("left"), h.text());
+            for k in kinds {
+                assert_eq!(text.matches(&words(*k)).count(), 1, "{at}: {text}");
+            }
+            // as the next panel reads it
+            let p = put(&d, &h.body("%3", NOW).unwrap_or_else(|| panic!("{at}: only its text is kept")));
+            for k in kinds {
+                let mut b = app("bash");
+                b.templates = Some(shelf.clone());
+                b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
+                match (put_in, name) {
+                    (false, _) => assert_eq!(b.view, on, "{at}"),
+                    (_, "a draft made from an answer") => assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view),
+                    _ if kinds.contains(&InputKind::Change) || name == "an answer" => assert_eq!(b.view, on, "{at}"),
+                    _ => assert_eq!((&b.view, b.draft.as_str()), (&View::Compose, ""), "{at}"),
+                }
+                if *k == InputKind::Explain {
+                    while b.view != View::Compose {
+                        key(&mut b, KeyCode::Esc);
+                    }
+                }
+                if b.compose_back.is_some() {
+                    key(&mut b, KeyCode::Esc);
+                }
+                open_box(&mut b, *k);
+                assert!(
+                    matches!(&b.view, View::Input { text, .. } if *text == words(*k)),
+                    "{at}: {k:?} leads to {:?}",
+                    b.view
+                );
+            }
+        }
+    }
+}
+
 /// #2923: a template made in one project is filled in for the pane of another: its folder, the
 /// defaults, and what was typed, each put in once and as text, which the history keeps. The answers
 /// outlive the panel, on the text they were typed for, and a state no form could have written is refused.
@@ -804,12 +1185,11 @@ fn a_template_is_filled_in_for_another_project() {
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
-    let mut body = work(&a).unwrap().keep("x".into()).body.unwrap();
-    body["saved"] = serde_json::json!(NOW);
+    let body = json(&hide_body(&a, NOW).unwrap());
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 10\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -820,18 +1200,24 @@ fn a_template_is_filled_in_for_another_project() {
     let filled = "פרוס <<check>>$(x) גרסה ב /new עם make<<check>>$(x) גרסה";
     assert_eq!((&b.view, b.fill.as_ref().unwrap().text().as_str()), (&View::Fill, filled));
     // under the send's question too, the answers are kept
-    act(&mut b, Do::Send);
-    let kept = work(&b).unwrap();
+    let lines = Asked::Lines {
+        text: "x\ny".into(),
+        send: true,
+    };
+    b.view = View::Ask {
+        what: lines,
+        back: Box::new(b.view.clone()),
+        scroll: 0,
+    };
+    let kept = held(&b);
     assert!(
-        matches!(b.view, View::Confirm { .. }) && kept.words().0 == "filled template",
+        matches!(b.view, View::Ask { .. }) && kept.names() == "filled template",
         "{:?}",
         b.view
     );
-    let mut over = kept.keep("x".into()).body.unwrap();
-    over["saved"] = serde_json::json!(NOW);
-    let back = read(&over).unwrap();
+    let back = read(&json(&hide_body(&b, NOW).unwrap())).unwrap();
     assert!(back.view == View::Fill && back.fill.is_some());
-    key(&mut b, KeyCode::Char('n'));
+    key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Fill);
     // an answer longer than a box takes, as a template's own default may be, comes back
     let mut j = body.clone();

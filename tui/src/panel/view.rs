@@ -2,7 +2,7 @@
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
 use super::app::{
-    App, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
+    App, Asked, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
 };
 use super::envelope::{Flow, OutType};
 use super::input::Input;
@@ -14,14 +14,13 @@ use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -179,7 +178,7 @@ struct Body {
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
     cells: Vec<Cell>,
-    /// Confirm's yes and no, drawn big above the tap buttons in tablet mode.
+    /// An armed answer's two ways, drawn big above the tap buttons in tablet mode.
     big: Vec<(String, Tap)>,
 }
 
@@ -195,7 +194,7 @@ pub struct Hit {
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
-/// The tablet's buttons take rows of their own: under 12, Result and Confirm at
+/// The tablet's buttons take rows of their own: under 12, a result and a question at
 /// 28 columns keep under 2 body rows beside them.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
@@ -893,14 +892,16 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
                     _ => "your follow-up question".into(),
                 },
-                InputKind::Change => format!("Claude writes the text again. One paid call to {}.", app.asks()),
+                InputKind::Change => String::new(),
             };
-            b.head.extend(many(&title, w, "", label));
+            if !title.is_empty() {
+                b.head.extend(many(&title, w, "", label));
+            }
             b.head.push(plain(""));
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
-            b.footer = pills(&[(g.key_enter, "send"), ("F1", "keys"), ("esc", "back")]);
+            b.footer = pills(&[("Enter", "press"), ("F1", "keys"), ("esc", "back, words are kept")]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1302,95 +1303,24 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             b.scroll = *scroll;
             b.count = true;
         }
-        View::Confirm {
-            text,
-            send,
-            warn: ws,
-            scroll,
-            ..
-        } => {
-            for x in ws {
-                b.head.extend(many(&tiered(g, x), w, "", Style::new().fg(th.error)));
-            }
-            // the pane by its label, never its id (#1407)
-            let who = app.cap.label.as_ref().map_or_else(|| "the pane".to_string(), |l| l.spelled(g.dot));
-            let ask = if app.basket_confirm() {
-                // the basket's send (#365, D2): both ways are offered, Enter's named
-                format!(
-                    "this goes to {who} ({}): {} or i inserts it, no Enter; s sends it with Enter",
-                    app.cap.cmd, g.key_enter
-                )
-            } else if *send {
-                format!("send this to {who} ({}) and press Enter?", app.cap.cmd)
-            } else {
-                format!("insert this into {who} ({}), no Enter?", app.cap.cmd)
+        View::Ask { what, scroll, .. } => {
+            let text = match what {
+                Asked::Goes(text) | Asked::Lines { text, .. } => text.clone(),
+                Asked::Refused { text, .. } => text.clone().unwrap_or_default(),
+                Asked::Anyway { text, .. } => text.clone(),
             };
-            b.head.extend(many(&ask, w, "", bold));
+            if let Asked::Refused { lines, .. } = what {
+                for l in lines {
+                    b.lines.extend(many(l, w, "", bold));
+                }
+                b.lines.push(plain(""));
+            }
             b.head.push(plain(""));
-            b.lines = many(text, w, "  ", value);
+            b.lines.extend(many(&text, w, "  ", value));
             b.scroll = *scroll;
             b.count = true;
             b.more = true;
-            let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
-            b.footer = if app.basket_confirm() && app.tablet {
-                let (send, ins, no) = (key('s'), key('i'), key('n'));
-                b.big = vec![("send".into(), send), ("insert".into(), ins), ("no".into(), no)];
-                pills(&[help])
-            } else if app.basket_confirm() {
-                let ins = format!("i {}", g.key_enter);
-                let ud = g.key_updown;
-                pills(&[("s", "send"), (&ins, "insert"), (ud, "scroll"), help, ("esc n", "cancel")])
-            } else if app.tablet {
-                // yes is y, never Enter: a tap held over must not fire a multi-line send
-                let yes = if *send { "yes, send" } else { "yes, insert" };
-                let y = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
-                b.big = vec![(yes.into(), y('y')), ("no".into(), y('n'))];
-                pills(&[help])
-            } else if needs_y(text, *send) {
-                pills(&[
-                    ("y", "confirm"),
-                    (g.key_updown, "scroll"),
-                    (g.key_enter, "is off: multi-line"),
-                    help,
-                    ("esc n", "cancel"),
-                ])
-            } else {
-                pills(&[
-                    (&format!("{} y", g.key_enter), "confirm"),
-                    (g.key_updown, "scroll"),
-                    help,
-                    ("esc n", "cancel"),
-                ])
-            };
-        }
-        // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
-        View::Refused { lines, verb, .. } => {
-            let armed = asked(&About::SendToShell);
-            b.head.extend(many("not sent", w, "", bold));
-            for l in lines {
-                b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
-            }
-            let (yes, tap) = match (*verb, armed) {
-                ("paste", true) => ("again inserts it", "insert!"),
-                ("paste", false) => ("insert anyway", "insert"),
-                (_, true) => ("again sends it", "send!"),
-                (_, false) => ("send anyway", "send"),
-            };
-            b.more = true;
-            let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
-            let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
-            b.footer = if app.tablet {
-                // armed, yes moves to the far end: a double tap on "send" lands on back. Short
-                // words, so three buttons fit in 40 columns.
-                b.big = if armed {
-                    vec![("back".into(), esc), ("copy".into(), key('c')), (tap.into(), key('y'))]
-                } else {
-                    vec![(tap.into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
-                };
-                vec![]
-            } else {
-                pills(&[("y", yes), ("c", "copy"), help, ("esc", "back")])
-            };
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Error { line, hint, .. } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
@@ -1492,6 +1422,12 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
                 if n == 1 { "" } else { "s" }
             ));
         }
+        View::Ask { what, .. } => match what {
+            Asked::Goes(_) => "Your text".into(),
+            Asked::Lines { send: true, .. } => return Some(format!("Send it {rule} to {}?", app.cap.cmd)),
+            Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
+            Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
+        },
         View::Delete { what, .. } => {
             let name = match &what.key {
                 Key::Template(id) => &id.name,
@@ -1578,13 +1514,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             quit,
         ],
         View::Input { back, .. } => vec![
-            s(ret, "send"),
+            s(ret, "press the button"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
             s("Del", "delete the char after"),
             s("F1", "this help"),
-            s("esc", &format!("back to {}", named(Some(back)))),
+            s("esc", &format!("back to {}, your words stay in the box", named(Some(back)))),
             s("^C", "close the panel"),
         ],
         View::Result { .. } => vec![
@@ -1739,29 +1675,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             }
             v
         }
-        View::Confirm { back, .. } if app.basket_confirm() => vec![
-            s("s", "send it, then Enter"),
-            s(&format!("i y {ret}"), "insert it, no Enter"),
+        View::Ask { back, .. } => vec![
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc n q", &format!("cancel, back to {}", named(Some(back)))),
-            s("^C", "close the panel"),
-        ],
-        View::Confirm { back, .. } => vec![
-            s("y", "confirm"),
-            s(ret, "confirm, unless multi-line"),
-            s(&ud, "scroll"),
-            scroll,
-            help,
-            s("esc n q", &format!("cancel, back to {}", named(Some(back)))),
-            s("^C", "close the panel"),
-        ],
-        View::Refused { back, .. } => vec![
-            s("y", "send it anyway: the pane is read again first"),
-            s("c", "copy it into a named tmux buffer"),
-            s(&format!("esc {ret}"), &format!("back to {}", named(Some(back)))),
-            help,
+            s("esc", &format!("back to {}, nothing is sent", named(Some(back)))),
             s("^C", "close the panel"),
         ],
         View::Error { .. } => vec![
@@ -1794,6 +1715,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
+    let bold = Style::new().add_modifier(Modifier::BOLD);
     // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
     let w = area.width as usize;
     let all = (area.height as usize).saturating_sub(2);
@@ -1814,7 +1736,22 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             return (on.unwrap_or_default(), vec![]);
         }
         let btns = app.buttons(&app.view);
-        buttons::draw(th, &btns, app.lit, w, text, room)
+        // the question stays right over its buttons, however long the text is, and leaves the text a row
+        let mut asks = app.question().map_or(vec![], |q| many(&q, w, "", bold));
+        let most = room.saturating_sub(3).max(1);
+        if asks.len() > most {
+            asks.truncate(most);
+            let cut = format!("{}{}", asks[most - 1], th.g.ellipsis);
+            asks[most - 1] = Line::styled(th.g.trunc(&cut, w), bold);
+        }
+        if !asks.is_empty() && asks.len() < most {
+            asks.insert(0, plain(""));
+        }
+        let n = asks.len();
+        let (rows, mut at) = buttons::draw(th, &btns, app.lit, w, text, room.saturating_sub(n));
+        asks.extend(rows);
+        at.iter_mut().for_each(|(r, _)| r.y += n as u16);
+        (asks, at)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
     let text = b.head.len() + b.lines.len();
@@ -1957,7 +1894,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
-    // right under the text; for touch at the bottom, far from what a confirm draws at the top
+    // right under the text; for touch at the bottom, far from what an armed answer draws at the top
     if app.tablet && !acts.is_empty() {
         lines.resize(rows, plain(""));
     }
@@ -2117,22 +2054,21 @@ impl Pace {
 /// The panel's event loop. True: it left with an action, which cockpit-panel has.
 pub fn run(app: &mut App) -> bool {
     if app.reopened {
-        // before the probe: its first poll already reads the tty into crossterm's queue
+        // before the first look, which already reads the tty into crossterm's queue
         crate::backend::flush_input();
     }
-    // crossterm caches a failed event-reader init forever: probe before init.
-    if let Err(e) = event::poll(Duration::ZERO) {
-        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
-        std::process::exit(1);
-    }
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
-    crate::backend::exit_on_hangup(|| {
+    let opened = crate::backend::open_input(|| {
         let _ = crate::backend::mouse(false);
         // #2900: the draft the loop holds in memory, in one bounded write
         if let Some(Err(e)) = super::action::keep_once() {
             crate::data::log(&format!("the draft could not be kept at the hangup, so it is lost: {e}"));
         }
     });
+    if let Err(e) = opened {
+        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
+        std::process::exit(1);
+    }
     let th = Theme::load();
     // SAFETY: on_stop only stores an atomic and raises a signal.
     unsafe {
@@ -2179,8 +2115,7 @@ pub fn run(app: &mut App) -> bool {
             app.pane_closed();
         }
         // held in memory as it is after each event, written only by a hangup or the exit
-        let work = super::action::work(app);
-        super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
+        super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
         app.unhid_held();
         if app.leaves() {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());

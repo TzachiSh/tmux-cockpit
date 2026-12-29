@@ -292,10 +292,11 @@ stdout instead, and refuses an action that has an expected value (below):
 ```
 jump %N · review %N · panel %N · layouts %N            (the board)
 kill %N · resume %N · switch %N                         (the board's x, o and m)
-paste %N · send %N                                      (the panel)
+paste %N [stay] · send %N [stay]                        (the panel)
 ```
 
-The verb is `[a-z]+`, the argument is a tmux pane id. The binary executes nothing.
+The verb is `[a-z]+`, the argument is a tmux pane id. With `stay` the panel opens again after the action,
+at `$COCKPIT_ACTION.back`. The binary executes nothing.
 `scripts/cockpit-board` also takes `deliver %N`, which the board never writes, and answers it with
 `cockpit: replying from the board is not wired up yet`. Other verbs that write to
 `COCKPIT_ACTION` (`accounts pick`, `sessions`, `layouts`, `layout restore`) give their own lines.
@@ -372,29 +373,26 @@ log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok`
 the text, with control characters written as escapes.
 
 
-**Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
-written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
-view needs to come back: a `cockpit-panel-state 1` head, the pane, the captured command, the
-label, the step the action was for, the verb, a `run` line with the conversation that wrote the
-steps as one line of JSON, or `null` when there is none, then one
-`step <done 0|1>\t<lang>\t<note>\t<cmd>` line per step (`\\`, `\n`, `\r`, `\t` escaped).
-After running the action the wrapper moves it aside and runs the binary again in the same popup:
+**Steps stay open.** An action taken from the Steps view has a third word, `<verb> <pane-id> stay`. After
+it the wrapper runs the binary again in the same popup, on the view that every action leaves in
+`$COCKPIT_ACTION.back`:
 
 ```
-cockpit-tui panel %N --resume <state> --last ok|failed:<why>
+cockpit-tui panel %N --resume <back> --last ok:<verb>|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [What a closed panel keeps](../panel.md#what-a-closed-panel-keeps).)
+The file is a state file as a closed panel keeps it, with its rules
+([What a closed panel keeps](../panel.md#what-a-closed-panel-keeps)). `ok` marks that step `✓ inserted` or
+`✓ sent`, by the verb (earlier rounds' steps `✓ done`: the file keeps no verb per step), and selects the
+next one with a command. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
+binary exits with no action, or with one taken anywhere but Steps. A file the binary refuses opens the
+box with an error note. The command in it is the captured one, so the wrapper's pane guard still compares
+against what the steps were written for. The binary still executes nothing: every paste and Enter is the
+wrapper's.
 
-`ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
-state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
-shows why as an error note and marks nothing. The loop ends when the binary exits with no
-action, or with one taken anywhere but Steps. The binary reads the file back strictly: no
-symlink, a regular file of at most 1 MiB (checked before the open, which is non-blocking, and
-again on the open file), version 1, at most 64 steps, every line in its place, and the pane must
-be the one it was opened on, or it opens on the box with an error note. The command written back is
-the captured one, so the wrapper's pane guard still compares against what the steps were written
-for. The binary still executes nothing: every paste and Enter is the wrapper's.
+What the next panel would open on, the steps with this one marked, is beside the action too, until the binary
+holds the steps again. So a panel that is killed between the two loses no step, and does not offer the one
+that went a second time.
 
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
 key:
@@ -434,35 +432,34 @@ writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created f
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
 front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
-then the box's lines, which say what is in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
-it, and its text goes to a buffer as above. Esc and Enter go back to the view. `y` writes
-`anyway %N`, and the wrapper runs the checks again on the
+then the box's lines, which say what is in front now and give each reason. Beside that view is
+`<view>.text`, the kept text as it would be pasted, which the panel shows. When the panel can't read it, the
+screen says so and offers no send. A pane that is gone gets no box, as the binary cannot open on
+it, and its text goes to a buffer as above. Esc and "Go back", the lit button, go back to the view. "Send it
+anyway" writes `anyway %N`, and the wrapper runs the checks again on the
 kept text and its kept basket. When the pane reads as the box said, the text is sent, and
 otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
 session and program in front, and for any other pane the same command and folder. On a menu, with
-a shell in front, a front tmux did not name, or a text of several lines for a program the panel's confirm
-warns about, the first `y` only arms the box. The paste and the Enter each run in one tmux command
+a shell in front, a front tmux did not name, or a text of several lines for a program that may
+run each one, a yes asks once more. The paste and the Enter each run in one tmux command
 with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198), and a send refused on a
-menu comes back as the verb `paste`, so its `y` presses no Enter. A send anyway from the
-steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer
+menu comes back as the verb `paste`, so its yes presses no Enter. A send anyway from the
+steps comes back to the steps. Copy writes `copy %N`, and the wrapper loads the text into a buffer
 of its own name now and names it in the box, on its first line. A send anyway of a copied text
 that is refused with no box says so as the panel closes. ^C closes the panel, and the way out
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
 Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, q, ^C, a HUP
-or TERM, or a terminal that hangs up. That is a draft no write or fix has had back, a one-line
-box's text, a changed template (#2970), and a
-conversation that has an answer (#2979) or a question of Claude's (#3010). The binary writes it
+or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
-the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and, after a tab, how each
-part is dropped, and `$COCKPIT_ACTION.keep`, the hidden panel's body on that box, on the template's changes or answers, on the answer,
-on the question or on Compose, each cursor at its end, unless an ask opened beside a hidden panel or the body tops the
-hidden panel's cap. The body is stamped at the write. A hangup writes the text the loop last
+the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept, and `$COCKPIT_ACTION.keep`, the hidden
+panel's body on that screen, unless an ask opened beside a hidden panel, the body tops the hidden panel's cap or it
+can't be read back. The body is stamped at the write. A hangup writes the text the loop last
 held in memory, so no key press writes anything. A write that fails removes what it made, and
 the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
 pane's hidden slot, `.draft` beside it as `.text` (#2922), and says the words with the way back,
-`cockpit: words kept · prefix f on api:0 · ^U Esc drops it`, and the next panel key brings it
+`cockpit: words kept · prefix f on api:0`, and the next panel key brings it
 back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does.
 
 ## Exit codes

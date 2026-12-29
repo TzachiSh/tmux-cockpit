@@ -12,8 +12,6 @@ pub enum About {
     Draft(KeyCode),
     /// Esc drops Explain's conversation, whose answers were paid calls.
     Discard,
-    /// `y` sends a refused text to a pane with a shell in front (#2875).
-    SendToShell,
     /// Esc leaves what was typed or changed for a template (#2922).
     Leave,
     /// The button takes back a change with something typed in it (#3164).
@@ -33,7 +31,6 @@ impl About {
         match self {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
-            About::SendToShell => is('y') && !ctrl,
             About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
@@ -41,7 +38,7 @@ impl About {
 
     /// Whether a no is all that the key does. Else it also does what it does with no question.
     pub fn spends(&self) -> bool {
-        !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
+        !matches!(self, About::Draft(_) | About::Discard)
     }
 }
 
@@ -94,7 +91,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
     use std::path::Path;
 
-    const NAMES: [&str; 6] = ["draft", "discard", "shell", "leave", "static", "secret"];
+    const NAMES: [&str; 5] = ["draft", "discard", "leave", "static", "secret"];
 
     /// The panel where `name` is asked by the key that comes back, with its files in `d`.
     fn before(name: &str, d: &Path) -> (App, KeyEvent) {
@@ -136,15 +133,6 @@ mod tests {
                 a.view = View::Answer { scroll: 0 };
                 KeyEvent::from(KeyCode::Esc)
             }
-            "shell" => {
-                a.view = View::Refused {
-                    lines: vec![],
-                    verb: "send",
-                    shell: true,
-                    back: Box::new(result),
-                };
-                KeyEvent::from(KeyCode::Char('y'))
-            }
             "leave" => {
                 edit(&mut a, "", place);
                 a.key(KeyEvent::from(KeyCode::Char(' ')));
@@ -168,7 +156,6 @@ mod tests {
         match name {
             "draft" => a.view == View::Compose,
             "discard" => a.view == View::Compose,
-            "shell" => a.action.is_some(),
             // a paste goes into the name, so the file saved may have another one
             _ => a.reuse.is_none(),
         }
