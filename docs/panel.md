@@ -1408,7 +1408,7 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
-`busy_back` and `run`. Four more
+`busy_back` and `run`. Five more
 keys are there only when they say something: `kept`, when the History has the text of the run; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
