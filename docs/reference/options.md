@@ -462,7 +462,7 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version (`schema_version` 5) is skipped and counted on stderr.
+of this version (`schema_version` 6) is skipped and counted on stderr.
 A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
