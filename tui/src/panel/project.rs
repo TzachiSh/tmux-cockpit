@@ -20,6 +20,17 @@ impl<'a> Project<'a> {
         }
     }
 
+    /// Its name on a screen of the project `here`: another one whose folder has the same name has the folder
+    /// above in it too.
+    pub fn named(self, here: Project) -> String {
+        let own = name(self.path());
+        let path = Path::new(self.path().trim_end_matches("/.git"));
+        match path.parent() {
+            Some(up) if !self.same(here) && own == name(here.path()) => format!("{}/{own}", name(&up.to_string_lossy())),
+            _ => own,
+        }
+    }
+
     /// The path that stands for it.
     pub fn path(self) -> &'a str {
         self.repo.unwrap_or(self.dir)

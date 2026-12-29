@@ -1,7 +1,7 @@
 //! Saved prompts (#3193): one list of the templates [`super::shelf`] has and of the earlier prompts
 //! [`super::history`] keeps, under one search. This project's come first in each.
 use super::history::{Entry, Kept};
-use super::project::{self, Project};
+use super::project::Project;
 use super::shelf::Saved;
 use super::template::Id;
 use crate::pick::{self, clean};
@@ -118,7 +118,7 @@ impl Item {
         })
     }
 
-    fn row(self, now: u64) -> Row {
+    fn row(self, here: Project, now: u64) -> Row {
         let (cells, rest) = match &self {
             Item::Template(s) => {
                 let (n, rest) = match &s.form {
@@ -140,7 +140,7 @@ impl Item {
                         } else {
                             format!("{}: {first}", clean(kind))
                         };
-                        (vec![age, project::name(of(e).path())], rest)
+                        (vec![age, of(e).named(here)], rest)
                     }
                     Err(why) => (vec![age, "cannot be read".into()], why.clone()),
                 }
@@ -205,7 +205,7 @@ impl List {
         let ours = |k: &Kept| k.entry.as_ref().map_or(true, |e| of(e).same(here));
         kept.sort_by_cached_key(|k| (!ours(k), Reverse(k.ms)));
         let items = templates.into_iter().map(Item::Template).chain(kept.into_iter().map(Item::Entry));
-        let rows: Vec<Row> = items.map(|i| i.row(now)).collect();
+        let rows: Vec<Row> = items.map(|i| i.row(here, now)).collect();
         let mut l = Self {
             texts: rows.iter().map(Row::searched).collect(),
             rows,
@@ -332,13 +332,14 @@ impl List {
     }
 }
 
-/// How wide each first column is that has room in `w` beside [`REST_MIN`] of the text.
+/// How wide each first column is that has room in `w` beside [`REST_MIN`] of the text. The project of an
+/// earlier prompt is always there: its text may be meant for no other.
 fn columns(all: &[(usize, &Row)], mut w: usize) -> Vec<usize> {
     let mut cols = vec![];
     for c in 0..all.first().map_or(0, |x| x.1.cells.len()) {
         let widest = all.iter().map(|x| x.1.cells[c].width()).max().unwrap_or(0);
         let n = widest.min(NAME_MAX.min(w / 2));
-        if c > 0 && w < n + 2 + REST_MIN {
+        if c > 0 && w < n + 2 + REST_MIN && matches!(all[0].1.item, Item::Template(_)) {
             break;
         }
         w = w.saturating_sub(n + 2);
@@ -431,6 +432,7 @@ mod tests {
         let all = vec![
             kept("old", 1, here),
             kept("other", 9, there),
+            kept("namesake", 8, Some("/up/here/.git")),
             kept("broken", 2, None),
             kept("new", 3, here),
         ];
@@ -440,6 +442,12 @@ mod tests {
         };
         let l = List::new(Ok(vec![]), Ok(all), pane, None, 9);
         let names: Vec<_> = l.rows.iter().map(|r| r.item.key()).collect();
-        assert_eq!(names, ["new", "broken", "old", "other"].map(|n| Key::Entry(n.into())));
+        assert_eq!(names, ["new", "broken", "old", "other", "namesake"].map(|n| Key::Entry(n.into())));
+        let projects: Vec<_> = l.rows.iter().map(|r| r.cells[1].as_str()).collect();
+        assert_eq!(
+            projects,
+            ["here", "cannot be read", "here", "there", "up/here"],
+            "each row says whose it is"
+        );
     }
 }
