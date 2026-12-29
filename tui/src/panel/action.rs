@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel ([`HIDE_HEAD`], #278).
-use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
+use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary, written};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -350,8 +350,9 @@ pub fn held(app: &App) -> Hidden {
     let (run, before) = app.without_call();
     // the answer a draft was made from, which Esc goes back to
     let compose_back = app.compose_back.clone().filter(|_| view == View::Compose && run.is_some());
-    // nothing leads from the box back to any other run
-    let run = run.filter(|_| view != View::Compose || compose_back.is_some());
+    // nothing leads from the box or the list of questions back to any other run
+    let home = view == View::Compose || matches!(under_box(&view), View::ExplainAsk { .. });
+    let run = run.filter(|_| !home || compose_back.is_some());
     let changes = matches!(view, View::Reuse { .. } | View::Change | View::Name);
     // the changes to a saved template with no places lead back to its text
     let fills = changes || matches!(view, View::Fill | View::Result { .. });
@@ -363,7 +364,10 @@ pub fn held(app: &App) -> Hidden {
         picked: app.picked,
         explore: app.explore,
         kept: app.kept && run.is_some(),
-        before: before.filter(|_| run.is_some()),
+        before: before.filter(|_| run.is_some()).map(|b| Before {
+            view: screen(&b.view),
+            run: b.run,
+        }),
         fill: app.fill.clone().filter(|_| fills),
         reuse: app.reuse.clone().filter(|_| changes),
         run,
@@ -376,20 +380,12 @@ pub fn held(app: &App) -> Hidden {
 /// in the box are, unless they or a text made from them go to the pane.
 pub fn left(app: &App) -> Option<Hidden> {
     let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
-    let mine = !used && app.other_words();
-    let h = held(app);
-    let rest = Hidden {
-        draft: if mine { h.draft } else { String::new() },
-        view: View::Compose,
-        kept: false,
-        run: None,
-        before: None,
-        fill: None,
-        reuse: None,
-        compose_back: None,
-        ..h
-    };
-    (!rest.nothing()).then_some(rest)
+    let mut h = held(app);
+    if used || !app.other_words() {
+        h.draft.clear();
+    }
+    let rest = h.words_alone();
+    (!rest.parts().is_empty()).then_some(rest)
 }
 
 /// The panel as text for a file, saved at `now` (unix seconds), or `None` when it is too much to keep or
@@ -399,54 +395,101 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
 }
 
 impl Hidden {
-    /// Nothing typed and nothing paid for, on a screen that has nothing of its own. Each field and each
-    /// view is named, so a new one is asked about here.
-    pub fn nothing(&self) -> bool {
-        fn blank(v: &View) -> bool {
-            match v {
-                View::Compose | View::ExplainAsk { .. } => true,
-                View::Input { text, back, .. } => text.trim().is_empty() && blank(back),
-                View::Question { .. }
-                | View::Result { .. }
-                | View::Steps { .. }
-                | View::Answer { .. }
-                | View::Fill
-                | View::Reuse { .. }
-                | View::Change
-                | View::Name => false,
-                // [`screen`] gives none of these
-                View::Kinds { .. }
-                | View::Busy
-                | View::Ask { .. }
-                | View::Taken { .. }
-                | View::Words { .. }
-                | View::Delete { .. }
-                | View::More { .. }
-                | View::History
-                | View::Templates
-                | View::Entry { .. }
-                | View::Basket { .. }
-                | View::Error { .. } => false,
-            }
+    /// The words in the box, and nothing else of it.
+    fn words_alone(self) -> Self {
+        Self {
+            cmd: self.cmd,
+            view: View::Compose,
+            draft: self.draft,
+            cur: self.cur,
+            out: self.out,
+            picked: self.picked,
+            explore: self.explore,
+            kept: false,
+            run: None,
+            before: None,
+            fill: None,
+            reuse: None,
+            compose_back: None,
         }
-        let Hidden {
-            cmd: _,
+    }
+
+    /// Each thing it holds that was typed or paid for, by name and as text. None: there is nothing to keep.
+    /// Each field and each screen is named, so a new one is asked about here.
+    fn parts(&self) -> Vec<(&'static str, String)> {
+        let Self {
             view,
             draft,
+            run,
+            before,
+            // under a result or changes its text is there already
+            fill,
+            reuse,
+            // the answer is in the run
+            compose_back: _,
+            // settings, no work
+            cmd: _,
             cur: _,
-            // these say how the next text is written, and are no text
             out: _,
             picked: _,
             explore: _,
             kept: _,
-            // a screen that shows a run or goes back to one is not blank
-            run: _,
-            before: _,
-            fill,
-            reuse,
-            compose_back,
         } = self;
-        blank(view) && draft.trim().is_empty() && fill.is_none() && reuse.is_none() && compose_back.is_none()
+        let (typed, shown) = match view {
+            View::Input { text, back, .. } => (text.as_str(), &**back),
+            v => ("", v),
+        };
+        let named = |on: bool, name| if on { name } else { "template" };
+        let screen = match shown {
+            // these two hold nothing, and the run has the words of the others
+            View::Compose | View::ExplainAsk { .. } | View::Question { .. } | View::Answer { .. } => None,
+            View::Result { text, .. } => Some(("text", text.clone())),
+            View::Steps { .. } => Some(("steps", written(shown))),
+            View::Fill => fill.as_ref().map(|f| (named(f.boxes.touched(), "filled template"), f.plain())),
+            View::Reuse { .. } | View::Change | View::Name => reuse.as_ref().map(|r| match r.from {
+                Some(_) => (named(r.unsaved(), "changed template"), r.plain()),
+                None => ("reusable text", r.plain()),
+            }),
+            // [`screen`] gives none of these
+            View::Input { .. }
+            | View::Kinds { .. }
+            | View::Busy
+            | View::Ask { .. }
+            | View::Taken { .. }
+            | View::Words { .. }
+            | View::Delete { .. }
+            | View::More { .. }
+            | View::History
+            | View::Templates
+            | View::Entry { .. }
+            | View::Basket { .. }
+            | View::Error { .. } => None,
+        };
+        // a change has the text and the words for it in its turn
+        let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
+        let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
+        let all = [
+            Some(("typed line", typed.into())),
+            Some(("words", draft.clone())),
+            screen,
+            earlier.map(|b| ("earlier text", written(&b.view))),
+            talk,
+        ];
+        all.into_iter().flatten().filter(|(_, text)| !text.trim().is_empty()).collect()
+    }
+
+    /// All of it as text, a blank line between.
+    pub fn text(&self) -> String {
+        self.parts().into_iter().map(|p| p.1).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The names of what it holds, empty when that is nothing.
+    pub fn names(&self) -> String {
+        let names: Vec<_> = self.parts().into_iter().map(|p| p.0).collect();
+        match &names[..] {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => names.concat(),
+        }
     }
 
     /// The file's text. It is read back as the next panel will read it, so one that would be refused is
@@ -495,7 +538,7 @@ impl Hidden {
             "run": run.as_ref().map(run_out),
         });
         if let Some(b) = before {
-            j["before"] = json!([view_out(&screen(&b.view))?, run_out(&b.run)]);
+            j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
         }
         if let Some(b) = compose_back {
             j["compose_back"] = view_out(b)?;
@@ -507,118 +550,6 @@ impl Hidden {
             j["fill"] = f.state();
         }
         Some(j)
-    }
-
-    /// The answer or the question of the run, each a paid call: the one on screen, under its box or behind
-    /// the draft.
-    fn talk(&self) -> Option<&View> {
-        let shown = match under_box(&self.view) {
-            View::Compose => self.compose_back.as_ref(),
-            v => Some(v),
-        };
-        shown.filter(|v| matches!(v, View::Answer { .. } | View::Question { .. }))
-    }
-
-    /// The words of a one-line box.
-    fn typed(&self) -> &str {
-        match &self.view {
-            View::Input { text, .. } if !text.trim().is_empty() => text,
-            _ => "",
-        }
-    }
-
-    /// All of it as text, a blank line between.
-    pub fn text(&self) -> String {
-        let reuse = self.reuse.as_ref().map(Reuse::plain).unwrap_or_default();
-        let fill = self.fill.as_ref().filter(|_| self.view == View::Fill);
-        let fill = fill.map(Fill::plain).unwrap_or_default();
-        let written = match under_box(&self.view) {
-            View::Result { text, .. } => text.clone(),
-            View::Steps { items, .. } => {
-                let one = |s: &Step| {
-                    [s.note.as_str(), s.cmd.as_str()]
-                        .into_iter()
-                        .filter(|x| !x.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                items.iter().map(one).collect::<Vec<_>>().join("\n\n")
-            }
-            _ => String::new(),
-        };
-        let talk = self.run.as_ref().zip(self.talk());
-        let talk = talk.map(|(r, v)| conversation(r, v)).unwrap_or_default();
-        let draft = if self.draft.trim().is_empty() { "" } else { self.draft.as_str() };
-        let all = [self.typed(), &reuse, &fill, draft, &written, &talk];
-        all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
-    }
-
-    /// What it is, and how each part of it is dropped in the next panel.
-    pub fn words(&self) -> (String, String) {
-        // ^U empties the text on screen, so words under another view go only from the box
-        let (alone, beside) = if self.view == View::Compose {
-            ("^U Esc", "^U")
-        } else {
-            ("^U in the box", "^U in the box")
-        };
-        let reuse = self.reuse.as_ref();
-        let edits = reuse.filter(|r| r.from.is_some());
-        let fill = self.fill.as_ref().filter(|_| self.view == View::Fill);
-        let shown = under_box(&self.view);
-        // the text of a saved template with no places goes back to the list
-        let home = if self.fill.is_some() {
-            "Esc to the list"
-        } else {
-            "Esc until the box"
-        };
-        let parts = [
-            (
-                reuse.is_some() && edits.is_none(),
-                "reusable text",
-                "Esc until its text",
-                "Esc until its text",
-            ),
-            (
-                edits.is_some(),
-                if edits.is_some_and(Reuse::unsaved) {
-                    "changed template"
-                } else {
-                    "template"
-                },
-                "Esc until the list",
-                "Esc until the list",
-            ),
-            (
-                fill.is_some(),
-                if fill.is_some_and(|f| f.boxes.touched()) {
-                    "filled template"
-                } else {
-                    "template"
-                },
-                "Esc to the list",
-                "Esc to the list",
-            ),
-            (!self.typed().is_empty(), "typed line", "^U Esc", "^U"),
-            (!self.draft.trim().is_empty(), "words", alone, beside),
-            (matches!(shown, View::Result { .. }), "text", home, home),
-            (matches!(shown, View::Steps { .. }), "steps", home, home),
-            (self.talk().is_some(), "conversation", "Esc until the box", "Esc until the box"),
-        ];
-        let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();
-        let names: Vec<_> = held.iter().map(|p| p.1).collect();
-        let what = match &names[..] {
-            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
-            _ => names.concat(),
-        };
-        let how = match held[..] {
-            [(_, _, alone, _)] => format!("{alone} drops it"),
-            _ => held
-                .iter()
-                .map(|(_, what, _, how)| format!("{how} drops the {what}"))
-                .collect::<Vec<_>>()
-                .join(", "),
-        };
-        (what, how)
     }
 }
 
@@ -672,25 +603,25 @@ pub struct Keep {
     held: Option<Hidden>,
     /// It as text, which the wrapper puts in a tmux buffer when the slot refuses.
     pub text: String,
-    /// `<action>.words`, for cockpit-panel's status line: what is kept and a tab, then how it is
-    /// dropped. A call that is out ends with the panel, and the line says so.
+    /// `<action>.words`, for cockpit-panel's status line: what is kept. A call that is out ends with the panel, and the line says so.
     pub words: String,
 }
 
 impl Keep {
-    /// All that the panel holds, or `None` when that is nothing (#2900).
+    /// All that the panel holds, or `None` when that is nothing (#2900). Steps that are all in the pane are
+    /// used up.
     pub fn of(app: &App, path: std::path::PathBuf) -> Option<Self> {
-        let h = held(app);
-        (!h.nothing()).then(|| Self::new(app, h, path))
+        let mut h = held(app);
+        if let View::Steps { items, done, .. } = &h.view
+            && done.contains(&true)
+            && items.iter().zip(done).all(|(s, done)| *done || s.cmd.is_empty())
+        {
+            h = h.words_alone();
+        }
+        (!h.parts().is_empty()).then(|| Self::new(app, h, path))
     }
 
-    fn new(app: &App, mut h: Hidden, path: std::path::PathBuf) -> Self {
-        // ^U empties each box, as the words about it say
-        h.cur = h.draft.len();
-        if let View::Input { text, cur, .. } = &mut h.view {
-            *cur = text.len();
-        }
-        let (what, how) = h.words();
+    fn new(app: &App, h: Hidden, path: std::path::PathBuf) -> Self {
         let call = if app.view == View::Busy {
             ", the call that was out dropped"
         } else {
@@ -700,7 +631,7 @@ impl Keep {
             path,
             pane: app.pane.clone(),
             text: h.text(),
-            words: format!("{what} kept{call}\t{how}\n"),
+            words: format!("{} kept{call}\n", h.names()),
             held: (!app.hide_taken).then_some(h),
         }
     }

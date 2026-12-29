@@ -118,14 +118,15 @@ fn panel(args: &[String]) {
 /// #2900: a panel leaving with no action (Esc in the box, q, ^C, a hangup) keeps its unsent draft for
 /// cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
-    if action::held(a).nothing() {
+    let f = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty());
+    let Some(keep) = action::Keep::of(a, f.clone().unwrap_or_default().into()) else {
         return;
-    }
-    let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
+    };
+    if f.is_none() {
         out::err_line("cockpit-tui: the draft is lost: COCKPIT_ACTION is unset");
         std::process::exit(1);
-    };
-    action::keep_set(action::Keep::of(a, f.into()));
+    }
+    action::keep_set(Some(keep));
     // exit 1, so cockpit-panel says the panel failed and points at this line
     if let Some(Err(e)) = action::keep_once() {
         out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));

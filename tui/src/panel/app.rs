@@ -1103,10 +1103,9 @@ impl App {
             f.tablet = self.tablet;
             stale = f.stale(self.templates.as_deref());
         }
-        // one thing alone is on screen with its keys; the rest says what it is and what drops it
-        let (what, how) = held(self).words();
-        if !matches!(what.as_str(), "" | "words" | "typed line" | "text" | "steps") {
-            back.push_str(&format!(", with the {what}; {how}"));
+        let names = held(self).names();
+        if !names.is_empty() {
+            back.push_str(&format!(": {names}"));
         }
         if let Some(why) = &stale {
             back.push_str(&format!("; {why}"));
@@ -1971,7 +1970,7 @@ impl App {
     /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
     /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
     pub fn pane_closed(&mut self) {
-        let empty = matches!(self.view, View::Compose | View::Kinds { .. }) && held(self).nothing();
+        let empty = matches!(self.view, View::Compose | View::Kinds { .. }) && held(self).names().is_empty();
         if empty && self.req.is_none() {
             return self.exit();
         }

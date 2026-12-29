@@ -366,7 +366,7 @@ called. It shows the text and each place, with what the place starts with.
 
 **What is not saved is kept (#2970)** when the panel closes: on `^C`, a panel
 closed from outside, or a terminal that hangs up. The next panel on that pane
-opens on it, with what was typed, and says how to drop it. It is
+opens on it, with what was typed. It is
 [kept as a draft is](#what-a-closed-panel-keeps), for a day. When work is already kept for the pane, a
 tmux buffer gets it as text you can read: each place's name, question and default, then the prompt.
 
@@ -1354,7 +1354,7 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** your words, with the cursor at its end, the kind of text, the model
+- **Kept with the work:** your words, with the cursor where it was, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, and the model the call went to. With no model picked, the option as it is now
@@ -1367,7 +1367,8 @@ pane brings it back, for a day.
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
-  the box or on the list of questions, with no words. The list of templates and the history open on the box again.
+  the box or on the list of questions, with no words, or on steps that are all in the pane. One exception: the
+  list of templates and the history open on the box again.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
   "Edit it here" put in the box and that you did not change is not kept then.
@@ -1376,15 +1377,11 @@ pane brings it back, for a day.
   help or a window too small. Behind words that `c` made
   from an answer is that answer, where `Esc` goes. A call that was out, failed, timed
   out or was cancelled leaves its words kept, and a line sent from a one-line box is back in its
-  box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and how each
-  part is dropped, `cockpit: words kept · prefix f on api:0 · ^U Esc drops it`, and the next
-  `prefix f` on the pane brings it back, the cursor at its end. For changes to a saved template it says
-  `changed template kept` and `Esc until the list drops it`, for those to a text `reusable text kept` and
-  `Esc until its text drops it`, for a template with answers typed `filled template kept` and
-  `Esc to the list drops it`, for an answer `conversation kept` and
-  `Esc until the box drops it`, for a text or steps `text kept` and `steps kept`, and for both words and an answer `words and conversation kept`
-  and `^U drops the words, Esc until the box drops the conversation`. Words that are not
-  the text on screen go with `^U in the box`, and the text of a one-line box is a `typed line`. When a call was out it
+  box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and
+  the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
+  `back where you left it: words and text`. The names are `typed line` (of a one-line box), `words` (of the box),
+  `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `reusable text`, and
+  `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written.

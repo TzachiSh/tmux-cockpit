@@ -455,13 +455,13 @@ says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not
 Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, q, ^C, a HUP
 or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
-the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and, after a tab, how each
-part is dropped, and `$COCKPIT_ACTION.keep`, the hidden panel's body on that screen, each cursor at its end, unless an
-ask opened beside a hidden panel, the body tops the hidden panel's cap or it can't be read back. The body is stamped at the write. A hangup writes the text the loop last
+the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept, and `$COCKPIT_ACTION.keep`, the hidden
+panel's body on that screen, unless an ask opened beside a hidden panel, the body tops the hidden panel's cap or it
+can't be read back. The body is stamped at the write. A hangup writes the text the loop last
 held in memory, so no key press writes anything. A write that fails removes what it made, and
 the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
 pane's hidden slot, `.draft` beside it as `.text` (#2922), and says the words with the way back,
-`cockpit: words kept · prefix f on api:0 · ^U Esc drops it`, and the next panel key brings it
+`cockpit: words kept · prefix f on api:0`, and the next panel key brings it
 back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does.
 
 ## Exit codes
