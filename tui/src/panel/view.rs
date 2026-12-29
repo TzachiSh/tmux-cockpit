@@ -2116,29 +2116,45 @@ fn transient(e: &std::io::Error) -> bool {
 /// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
 const NEAR_MS: u64 = 10;
 /// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
-/// soon after a letter or a Tab that came [`NEAR_MS`] from another key still belongs to them.
+/// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
+
+/// Whether a key came with others, closer than a person types ([`Pace`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Came {
+    Alone,
+    /// It is the first of them.
+    First,
+    /// It came after one of them.
+    After,
+}
 
 /// When the last keys were read, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
     key: u64,
-    /// The last letter or Tab that came with another key. 0 after an Enter: one held down comes alone.
+    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
     burst: u64,
 }
 
 impl Pace {
-    /// Whether the key `k`, read at `now`, came with others. `beside`: one waits right before or after it.
-    pub fn near(&mut self, k: KeyCode, now: u64, beside: bool) -> bool {
-        let near = beside || now < self.key + NEAR_MS;
+    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
+    /// one waits right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
+        let after = waited || now < self.key + NEAR_MS;
+        let near = after || more;
         let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
         match k {
             KeyCode::Enter => self.burst = 0,
-            KeyCode::Char(_) | KeyCode::Tab if near => self.burst = now,
+            KeyCode::Char(_) if near => self.burst = now,
             _ => {}
         }
         self.key = now;
-        near || late
+        match (after || late, more) {
+            (true, _) => Came::After,
+            (_, true) => Came::First,
+            _ => Came::Alone,
+        }
     }
 }
 
@@ -2266,8 +2282,8 @@ pub fn run(app: &mut App) -> bool {
         match ev {
             Ok(Some(Event::Key(k))) => {
                 let now = ms();
-                let after = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.near(k.code, now, waited || after));
+                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
+                app.key_at(k, now, pace.came(k.code, now, waited, more));
                 keyed = true;
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),

@@ -18,7 +18,7 @@ use super::route::{Route, for_reuse, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id, Owner};
-use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
@@ -527,6 +527,24 @@ pub struct Seen {
     tablet: bool,
 }
 
+/// Keys that came closer than a person types, and what was picked before the first of them.
+struct Burst {
+    view: View,
+    lit: usize,
+    /// The box or button of a view with boxes.
+    at: Option<usize>,
+    /// Text, or a line's end that pressed nothing, is in it, so it is a paste.
+    text: bool,
+}
+
+/// Whether `k` only moves what is lit or picked.
+fn moves(k: KeyEvent) -> bool {
+    matches!(
+        k.code,
+        KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k')
+    )
+}
+
 pub struct App {
     pub pane: String,
     pub cap: Capture,
@@ -568,6 +586,8 @@ pub struct App {
     pub screen_hidden: usize,
     /// The last key was the end of a pasted line ([`App::key_at`]).
     lines: bool,
+    /// The keys that came together with the last one.
+    burst: Option<Burst>,
     /// The last call's envelope's count, split by where each secret was (#964).
     sent: SentHidden,
     /// The call's limit, from [`Call`] at launch; zero until a call goes out.
@@ -730,6 +750,7 @@ impl App {
             started: None,
             screen_hidden,
             lines: false,
+            burst: None,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
             busy_back: None,
@@ -1183,12 +1204,40 @@ impl App {
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
     /// then keeps it for longer.
     ///
-    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]), so it is part
-    /// of a paste that the terminal did not mark, and [`Self::presses`] nothing. In a box an Enter is a
-    /// line's end. The wait starts again, so an Enter that is still held after it does not press either.
-    pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
+    /// `came`: whether other keys came with it, closer than a person types. They are then part of a paste
+    /// that the terminal did not mark. In a box its Enter is a line's end. Outside one it does nothing, and
+    /// what a Tab or an arrow at its start moved goes back. A burst of only those is a key held down over a
+    /// slow link, so it moves. An Enter of it starts the wait again, so one that is still held after it does
+    /// not press either.
+    pub fn key_at(&mut self, k: KeyEvent, now: u64, came: Came) {
         let enter = k.code == KeyCode::Enter;
         let lines = std::mem::take(&mut self.lines);
+        let near = came != Came::Alone;
+        if came != Came::After {
+            self.burst = Some(Burst {
+                view: self.view.clone(),
+                lit: self.lit,
+                at: self.boxes().map(Boxes::at),
+                text: false,
+            });
+        }
+        let text = self.text_key(k) || self.burst.as_ref().is_some_and(|b| b.text);
+        if let Some(b) = &mut self.burst {
+            b.text = text;
+        }
+        // only Tabs before an Enter are a person's on their way to a button, also beside a box
+        let into_box = self.types().is_some() && (text || self.lit == 0);
+        if near && !self.quit && self.presses(k) && !into_box {
+            self.again = None;
+            self.unmoved();
+            if self.wait.over() {
+                self.say(
+                    Level::Info,
+                    "keys came all at once, as in a paste, so they did nothing: wait a second, then try again",
+                );
+            }
+            return self.wait.start(now);
+        }
         // an empty Compose gets no new line. An Enter held as the panel opens is read as Ctrl+J when it
         // came before the terminal was raw
         let ctrl_j = k.code == KeyCode::Char('j') && k.modifiers.contains(KeyModifiers::CONTROL);
@@ -1196,22 +1245,15 @@ impl App {
         if line && !self.quit && self.view == View::Compose && self.types().is_some() && self.draft.is_empty() {
             return self.wait.start(now);
         }
-        if near && !self.quit && self.presses(k) {
-            if self.types().is_some() {
-                if lines || self.wait.over() {
-                    self.paste("\n");
-                    self.lines = true;
-                }
-            } else {
-                self.again = None;
-                if self.wait.over() {
-                    self.say(
-                        Level::Info,
-                        "keys came all at once, as in a paste, so nothing was pressed: wait a second, then press it again",
-                    );
-                }
+        if near && enter && !self.quit {
+            if lines || self.wait.over() {
+                self.paste("\n");
+                self.lines = true;
             }
             return self.wait.start(now);
+        }
+        if near && text && !self.quit && !self.boxed() && !self.text_key(k) && moves(k) {
+            return;
         }
         if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
             return;
@@ -1230,15 +1272,34 @@ impl App {
         }
     }
 
-    /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed. `j` and `k`
-    /// only move.
+    /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed.
     pub fn presses(&self, k: KeyEvent) -> bool {
+        k.code == KeyCode::Enter || self.text_key(k) && !self.letters()
+    }
+
+    /// Whether letters go in a box or a search.
+    fn letters(&self) -> bool {
+        self.boxed() || matches!(self.view, View::History | View::Templates)
+    }
+
+    /// Whether `k` is part of a text. `j` and `k` held down move, where no letters go.
+    fn text_key(&self, k: KeyEvent) -> bool {
         let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        match k.code {
-            KeyCode::Enter => true,
-            KeyCode::Char('j' | 'k') => false,
-            KeyCode::Char(_) => !ctrl && !self.boxed() && !matches!(self.view, View::History | View::Templates),
-            _ => false,
+        matches!(k.code, KeyCode::Char(_)) && !ctrl && (self.letters() || !moves(k))
+    }
+
+    /// The burst has text or a line's end in it, so what its first keys moved goes back.
+    fn unmoved(&mut self) {
+        let Some(b) = &mut self.burst else { return };
+        b.text = true;
+        if std::mem::discriminant(&b.view) != std::mem::discriminant(&self.view) {
+            return;
+        }
+        (self.view, self.lit) = (b.view.clone(), b.lit);
+        if let Some(at) = b.at
+            && let Some(all) = self.boxes_mut()
+        {
+            all.pick(at);
         }
     }
 
@@ -1253,11 +1314,12 @@ impl App {
         }
     }
 
-    /// Whether the view has a box that takes text, also when something covers it.
+    /// Whether the cursor is in a box that takes text, also when something covers it. "For" is a row of
+    /// buttons among the boxes.
     fn boxed(&self) -> bool {
         match self.view {
             View::Compose | View::Input { .. } => true,
-            View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
+            View::Fill | View::Change | View::Name => !self.on_whom() && self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         }
     }

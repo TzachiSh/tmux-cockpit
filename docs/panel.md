@@ -46,8 +46,10 @@ file and the answer to a private temp file for the paste.
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
   writes only once 0.75 s went by without one, so one you hold presses nothing. Where no box takes
-  text, keys that come this close together press no button and no row, and a note says so. Over a slow
-  link, keys you typed fast can come like that too: wait a second and press the last one again.
+  text, a line end or a letter that comes this close to another key presses nothing, a `Tab` or an
+  arrow with it moves nothing, and a note says so. Over a slow link, keys you typed fast can come like
+  that too: wait a second and try again. A paste of only a `Tab` and a line end that arrives in two
+  parts looks like your own `Tab` and `Enter`, and still presses.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
