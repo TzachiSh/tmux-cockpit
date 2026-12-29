@@ -319,7 +319,7 @@ pub struct Hidden {
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
 /// `None` when it cannot be kept: a call is out or got no answer, or it tops [`HIDE_MAX`].
-/// A Confirm is kept as the view [`under`] it: a resumed panel never
+/// A question is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
     let b = format!(
@@ -381,11 +381,11 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.back", path.display())), body)
 }
 
-/// The view a box or a list lies over: where the person goes back to. A confirm and a refused send
-/// lie over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
+/// The view a box or a list lies over: where the person goes back to. A question
+/// lies over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Confirm { back, .. } | View::Refused { back, .. } | View::More { back, .. } | View::Delete { back, .. } => under(back),
+        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back, .. } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -690,8 +690,7 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Error { .. }
         | View::More { .. }
         | View::Delete { .. }
-        | View::Confirm { .. }
-        | View::Refused { .. }
+        | View::Ask { .. }
         | View::Basket { .. }
         | View::Kinds { .. } => {
             return None;
