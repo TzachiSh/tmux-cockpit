@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 7, #278).
+//! hidden panel (version 8, #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 7";
+const HIDE_HEAD: &str = "cockpit-panel-state 8";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -305,8 +305,6 @@ pub struct Hidden {
     pub picked: Option<usize>,
     /// Explore first (#416); [`App::unhide_in`] drops it for a pane that is no longer local.
     pub explore: bool,
-    /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
-    pub asked: bool,
     /// The history has the text of the run.
     pub kept: bool,
     pub run: Option<Run>,
@@ -356,10 +354,6 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     });
     if let Some(b) = before {
         j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
-    }
-    // #2900: written only when true, so a draft no write or fix has had back has no key
-    if a.draft_is_asked() {
-        j["asked"] = json!(true);
     }
     if a.kept && run.is_some() {
         j["kept"] = json!(true);
@@ -441,13 +435,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
     let fill = app.fill.as_ref().filter(|f| f.boxes.touched());
     let fill = fill.zip(from.filter(|v| matches!(v, View::Fill)));
-    // steps made from them that went to the pane have used them
-    let used = app.draft_is_asked() && matches!(from, Some(View::Steps { done, .. }) if done.contains(&true));
-    let draft = if used || app.draft.trim().is_empty() {
-        ""
-    } else {
-        app.draft.as_str()
-    };
+    let draft = if app.draft.trim().is_empty() { "" } else { app.draft.as_str() };
     let shown = match from.map(under_box) {
         Some(View::Compose) => app.compose_back.as_ref(),
         v => v,
@@ -472,13 +460,11 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     (!none).then_some(w)
 }
 
-/// What a panel that ends with an action keeps for the next one: the words in the box, unless the text it
-/// was about was made from them. From Compose the action was about the words themselves.
+/// What a panel that ends with an action keeps for the next one: the words in the box, unless they or a
+/// text made from them go to the pane.
 pub fn left(app: &App) -> Option<Work<'_>> {
     let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
-    let made = matches!(app.run.as_ref().map(|r| &r.flow), Some(Flow::Write { draft, .. } | Flow::Fix { draft }) if *draft == app.draft);
-    let held = !app.draft.trim().is_empty() && !app.draft_is_filled();
-    (held && !used && !made).then_some(Work {
+    (!used && app.other_words()).then_some(Work {
         app,
         typed: None,
         reuse: None,
@@ -1093,7 +1079,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 7 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file of version 8 for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1101,7 +1087,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 7 state file".into());
+        return Err("not a version 8 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
@@ -1128,8 +1114,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     }
     // a panel hidden before #416 kept no toggle: it comes back off
     let explore = o.opt_flag("explore")?;
-    // #2900: a write or a fix has had this draft back; the writer leaves the key out when not
-    let asked = o.opt_flag("asked")?;
     let kept = o.opt_flag("kept")?;
     let view = view_in(o.take("view")?, false)?;
     let busy_back = match o.take("busy_back")? {
@@ -1220,7 +1204,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         out,
         picked,
         explore,
-        asked,
         kept,
         run,
         before,

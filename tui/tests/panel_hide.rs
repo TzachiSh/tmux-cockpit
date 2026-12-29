@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 7 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 8 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -120,7 +120,7 @@ fn draft_left(a: &App, draft: &str) {
     let k = left(a).expect("a draft is left").keep("x".into());
     assert_eq!(k.text, draft);
     let d = dir("left");
-    let p = put(&d, &format!("cockpit-panel-state 7\n{}\n", k.body.unwrap()));
+    let p = put(&d, &format!("cockpit-panel-state 8\n{}\n", k.body.unwrap()));
     let mut b = app(&a.cap.cmd);
     b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -246,14 +246,19 @@ fn a_failed_call_leaves_the_draft_unsent() {
     key(&mut a, KeyCode::Enter);
     assert_eq!(a.view, View::Busy);
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
-    assert!(a.unsent_draft(), "a failed write leaves the draft unsent");
     let mut b = replied("list the files", "<text>ls</text>");
-    assert!(!b.unsent_draft(), "a write whose text came back has had it");
     for x in [&a, &b] {
         assert_eq!(work(x).expect("words kept").text(), "list the files");
     }
     act(&mut b, Do::Put);
     assert!(b.action.is_some() && left(&b).is_none(), "the text went to the pane");
+    let mut c = replied("list the files", "<command lang=\"bash\">ls</command>");
+    act(&mut c, Do::Put);
+    for (last, words) in [("failed:gone", "list the files"), ("ok", "")] {
+        let mut d = app("bash");
+        d.resumed("bash".into(), c.resume.clone().expect("the steps come back"), last);
+        assert_eq!(d.draft, words, "a step {last}");
+    }
 }
 
 /// Each key that would lose a draft typed and never sent only says so at its first press, on an
@@ -316,6 +321,13 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     let mut w = replied("my words", "<text>theirs</text>");
     act(&mut w, Do::Edit);
     assert_eq!(w.draft, "theirs");
+    // words that a text was written from are still theirs beside an answer to something else
+    let mut w = replied("my words", "<text>theirs</text>");
+    key(&mut w, KeyCode::Esc);
+    act(&mut w, Do::Ask);
+    key(&mut w, KeyCode::Char('1'));
+    w.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
+    asks(&mut w, "c", &mut |a| key(a, KeyCode::Char('c')));
 }
 
 #[test]
@@ -392,7 +404,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -569,7 +581,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 7\n{j}\n");
+                let body = format!("cockpit-panel-state 8\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -662,7 +674,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -752,7 +764,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
