@@ -459,9 +459,7 @@ held in memory, so no key press writes anything. A write that fails removes what
 the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
 pane's hidden slot, `.draft` beside it as `.text` (#2922), and says the words with the way back,
 `cockpit: words kept · prefix f on api:0 · ^U Esc drops it`, and the next panel key brings it
-back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does. The
-body records whether a write or a fix has had the draft back, so a resumed panel asks before an
-edit takes the place of words that none has had.
+back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does.
 
 ## Exit codes
 
