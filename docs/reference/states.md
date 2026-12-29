@@ -191,8 +191,8 @@ queued prompt starts after `Stop` reads `done` until its first tool call (#2799)
 `scripts/agent-context` is a Claude Code `statusLine` shim: it hands the statusline
 JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pane's context-window fill as a percent in
 `@panestate_ctx` and prints a minimal `<model> · ctx NN%` line. The line stays 4 columns
-under the width Claude Code gives in `COLUMNS`, as its page asks ("Size output to the terminal"). A model name over
-24 columns is cut in the middle, and where the line is still too wide the context figure stays alone. It never blocks
+under the width Claude Code gives in `COLUMNS`, as its page asks ("Size output to the terminal"). A model name
+with no room is cut in the middle, and with under 24 columns free the context figure stays alone. It never blocks
 or errors at the agent: an unparseable payload or a writer
 that stalls is a silent no-op within a bounded read, the same contract
 `agent-state` holds for hooks. Of a payload with text after its JSON value, that value is read.
