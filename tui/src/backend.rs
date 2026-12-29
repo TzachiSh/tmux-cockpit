@@ -285,10 +285,19 @@ pub fn wait_hangup(fd: libc::c_int) -> Watch {
     }
 }
 
+/// Every screen's first look at its terminal, before [`init`]: crossterm caches a failed event-reader
+/// init forever, so a run with no terminal would paint a screen that ignores every key. From here on
+/// the process runs `cleanup` and exits once the terminal hangs up. That watch starts first, as the
+/// look itself never returns on a terminal that has just hung up (#3223).
+pub fn open_input(cleanup: fn()) -> io::Result<()> {
+    exit_on_hangup(cleanup);
+    crossterm::event::poll(std::time::Duration::ZERO).map(drop)
+}
+
 /// Exits the process once the terminal hangs up. crossterm 0.29 rereads a hung-up
 /// tty forever (EOF and EIO are neither WouldBlock nor EINTR), so the loop never runs again.
-/// Call it early: the fd is picked here, before the thread starts.
-pub fn exit_on_hangup(cleanup: fn()) {
+/// The fd is picked here, before the thread starts.
+fn exit_on_hangup(cleanup: fn()) {
     let (keep, fd) = input_fd();
     std::thread::spawn(move || {
         let _keep = keep;
