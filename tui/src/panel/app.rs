@@ -1183,9 +1183,9 @@ impl App {
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
     /// then keeps it for longer.
     ///
-    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]). An Enter
-    /// is then a line's end of a paste that the terminal did not mark, so it presses nothing. The line it
-    /// makes starts the wait again, so an Enter that is still held after it does not press either.
+    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]), so it is part
+    /// of a paste that the terminal did not mark, and [`Self::presses`] nothing. In a box an Enter is a
+    /// line's end. The wait starts again, so an Enter that is still held after it does not press either.
     pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
         let enter = k.code == KeyCode::Enter;
         let lines = std::mem::take(&mut self.lines);
@@ -1196,10 +1196,20 @@ impl App {
         if line && !self.quit && self.view == View::Compose && self.types().is_some() && self.draft.is_empty() {
             return self.wait.start(now);
         }
-        if enter && near && !self.quit && self.types().is_some() {
-            if lines || self.wait.over() {
-                self.paste("\n");
-                self.lines = true;
+        if near && !self.quit && self.presses(k) {
+            if self.types().is_some() {
+                if lines || self.wait.over() {
+                    self.paste("\n");
+                    self.lines = true;
+                }
+            } else {
+                self.again = None;
+                if self.wait.over() {
+                    self.say(
+                        Level::Info,
+                        "keys came all at once, as in a paste, so nothing was pressed: wait a second, then press it again",
+                    );
+                }
             }
             return self.wait.start(now);
         }
@@ -1220,6 +1230,18 @@ impl App {
         }
     }
 
+    /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed. `j` and `k`
+    /// only move.
+    pub fn presses(&self, k: KeyEvent) -> bool {
+        let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match k.code {
+            KeyCode::Enter => true,
+            KeyCode::Char('j' | 'k') => false,
+            KeyCode::Char(_) => !ctrl && !self.boxed() && !matches!(self.view, View::History | View::Templates),
+            _ => false,
+        }
+    }
+
     /// Whether `k` is a letter or a digit that starts a call on the screen it is on. Held down, it
     /// must not answer the next screen too, so it waits as Enter does.
     fn calls(&self, k: KeyEvent) -> bool {
@@ -1231,15 +1253,19 @@ impl App {
         }
     }
 
-    /// The box on screen that takes text, by its view.
-    fn types(&self) -> Option<std::mem::Discriminant<View>> {
-        let boxed = match self.view {
+    /// Whether the view has a box that takes text, also when something covers it.
+    fn boxed(&self) -> bool {
+        match self.view {
             View::Compose | View::Input { .. } => true,
             View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
-        };
+        }
+    }
+
+    /// The box on screen that takes text, by its view.
+    fn types(&self) -> Option<std::mem::Discriminant<View>> {
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
-        (boxed && !covered).then(|| std::mem::discriminant(&self.view))
+        (self.boxed() && !covered).then(|| std::mem::discriminant(&self.view))
     }
 
     /// Text went into the box on screen: its Enter is meant for it.

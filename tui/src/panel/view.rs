@@ -2116,14 +2116,14 @@ fn transient(e: &std::io::Error) -> bool {
 /// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
 const NEAR_MS: u64 = 10;
 /// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
-/// soon after letters that came [`NEAR_MS`] apart still belongs to them.
+/// soon after a letter or a Tab that came [`NEAR_MS`] from another key still belongs to them.
 const SPLIT_MS: u64 = 200;
 
 /// When the last keys were read, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
     key: u64,
-    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
+    /// The last letter or Tab that came with another key. 0 after an Enter: one held down comes alone.
     burst: u64,
 }
 
@@ -2134,7 +2134,7 @@ impl Pace {
         let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
         match k {
             KeyCode::Enter => self.burst = 0,
-            KeyCode::Char(_) if near => self.burst = now,
+            KeyCode::Char(_) | KeyCode::Tab if near => self.burst = now,
             _ => {}
         }
         self.key = now;
@@ -2266,7 +2266,7 @@ pub fn run(app: &mut App) -> bool {
         match ev {
             Ok(Some(Event::Key(k))) => {
                 let now = ms();
-                let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
+                let after = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
                 app.key_at(k, now, pace.near(k.code, now, waited || after));
                 keyed = true;
             }

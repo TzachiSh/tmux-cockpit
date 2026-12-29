@@ -212,8 +212,15 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
             a.key_at(KeyEvent::from(KeyCode::Char(k)), held, false);
             assert_eq!(a.view, shown, "a held {k} starts no call");
         }
-        a.wait.no_input(at + 2200, false);
-        a.key_at(KeyEvent::from(KeyCode::Char(k)), at + 2201, false);
+        // nor does a paste that comes with no marks, and a note says why
+        for (pasted, now) in [(KeyCode::Enter, at + 2200), (KeyCode::Char(k), at + 3000)] {
+            a.wait.no_input(now, false);
+            a.key_at(KeyEvent::from(pasted), now + 1, true);
+            assert_eq!(a.view, shown, "a pasted {pasted:?} presses nothing");
+            assert!(note(&a).unwrap().contains("nothing was pressed"));
+        }
+        a.wait.no_input(at + 3800, false);
+        a.key_at(KeyEvent::from(KeyCode::Char(k)), at + 3801, false);
         assert_eq!(a.view, View::Busy, "a new {k} does");
     };
     held_then_new(Ok("<question>Where?</question><option>src</option>".into()), '1', 20_000);
