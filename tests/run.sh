@@ -3114,22 +3114,14 @@ for i in $(seq 1 20); do
 done
 
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT -c rkc" Enter
-for i in $(seq 1 20); do
-    case "$("$TMUX_REAL" -L "$RK" capture-pane -p -t "$RKCTL")" in
-        *"1 comment(s) pinned"*) break ;;
-    esac
-    sleep 0.25
-done
+until_cap "$RK" "$RKCTL" '*1 comment?s? pinned*'
 
 rkstore=""
 # The glob names comments.md itself, so head -1 is just belt-and-suspenders
 # against a second session dir.
 rksf=$(ls -d "$RKTMPDIR"/tmux-cockpit/review/*/comments.md 2>/dev/null | head -1)
 [ -n "$rksf" ] && rkstore="$rksf"
-for i in $(seq 1 20); do
-    [ -n "$rkstore" ] && grep -q "keep me" "$rkstore" 2>/dev/null && break
-    sleep 0.1
-done
+[ -z "$rkstore" ] || until_file "$rkstore" '*keep me*'
 
 # d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
@@ -3139,10 +3131,14 @@ done
 # still reports success (rc=0), so start_deliver's job still archives the
 # store -- its removal runs in the background of the same job as the
 # delivery itself.
-for i in $(seq 1 40); do [ -n "$rkstore" ] && [ -e "$rkstore" ] || break; sleep 0.1; done
-if [ -n "$rkstore" ] && [ -e "$rkstore" ]; then
-    bad "a queued delivery still archives the comment store" \
-        "$rkstore gone" "$rkstore still exists"
+rk_gone() { [ -e "$rkstore" ] || echo gone; }
+if [ -n "$rkstore" ] && ! until_out gone rk_gone; then
+    # A refusal's words go to the client, and this block has none. tmux's own log, newest first,
+    # says how far it came: the d, the run-shell, and what --deliver asked after it.
+    bad "a queued delivery still archives the comment store" "$rkstore gone" \
+        "$rkstore still exists; the review's pane, then tmux's log:
+$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RKCTL" | grep .)
+$("$TMUX_REAL" -L "$RK" show-messages | head -n 40 | cut -c1-300)"
 else
     ok "a queued delivery still archives the comment store"
 fi
@@ -3153,6 +3149,7 @@ case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *) ok "and nothing was pasted into the needs-input pane" ;;
 esac
 
+unset -f rk_gone
 end_block "$RKTMPDIR" -L "$RK"
 rm -rf "$RK_DIRTY"
 fi
