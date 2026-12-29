@@ -393,8 +393,9 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let Some(seen) = statusline::read(payload, now(time)?.as_secs()) else {
         return Ok(());
     };
+    let room = statusline::room(std::env::var("COLUMNS").ok().as_deref());
     if statusline::worker() {
-        say(out, &seen.worker_line(statusline::mark(payload).as_deref()));
+        say(out, &seen.line(room, statusline::mark(payload).as_deref()));
         return Ok(());
     }
     let done = env::read().map(|env| {
@@ -404,7 +405,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     });
     let (drawn, kept) = done.unwrap_or_else(|why| (true, Err(why)));
     if drawn {
-        say(out, &seen.line());
+        say(out, &seen.line(room, None));
     }
     kept.map_err(Fault::from)
 }
