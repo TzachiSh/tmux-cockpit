@@ -12,10 +12,10 @@ use crate::pick::{clean, open_screen, screen};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use render::{Ink, Join, Kind, Opts, Row};
 use std::io::Read;
 use std::path::Path;
@@ -24,8 +24,7 @@ use std::path::Path;
 /// its rows would cost a few hundred bytes each in memory.
 pub const MAX_FILE: u64 = 1 << 20;
 /// Narrower or shorter than this the frame and footer leave no body.
-pub const MIN_W: u16 = 24;
-pub const MIN_H: u16 = 6;
+const LEAST: (u16, u16) = (24, 6);
 /// Rows one wheel notch moves.
 const WHEEL: usize = 3;
 
@@ -257,7 +256,7 @@ pub enum Out {
     Close,
     /// `e`: the editor, at this source line
     Edit(usize),
-    /// `?` (#365): ask about source lines `.0` to `.1`, `.0 <= .1`
+    /// `c` (#365): ask about source lines `.0` to `.1`, `.0 <= .1`
     Ask(usize, usize),
     /// `a` (#365 child 5): add these source lines, or the whole file, to the
     /// pane's prompt basket; the run loop does it and the viewer stays
@@ -305,11 +304,13 @@ pub struct Screen {
     /// while the button is down since a press on a line, the row it was last on: a drag to
     /// another row moves the selection's end
     held: Option<usize>,
-    /// the launcher routes `ask <a> <b>` (`COCKPIT_VIEW_ASK=1`); without it `?`
+    /// the launcher routes `ask <a> <b>` (`COCKPIT_VIEW_ASK=1`); without it `c`
     /// says so and stays, rather than close on a line nothing reads
     pub can_ask: bool,
     /// the launcher named the pane whose basket `a` adds to (`COCKPIT_BASKET_PANE`)
     pub can_add: bool,
+    /// the popup's border names the file, so no first row does while it has the room
+    pub named: bool,
 }
 
 impl Screen {
@@ -335,6 +336,7 @@ impl Screen {
             held: None,
             can_ask: false,
             can_add: false,
+            named: false,
         }
     }
 
@@ -375,7 +377,7 @@ impl Screen {
         (a, end)
     }
 
-    /// Where `v` and a bare `?` start: the top row's line. A click starts its own
+    /// Where `v` and a bare `c` start: the top row's line. A click starts its own
     /// selection, so no clicked line outlives it (review-438).
     fn start_line(&self) -> usize {
         self.line()
@@ -455,9 +457,9 @@ impl Screen {
 
     /// The row of the file, in `rows`, at screen row `y`, if one is there.
     fn row_at(&self, y: u16, area: Rect) -> Option<usize> {
-        let first = area.y + 1;
-        let k = usize::from(y.checked_sub(first)?);
-        if k >= body_rows(area) {
+        let at = self.areas(area);
+        let k = usize::from(y.checked_sub(at.body.y)?);
+        if k >= at.rows() {
             return None;
         }
         Some(self.top + k).filter(|r| *r < self.rows.len())
@@ -581,9 +583,10 @@ impl Screen {
     /// A key over `area`.
     pub fn key(&mut self, k: KeyEvent, area: Rect) -> Out {
         self.note = None;
-        let room = body_rows(area);
+        let at = self.areas(area);
+        let room = at.rows();
         if let Some(t) = self.help {
-            let rows = (area.height as usize).saturating_sub(2);
+            let rows = chrome::help_room(area);
             self.help = chrome::scroll(k.code, t, help_for(self.opts.ascii, self.mode).len().saturating_sub(rows), rows);
             return Out::Stay;
         }
@@ -596,7 +599,7 @@ impl Screen {
             self.field_key(k, room);
             return Out::Stay;
         }
-        let small = area.width < MIN_W || area.height < MIN_H;
+        let small = chrome::too_small(area, LEAST);
         if !small && self.extend(k.code, room) {
             return Out::Stay;
         }
@@ -612,15 +615,14 @@ impl Screen {
             KeyCode::Esc => return Out::Close,
             KeyCode::Char('e') => return Out::Edit(self.sel.map_or_else(|| self.line(), |s| s.cursor)),
             _ if small => {}
-            // `?` asks (#365); the help is on F1 and h
-            KeyCode::Char('?') if !self.can_ask => {
-                self.note = Some("? needs a launcher that routes ask; h shows the keys".into());
+            KeyCode::Char('c') if !self.can_ask => {
+                self.note = Some("c needs a launcher that routes ask".into());
             }
             // an empty file, or one the viewer refused, has no line to ask about
-            KeyCode::Char('?' | 'v') if self.rows.is_empty() => {
+            KeyCode::Char('c' | 'v') if self.rows.is_empty() => {
                 self.note = Some("nothing here to select or ask about".into());
             }
-            KeyCode::Char('?') => {
+            KeyCode::Char('c') => {
                 let (a, b) = self.ask_range();
                 return Out::Ask(a, b);
             }
@@ -633,7 +635,7 @@ impl Screen {
             }
             KeyCode::Char('a') => return Out::Add(self.selection()),
             KeyCode::Char('y') => return Out::Copy(self.selection()),
-            KeyCode::Char('h') | KeyCode::F(1) => self.help = Some(0),
+            KeyCode::Char('?') | KeyCode::F(1) => self.help = Some(0),
             KeyCode::Char('v') => self.toggle(),
             KeyCode::Char('/') => self.field = Some((String::new(), self.top)),
             KeyCode::Char('n') => self.next(false, room),
@@ -642,7 +644,7 @@ impl Screen {
             KeyCode::Char('u') if self.mode == Mode::Markdown => {
                 self.opts.urls = !self.opts.urls;
                 self.width = 0;
-                self.layout(body_width(area));
+                self.layout(at.cols());
             }
             KeyCode::Char('g') | KeyCode::Home => self.top = 0,
             KeyCode::Char('G') | KeyCode::End => self.top = self.bottom(room),
@@ -664,17 +666,18 @@ impl Screen {
     pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Out {
         // only what is drawn takes a tap: not the rows under the floor card or
         // the help, nor footer chips they hide
-        if self.help.is_some() || area.width < MIN_W || area.height < MIN_H {
+        if self.help.is_some() || chrome::too_small(area, LEAST) {
             return Out::Stay;
         }
-        let room = body_rows(area);
+        let at = self.areas(area);
+        let room = at.rows();
         let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
         // a drag let go outside the popup or the pane sends no release: the next press ends it too
         self.held = self.held.filter(|_| m.kind != left);
         match m.kind {
             MouseEventKind::ScrollUp => self.top = self.top.saturating_sub(WHEEL),
             MouseEventKind::ScrollDown => self.top = (self.top + WHEEL).min(self.bottom(room)),
-            k if k == left && m.row + 1 == area.y + area.height => return self.tap_footer(m.column, area),
+            k if k == left && m.row == at.keys.y => return self.tap_keys(m.column, area),
             k if k == left => {
                 let Some(row) = self.row_at(m.row, area) else { return Out::Stay };
                 let l = self.rows[row].line;
@@ -711,39 +714,30 @@ impl Screen {
         Out::Stay
     }
 
-    /// A tap on the footer: the hint under it, pressed. Laid out as
-    /// `chrome::footer` lays it out: a space, then each hint 3 apart.
-    fn tap_footer(&mut self, x: u16, area: Rect) -> Out {
+    /// A tap on the key line: the hint under it, pressed.
+    fn tap_keys(&mut self, x: u16, area: Rect) -> Out {
         if self.field.is_some() || self.note.is_some() {
             return Out::Stay;
         }
         let g = if self.opts.ascii { Glyphs::ascii() } else { Glyphs::unicode() };
-        let shown = chrome::fit(hints(self, &g), area.width as usize, 3);
-        let mut at = 1;
-        for (k, v) in shown {
-            let w = render::cols(&k) + 1 + render::cols(&v) + 1;
-            if (at..at + w).contains(&usize::from(x)) {
-                let code = match k.as_str() {
-                    "esc" => KeyCode::Esc,
-                    k if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
-                    _ => return Out::Stay,
-                };
-                return self.key(KeyEvent::new(code, KeyModifiers::NONE), area);
-            }
-            at += w + 2;
-        }
-        Out::Stay
+        let at = self.areas(area);
+        let code = match at.hint(&shell(self, &g, area, at.rows()), x, at.keys.y).as_deref() {
+            Some("esc") => KeyCode::Esc,
+            Some(k) if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
+            _ => return Out::Stay,
+        };
+        self.key(KeyEvent::new(code, KeyModifiers::NONE), area)
     }
-}
 
-/// The body's rows: the frame takes two and the footer one.
-pub fn body_rows(area: Rect) -> usize {
-    (area.height as usize).saturating_sub(3)
-}
+    fn areas(&self, area: Rect) -> chrome::Areas {
+        chrome::areas(area, self.titled(area))
+    }
 
-/// The body's columns: the frame and a column of padding each side.
-pub fn body_width(area: Rect) -> usize {
-    (area.width as usize).saturating_sub(4)
+    /// Whether the first row names the file: the border names another view, or would cut the end of the name,
+    /// as tmux cuts nowhere else. 4 for its line and a space at each end.
+    fn titled(&self, area: Rect) -> bool {
+        !self.named || render::cols(&self.name) + 4 > usize::from(area.width)
+    }
 }
 
 /// The help for `m`: markdown's, less `u`'s row for code, which has no links.
@@ -771,14 +765,14 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
         kv("v", "select lines; v again ends it"),
         kv(&format!("{ud} n N"), "while selecting: move its end"),
         kv("tap tap", "tap a line, tap another; or drag"),
-        kv("?", "ask about the selection or top line"),
+        kv("c", "ask Claude about the selection or top line"),
         kv("a", "add the selection or file to the basket"),
         kv("y", "copy its reference: path:lines"),
         kv("esc", "clear the selection, then the matches"),
         kv("", "the file"),
         kv("e", "close; edit at the top or selected line"),
         kv("u", "show or hide link addresses"),
-        kv("h F1", "this help"),
+        kv("? F1", "this help"),
         kv("q esc ^C", "close"),
     ]
 }
@@ -839,53 +833,57 @@ fn line(th: &Theme, row: &Row, hits: &[(usize, usize, bool)]) -> Line<'static> {
     Line::from(out)
 }
 
-/// The footer's hints. A selection shows its lines, as `?` would ask about
+/// The key line's hints. A selection shows its lines, as `c` would ask about
 /// them, and says what `v` does next.
 fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut h = vec![];
-    match s.sel {
-        Some(sel) => {
-            let (a, b) = s.ask_range();
-            let n = b - a + 1;
-            // `?` and the help outrank the range: a narrow footer drops the range first
-            if s.can_ask {
-                h.push(kv("?", "ask"));
-            }
-            if s.can_add {
-                h.push(kv("a", "add"));
-            }
-            h.push(kv("h", "keys"));
-            h.push((format!("{a}-{b}"), format!("{} {n} line{}", g.dot, if n == 1 { "" } else { "s" })));
-            h.push(kv("v", if sel.live { "end" } else { "extend" }));
-            h.push(kv("esc", "clear"));
-            h.push(kv("e", "edit"));
+    // nothing to select or ask about in an empty or refused file
+    if !s.rows.is_empty() {
+        if s.can_ask {
+            h.push(kv("c", "ask"));
         }
-        None => {
-            h.push(kv("/", "find"));
-            if !s.hits.is_empty() {
-                h.push(kv("n N", "next"));
-            }
-            // nothing to select or ask about in an empty or refused file
-            if !s.rows.is_empty() {
-                h.push(kv("v", "select"));
-                if s.can_ask {
-                    h.push(kv("?", "ask"));
-                }
-                if s.can_add {
-                    h.push(kv("a", "add"));
-                }
-            }
-            h.push(kv("h", "keys"));
-            h.push(kv("e", "edit"));
-            h.push(kv(g.key_updown, "scroll"));
+        if s.can_add {
+            h.push(kv("a", "add"));
+        }
+        h.push(kv("v", s.sel.map_or("select", |sel| if sel.live { "end" } else { "extend" })));
+    }
+    if s.sel.is_none() {
+        h.push(kv("/", "find"));
+        if !s.hits.is_empty() {
+            h.push(kv("n N", "next"));
         }
     }
-    h.push(kv("q", if s.back { "back" } else { "close" }));
+    h.push(kv("e", "edit"));
+    if s.sel.is_some() {
+        let (a, b) = s.ask_range();
+        let n = b - a + 1;
+        h.push((format!("{a}-{b}"), format!("{} {n} line{}", g.dot, if n == 1 { "" } else { "s" })));
+    } else {
+        h.push(kv(g.key_updown, "scroll"));
+    }
+    h.push(kv("?", "keys"));
+    // esc drops the selection, then the matches, before it closes
+    let back = s.back || s.sel.is_some() || !s.query.is_empty();
+    h.push(kv("esc", if back { "back" } else { "close" }));
     h
 }
 
-/// The footer while the find field is open: the text, the cursor, the count.
+/// The frame over `area`, with `room` rows for the file.
+fn shell<'a>(s: &'a Screen, g: &Glyphs, area: Rect, room: usize) -> chrome::Shell<'a> {
+    let total = s.rows.len();
+    chrome::Shell {
+        title: s.titled(area).then_some((s.name.as_str(), "")),
+        hints: hints(s, g),
+        count: if total > room {
+            format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
+        } else {
+            String::new()
+        },
+    }
+}
+
+/// The key line while the find field is open: the text, the cursor, the count.
 fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
     let count = match (s.hits.len(), s.cur) {
         (0, _) if text.is_empty() => String::new(),
@@ -893,10 +891,10 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
         (n, Some(c)) => format!("  {} of {n}", c + 1),
         (n, None) => format!("  {n}"),
     };
-    let room = w.saturating_sub(3 + render::cols(&count) + 1);
+    let room = w.saturating_sub(2 + render::cols(&count));
     let shown = th.g.trunc_left(text, room);
     Line::from(vec![
-        Span::styled(" /", Style::new().fg(th.accent)),
+        Span::styled("/", Style::new().fg(th.accent)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(th.g.cursor, Style::new().fg(th.accent)),
         Span::styled(count, Style::new().fg(th.meta)),
@@ -904,8 +902,7 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
 }
 
 pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
-    if area.width < MIN_W || area.height < MIN_H {
-        chrome::floor(f, area, th, "view", "make the window larger", "q closes");
+    if chrome::small(f, area, th, LEAST) {
         return;
     }
     if let Some(top) = s.help {
@@ -916,32 +913,19 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
         chrome::help(f, area, th, &rows, top);
         return;
     }
-    s.layout(body_width(area));
-    let [body, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let room = body_rows(area);
+    let at = s.areas(area);
+    s.layout(at.cols());
+    let room = at.rows();
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let count = (total > room).then(|| format!(" {}-{last} of {total} ", s.top + 1));
-    // the corners, the name's two spaces, and the counter with a rule before it
-    let reserve = 4 + count.as_ref().map_or(0, |n| render::cols(n) + 1);
-    let name = th.g.trunc_middle(&s.name, (area.width as usize).saturating_sub(reserve));
-    let mut block = Block::new()
-        .borders(Borders::ALL)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(format!(" {name} "), Style::new().fg(th.accent))));
-    if let Some(n) = count {
-        block = block.title(Line::from(Span::styled(n, Style::new().fg(th.meta))).right_aligned());
+    let mut shell = shell(s, &th.g, area, room);
+    if s.field.is_some() || s.note.is_some() {
+        shell.hints.clear();
+        shell.count.clear();
     }
-    let inner = block.inner(body);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
-    };
-    f.render_widget(Clear, area);
-    f.render_widget(block, body);
+    shell.draw(f, area, th);
+    let inner = at.body;
     let w = inner.width as usize;
     let lines: Vec<Line> = match &s.doc {
         Err(e) => crate::panel::view::wrap(&format!("{e}: e opens it in the editor"), w)
@@ -993,13 +977,13 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
             }
         }
     }
-    let w = area.width as usize;
-    let foot_line = match (&s.field, &s.note) {
+    let w = usize::from(at.keys.width);
+    let said = match (&s.field, &s.note) {
         (Some((text, _)), _) => field_line(th, s, text, w),
-        (None, Some(n)) => Line::styled(format!(" {}", th.g.trunc(n, w.saturating_sub(2))), Style::new().fg(th.needs)),
-        _ => chrome::footer(th, hints(s, &th.g), w, 3),
+        (None, Some(n)) => Line::styled(th.g.trunc(n, w), Style::new().fg(th.needs)),
+        _ => return,
     };
-    f.render_widget(Paragraph::new(foot_line), foot);
+    f.render_widget(Paragraph::new(said), at.keys);
 }
 
 const USAGE: &str = "cockpit-tui view [--line <n>] [--] <file>";
@@ -1043,6 +1027,7 @@ pub fn main(args: &[String]) -> i32 {
     let m = mode(&name, doc.as_deref().unwrap_or(""));
     let mut s = Screen::new(&name, doc, opts).with_mode(m);
     s.can_ask = can_ask(std::env::var("COCKPIT_VIEW_ASK").ok().as_deref());
+    s.named = chrome::named();
     s.back = std::env::var("COCKPIT_VIEW_BACK").as_deref() == Ok("1");
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));

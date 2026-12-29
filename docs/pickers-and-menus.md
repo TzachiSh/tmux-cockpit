@@ -96,9 +96,9 @@ a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
 file and starts in its folder. With none of them found the status line says so.
 
 `q` or `esc` in a viewer opened from the browser goes back to the browser, in the
-viewed file's folder with that file selected. Its footer says `q back`. `esc` in
+viewed file's folder with that file selected. Its key line says `esc back`. `esc` in
 the browser then closes the popup. `e` in the viewer ends the popup as before,
-with the editor open. `?` ends it too, and opens the ask panel over the pane. When the file's folder
+with the editor open. `c` ends it too, and opens the ask panel over the pane. When the file's folder
 is gone as the viewer closes, the
 browser comes back in the folder it started in. A `cockpit-tui` without
 `--select` still reopens the folder, on its first row.

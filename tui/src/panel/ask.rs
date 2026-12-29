@@ -1,4 +1,4 @@
-//! The viewer's `?` (#365): one line range of one file, read for a question the
+//! The viewer's `c` (#365): one line range of one file, read for a question the
 //! panel then asks a read-only `claude -p` about. The lines are read here, fresh
 //! from disk, with the viewer's own limits: a file the viewer would refuse
 //! (binary, over 1 MB, not UTF-8, not a regular file) is refused here too.
