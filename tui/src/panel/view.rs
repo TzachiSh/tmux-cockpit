@@ -2221,11 +2221,7 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
-    // the reader ends first, and what is typed from here on is the next program's
-    drop(input);
-    // SAFETY: crossterm handles this signal, and wakes the reader by it
-    unsafe { libc::raise(libc::SIGWINCH) };
-    let _ = reader.join();
+    input.end(reader);
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     handed

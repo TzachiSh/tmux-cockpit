@@ -116,10 +116,15 @@ write_preload() {             # <store> <preload-file>
     format_store "$2"
 }
 
-# One key from the human; EOF (no terminal left) reads as "l", leave.
-ask_key() {
-    local k
-    IFS= read -rsn1 k || k=l
+some_comments() { if [ "$1" = 1 ]; then printf '1 comment'; else printf '%s comments' "$1"; fi; }
+
+# The key of the row the human chose, from cockpit-tui's choose (#3238). With no answer, as when
+# the terminal is gone, it is the first row's, which changes nothing.
+ask_key() {                   # <title> <fact> <question> <word for esc> <key> <answer> <note>...
+    local k rc=0
+    k=$("$COCKPIT_TUI_BIN" choose "$@") || rc=$?
+    [ "$rc" -ne 2 ] || say_to "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next, so nothing changed"
+    [ "$rc" -eq 0 ] || k=$5
     printf '%s' "$k"
 }
 
@@ -207,7 +212,7 @@ review_loop() {
         say_to "$REVIEW_CLIENT" "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)"
     fi
 
-    local rc n key choice to msg hrc errf="${store%/*}/revdiff.err"
+    local rc n some key choice to msg hrc errf="${store%/*}/revdiff.err"
     local -a args rdx COLOURS
     # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
     # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
@@ -257,13 +262,15 @@ review_loop() {
                     ingest_revdiff "$dir" "$store" "$store.rdout" "$rev"
                 fi ;;
             # revdiff exits 0 and writes no -o both when every pinned comment it
-            # loaded was deleted and on Q, so ask which: y unpins, any other
-            # key keeps them. Untouched ones come back with 10. Nothing loaded:
+            # loaded was deleted and on Q, so ask which: y unpins, n keeps
+            # them. Untouched ones come back with 10. Nothing loaded:
             # nothing to ask.
             0)  if [ -s "$store.rdin" ] && [ ! -L "$store.rdin" ]; then
                     n=$(grep -c '^## ' -- "$store.rdin")
-                    printf '\n revdiff returned no comments · unpin %d? y/N ' "$n"
-                    choice=$(ask_key); printf '\n'
+                    some=$(some_comments "$n")
+                    choice=$(ask_key "No comments came back" "" \
+                        "You deleted them, or left with Q. Keep the $some you had pinned?" keep \
+                        n Keep "as before" y Unpin "$some")
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
             *)  # Kept, for --request to print once the popup is gone.
@@ -279,16 +286,24 @@ review_loop() {
             n=0; [ -s "$store" ] && n=$(grep -c '^## ' -- "$store")
             # the agent's pane by its label (#1407), never its id
             to="the agent"; [ -n "${REVIEW_PANE_ID:-}" ] && to=$(label_ask "$REVIEW_PANE_ID")
-            printf '\n review · base %s\n' "$label"
+            some=$(some_comments "$n")
+            args=(l Leave)
             if [ "$n" -gt 0 ]; then
-                printf ' %d comment(s) pinned\n d deliver to %s · r review again' "$n" "$to"
-                printf '%s · x discard · l leave\n' "${nxt:+ · b base → $nxt}"
+                msg="You have $some pinned. What now?"
+                args+=("what is pinned stays" d Deliver "to $to")
             else
-                printf ' no comments\n a approve · r review again'
-                printf '%s · any other key leaves\n' "${nxt:+ · b base → $nxt}"
+                msg="You left no comments. What now?"
+                args+=("nothing changes")
             fi
-            key=$(ask_key)
-            printf '\n'
+            args+=(r "Look again" "in revdiff")
+            case $nxt in
+                since-review) args+=(b "Other base" "since the last review") ;;
+                branch)       args+=(b "Other base" "the whole branch") ;;
+                uncommitted)  args+=(b "Other base" "not committed yet") ;;
+            esac
+            if [ "$n" -gt 0 ]; then args+=(x "Discard…" "$some")
+            else args+=(a Approve "marks it as reviewed"); fi
+            key=$(ask_key "After the review" "$label" "$msg" close "${args[@]}")
             case "$key" in
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
@@ -319,8 +334,8 @@ review_loop() {
                    fi
                    break ;;
                 x) [ "$n" -gt 0 ] || continue
-                   printf ' discard %d comment(s)? y/N ' "$n"
-                   choice=$(ask_key); printf '\n'
+                   choice=$(ask_key "Discard the comments" "" "Discard $some? This can't be undone." back \
+                       n "No, go back" "" y Discard "$some")
                    [ "$choice" = y ] || continue
                    drop_store "$store"; exit 0 ;;
                 *) drop_scratch "$store"; exit 0 ;;   # leave: the store stays; prefix r resumes it

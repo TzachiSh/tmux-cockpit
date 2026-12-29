@@ -824,7 +824,19 @@ pids_gone() {
 # <socket> <ctl-pane>  tmux-review -p opens the pane's review loop at once
 review_enter() {
     need_sock "$1" review_enter || return 1
-    until_cap "$1" "$2" '*review · base*'
+    until_cap "$1" "$2" '*What now*'
+}
+# <socket> <pane> <key>  answers the question that review_enter saw. The screen takes no key that
+# comes too soon after it was drawn, so the key goes again until the question is gone.
+review_key() {
+    local i
+    need_sock "$1" review_key || return 1
+    for i in $(seq 1 20); do
+        "$TMUX_REAL" -L "$1" send-keys -t "$2" "$3"
+        sleep 1
+        case "$("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null)" in *'What now'*) ;; *) return 0 ;; esac
+    done
+    return 1
 }
 until_file() {                # <file> <pattern>
     local i
@@ -2301,7 +2313,7 @@ RASESS="$RASTATE/tmux-cockpit/review/${RAAP#%}-$(printf '%s' "$RADIR" | cksum | 
     "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL"
 # Deliver it (the pane is idle: a paste), then re-open and approve.
-"$TMUX_REAL" -L "$RA" send-keys -t "$RACTL" d
+review_key "$RA" "$RACTL" d
 until_cap "$RA" "$RAAP" '*not yet*' && ok "the batch lands in the agent pane" ||
     bad "the batch lands in the agent pane" "not yet" \
     "$("$TMUX_REAL" -L "$RA" capture-pane -p -t "$RAAP")"
@@ -2319,7 +2331,7 @@ review_enter "$RA" "$RACTL2"
 # approve() works on a COPY of the index (scratch_index, shared with tree_diff) --
 # the agent's real index must read back byte-unchanged mtime-wise.
 RAIDXBEFORE=$(stat -c %Y "$RADIR/.git/index" 2>/dev/null)
-"$TMUX_REAL" -L "$RA" send-keys -t "$RACTL2" a
+review_key "$RA" "$RACTL2" a
 for i in $(seq 1 40); do [ -e "$RASESS" ] || break; sleep 0.1; done
 is "approve never writes the real index" "$RAIDXBEFORE" \
     "$(stat -c %Y "$RADIR/.git/index" 2>/dev/null)"
@@ -2440,8 +2452,8 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
         ghs=yes
     gh_key "$ghp" q
-    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
-    gh_key "$ghp" l
+    POLLS=300 review_enter "$GHS" "$ghp"
+    review_key "$GHS" "$ghp" l
     POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
     is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
     is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
