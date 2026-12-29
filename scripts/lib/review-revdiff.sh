@@ -44,6 +44,31 @@ drop_store() {
     rm -f -- "$1" "$1.base"
 }
 
+# cockpit's colours for revdiff, in COLOURS as NAME=value: the light set or the dark one, as
+# Theme::load in theme.rs picks it. They go in as revdiff's environment, which its own config file
+# and theme win over, and one that is set there already stays. The diff's own colours are revdiff's.
+revdiff_colours() {
+    local light='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
+    local pair name fmt="" got
+    local -a names=() values
+    COLOURS=()
+    for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
+                CURSOR_FG:accent STATUS_FG:fg STATUS_BG:sel; do
+        name=REVDIFF_COLOR_${pair%%:*}
+        [ -z "${!name:-}" ] || continue
+        names+=("$name")
+        fmt+="#{?$light,#{@thm_${pair#*:}_light},#{@thm_${pair#*:}}} "
+    done
+    got=$(tmux display-message -p ${REVIEW_CLIENT:+-c "$REVIEW_CLIENT"} "$fmt") || return 0
+    read -ra values <<< "$got"
+    [ "${#values[@]}" -eq "${#names[@]}" ] || return 0
+    local i
+    for i in "${!names[@]}"; do
+        [[ ${values[i]} =~ ^#[0-9A-Fa-f]{6}$ ]] && COLOURS+=("${names[i]}=${values[i]}")
+    done
+    return 0
+}
+
 # revdiff's output into the store. Its records carry no fragment: each keeps the
 # quote the store had for that anchor, else the line as it is now. A file that
 # does not parse changes nothing.
@@ -183,7 +208,7 @@ review_loop() {
     fi
 
     local rc n key choice to msg hrc errf="${store%/*}/revdiff.err"
-    local -a args rdx
+    local -a args rdx COLOURS
     # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
     # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
     # refuses fails with its reason on stderr, which revdiff shows as an error.
@@ -197,6 +222,7 @@ review_loop() {
         [ -s "$store" ] || drop_store "$store"
         exit 124                  # no review opened, the reason in revdiff.err
     fi
+    revdiff_colours
     while :; do
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
@@ -224,7 +250,7 @@ review_loop() {
         [ "$mode" = uncommitted ] || args+=("$rev")
         rm -f -- "$store.rdout"
         (cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
-            revdiff "${args[@]}" 2>"$errf")
+            env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf")
         rc=$?
         case "$rc" in
             10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
