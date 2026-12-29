@@ -229,6 +229,11 @@ and in a fork, which have a new session id. A file that took no new name for 30 
 A typed skill needs the `UserPromptExpansion` hook. Until `install.sh --hooks` has run again, typed ones are missing from the number,
 and `install.sh --check` names the hook.
 
+Each limit is a link (OSC 8) to `cockpit:accounts`, and `skills` and `mcp` are links to `cockpit:used`, with their words underlined. tmux
+keeps the address as `#{mouse_hyperlink}`, and cockpit's root `MouseDown1Pane` presses the menu's `y` or `u` for that pane. Claude Code
+sets the links' ids itself, so only the address tells them apart. The verb draws them only while `@cockpit_links` is `on`, which a load sets when
+that key is cockpit's, and tmux's `mouse` is on.
+
 The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
 Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
 It says so when that session has ended, when `@cockpit_plugin_used` is not `on`, and when the file can't be read.

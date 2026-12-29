@@ -3304,7 +3304,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// field ([`crate::panes`], #1719), with `tree` false, as that listing reads no process tree.
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169), or agents it cannot choose
-/// among (#2969), whose pane the save keeps with why. Its other callers pass false.
+/// among (#2969), whose pane the save keeps with why. The list of what a session used (`used_list.rs`)
+/// passes whether the claude that the hooks named still runs. The other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
     let agent = marked_or_agentish(panestate, cmd) || tree;
     (agentid::is_claude(cmd, agent) || agent && wrapped) && crate::board::is_session_id(session)
