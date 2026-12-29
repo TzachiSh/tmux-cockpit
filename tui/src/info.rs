@@ -141,6 +141,15 @@ fn bottom(x: &Facts, g: &Glyphs, at: chrome::Areas) -> usize {
     rows(x, g, at.cols()).len().saturating_sub(at.rows())
 }
 
+fn label(s: &Screen) -> Option<&Label> {
+    s.facts.as_ref().ok()?.label.as_ref()
+}
+
+/// The parts of the frame. Its first row names the pane, and the view too when the border does not.
+fn areas(s: &Screen, area: Rect) -> chrome::Areas {
+    chrome::areas(area, !s.named || label(s).is_some())
+}
+
 pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
     if chrome::small(f, area, th, (MIN_W, MIN_H)) {
         return;
@@ -150,11 +159,14 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
         return;
     }
     // the pane by its label, never its id, which the first row keeps (#1407)
-    let pane = match &s.facts {
-        Ok(Facts { label: Some(l), .. }) => format!("for {}", l.spelled(th.g.dot)),
-        _ => String::new(),
+    let at = areas(s, area);
+    let pane = label(s).map_or_else(String::new, |l| l.spelled(th.g.dot));
+    let of = format!("for {}", th.g.trunc_middle(&pane, at.cols().saturating_sub("Info for ".len())));
+    let title = match (s.named, pane.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some((pane.as_str(), "")),
+        (false, none) => Some(("Info", if none { "" } else { of.as_str() })),
     };
-    let at = chrome::areas(area, !s.named);
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut hints = vec![kv("esc", "close")];
     let (mut count, mut lines) = (String::new(), vec![]);
@@ -178,11 +190,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
             }));
         }
     }
-    let shell = chrome::Shell {
-        title: (!s.named).then_some(("Info", pane.as_str())),
-        hints,
-        count,
-    };
+    let shell = chrome::Shell { title, hints, count };
     shell.draw(f, area, th);
     f.render_widget(Paragraph::new(lines), at.body);
 }
@@ -201,7 +209,7 @@ pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     match code {
         KeyCode::Char('?') | KeyCode::F(1) => s.help = Some(0),
         c => {
-            let at = chrome::areas(area, !s.named);
+            let at = areas(s, area);
             let b = bottom(x, &th.g, at);
             if let Some(t) = chrome::scroll(c, s.top, b, at.rows()) {
                 s.top = t;

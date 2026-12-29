@@ -252,6 +252,11 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
     .areas(p.frame(area).body);
     let (list, preview) = if p.preview.is_some() && area.width >= PREVIEW_MIN_W {
         let [list, pv] = Layout::horizontal([Constraint::Percentage(p.list_pct), Constraint::Percentage(100 - p.list_pct)]).areas(body);
+        // a blank column between a row and the preview's line
+        let list = Rect {
+            width: list.width.saturating_sub(1),
+            ..list
+        };
         (list, Some(pv))
     } else {
         (body, None)

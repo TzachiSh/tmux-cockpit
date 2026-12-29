@@ -129,6 +129,7 @@ impl Ui {
             failed: false,
         };
         u.pick.help_len = help(g).len();
+        u.pick.list_pct = 50;
         u.sync();
         u
     }

@@ -216,7 +216,7 @@ acts on the one line it prints. The binary never mutates.
 | `alt-i` | shows or hides what `.gitignore`, `.ignore` and git's global excludes hide (the `ignore` crate, one level). Shown entries are dim, and `.git` is never listed |
 | `alt-c` | prints `copy <path>` for the row, a folder included |
 | `alt-a` | on a file, prints `add <path>`: the pane's prompt basket ([The prompt basket](../panel.md#the-prompt-basket)). On a folder, a `✕` note and nothing |
-| `esc` `^C` | cancels, prints nothing, exit 1 |
+| `esc` `^C` | closes, prints nothing, exit 1 |
 
 Folders come first, then names without regard to case. A symlink to a folder is a
 folder, a broken one a file. A folder over 20000 entries lists the first 20000 and
