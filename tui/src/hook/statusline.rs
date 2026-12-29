@@ -331,13 +331,11 @@ impl Seen {
         parts
     }
 
-    /// The line in `w` columns: [`Seen::parts`], then the model, its thinking level and the account. Where not all fits, the bars are short
-    /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
+    /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level and the
+    /// account. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
-    /// one. A worker's marker `mark` stands for the first dot, and leads a line that has none.
-    pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
-        // the marker may lead, with its space
-        let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
+    /// one.
+    fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
         // what comes after the limits has no rank: it comes in only where they all fit
         let grey = |joined: bool, text: String| Part {
             rank: u8::MAX,
@@ -345,14 +343,11 @@ impl Seen {
             text: vec![(text, Color::Reset)],
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
-        let mut parts = self.parts(BAR[0], look);
+        let mut parts = self.parts(n, look);
         let account = look.account.as_deref().unwrap_or_default();
         // the columns of each with its gap, none for one that is not there
         let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
         let named = if account.is_empty() { 0 } else { 3 + account.width() };
-        if self.model.width() + level + named > free(&parts) {
-            parts = self.parts(BAR[1], look);
-        }
         let mut kept = true;
         while parts.len() > 1 && width(&parts) > w {
             let last = parts.iter().map(|p| p.rank).max();
@@ -372,6 +367,21 @@ impl Seen {
                 parts.push(grey(false, look.th.g.trunc_middle(account, room)));
             }
         }
+        parts
+    }
+
+    /// The line in `w` columns: what fits ([`Seen::fitted`]), with short bars only where they let more in, a part or more of
+    /// a name. A worker's marker `mark` stands for the first dot, and leads a line that has none.
+    pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
+        // the marker may lead, with its space
+        let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
+        let [long, short] = BAR.map(|n| self.fitted(n, w, look));
+        let says = |p: &[Part]| (p.len(), p.last().map_or(0, Part::width));
+        let parts = if width(&long) <= w && says(&long) >= says(&short) {
+            long
+        } else {
+            short
+        };
         let (mut line, mut mark) = (String::new(), mark);
         for (i, p) in parts.iter().enumerate() {
             match i {
@@ -510,7 +520,12 @@ mod tests {
             "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
         );
         // the week at 98% is under its line of 3% left
-        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", clock(60, 0).unwrap().1);
+        // with the day where the time zone puts one between
+        let at = |s: u64| match clock(s, 0).unwrap() {
+            (Some(day), time) => format!("{day} {time}"),
+            (None, time) => time,
+        };
+        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", at(60));
         assert_eq!(line("Fable 5.2", &week.replace(":18", ":98"), "106", None), low + " · Fable 5.2\n");
         let full = line("Fable 5.2", r#""context_window":{"used_percentage":80}"#, "106", None);
         assert_eq!(full, "⚠ context ████████░░ /compact soon · Fable 5.2\n");
@@ -520,12 +535,15 @@ mod tests {
             let says = says.replacen(":60", ":10800", 1).replacen(":60}", ":432000}", 1);
             line("Fable 5.2", &(says + r#","effort":{"level":"high"}"#), "209", None)
         };
-        let at = |s: u64| clock(s, 0).unwrap();
-        let (out, day) = (at(7200 * 45 / 55).1, at(172800 * 55 / 45).0.unwrap());
+        let (out, day) = (at(7200 * 45 / 55), clock(172800 * 55 / 45, 0).unwrap().0.unwrap());
         let fast = format!("⚠ 5h ██████░░░░ runs out {out} · ⚠ 7d █████░░░░░ runs out {day}");
         assert_eq!(pace(55, 45), format!("context █████░░░░░ · {fast} · Fable 5.2 high\n"));
         let calm = "context █████░░░░░ · 5h █████░░░░░ · 7d ████░░░░░░ · Fable 5.2 high\n";
         assert_eq!(pace(54, 43), calm);
+        // the bar stays long where a short one lets no more in
+        let says = r#""context_window":{"used_percentage":52},"effort":{"level":"xhigh"}"#;
+        assert_eq!(line("Fable 5.2", says, "35", None), "context █████░░░░░ · Fable 5.2\n");
+        assert_eq!(line("Fable 5.2", says, "36", None), "context ███░░░ · Fable 5.2 xhigh\n");
         // the account, and no limit where nobody knows whose it is
         let on = |cols: &str, billed: bool| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
