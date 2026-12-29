@@ -5821,16 +5821,16 @@ ss_start() {
 ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 36*'
-sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
+sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*● Warn at, 5 hours *▸ Accounts 4 *1 changed*'
+sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
-is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
+is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
-    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
-    grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now       20% (from tmux.conf)' <<<"$ss_c"
+    grep -c 'Default   10%' <<<"$ss_c"; grep -c 'Allowed   a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
@@ -5844,26 +5844,26 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 "$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
+sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 3*'
 sso send-keys _warn_5h; until_cap "$SSO" o '*Find: _warn_5h*▎*Warn at, 5 hours*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
-sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
+sso send-keys C-u; until_cap "$SSO" o '*▎  ▾ Changed by you 3*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Write it*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*settings written*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Go on*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 3% to 25%*▸ Cancel*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 3*'
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 3*'
 is "More exports the changed settings and imports them again after a reset of all" 25 "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 2*'
 sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_switch Auto
 sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Problems 3*'
 is "Check all names each problem and changes nothing" "3 problems,yes" \
@@ -5878,10 +5878,10 @@ is "and an Enter fixes the first one alone" "errors,g,Auto" \
 sst set -g @cockpit_panel_effort high
 sso send-keys Home; sleep 1; sso send-keys Tab Enter; sleep 1
 sso send-keys Down Down Down Right; until_cap "$SSO" o '*▾ Changed by you*Panel effort*'
-sso send-keys Down Down; until_cap "$SSO" o '*▎*Panel effort*'; sleep 1
+sso send-keys Down; until_cap "$SSO" o '*▎  ● Panel effort*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▎ high*'
 sso send-keys Up Up; until_cap "$SSO" o '*▎ low*'; sst set -gu @cockpit_panel_effort; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*has another value by now*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*another value by now*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"

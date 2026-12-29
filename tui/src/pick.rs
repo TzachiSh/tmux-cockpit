@@ -6,6 +6,7 @@
 //! the screen is drawn there too: stdout is the answer, and `$(...)` would swallow
 //! a UI drawn on it.
 use crate::backend::{self, WideCellBackend};
+use crate::buttons::TAP_GUARD_MS;
 use crate::chrome::{self, Areas, Drawn, Hit, Input, Shell, Taps};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -15,7 +16,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// Below this, in columns and rows, a list shows the card in its place.
@@ -83,6 +86,11 @@ pub struct Pick {
     pub filter: bool,
     /// Rows between the list and the key line that the caller draws in, [`Geo::below`].
     pub below: u16,
+    /// Whether the keys go to the search line. A caller with a box of its own below sets it off meanwhile.
+    pub cursor: bool,
+    /// The rows shown at the last [`Self::clamp`], as a hash of their keys, and when they last became others.
+    seen: Option<u64>,
+    changed: Option<Instant>,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -296,6 +304,9 @@ impl Pick {
             list_pct: 40,
             filter: true,
             below: 0,
+            cursor: true,
+            seen: None,
+            changed: None,
         }
     }
 
@@ -332,8 +343,13 @@ impl Pick {
         geo(area, self).list.height as usize
     }
 
-    /// Keeps the selection on a row and the window around it.
+    /// Keeps the selection on a row and the window around it. A screen calls it before each draw.
     pub fn clamp(&mut self, area: Rect) {
+        let mut rows = DefaultHasher::new();
+        self.shown.iter().for_each(|&i| self.rows[i].key.hash(&mut rows));
+        if self.seen.replace(rows.finish()).is_some_and(|was| Some(was) != self.seen) {
+            self.changed = Some(Instant::now());
+        }
         let room = self.room(area).max(1);
         self.sel = self.sel.min(self.shown.len().saturating_sub(1));
         self.top = self.top.min(self.shown.len().saturating_sub(room));
@@ -425,9 +441,18 @@ impl Pick {
         Outcome::Continue
     }
 
+    /// Rows that have just become others take no tap, as the hints: the second half of a double tap is not meant
+    /// for them.
+    pub fn takes_tap(&self) -> bool {
+        self.changed.is_none_or(|at| at.elapsed() >= Duration::from_millis(TAP_GUARD_MS))
+    }
+
     /// A tap on row `i` of those shown lights it, and one on the lit row chooses it: true. So a stray tap never
     /// chooses, and what a row does is read first.
     pub fn tap(&mut self, i: usize) -> bool {
+        if !self.takes_tap() {
+            return false;
+        }
         std::mem::replace(&mut self.sel, i.min(self.shown.len().saturating_sub(1))) == i
     }
 
@@ -556,7 +581,7 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let line = vec![
         Span::styled(format!("{asks}: "), accent),
         Span::styled(th.g.trunc_left(text, room), Style::new().fg(th.value)),
-        Span::styled(th.g.cursor, accent),
+        Span::styled(if p.cursor { th.g.cursor } else { "" }, accent),
     ];
     f.render_widget(Line::from(line), r);
 }
