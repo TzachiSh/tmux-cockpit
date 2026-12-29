@@ -24,10 +24,12 @@ use unicode_width::UnicodeWidthStr;
 
 /// The list keeps this many rows, whatever the lines below it need.
 const LIST_MIN: usize = 3;
-/// From this height on there is a blank line above the list and one above the lines below the list.
+/// From this height on there is a blank line above the list.
 const TALL: u16 = 30;
-/// The lines below the list for most settings, so the list moves only for a long value.
-const BELOW: usize = 5;
+/// The rows of the text under the list, whatever it says. A change may take more of the list's.
+const TEXT: usize = 5;
+/// The columns of a fact's name before what it says.
+const FACT: usize = 10;
 /// How often the loop looks whether `install.sh` answered, in ms.
 const LOOK_MS: u64 = 100;
 /// The most columns of a name, its indent with it.
@@ -43,7 +45,8 @@ const fn group(name: &'static str, about: &'static str) -> Group {
     Group { name, about, inside: &[] }
 }
 
-/// These two list settings that have a group of their own too, and are left out when they are empty.
+/// These two list settings that have a group of their own too, are open from the start, and are left out when they
+/// are empty.
 const PROBLEMS: Group = group("Problems", "What the check says is wrong. A setting here is in its own group too.");
 const CHANGED: Group = group(
     "Changed by you",
@@ -191,6 +194,11 @@ impl View {
         }
     }
 
+    /// Whether it stands under the list, which stays in sight.
+    fn under_list(&self) -> bool {
+        matches!(self, View::List | View::Words(..) | View::Box(..))
+    }
+
     /// Whether the first button takes many settings or a command from elsewhere, so that Cancel is lit.
     fn asks(&self) -> bool {
         self.read_first() && !matches!(self, View::Command(..))
@@ -228,8 +236,10 @@ struct Screen {
     /// The search line and the scrolling. Its rows are those of `nodes`.
     pick: Pick,
     nodes: Vec<Node>,
-    /// The open group of each level.
+    /// The open group of each level of the tree.
     open: [Option<&'static str>; 2],
+    /// Which of [`PROBLEMS`] and [`CHANGED`] are open, each by itself.
+    own: Vec<&'static str>,
     /// The chosen row from before a search.
     kept: Place,
     /// A group was opened just now, so what is in it has to come on the screen.
@@ -278,9 +288,26 @@ fn changed(e: &Entry) -> bool {
     e.changed && !e.option.is_empty()
 }
 
-/// The rows between the list and the lines below it: "more below", and a blank one with room for it.
-fn gaps(area: Rect) -> usize {
-    1 + usize::from(area.height >= TALL)
+fn is_own(g: &Group) -> bool {
+    [PROBLEMS.name, CHANGED.name].contains(&g.name)
+}
+
+/// What a text is about, then what it says, in lines of `w`.
+fn fact(th: &Theme, name: &str, says: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    named(th, name, many(says, w.saturating_sub(FACT), "", st))
+}
+
+fn named(th: &Theme, name: &str, mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    for (i, l) in lines.iter_mut().enumerate() {
+        let name = if i == 0 { name } else { "" };
+        l.spans.insert(0, Span::styled(format!("{name:<FACT$}"), Style::new().fg(th.meta)));
+    }
+    lines
+}
+
+/// The columns of a name, its indent with it, in a row of `w`: the value comes after them.
+fn name_cells(w: usize) -> usize {
+    (w.saturating_sub(2) * 3 / 5).min(NAME)
 }
 
 /// `text` in `w` columns, cut or filled up.
@@ -321,6 +348,7 @@ impl Screen {
             pick,
             nodes: vec![],
             open: [None; 2],
+            own: vec![PROBLEMS.name, CHANGED.name],
             kept: ("", String::new()),
             opened: false,
             all,
@@ -467,7 +495,7 @@ impl Screen {
             }
             (View::List, None, _) => {
                 match self.chosen() {
-                    Some(Node::Group(g, d)) if self.open[d] == Some(g.name) => {
+                    Some(Node::Group(g, d)) if self.is_open(g, d) => {
                         all.push(button(Act::Turn(g, d), "Close group", format!("Closes {}.", g.name)));
                     }
                     Some(Node::Group(g, d)) => all.push(button(Act::Turn(g, d), "Open", format!("Shows what is in {}.", g.name))),
@@ -821,10 +849,13 @@ impl Screen {
         self.light(at.unwrap_or(0));
     }
 
-    /// The whole tree again, with this group open.
+    /// The whole tree again, with this one of the own groups open and those of the tree closed.
     fn go_into(&mut self, group: &'static str) {
         self.pick.query.clear();
-        self.open = [Some(group), None];
+        self.open = [None; 2];
+        if !self.own.contains(&group) {
+            self.own.push(group);
+        }
         self.opened = true;
         self.list();
     }
@@ -942,9 +973,13 @@ impl Screen {
         self.under(g, 0).into_iter().chain(inside).collect()
     }
 
+    fn is_open(&self, g: &Group, depth: usize) -> bool {
+        self.own.contains(&g.name) || self.open[depth] == Some(g.name)
+    }
+
     fn branch(&self, g: &'static Group, depth: usize, out: &mut Vec<Node>) {
         out.push(Node::Group(g, depth));
-        if self.open[depth] == Some(g.name) {
+        if self.is_open(g, depth) {
             for inner in g.inside {
                 self.branch(inner, depth + 1, out);
             }
@@ -1045,10 +1080,13 @@ impl Screen {
 
     /// Opens a group or closes it. The light stays on it.
     fn turn(&mut self, g: &'static Group, depth: usize) {
-        self.opened = self.open[depth] != Some(g.name);
-        self.open[depth..].fill(None);
-        if self.opened {
-            self.open[depth] = Some(g.name);
+        self.opened = !self.is_open(g, depth);
+        if is_own(g) {
+            self.own.retain(|n| *n != g.name);
+            self.own.extend(self.opened.then_some(g.name));
+        } else {
+            self.open[depth..].fill(None);
+            self.open[depth] = self.opened.then_some(g.name);
         }
         self.list();
         let at = |n: &Node| matches!(n, Node::Group(o, _) if o.name == g.name);
@@ -1074,13 +1112,13 @@ impl Screen {
         if !searched {
             match (k.code, self.chosen()) {
                 (KeyCode::Right, Some(Node::Group(g, d))) => {
-                    match self.open[d] == Some(g.name) {
+                    match self.is_open(g, d) {
                         true => self.pick.sel += 1,
                         false => self.turn(g, d),
                     }
                     return false;
                 }
-                (KeyCode::Left, Some(Node::Group(g, d))) if self.open[d] == Some(g.name) => {
+                (KeyCode::Left, Some(Node::Group(g, d))) if self.is_open(g, d) => {
                     self.turn(g, d);
                     return false;
                 }
@@ -1109,71 +1147,116 @@ impl Screen {
         false
     }
 
-    /// What the setting of the open view is, or else the chosen row, in lines of `w`.
+    /// The line over the text of the chosen row: its name, the group it is in, and how many rows are below the list.
+    fn rule(&self, th: &Theme, w: usize, more: usize) -> Line<'static> {
+        let of = match (self.entry(), self.chosen()) {
+            (Some(e), _) => format!(" in {} ", e.group.0),
+            (_, Some(Node::Part(..))) => format!(" in {} ", CLAUDE.name),
+            _ => String::new(),
+        };
+        let below = if more == 0 { String::new() } else { format!(" {more} more below") };
+        let line = th.g.round.horizontal_top;
+        // two cells of line before the name and at least two after it
+        let (_, (_, name)) = self.spot();
+        if name.is_empty() {
+            return Line::styled(line.repeat(w), Style::new().fg(th.faint));
+        }
+        let name = th.g.trunc(&name, w.saturating_sub(6 + below.width()));
+        let left = w.saturating_sub(4 + name.width() + below.width());
+        let of = Some(of).filter(|of| of.width() + 4 <= left).unwrap_or_default();
+        let (faint, meta) = (Style::new().fg(th.faint), Style::new().fg(th.meta));
+        let first = if of.is_empty() { 0 } else { 2 };
+        Line::from(vec![
+            Span::styled(line.repeat(2), faint),
+            Span::styled(format!(" {name} "), Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
+            Span::styled(line.repeat(first), faint),
+            Span::styled(of.clone(), meta),
+            Span::styled(line.repeat(left.saturating_sub(first + of.width())), faint),
+            Span::styled(below, meta),
+        ])
+    }
+
+    /// What the setting of the open view is, or else the chosen row, in lines of `w`. Under the list it leaves out
+    /// when a change counts, which its button says, and the option.
     fn about(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
-        let (value, meta, needs) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.needs));
+        let (value, needs) = (Style::new().fg(th.value), Style::new().fg(th.needs));
         let e = match (self.entry(), self.chosen()) {
             (Some(e), _) => e,
-            (_, Some(Node::Group(g, _))) => return many(&format!("{}: {}", g.name, g.about), w, "", value),
+            (_, Some(Node::Group(g, _))) => return many(g.about, w, "", value),
             (_, Some(Node::Stray(i, _))) => {
                 let f = &self.wrong[i];
-                let mut out = many(&format!("! {} {}: {}.", f.option, f.wrong, f.right), w, "", needs);
-                out.extend(many(&format!("Now: {}", super::or_unset(&f.now)), w, "", value));
+                let mut out = many(&format!("! It {}: {}.", f.wrong, f.right), w, "", needs);
+                out.extend(fact(th, "Now", &super::or_unset(&f.now), w, value));
                 return out;
             }
             (_, Some(Node::Part(i, _))) => {
                 let p = &self.parts[i];
-                let mut out = many(&format!("{}: {}", p.name, p.about), w, "", value);
+                let mut out = many(p.about, w, "", value);
                 // what a button does needs no command to run by hand
                 let right = Some(&p.right).filter(|r| p.fix.is_none() && !r.is_empty());
                 let now = right.map_or(p.now.clone(), |r| format!("{}: {r}", p.now));
                 out.extend(match is_wrong(p) {
-                    true => many(&format!("! {now}."), w, "", needs),
-                    false => many(&format!("Now: {now}"), w, "", value),
+                    true => fact(th, "Now", &format!("! {now}."), w, needs),
+                    false => fact(th, "Now", &now, w, value),
                 });
                 return out;
             }
             _ => return vec![],
         };
-        let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
-        if let Some(f) = self.wrong(e) {
-            out.extend(many(&format!("! It {}: {}.", f.wrong, f.right), w, "", needs));
+        let mut out = many(e.about, w, "", value);
+        if matches!(self.view, View::Words(..) | View::Both(_)) {
+            // what stands under it has the value of now and the default
+            return out;
         }
-        let mut was = vec![e.was.as_str()];
-        if !e.option.is_empty() && !e.changed {
-            was.insert(0, "the default");
-        }
-        was.retain(|w| !w.is_empty());
+        let own = !e.option.is_empty() && !e.changed;
+        let was: Vec<&str> = own
+            .then_some("the default")
+            .into_iter()
+            .chain([e.was.as_str()])
+            .filter(|w| !w.is_empty())
+            .collect();
         let was = if was.is_empty() {
             String::new()
         } else {
             format!(" ({})", was.join(", "))
         };
-        out.extend(many(&format!("Now: {}{was}", e.now), w, "", value));
-        if let Some(s) = e.setting {
-            let when = match s.change {
-                Change::Never => "Only shown: it goes in tmux.conf.".into(),
-                _ => format!("A change here counts {}.", self.counts(s)),
-            };
-            out.extend(many(&format!("Allowed: {}. {when}", s.allowed), w, "", meta));
+        match self.wrong(e) {
+            // first, as a small screen cuts the end
+            Some(f) => {
+                let now = format!("! {}{was}. It {}: {}.", e.now, f.wrong, f.right);
+                out.splice(0..0, fact(th, "Now", &now, w, needs));
+            }
+            None => out.extend(fact(th, "Now", &format!("{}{was}", e.now), w, value)),
         }
-        if !e.option.is_empty() {
-            out.extend(many(&format!("Option: {}", e.option), w, "", meta));
+        let all = !self.view.under_list();
+        if let Some(s) = e.setting {
+            out.extend(fact(th, "Allowed", &s.allowed.to_string(), w, value));
+            if !e.default.is_empty() {
+                out.extend(fact(th, "Default", &e.default, w, value));
+            }
+            match s.change {
+                Change::Never => out.extend(fact(th, "Change", "in tmux.conf, as this is only shown", w, value)),
+                _ if all => out.extend(fact(th, "Counts", &self.counts(s), w, value)),
+                _ => {}
+            }
+        }
+        if all && !e.option.is_empty() {
+            out.extend(fact(th, "Option", e.option, w, value));
         }
         out
     }
 
     /// The parts of the frame. An open view names itself in the first row, as the border names the screen.
     fn frame(&self, area: Rect) -> chrome::Areas {
-        match self.view {
-            View::List => self.pick.frame(area),
-            _ => chrome::areas(area, true),
+        if self.view.under_list() {
+            self.pick.frame(area)
+        } else {
+            chrome::areas(area, true)
         }
     }
 
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        let w = self.frame(area).cols();
         let feet = self.feet(th, area).0.len();
         if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
@@ -1182,11 +1265,19 @@ impl Screen {
                 self.top = n.saturating_sub(room);
             }
         }
-        let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
-        // the search has a row
-        let room = self.frame(area).rows().saturating_sub(gaps(area) + LIST_MIN);
-        self.pick.below = need.min(room) as u16;
-        self.pick.header = "\n".repeat(gaps(area) - 1);
+        let blank = usize::from(area.height >= TALL);
+        // the line over the text and the search have a row each
+        let room = self.frame(area).rows().saturating_sub(1 + blank + LIST_MIN);
+        let text = match self.view {
+            View::Words(..) | View::Box(..) => {
+                let (info, main) = self.page(th, self.frame(area).cols());
+                TEXT.max(info.len() + main.len() + self.said_lines(th, area).len())
+            }
+            _ => TEXT,
+        };
+        self.pick.below = (1 + text + feet.max(2)).min(room) as u16;
+        self.pick.header = "\n".repeat(blank);
+        self.pick.cursor = matches!(self.view, View::List);
         self.pick.help_len = help(th).len();
         let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..) | Node::Part(..))).count();
         let all = self.all.len() + self.parts.len();
@@ -1228,15 +1319,24 @@ impl Screen {
             }
             Node::Group(g, depth) => {
                 let holds = self.holds(g);
-                let open = self.open[depth] == Some(g.name);
-                let any = |is: &dyn Fn(&Entry) -> bool| holds.iter().any(|n| matches!(n, Node::Setting(i, _) if is(&self.all[*i])));
-                let own = [PROBLEMS.name, CHANGED.name].contains(&g.name);
-                let mark = match open || own {
-                    true => self.mark(th, false, false),
-                    false => {
-                        let part = holds.iter().any(|n| matches!(n, Node::Part(i, _) if is_wrong(&self.parts[*i])));
-                        self.mark(th, part || any(&|e| self.wrong(e).is_some()), any(&changed))
-                    }
+                let open = self.is_open(g, depth);
+                let many = |is: &dyn Fn(&Entry) -> bool| {
+                    holds
+                        .iter()
+                        .filter(|n| matches!(n, Node::Setting(i, _) if is(&self.all[*i])))
+                        .count()
+                };
+                let parts = holds.iter().filter(|n| matches!(n, Node::Part(i, _) if is_wrong(&self.parts[*i])));
+                // a closed group says what is in it
+                let (fix, changes) = match open || is_own(g) {
+                    true => (0, 0),
+                    false => (parts.count() + many(&|e| self.wrong(e).is_some()), many(&changed)),
+                };
+                let mark = self.mark(th, fix > 0, changes > 0);
+                let (says, colour) = match (fix, changes) {
+                    (0, 0) => (String::new(), th.meta),
+                    (0, n) => (format!("{n} changed"), th.meta),
+                    (n, _) => (format!("{n} to fix"), th.needs),
                 };
                 let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
                 if chosen {
@@ -1244,11 +1344,15 @@ impl Screen {
                 }
                 let count = format!(" {}", holds.len());
                 let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
+                let to = if says.is_empty() { w } else { 1 + name_cells(w) };
+                let name = th.g.trunc(&name, to.saturating_sub(1 + 2 * depth + count.width()));
+                let gap = to.saturating_sub(2 * depth + name.width() + count.width());
                 return Line::from(vec![
                     Span::raw(" ".repeat(2 * depth)),
                     mark,
-                    Span::styled(th.g.trunc(&name, w.saturating_sub(1 + 2 * depth + count.width())), st),
+                    Span::styled(name, st),
                     Span::styled(count, Style::new().fg(th.meta)),
+                    Span::styled(format!("{}{says}", " ".repeat(gap)), Style::new().fg(colour)),
                 ]);
             }
             Node::Setting(i, _) => {
@@ -1278,9 +1382,9 @@ impl Screen {
             st = st.add_modifier(Modifier::BOLD);
         }
         let indent = 2 * node.depth();
+        let of_name = name_cells(w);
         // the mark and a blank cell after it
         let w = w.saturating_sub(2);
-        let of_name = (w * 3 / 5).min(NAME);
         let room = of_name.saturating_sub(indent);
         // the last cell stays empty, so two long texts don't run together
         let name = cell(th, &th.g.trunc(&name, room.saturating_sub(1)), room);
@@ -1298,7 +1402,7 @@ impl Screen {
         let w = at.cols();
         // boxes only in the rows that the text leaves
         let free = match self.view {
-            View::List => usize::from(area.height).saturating_sub(LIST_ROOM),
+            _ if self.view.under_list() => usize::from(area.height).saturating_sub(LIST_ROOM),
             _ => {
                 let (info, main) = self.page(th, w);
                 at.rows()
@@ -1326,10 +1430,9 @@ impl Screen {
     /// The place of the text under the list, over `feet` rows of buttons.
     fn text_at(&self, area: Rect, feet: usize) -> Rect {
         let below = pick::geo(area, &self.pick).below;
-        let over = gaps(area) as u16;
         Rect {
-            y: below.y + over,
-            height: below.height.saturating_sub(over + feet as u16),
+            y: below.y + 1,
+            height: below.height.saturating_sub(1 + feet as u16),
             ..below
         }
     }
@@ -1432,7 +1535,7 @@ impl Screen {
                 if e.is_some_and(|e| e.raw.is_none()) {
                     info.extend(many("A part of the value now is hidden, so the box starts empty.", w, "", meta));
                 }
-                main.extend(typed(&th.g, text, *cur, w, value, cursor_style(th)).0);
+                main.extend(typed_new(th, text, *cur, w).0);
             }
             View::All(list) => {
                 for u in list {
@@ -1458,9 +1561,19 @@ impl Screen {
     /// How many of the page's text lines there are, and the rows they have.
     fn page_room(&self, th: &Theme, area: Rect) -> (usize, usize) {
         let (info, main) = self.page(th, self.frame(area).cols());
-        // a blank line over the buttons
-        let taken = 1 + self.feet(th, area).0.len() + main.len() + usize::from(!main.is_empty()) + self.said_lines(th, area).len();
-        (info.len(), self.frame(area).rows().saturating_sub(taken))
+        let gap = usize::from(!main.is_empty() && !self.view.under_list());
+        let taken = main.len() + gap + self.said_lines(th, area).len();
+        let rows = self.rows(area, self.feet(th, area).0.len());
+        (info.len(), rows.saturating_sub(taken))
+    }
+
+    /// The rows of the view's text, over `feet` rows of buttons.
+    fn rows(&self, area: Rect, feet: usize) -> usize {
+        match self.view.under_list() {
+            true => usize::from(self.text_at(area, feet).height),
+            // a blank line over the buttons
+            false => self.frame(area).rows().saturating_sub(1 + feet),
+        }
     }
 
     fn said_lines(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
@@ -1525,52 +1638,61 @@ impl Screen {
             _ => (self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()), ""),
         };
         let mut drawn;
-        if matches!(self.view, View::List) {
+        let body;
+        if self.view.under_list() {
             drawn = pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
-            let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
-            let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
-            lines.resize(gaps(area), Line::default());
-            // what a change did stands in for the text, as both may not fit
-            let text = if said.is_empty() { self.about(th, w) } else { said };
-            let room = usize::from(self.text_at(area, feet.len()).height);
-            let is_cut = text.len() > room;
-            lines.extend(cut(th, text, 0, room));
-            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
-                last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
-            }
-            f.render_widget(Paragraph::new(lines), g.below);
+            let more = self.pick.shown.len().saturating_sub(self.pick.top + usize::from(g.list.height));
+            f.render_widget(self.rule(th, w, more), g.below);
+            body = self.text_at(area, feet.len());
         } else {
-            let (info, mut main) = self.page(th, w);
-            let (_, room) = self.page_room(th, area);
-            if let Some((text, cur)) = self.view.typed() {
-                // a text longer than its room is shown up to the cursor's line
-                let line = typed(&th.g, text, cur, w, Style::new(), Style::new()).1;
-                let most = at.rows().saturating_sub(1 + feet.len() + said.len()).max(1);
-                let first = (line + 1).saturating_sub(most);
-                main = main.into_iter().skip(first).take(most).collect();
-            }
-            let mut lines = cut(th, info, self.top, room);
-            if !main.is_empty() {
-                lines.push(Line::default());
-            }
-            let (first, words) = (lines.len(), main.len());
-            lines.extend(main);
-            lines.extend(said);
             let shell = chrome::Shell {
                 title: Some((&name, fact)),
                 hints,
                 count: String::new(),
             };
             drawn = shell.draw(f, area, th);
-            let body = Rect {
+            body = Rect {
                 height: at.body.height.saturating_sub(feet.len() as u16),
                 ..at.body
             };
+        }
+        if matches!(self.view, View::List) {
+            // what a change did stands in for the text, as both may not fit
+            let text = if said.is_empty() { self.about(th, w) } else { said };
+            let room = usize::from(body.height);
+            let is_cut = text.len() > room;
+            let mut lines = cut(th, text, 0, room);
+            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
+                last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
+            }
+            f.render_widget(Paragraph::new(lines), body);
+        } else {
+            let (info, mut main) = self.page(th, w);
+            let (_, room) = self.page_room(th, area);
+            // a text or a list of words longer than its room is shown up to the line of the cursor
+            let line = match &self.view {
+                View::Words(_, at) => *at,
+                View::Box(_, text, cur, _) => typed_new(th, text, *cur, w).1,
+                view => view
+                    .typed()
+                    .map_or(0, |(text, cur)| typed(&th.g, text, cur, w, Style::new(), Style::new()).1),
+            };
+            let most = self.rows(area, feet.len()).saturating_sub(said.len()).max(1);
+            let skipped = (line + 1).saturating_sub(most);
+            main = main.into_iter().skip(skipped).take(most).collect();
+            let mut lines = cut(th, info, self.top, room);
+            if !main.is_empty() && !self.view.under_list() {
+                lines.push(Line::default());
+            }
+            let (first, words) = (lines.len(), main.len());
+            lines.extend(main);
+            lines.extend(said);
             f.render_widget(Paragraph::new(lines), body);
             if matches!(self.view, View::Words(..)) {
+                // their numbers come after those of the list's rows, which take no tap here
                 for (i, row) in body.rows().skip(first).take(words).enumerate() {
-                    drawn.add(row, Hit::Row(i));
+                    drawn.add(row, Hit::Row(self.nodes.len() + skipped + i));
                 }
             }
         }
@@ -1676,8 +1798,9 @@ impl Screen {
         if matches!(self.view, View::List) {
             self.list_mouse(m, area, on);
         } else if tap {
+            let word = |i: usize| i.checked_sub(self.nodes.len());
             if let (View::Words(_, at), Some(Hit::Row(i))) = (&mut self.view, on) {
-                *at = i;
+                *at = word(i).unwrap_or(*at);
             }
         } else if let Some(c) = match m.kind {
             MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
@@ -1785,6 +1908,19 @@ fn answer(th: &Theme, said: &Result<String, String>, w: usize) -> Vec<Line<'stat
         Ok(t) => many(t, w, "", Style::new().fg(th.done)),
         Err(t) => many(t, w, "", Style::new().fg(th.needs)),
     }
+}
+
+/// The box for a new value, in lines of `w`, and the line of its cursor.
+fn typed_new(th: &Theme, text: &str, cur: usize, w: usize) -> (Vec<Line<'static>>, usize) {
+    let (lines, at) = typed(
+        &th.g,
+        text,
+        cur,
+        w.saturating_sub(FACT),
+        Style::new().fg(th.value),
+        cursor_style(th),
+    );
+    (named(th, "New value", lines), at)
 }
 
 /// A command as it runs, with a character that would not show as its code.

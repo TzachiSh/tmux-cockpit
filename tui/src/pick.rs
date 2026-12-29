@@ -83,6 +83,8 @@ pub struct Pick {
     pub filter: bool,
     /// Rows between the list and the key line that the caller draws in, [`Geo::below`].
     pub below: u16,
+    /// Whether the keys go to the search line. A caller with a box of its own below sets it off meanwhile.
+    pub cursor: bool,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -296,6 +298,7 @@ impl Pick {
             list_pct: 40,
             filter: true,
             below: 0,
+            cursor: true,
         }
     }
 
@@ -556,7 +559,7 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let line = vec![
         Span::styled(format!("{asks}: "), accent),
         Span::styled(th.g.trunc_left(text, room), Style::new().fg(th.value)),
-        Span::styled(th.g.cursor, accent),
+        Span::styled(if p.cursor { th.g.cursor } else { "" }, accent),
     ];
     f.render_widget(Line::from(line), r);
 }
