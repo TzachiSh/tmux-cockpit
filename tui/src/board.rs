@@ -2,6 +2,7 @@
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
+use crate::buttons::Wait;
 use crate::chrome::{self, Areas, Shell, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
@@ -201,8 +202,9 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         return;
     }
     if let Some(c) = v.confirm {
-        let at = frame(f, area, v, confirm_hints(&v.th.g, c), String::new());
-        return question(f, rows_of(area), at.body, v.th, c);
+        let rows = c.rows(area, &v.th.g);
+        let at = frame(f, area, v, confirm_hints(&v.th.g, c, rows), String::new());
+        return question(f, rows_of(area), at.body, v.th, c, rows);
     }
     match v.list {
         Some(nav) => list_board(f, area, v, nav),
@@ -4280,9 +4282,6 @@ const CHANGED: &str = "This changed meanwhile: ";
 /// lands sooner shows its question with nothing before it.
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
-/// A held key comes again within this, the wait before its first repeat included.
-const HELD: Duration = Duration::from_millis(700);
-
 impl Confirm {
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
     /// is [`expected`]'s value.
@@ -4369,6 +4368,14 @@ impl Confirm {
 
     pub fn exit(&self) -> Exit {
         exit_for(self.verb, &self.targets)
+    }
+
+    /// Whether the yes is lit, where a board of `area` shows the two rows to answer. `None` where it shows
+    /// none: while the question is read, as nobody has read it (#2880), under the floor, and where
+    /// the whole question has no room (#2671).
+    pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<bool> {
+        let there = self.reading.is_none() && !too_small(area) && confirm_fits(area, g, self);
+        there.then_some(self.lit)
     }
 }
 
@@ -4476,33 +4483,35 @@ pub enum Answer {
     Close,
 }
 
-/// Enter answers what is lit, and "No, go back" is lit until an arrow moves off it (#3238).
-pub fn confirm_key(k: KeyEvent, lit: bool) -> Option<Answer> {
+/// `rows` is [`Confirm::rows`]: with no rows on screen only the way back and the help are taken. Enter answers
+/// what is lit, and "No, go back" is lit until an arrow moves off it (#3238). An Esc and an Enter that come
+/// together read as Alt+Enter, so a key with Alt answers nothing.
+pub fn confirm_key(k: KeyEvent, rows: Option<bool>) -> Option<Answer> {
     if k.modifiers.contains(KeyModifiers::CONTROL) {
         return matches!(k.code, KeyCode::Char('c')).then_some(Answer::Close);
     }
-    match k.code {
-        KeyCode::Char('y') => Some(Answer::Yes),
-        KeyCode::Enter if lit => Some(Answer::Yes),
-        KeyCode::Char('n') | KeyCode::Esc | KeyCode::Enter => Some(Answer::Back),
-        KeyCode::Down | KeyCode::Char('j') => Some(Answer::Light(true)),
-        KeyCode::Up | KeyCode::Char('k') => Some(Answer::Light(false)),
-        KeyCode::Char('?') => Some(Answer::Help),
-        KeyCode::Char('q') => Some(Answer::Close),
+    if k.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    match (k.code, rows) {
+        (KeyCode::Char('n') | KeyCode::Esc, _) | (KeyCode::Enter, Some(false)) => Some(Answer::Back),
+        (KeyCode::Char('?'), _) => Some(Answer::Help),
+        (KeyCode::Char('q'), _) => Some(Answer::Close),
+        (KeyCode::Char('y'), Some(_)) | (KeyCode::Enter, Some(true)) => Some(Answer::Yes),
+        (KeyCode::Down | KeyCode::Char('j'), Some(_)) => Some(Answer::Light(true)),
+        (KeyCode::Up | KeyCode::Char('k'), Some(_)) => Some(Answer::Light(false)),
         _ => None,
     }
 }
 
 /// The confirm's footer, those keys only (D19).
-pub fn confirm_hints(g: &Glyphs, c: &Confirm) -> Vec<(String, String)> {
-    // #2880: no y while the question is read, as y does nothing then
-    let yes = [("y", c.yes), (g.key_updown, "move")];
-    [("Enter", if c.lit { c.yes } else { "back" })]
-        .into_iter()
-        .chain(yes.into_iter().filter(|_| c.reading.is_none()))
-        .chain([("?", "keys"), ("esc", "back")])
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+pub fn confirm_hints(g: &Glyphs, c: &Confirm, rows: Option<bool>) -> Vec<(String, String)> {
+    let mut ks = vec![];
+    if let Some(lit) = rows {
+        ks = vec![("Enter", if lit { c.yes } else { "back" }), ("y", c.yes), (g.key_updown, "move")];
+    }
+    ks.extend([("?", "keys"), ("esc", "back")]);
+    chrome::pairs(&ks)
 }
 
 /// `?` on the confirm: its keys, and nothing it would ignore.
@@ -4560,13 +4569,13 @@ fn asked(g: &Glyphs, c: &Confirm, body: Rect) -> Vec<String> {
     wrap(&ask, usize::from(body.width.min(86)))
 }
 
-/// The confirm in the list's place: the question, and a row for each answer. `rows` is `body` with its margin.
-fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm) {
+/// The confirm in the list's place: the question, and a row for each answer while `lit` says which is lit
+/// ([`Confirm::rows`]). `rows` is `body` with its margin.
+fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit: Option<bool>) {
     let g = &th.g;
     let mut say = asked(g, c, body);
     // a question cut would hide what a yes loses: below its height the board asks for room
-    let fits = say.len() + 2 <= usize::from(body.height);
-    if !fits {
+    if say.len() + 2 > usize::from(body.height) {
         let taller = "Make the window taller to read the whole question. It takes no yes until then.";
         say = wrap(taller, usize::from(body.width));
     }
@@ -4576,14 +4585,10 @@ fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm) {
     if lines.len() + 3 <= usize::from(body.height) {
         lines.push(Line::default());
     }
-    // the yes has a row once its question is there to read (#2880)
-    let mut answers = vec!["No, go back".to_string()];
-    if fits && c.reading.is_none() {
-        let target = if g.ascii { c.target.replace('·', g.dot) } else { c.target.clone() };
-        answers.push(format!("{}{} {target}", c.yes[..1].to_uppercase(), &c.yes[1..]));
-    }
-    for (i, a) in answers.iter().enumerate() {
-        let lit = c.lit == (i == 1);
+    let target = if g.ascii { c.target.replace('·', g.dot) } else { c.target.clone() };
+    let yes = format!("{}{} {target}", c.yes[..1].to_uppercase(), &c.yes[1..]);
+    for (i, a) in ["No, go back", &yes].iter().enumerate().filter(|_| lit.is_some()) {
+        let lit = lit == Some(i == 1);
         let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
         let gap = " ".repeat(margin.len().saturating_sub(1));
         lines.push(Line::from(vec![
@@ -5404,8 +5409,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut dirty, mut draw_fails) = (true, 0u8);
     let (mut action_line, mut expect, mut yes) = (None, None::<String>, None);
     let mut confirm: Option<Confirm> = None;
-    // the Enter that went back from a confirm, while it is held: its repeats go to no pane
-    let mut held_enter: Option<Instant> = None;
+    // an Enter that comes too soon after the screen changed was pressed for the one before, or is still held.
+    // `--select`: the board opens again after an action, whose Enter may be down still
+    let clock = Instant::now();
+    let ms = || clock.elapsed().as_millis() as u64;
+    let mut wait = Wait::default();
+    wait.frame((false, None), ms(), 0);
+    if o.select.is_none() {
+        wait.end();
+    }
     // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
     // whether that has been drawn for the open one
     let (read_tx, read_rx) = mpsc::channel::<(u64, Result<KeyRead, String>)>();
@@ -5633,6 +5645,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
             }) {
                 Ok(_) => {
+                    let here = area(term.size().unwrap_or_default());
+                    let asks = confirm.as_ref().map(|c| (c.ask.clone(), c.rows(here, &th.g).is_some()));
+                    wait.frame((help.is_some(), asks), ms(), 0);
                     draw_fails = 0;
                     dirty = false;
                     // #2876: once a run, how long the board took to draw its first rows; the first
@@ -5667,7 +5682,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Err(e) if transient(&e) => None,
                 Err(_) => break,
             },
-            Ok(false) => None,
+            Ok(false) => {
+                if !wait.over() {
+                    wait.no_input(ms(), crate::backend::wake_unread());
+                }
+                None
+            }
             Err(e) if transient(&e) => None,
             Err(_) => break,
         };
@@ -5709,14 +5729,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
             help = chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
             continue;
         }
+        if k.code == KeyCode::Enter && !wait.takes_enter(ms()) {
+            continue;
+        }
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
         if let Some(c) = &mut confirm {
-            match confirm_key(k, c.lit) {
-                // under the floor the confirm is not on screen to say yes to, nor where its
-                // whole question is not (#2671)
-                // #2880: a y typed while the question is read is dropped, as nobody has read it
-                Some(Answer::Yes) if c.reading.is_some() => {}
-                Some(Answer::Yes) if too_small(here) || !confirm_fits(here, &th.g, c) => {}
+            match confirm_key(k, c.rows(here, &th.g)) {
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
                     if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
@@ -5736,11 +5754,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);
                     break;
                 }
-                // the yes was said and its question is read again: that Enter, held, takes nothing back
-                Some(Answer::Back) if k.code == KeyCode::Enter && c.sure.is_some() && c.reading.is_some() => {}
-                Some(Answer::Light(yes)) => c.lit = yes && c.reading.is_none() && confirm_fits(here, &th.g, c),
+                Some(Answer::Light(yes)) => c.lit = yes,
                 Some(Answer::Back) => {
-                    held_enter = (k.code == KeyCode::Enter).then(Instant::now);
                     // the rows the confirm held may be old: a fetch, paced
                     confirm = None;
                     ask(Kind::Soon, here, sel, top, list, &pick);
@@ -5749,13 +5764,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Close) => break,
                 _ => {}
             }
-            continue;
-        }
-        if let Some(t) = held_enter.take()
-            && k.code == KeyCode::Enter
-            && t.elapsed() < HELD
-        {
-            held_enter = Some(Instant::now());
             continue;
         }
         // the esc ladder (7.1); under the floor the card's esc closes

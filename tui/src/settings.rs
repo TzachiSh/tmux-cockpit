@@ -233,7 +233,7 @@ pub static ALL: [Setting; 73] = [
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
-    colour("@thm_sel", "Selected row", "Behind the selected row of a list.", "#3a4252", SCREEN),
+    colour("@thm_sel", "Selected row", "Behind the lines you mark in the panel and the viewer.", "#3a4252", SCREEN),
     colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),

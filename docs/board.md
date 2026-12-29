@@ -674,15 +674,17 @@ other, logs the ones not tried, and the board does not come back.
 **The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
 the question (`kill pane api:2 · server?`, the pane by its label) and two
 rows, `No, go back` and `Kill api:2 · server`. The no is lit, so an Enter that comes by itself
-changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that is still held after it went
-back jumps to no pane. The confirm owns the keyboard (D18): `y` exits with the action,
+changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
+750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
+answers no question and jumps to no pane, also when the board opens again after an action
+(`buttons::Wait`). A key with Alt answers nothing, as an Esc and an Enter that come together read as one. The confirm owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
 close the board. Every other key does nothing, a digit included. For `x`, `m` and `R` (`reads`, #2880) the question opens at the key press and a
 thread of its own reads its question, so an account folder whose `.claude.json` gives no answer
 freezes no key. It says `checking the accounts ...`, for `x`
 `checking what runs in the pane ...`, once the read has run 150 ms, and a
-read that lands sooner shows the question with nothing before it. The yes has no row and no hint, and `y`
-does nothing, until the question shows: a `y` typed ahead is dropped, not kept. `n`,
+read that lands sooner shows the question with nothing before it. There are no rows to answer until the
+question shows, and `y` and Enter do nothing: a `y` typed ahead is dropped, not kept. `n`,
 `esc`, `?`, `q` and `^C` work from the press on. A refusal closes it with its note. An
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
@@ -699,13 +701,14 @@ the shell, where a second can start. `x` reads the pane's process tree and names
 codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
 which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
 and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
-the pane ...` at once, so a slow read shows that the `y` was taken. If the answer is another one it
+the pane ...` at once, so a slow read shows that the `y` was taken. There is no row then, and
+`esc` still takes the kill back. If the answer is another one it
 kills nothing and asks again, with `This changed meanwhile:` in front and the no lit.
 
 A question too long for the body is never shown cut: the board says
 `Make the window taller to read the whole question. It takes no yes until then.`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
-`Enter back   y kill   ↑↓ move   ? keys   esc back`. While it is open a refresh
+`Enter back  y kill  ↑↓ move  ? keys  esc back`. While it is open a refresh
 keeps the rows as they were, so none moves, folds or goes. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.

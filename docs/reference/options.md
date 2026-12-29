@@ -176,7 +176,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_sel` | `#3a4252` | **Selected row.** Behind the selected row of a list. | #rrggbb | at the next opening of a screen |
+| `@thm_sel` | `#3a4252` | **Selected row.** Behind the lines you mark in the panel and the viewer. | #rrggbb | at the next opening of a screen |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, small buttons, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |

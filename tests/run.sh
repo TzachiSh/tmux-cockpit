@@ -3373,7 +3373,7 @@ COCKPIT_LOG=$(tq "$RBD/tui.log")"
 rb_open() {                   # -> RBW, the wrapper's pane, with tiles drawn
     RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
         "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -c rb-client")
-    until_cap "$RB" "$RBW" '*board · 3 agents*'
+    until_cap "$RB" "$RBW" '*Board  3 agents*'
 }
 rb_gone() {                   # <pane>
     local i
@@ -3386,22 +3386,23 @@ rb_gone() {                   # <pane>
 rb_rv() { tr '\n' ';' < "$RBD/rv" 2>/dev/null; }
 
 rb_open ||
-    bad "the board opens in a window" "board · 3 agents" \
+    bad "the board opens in a window" "Board  3 agents" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
 is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
    "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
-until_cap "$RB" "$RBW" '*board · 3 agents*' ||
-    bad "r returns to the board" "board · 3 agents" \
+until_cap "$RB" "$RBW" '*Board  3 agents*' ||
+    bad "r returns to the board" "Board  3 agents" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
 is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
    "$(rb_rv)"
 
-until_cap "$RB" "$RBW" '*board · 3 agents*'
+until_cap "$RB" "$RBW" '*Board  3 agents*'
+sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
     bad "jump ends the loop" "the window closes" \
@@ -3475,7 +3476,7 @@ kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
         "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
 $(tq "$COCKPIT_TUI_BIN") board --select $1")
-    until_cap "$KB" "$KBW" '*board · [23] agents*'
+    until_cap "$KB" "$KBW" '*Board  [23] agents*'
 }
 kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
 kb_gone() {                   # <pane>
@@ -3487,7 +3488,7 @@ kb_gone() {                   # <pane>
     return 1
 }
 KA=$(mktmpd)
-kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "board · 2 agents" "$(kb_cap)"
+kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 agents" "$(kb_cap)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 until_cap "$KB" "$KBW" "*kill pane t:1 · claude?*"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
@@ -3663,7 +3664,7 @@ COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") CO
 RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
-until_cap "$RH" "$RHW" '*board · 4 agents*' || bad "the board opens on four claudes" "board · 4 agents" "$(rh_cap)"
+until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
 rhask="R on the header asks about its two idle claudes and counts the busy one"
 if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
@@ -4604,7 +4605,7 @@ ams_board() {                 # <action-dir> -> amsbw, a board on the pane
     amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
         "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
 COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
-    until_cap "$AMS" "$amsbw" '*board · 1 agent*'
+    until_cap "$AMS" "$amsbw" '*Board  1 agent*'
 }
 ams_board_gone() {
     local i
@@ -4615,7 +4616,7 @@ ams_board_gone() {
     return 1
 }
 amsa=$(mktmpd)
-ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+ams_board "$amsa" || bad "the board opens on the pane" "Board  1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
@@ -4627,7 +4628,7 @@ amsb=$(mktmpd)
 for amsk in held none; do
     if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
     else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
-    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    ams_board "$amsb" || bad "the board opens on the pane" "Board  1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
     "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
     if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
         ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"
