@@ -6,7 +6,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 
 | hook | state |
 |------|-------|
-| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
+| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
@@ -60,7 +60,7 @@ dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset 
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
 It goes with UserPromptSubmit, SubagentStart,
 PreToolUse, PostToolUse and its failure, PermissionRequest, StopFailure, a Stop's done,
-SessionStart's off, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
+each SessionStart, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
 held Stop and a request write none of it, and the agent view's relay writes the view part.
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
@@ -1407,7 +1407,7 @@ rule for a resume. It follows no agent's new name, only one the user gives.
 ## Session identity
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
-new `session_id`. `compact` keeps it, and runs the verb for the start note alone, #3064), at `UserPromptSubmit` and at `CwdChanged`. It changes no
+new `session_id`. `compact` keeps it, and runs the verb for the start note, #3064, and the pane's own part), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-state` calls
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
