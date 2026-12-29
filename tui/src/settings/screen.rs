@@ -1815,13 +1815,22 @@ impl Screen {
     fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
         let was = self.pick.sel;
         let tapped = on.is_some();
-        match on {
-            Some(Hit::Row(i)) => _ = self.pick.tap(i),
-            _ => self.pick.wheel(m, area),
-        }
+        let again = match on {
+            Some(Hit::Row(i)) => self.pick.tap(i),
+            _ => {
+                self.pick.wheel(m, area);
+                false
+            }
+        };
         match self.chosen() {
             Some(n) if n.only_read() && tapped => self.pick.sel = was,
             Some(Node::Group(g, depth)) if tapped => self.turn(g, depth),
+            // a second tap opens the row, and never presses a button that sets a value
+            Some(_) if again => {
+                let e = self.entry();
+                let change = e.and_then(|e| Some((e, e.setting.filter(|s| s.change != Change::Never)?)));
+                self.show(change.map_or(View::Whole, |(e, s)| self.change(e, s)));
+            }
             _ => self.step_off(was),
         }
     }
