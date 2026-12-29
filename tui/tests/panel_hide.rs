@@ -325,7 +325,11 @@ fn comes_back(a: &App, at: &str) -> cockpit_tui::panel::action::Hidden {
     let kept = left(a).unwrap_or_else(|| panic!("{at}: nothing is kept"));
     let d = dir("back");
     let p = put(&d, &hide_body(a, NOW).unwrap());
-    for (last, sent) in [("ok:paste", true), ("failed:the pane is gone", false)] {
+    for (last, sent) in [
+        ("ok:paste", true),
+        ("pasted:Enter not pressed", true),
+        ("failed:the pane is gone", false),
+    ] {
         let mut b = app("bash");
         b.resumed(&p, last, NOW, &d.join("act"));
         let View::Steps { done, .. } = &b.view else {

@@ -892,26 +892,28 @@ impl App {
         read
     }
 
-    /// Back on the steps after the wrapper ran the action of one. `last` is `ok:<verb>`, or
-    /// `failed:<why>`.
+    /// Back on the steps after the wrapper ran the action of one. `last` is `ok:<verb>`,
+    /// `pasted:<why>` when the text is in the pane and nothing pressed its Enter, or `failed:<why>`.
     pub fn resumed(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         if let Err(e) = self.comes_back(back, now, action) {
             return self.say(Level::Error, format!("could not reopen the steps: {e}"));
         }
         let View::Steps { sel, .. } = self.view else { return };
         let n = sel + 1;
+        let clean = |why: &str| -> String { sanitize(why).replace('\n', " ").chars().take(200).collect() };
         match last.split_once(':') {
-            Some(("ok", verb)) => {
+            Some((how @ ("ok" | "pasted"), said)) => {
                 let h = sent(self);
                 (self.view, self.draft, self.cur) = (h.view, h.draft, h.cur);
-                let (verb, what) = if verb == "send" { ("send", "sent") } else { ("paste", "inserted") };
+                let (verb, level, note) = match (how, said) {
+                    ("pasted", why) => ("paste", Level::Warn, format!("step {n}: {}", clean(why))),
+                    (_, "send") => ("send", Level::Info, format!("step {n} sent")),
+                    _ => ("paste", Level::Info, format!("step {n} inserted")),
+                };
                 self.last_step = Some((sel, verb));
-                self.say(Level::Info, format!("step {n} {what}"));
+                self.say(level, note);
             }
-            Some(("failed", why)) => {
-                let why: String = sanitize(why).replace('\n', " ").chars().take(200).collect();
-                self.say(Level::Error, format!("step {n} was not sent: {why}"));
-            }
+            Some(("failed", why)) => self.say(Level::Error, format!("step {n} was not sent: {}", clean(why))),
             _ => self.say(Level::Error, format!("step {n}: no word on how it went")),
         }
     }

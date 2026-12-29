@@ -89,15 +89,18 @@ AGENT_MENU="#{&&:#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob
 
 # Runs tmux's <commands> on <pane> only while the claude in it is on no menu, tested in the same
 # command. 1: a menu, nothing ran. 2: tmux cut each of three tests, nothing ran. 3: tmux failed, its
-# error in REPLY.
-off_menu() {                  # <pane> <commands>
-    local n=0
+# error in REPLY. A paste gives its commands again for a menu (#3218): 4 says that they ran there. They
+# run only while tmux brackets a paste, as a line break is an Enter without that. tmux brackets none
+# for a program that did not ask, or in a pane that is scrolled back.
+off_menu() {                  # <pane> <commands> [<commands on a menu>]
+    local n=0 menu='display-message -p menu'
     REPLY=''
+    [ -z "${3:-}" ] || menu="if-shell -F -t $1 '#{bracket_paste_flag}' { $3 ; display-message -p pasted } { $menu }"
     while [ $((n += 1)) -le 3 ]; do
         REPLY=$(tmux if-shell -F -t "$1" "#{&&:#{!:$AGENT_MENU},#{pid}}" "$2" \
-            "if-shell -F -t $1 '#{&&:$AGENT_MENU,#{pid}}' { display-message -p menu } { display-message -p again }" 2>&1) ||
+            "if-shell -F -t $1 '#{&&:$AGENT_MENU,#{pid}}' { $menu } { display-message -p again }" 2>&1) ||
             return 3
-        case $REPLY in menu) return 1 ;; again) ;; *) return 0 ;; esac
+        case $REPLY in menu) return 1 ;; pasted) return 4 ;; again) ;; *) return 0 ;; esac
     done
     return 2
 }

@@ -1464,7 +1464,7 @@ note.
 ## A send the wrapper refuses
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
-another program now or another claude session, or its Claude is on a menu (#3198), the panel opens
+another program now or another claude session, or its Claude asks something and [the text can't go in](#while-claude-asks-something), the panel opens
 again on the view the send came from, with a question over it. It says what the pane has in front
 now and gives each reason, at most five lines, over the text. The text is not lost on any key:
 
@@ -1477,11 +1477,9 @@ now and gives each reason, at most five lines, over the text. The text is not lo
   anew. With a shell in front, a front tmux did not name, or a text of
   several lines for a program that may run each one, a yes asks once more, with "No, go back" lit.
   A send anyway from the steps comes back to the steps.
-- On a menu it also asks once more, as the text may answer the menu. Then it puts the text in the
-  pane and presses no Enter, for Send now too. The question is right
-  about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
-  outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of
-  their own reads as a menu while it is on the screen. Then a yes is the way to put the text in.
+- While Claude asks something it also asks once more, as the text may be taken as the answer. Then it
+  puts the text in the pane and presses no Enter after it, for Send now too. The text has no brackets
+  there, so each line break in it still reaches Claude as an Enter.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
@@ -1490,6 +1488,22 @@ pressed, the note says so, and a copy of the text is in a tmux buffer.
 
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+
+### While Claude asks something
+
+With a question, a permission prompt or a menu open in Claude (#3218), "Put in pane" and "Send now" put
+the text in the pane, so it reaches the question's own text field. Neither presses Enter, as that would
+answer Claude. The closing note says that the text is in the pane and that Enter was not pressed, and
+names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted. A step that went in
+this way counts as done, and the panel's note says that Enter was not pressed.
+
+The text goes in only while tmux brackets the paste, as each line break is an Enter without that. tmux
+brackets none in a pane that is scrolled back, nor for a program that did not ask for it. There the
+send is refused as above, and the text is kept.
+
+cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
+can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their
+own reads as a menu while it is on the screen. Then you press Enter in the pane yourself.
 
 ## The markdown viewer
 
