@@ -179,7 +179,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         confirm: v.confirm.filter(|c| c.shown(Instant::now())),
         ..*v
     };
-    if chrome::small(f, area, v.th, LEAST) {
+    if chrome::small(f, area, v.th, LEAST).is_some() {
         return;
     }
     if let Some(top) = v.help {
@@ -219,8 +219,10 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
 /// its place. A confirm's and the find's hints name their own.
 fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Areas {
     let note = v.note.filter(|_| v.confirm.is_none());
-    if v.lost {
-        hints = chrome::pairs(&[("^L", "retry")]);
+    // no action works then, but a question and the find field keep their own keys
+    if v.lost && v.confirm.is_none() {
+        hints.retain(|(k, _)| ["?", "F1", "esc"].contains(&k.as_str()));
+        hints.insert(0, ("^L".into(), "retry".into()));
     }
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
@@ -230,7 +232,8 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    let at = shell.draw(f, area, v.th);
+    shell.draw(f, area, v.th);
+    let at = chrome::areas(area, true);
     header(f, at.first, v);
     if let Some(n) = note {
         f.render_widget(note_line(v.th, n, usize::from(at.keys.width)), at.keys);
@@ -833,7 +836,7 @@ fn lost(f: &mut Frame, body: Rect, v: &View) {
 /// Drawn before the first fetch, which is slow enough that a black popup reads
 /// as a hang.
 pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
-    if chrome::small(f, area, th, LEAST) {
+    if chrome::small(f, area, th, LEAST).is_some() {
         return;
     }
     let name = if chrome::named() { "" } else { "Board" };
@@ -842,7 +845,8 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
         hints: vec![],
         count: String::new(),
     };
-    let at = shell.draw(f, area, th);
+    shell.draw(f, area, th);
+    let at = chrome::areas(area, true);
     let say = format!("Reading the agents{}", th.g.ellipsis);
     f.render_widget(Line::styled(say, Style::new().fg(th.meta)), at.body);
 }
