@@ -122,6 +122,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A claude back in front after another one in its shell gets its loaded mark again, so its switch loses no session | `a loaded mark that was lost is written again at a model request, by the claude the hooks named alone` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | Each session start writes the config folder with the session's id, a fork's too | `each_session_start_writes_the_config_folder` | tui/src/hook/plugins/pane_state.rs (inline) |
+| 6 | A billed account's limits are not filed under the login | `#3254: a billed account's limits are not filed under the login, also once the bill is dropped and after a /clear` | tests/run.sh |
 | 6 | R on a billed pane bills it to the same account again, and leaves one whose token file the mod would refuse | `a_restart_bills_the_pane_to_the_account_it_billed_before` | tui/tests/resume.rs |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | A late hook of the claude R ended changes nothing on the pane (#3070) | `a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane` | tui/tests/resume.rs |
