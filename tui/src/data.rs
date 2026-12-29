@@ -3261,6 +3261,10 @@ impl Payer {
         let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
             return Payer::Unknown;
         };
+        // the mark is set next, so this is said once for a claude and once more after a change of the bill
+        if from.is_empty() && api == "-" {
+            log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
+        }
         let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
         let mine = crate::board::is_session_id(sid) && session == sid && !ended;
         let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);

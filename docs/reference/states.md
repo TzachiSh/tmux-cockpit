@@ -257,7 +257,8 @@ the account's file get them only when they are surely of the pane's login (#3254
   write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a new claude's `SessionStart` do.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
-its limits come with the first answer after it. A payload with no such time never counts.
+its limits come with the first answer after it. A payload with no such time never counts, and
+`tui.log` says so once for each claude.
 
 It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
 status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
