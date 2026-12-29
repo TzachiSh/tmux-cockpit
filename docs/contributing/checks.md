@@ -277,6 +277,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
 | panel | `a drag over the panel's text copies it, also when let go on the bar, and the window stays` | tests/run.sh, the block of the board's and the menu's kill |
+| panel | `Backspace deletes what a drag marked in the panel's box` | tests/run.sh, the same block |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |

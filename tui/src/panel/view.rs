@@ -88,13 +88,13 @@ pub fn wrap(text: &str, w: usize) -> Vec<String> {
     out
 }
 
-/// The cursor after Up or Down in a text box `w` columns wide: the same column
-/// on the row above or below, as drawn. Rows are visual: the box word-wraps
-/// with the cursor glyph in it (`typed`), so this lays the text out the same way
-/// and reads each grapheme's column back off the rows [`wrap`] made. A column
-/// inside a wide symbol takes the symbol, a short row takes its end, and the
-/// first or last row keeps the cursor where it is.
-pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
+/// A row's places for a cursor: the offset it takes there, and its column.
+type Stops = Vec<(usize, usize)>;
+
+/// The rows of a text box `w` columns wide, each with its stops, then the cursor's own row and column.
+/// Rows are visual: the box word-wraps with the cursor glyph in it (`typed`), so this lays the text out
+/// the same way and reads each grapheme's column back off the rows [`wrap`] made.
+fn laid(text: &str, cur: usize, w: usize) -> (Vec<Stops>, (usize, usize)) {
     // one unit per drawn grapheme: (text, the offset a cursor there takes)
     let c = boundary(text, cur);
     let mut units: Vec<(&str, Option<usize>)> = Vec::new();
@@ -112,7 +112,6 @@ pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
         }
     }
     units.push(("\n", Some(text.len())));
-    // each row's stops, (offset, column), and the cursor's row and column
     let (mut rows, mut here) = (Vec::new(), (0, 0));
     let mut i = 0;
     while i < units.len() {
@@ -150,10 +149,30 @@ pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
         }
         i += n + 1;
     }
-    let (row, col) = here;
+    (rows, here)
+}
+
+/// The offset at `col` of a row's `stops`. A column inside a wide symbol takes the symbol, and a short row
+/// takes its end.
+fn stop(stops: &[(usize, usize)], col: usize) -> Option<usize> {
+    stops.iter().rev().find(|s| s.1 <= col).or(stops.first()).map(|s| s.0)
+}
+
+/// The cursor after Up or Down in a text box `w` columns wide: the same column
+/// on the row above or below, as drawn. The first or last row keeps the cursor where it is.
+pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
+    let (rows, (row, col)) = laid(text, cur, w);
     let to = if up { row.checked_sub(1) } else { Some(row + 1) };
-    let Some(stops) = to.and_then(|t| rows.get(t)) else { return c };
-    stops.iter().rev().find(|s| s.1 <= col).or(stops.first()).map_or(c, |s| s.0)
+    to.and_then(|t| stop(rows.get(t)?, col)).unwrap_or_else(|| boundary(text, cur))
+}
+
+/// The offset drawn at `row` and `col` of a text box `w` columns wide. Past the last row it is in the last one.
+pub fn under(text: &str, cur: usize, w: usize, (row, col): (usize, usize)) -> usize {
+    let (rows, here) = laid(text, cur, w);
+    if (row, col) == here {
+        return boundary(text, cur);
+    }
+    rows.get(row).or(rows.last()).and_then(|r| stop(r, col)).unwrap_or(0)
 }
 
 struct Body {
@@ -167,6 +186,8 @@ struct Body {
     sel: Option<(usize, usize)>,
     /// The text cursor's line in an entry that can be taller than the body, kept on screen over `sel`.
     cursor: Option<usize>,
+    /// The lines of the box that a click and a drag work in.
+    typing: Option<(usize, usize)>,
     /// Footer hints, `(key, verb)`, the most wanted first.
     footer: Vec<(String, String)>,
     /// Shows "N-M of T" when the lines do not fit.
@@ -524,9 +545,11 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     (lines, hits)
 }
 
-/// The key that clears the box with the cursor, which holds `text`, or brings back what was cleared.
-fn clears(app: &App, text: Option<&str>) -> (&'static str, &'static str) {
+/// The key that deletes what is marked, clears the box with the cursor, which holds `text`, or brings back
+/// what was deleted.
+fn clears(app: &App, g: &Glyphs, text: Option<&str>) -> (&'static str, &'static str) {
     match text {
+        Some(_) if app.marked_text().is_some() => (g.key_bksp, "delete"),
         Some(t) if !t.is_empty() => ("^U", "clear"),
         Some(_) if app.brings_back() => ("^Z", "bring back"),
         _ => ("", ""),
@@ -734,6 +757,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         scroll: 0,
         sel: None,
         cursor: None,
+        typing: None,
         footer: vec![],
         count: false,
         more: false,
@@ -778,9 +802,10 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, dim)])], 0);
             } else {
                 (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor);
+                b.typing = Some((0, b.lines.len()));
             }
-            b.sel = Some((at, at + 1));
-            b.scroll = usize::MAX;
+            // the window moves no more than the cursor makes it
+            (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
             let esc = match &app.compose_back {
                 Some(_) => "back",
                 None if !app.tablet && w >= 76 => "close, words are kept",
@@ -788,7 +813,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             };
             b.footer = pills(&[
                 ("Enter", "press"),
-                clears(app, Some(&app.draft)),
+                clears(app, g, Some(&app.draft)),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
                 ("F1", "keys"),
@@ -921,10 +946,11 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.head.push(plain(""));
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
-            (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
+            (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
+            b.typing = Some((0, b.lines.len()));
             b.footer = pills(&[
                 ("Enter", "press"),
-                clears(app, Some(text)),
+                clears(app, g, Some(text)),
                 ("F1", "keys"),
                 ("esc", if w >= 76 { "back, words are kept" } else { "back" }),
             ]);
@@ -1194,7 +1220,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let switch = if app.on_whom() { "space" } else { "" };
             b.footer = pills(&[
                 ("Enter", "press"),
-                clears(app, box_text(app)),
+                clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 (switch, "switch"),
                 ("F1", "keys"),
@@ -1263,7 +1289,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.count = true;
             b.footer = pills(&[
                 ("Enter", "press"),
-                clears(app, box_text(app)),
+                clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
@@ -1800,6 +1826,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if too_small(area, app.tablet) {
         small(f, area, app, th);
         app.text_at.set(Rect::ZERO);
+        app.box_at.set(None);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
@@ -1849,6 +1876,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         b.lines.splice(0..0, rest);
         b.sel = b.sel.map(|(s, e)| (s + n, e + n));
         b.cursor = b.cursor.map(|c| c + n);
+        b.typing = b.typing.map(|(s, e)| (s + n, e + n));
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
@@ -1958,6 +1986,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         height: (head + last - top) as u16,
         ..inner
     });
+    app.box_at.set(b.typing.filter(|(s, e)| *e > top && *s < last).map(|(s, e)| {
+        let (from, to) = (s.max(top), e.min(last));
+        let at = Rect {
+            y: inner.y + (head + from - top) as u16,
+            height: (to - from) as u16,
+            ..inner
+        };
+        (at, from - s)
+    }));
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
     if cut {
@@ -1982,10 +2019,21 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..inner
         },
     );
+    if let (Some((at, first)), Some((text, cur, m))) = (app.box_at.get(), app.marked_text()) {
+        let rows = laid(text, cur, w).0;
+        for (y, stops) in (at.y..at.bottom()).zip(rows.iter().skip(first)) {
+            for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
+                let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));
+                let cell = Rect::new(at.x + *col as u16, y, (to - col) as u16, 1);
+                f.buffer_mut().set_style(cell.intersection(at), marks(th));
+            }
+        }
+    }
     f.render_widget(Paragraph::new(pads), low);
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
         app.text_at.set(area.inner(Margin::new(0, 1)));
+        app.box_at.set(None);
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
@@ -2050,12 +2098,16 @@ pub fn hit(hits: &[Hit], x: u16, y: u16) -> Option<Tap> {
     hits.iter().find(|h| h.at.contains(p)).map(|h| h.tap)
 }
 
-/// Marks the rows of a drag on the frame just drawn, and returns their text.
-fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
-    let style = match th.sel {
+/// How marked text looks.
+fn marks(th: &Theme) -> Style {
+    match th.sel {
         Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
         sel => Style::new().bg(sel),
-    };
+    }
+}
+
+/// Marks the rows of a drag on the frame just drawn, and returns their text.
+fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
     let area = buf.area;
     let mut text = vec![];
     for y in rows {
@@ -2070,7 +2122,7 @@ fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> St
             x += s.width().max(1) as u16;
         }
         text.push(line.trim_end().to_string());
-        buf.set_style(Rect::new(area.x, y, area.width, 1), style);
+        buf.set_style(Rect::new(area.x, y, area.width, 1), marks(th));
     }
     text.join("\n").trim_matches('\n').to_string()
 }
@@ -2081,6 +2133,9 @@ fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> St
 pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) if m.modifiers.is_empty() => {
+            if app.box_pressed((m.column, m.row)) {
+                return;
+            }
             if let Some(t) = hit(hits, m.column, m.row) {
                 app.drag = None;
                 app.tap(t, now);

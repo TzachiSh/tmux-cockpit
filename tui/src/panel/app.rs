@@ -28,6 +28,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -189,6 +190,9 @@ pub struct Drag {
     to: Option<u16>,
     /// The marked rows, as the last frame drew them.
     text: String,
+    /// It began in the box, on the letter at this offset, and marks letters. The cursor stays there until
+    /// the release: it takes a cell, so letters would move under the mouse.
+    letter: Option<usize>,
 }
 
 /// What a tap on a recorded hit rect does: the key the element stands for, or
@@ -685,7 +689,7 @@ pub struct App {
     pub timeout: Duration,
     pub busy_back: Option<View>,
     pub note: Option<Note>,
-    /// What `^U` cleared in Compose, and in each one-line box.
+    /// What `^U` cleared or was deleted as marked in Compose, and in each one-line box.
     cleared: HashMap<Option<(InputKind, String)>, Cleared>,
     /// Counts [`App::say`] calls, so a key can tell a note it set from an old one.
     said: u64,
@@ -786,6 +790,10 @@ pub struct App {
     /// The rows of the last frame that hold the view's text: the first, and the one after the last.
     pub text_at: Cell<Rect>,
     pub drag: Option<Drag>,
+    /// What is marked in the box of a view, as a range of its text.
+    pub mark: Option<(std::mem::Discriminant<View>, Range<usize>)>,
+    /// Where the last frame drew the box that a drag marks in, and the first of its rows on the screen.
+    pub box_at: Cell<Option<(Rect, usize)>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
     /// How often a press only showed a row.
@@ -875,6 +883,8 @@ impl App {
             top: Cell::default(),
             wheeled: None,
             text_at: Cell::default(),
+            mark: None,
+            box_at: Cell::default(),
             drag: None,
             seen: Cell::new(true),
             shows: 0,
@@ -1712,8 +1722,56 @@ impl App {
         self.copy = Some(text);
     }
 
+    /// The text of the box on screen, its cursor and what is marked in it.
+    pub fn marked_text(&self) -> Option<(&str, usize, Range<usize>)> {
+        let (view, r) = self.mark.clone()?;
+        let (text, cur) = self.typing().filter(|_| view == std::mem::discriminant(&self.view))?;
+        text.get(r.clone()).map(|_| (text, cur, r))
+    }
+
+    /// The text of a box that a drag marks in, and its cursor.
+    fn typing(&self) -> Option<(&str, usize)> {
+        match &self.view {
+            View::Compose => Some((&self.draft, self.cur)),
+            View::Input { text, cur, .. } => Some((text, *cur)),
+            _ => None,
+        }
+    }
+
+    /// The offset in the box at `at`. Above or under the rows on screen it is in the next one there.
+    fn letter_at(&self, at: (u16, u16)) -> Option<usize> {
+        let ((on, first), (text, cur)) = (self.box_at.get()?, self.typing()?);
+        let row = match at.1 {
+            y if y < on.y => first.saturating_sub(1),
+            y => first + usize::from(y.min(on.bottom()) - on.y),
+        };
+        let col = usize::from(at.0.saturating_sub(on.x));
+        Some(super::view::under(text, cur, on.width.into(), (row, col)))
+    }
+
+    /// The left button went down at `at`: in the box a drag from there marks, and the release puts the cursor.
+    pub fn box_pressed(&mut self, at: (u16, u16)) -> bool {
+        let on = self.box_at.get().filter(|b| b.0.contains(at.into()) && !self.quit);
+        let Some((on, i)) = on.and_then(|b| Some((b.0, self.letter_at(at)?))) else {
+            return false;
+        };
+        (self.again, self.mark) = (None, None);
+        // a button gives the box the keys back
+        self.in_box(|_, _, _, _| 0);
+        self.drag = Some(Drag {
+            view: std::mem::discriminant(&self.view),
+            on,
+            from: at,
+            to: None,
+            text: String::new(),
+            letter: Some(i),
+        });
+        true
+    }
+
     /// The left button went down at `at`, on no button.
     pub fn pressed(&mut self, at: (u16, u16)) {
+        self.mark = None;
         let on = self.text_at.get();
         self.drag = (on.y..on.bottom()).contains(&at.1).then(|| Drag {
             view: std::mem::discriminant(&self.view),
@@ -1721,6 +1779,7 @@ impl App {
             from: at,
             to: None,
             text: String::new(),
+            letter: None,
         });
     }
 
@@ -1730,13 +1789,34 @@ impl App {
             && (d.to.is_some() || at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1)
         {
             d.to = Some(at.1.clamp(d.on.y, d.on.bottom() - 1));
+            if let Some(from) = d.letter {
+                self.mark_to(from, at);
+            }
+        }
+    }
+
+    /// Marks the box from the letter at `from` to the one at `at`, both in it. Past an edge of what is on
+    /// screen the window moves by a row.
+    fn mark_to(&mut self, from: usize, at: (u16, u16)) {
+        let Some((i, (on, _))) = self.letter_at(at).zip(self.box_at.get()) else {
+            return;
+        };
+        let Some((text, _)) = self.typing() else { return };
+        let r = from.min(i)..next(text, from.max(i));
+        // past the end of the text there is nothing to mark
+        self.mark = (!r.is_empty()).then(|| (std::mem::discriminant(&self.view), r));
+        let top = self.top.get();
+        if at.1 < on.y {
+            self.window(top.saturating_sub(1));
+        } else if at.1 >= on.bottom() {
+            self.window((top + 1).min(self.bottom));
         }
     }
 
     /// The rows that a drag marks, while the view it began on is on the screen and its text is where it was:
     /// they are rows of that layout, and a smaller window may not have them.
     pub fn marked(&self) -> Option<std::ops::RangeInclusive<u16>> {
-        let same = |d: &&Drag| d.view == std::mem::discriminant(&self.view) && d.on == self.text_at.get();
+        let same = |d: &&Drag| d.letter.is_none() && d.view == std::mem::discriminant(&self.view) && d.on == self.text_at.get();
         let d = self.drag.as_ref().filter(same)?;
         let to = d.to?;
         Some(d.from.1.min(to)..=d.from.1.max(to))
@@ -1751,6 +1831,24 @@ impl App {
 
     /// The button is up: the marked rows are copied.
     pub fn drop_drag(&mut self) {
+        if let Some((view, from)) = self.drag.as_ref().and_then(|d| Some((d.view, d.letter?))) {
+            self.drag = None;
+            if view != std::mem::discriminant(&self.view) {
+                return;
+            }
+            let mut to = from;
+            if let Some((text, _, r)) = self.marked_text() {
+                // at the end that the mouse was on
+                to = if r.start < from { r.start } else { r.end };
+                self.copy = Some(text[r].to_string());
+            }
+            self.unwheel();
+            self.in_box(|_, cur, _, _| {
+                *cur = to;
+                0
+            });
+            return;
+        }
         let on = self.marked().is_some();
         let text = self.drag.take().filter(|_| on).map(|d| d.text);
         if let Some(t) = text.filter(|t| !t.is_empty()) {
@@ -1860,8 +1958,20 @@ impl App {
             self.help = Some(0);
             return;
         }
+        let marked = self.marked_text().map(|m| m.2).filter(|_| boxed);
+        self.mark = None;
         if boxed && ctrl && k.code == KeyCode::Char('u') {
             return self.clear_box(k);
+        }
+        if let Some(r) = marked {
+            match k.code {
+                KeyCode::Backspace | KeyCode::Delete => return self.cut_marked(r),
+                KeyCode::Char('w') if ctrl => return self.cut_marked(r),
+                // what is typed takes its place
+                KeyCode::Char(c) if !ctrl || c == 'j' => self.cut_marked(r),
+                KeyCode::Enter if !k.modifiers.is_empty() => self.cut_marked(r),
+                _ => {}
+            }
         }
         if boxed && ctrl && k.code == KeyCode::Char('z') {
             return self.bring_back();
@@ -1966,25 +2076,42 @@ impl App {
         own.is_some_and(|c| !c.is_empty())
     }
 
-    /// `^U`, which [`edit`] does. The box keeps what it held for `^Z` (#3251).
+    /// `^U`, which [`edit`] does.
     fn clear_box(&mut self, k: KeyEvent) {
+        self.cut("cleared", |text, cur, multi| {
+            let was = text.clone();
+            edit(text, cur, k, true, multi);
+            was
+        });
+    }
+
+    fn cut_marked(&mut self, r: Range<usize>) {
+        self.cut("deleted", |text, cur, _| {
+            *cur = r.start;
+            text.drain(r).collect()
+        });
+    }
+
+    /// Runs `f`, which takes text out of the box on screen and returns it. The box keeps it for `^Z` (#3251).
+    fn cut(&mut self, what: &str, f: impl FnOnce(&mut String, &mut usize, bool) -> String) {
         let (out, mut held) = (self.out, false);
         self.in_box(|text, cur, multi, kept| {
-            held = !text.is_empty();
+            let was = f(text, cur, multi);
+            held = !was.is_empty();
             if held {
-                kept.push((text.clone(), out));
+                kept.push((was, out));
             }
-            edit(text, cur, k, true, multi)
+            0
         });
         self.note = None;
         if !held || self.view == View::Saved {
             return;
         }
-        if self.view == View::Compose {
+        if self.view == View::Compose && self.draft.is_empty() {
             // the kind goes with the text it was for
             self.out = usual(&self.cap);
         }
-        self.say(Level::Info, "cleared, ^Z brings it back");
+        self.say(Level::Info, format!("{what}, ^Z brings it back"));
     }
 
     /// `^Z`: what was cleared last in this box goes in at its cursor, whole or not at all. An empty box has
@@ -2003,7 +2130,10 @@ impl App {
         });
         if let Some((_, out)) = back {
             self.note = None;
-            self.out = if alone && self.view == View::Compose { out } else { self.out };
+            // a kind picked since stays
+            if alone && self.view == View::Compose && self.out == usual(&self.cap) {
+                self.out = out;
+            }
         }
         if !fits {
             let why = format!("no room to bring it back: the box holds {MAX_DRAFT} characters");
@@ -2019,6 +2149,10 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
+        if let Some((.., r)) = self.marked_text() {
+            self.cut_marked(r);
+        }
+        self.mark = None;
         let Some(dropped) = self.in_box(|text, cur, multi, _| put(text, cur, &pasted(s, multi))) else {
             return;
         };
@@ -4774,7 +4908,7 @@ impl App {
         let Some(r) = &self.run else { return };
         let there = r.ahead.iter().map(|a| &a.text).chain(r.qstack.iter().map(|s| &s.text));
         let there: Vec<_> = there.cloned().collect();
-        self.let_go(|a| a.kind == InputKind::Other && !there.contains(&a.about));
+        self.let_go(|kind, about| kind == InputKind::Other && !there.contains(about));
     }
 
     /// Puts `q` on screen as question `at` of its batch, with its turn.
@@ -5035,18 +5169,21 @@ impl App {
 
     /// The conversation is gone, and with it what its boxes were about.
     fn drop_asides(&mut self) {
-        self.let_go(|a| a.kind != InputKind::Explain);
+        self.let_go(|kind, _| kind != InputKind::Explain);
     }
 
     /// No question is open, and none leads back to one.
     fn asked_all(&mut self) {
-        self.let_go(|a| a.kind == InputKind::Other);
+        self.let_go(|kind, _| kind == InputKind::Other);
     }
 
     /// The words that no box leads to any more leave the panel, and none is dropped without a word (#3010).
-    fn let_go(&mut self, gone: impl Fn(&Aside) -> bool) {
+    fn let_go(&mut self, gone: impl Fn(InputKind, &String) -> bool) {
         let had = self.gone.len();
-        self.gone.extend(self.asides.extract_if(.., |a| gone(a)).map(|a| a.text));
+        self.gone
+            .extend(self.asides.extract_if(.., |a| gone(a.kind, &a.about)).map(|a| a.text));
+        self.cleared
+            .retain(|own, _| own.as_ref().is_none_or(|(kind, about)| !gone(*kind, about)));
         self.loads |= self.gone.len() > had;
     }
 
