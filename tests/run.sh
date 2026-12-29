@@ -2526,11 +2526,11 @@ printf "$udf" "$UDD/n" "$UDD/n" "$UDD/from" "$(command -v mktemp)" > "$UDD/bin/m
 printf '#!/bin/sh\nexit 0\n' > "$UDD/bin/revdiff"
 cat > "$UDD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
     display-message) for a; do :; done
-        [ "\$a" != '#{client_width} #{client_height}' ] || { echo '106 50'; exit 0; }
         printf '%s\\n' "\$a" >> $(printf %q "$UDD/msgs") ;;
 esac
 exec $(printf %q "$TMUX_REAL") -L $(printf %q "$UD") "\$@"
@@ -5999,11 +5999,11 @@ mkdir -p "$GD/bin"
 printf '#!/bin/sh\ntouch "%s/revdiff-ran"\n' "$GD" > "$GD/bin/revdiff"
 cat > "$GD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
     display-message) for a; do :; done
-        [ "\$a" != '#{client_width} #{client_height}' ] || { echo '106 50'; exit 0; }
         printf '%s\\n' "\$a" >> "$GD/msgs" ;;
 esac
 exec "$TMUX_REAL" -L "$RF" "\$@"
