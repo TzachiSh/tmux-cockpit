@@ -1746,9 +1746,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             return (on.unwrap_or_default(), vec![]);
         }
         let btns = app.buttons(&app.view);
-        // the question stays right over its buttons, however long the text is
+        // the question stays right over its buttons, however long the text is, and leaves the text a row
         let mut asks = app.question().map_or(vec![], |q| many(&q, w, "", bold));
-        if !asks.is_empty() {
+        let most = room.saturating_sub(3).max(1);
+        if asks.len() > most {
+            asks.truncate(most);
+            let cut = format!("{}{}", asks[most - 1], th.g.ellipsis);
+            asks[most - 1] = Line::styled(th.g.trunc(&cut, w), bold);
+        }
+        if !asks.is_empty() && asks.len() < most {
             asks.insert(0, plain(""));
         }
         let n = asks.len();
