@@ -299,7 +299,7 @@ impl View {
         }
     }
 
-    /// The line under the prompt: each column's name over the columns a row of `w` cells has. When
+    /// The line over the list: each column's name over the columns a row of `w` cells has. When
     /// the email has no column, the selected account's name and email. It starts
     /// where a row's name does.
     pub fn header(&self, w: usize) -> String {

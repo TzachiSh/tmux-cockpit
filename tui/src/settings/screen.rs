@@ -1665,10 +1665,10 @@ impl Screen {
         if matches!(self.view, View::List) {
             self.list_mouse(m, area);
         } else if tap {
-            // the words are the page's last lines over the buttons
-            let (_, main) = self.page(th, self.frame(area).cols());
-            let (n, room) = self.page_room(th, area);
-            let first = self.frame(area).body.y + n.min(room) as u16 + 1;
+            // the words stand under the text as it is drawn, with a blank line between
+            let (info, main) = self.page(th, self.frame(area).cols());
+            let (_, room) = self.page_room(th, area);
+            let first = self.frame(area).body.y + cut(th, info, self.top, room).len() as u16 + 1;
             if let View::Words(_, at) = &mut self.view
                 && (first..first + main.len() as u16).contains(&m.row)
             {

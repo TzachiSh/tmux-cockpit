@@ -3001,7 +3001,11 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !p.other {
             p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
-            p.allow = allowance(f[Field::Allowance.i()]);
+            // #3254: the reading is the login's, so a billed pane shows none
+            p.allow = unsentinel(f[Field::Bill.i()])
+                .is_empty()
+                .then(|| allowance(f[Field::Allowance.i()]))
+                .flatten();
             p.spent = spent_live(f[Field::Spent.i()], sessions::now());
         }
         fill_subs(&mut p, &f, &roots, read_subs);
@@ -3226,21 +3230,24 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
-    /// The account the claude is logged in to, whose limits the payload has. It has a name with two
-    /// accounts or more, once the hooks recorded this claude's folder.
-    Login(Option<String>),
+    /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
+    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
+    /// answer since the bill last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answered: bool },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
 
 impl Payer {
     /// The options [`Payer::of`] reads, in its order.
-    pub(crate) const OPTIONS: [&str; 5] = [
+    pub(crate) const OPTIONS: [&str; 7] = [
+        "@cockpit_claude_pid",
         "@cockpit_session",
         "@cockpit_cfg",
         "@cockpit_cfg_unseen",
         "@cockpit_bill",
         "@cockpit_pool",
+        RL_FROM,
     ];
 
     /// The payer for the claude of session `sid` off `read`, its pane's [`Payer::OPTIONS`], `None` when
@@ -3248,26 +3255,41 @@ impl Payer {
     /// [`account_of`]'s, by the same [`accounts::name_of`] and [`billed`]. Where [`login_of`] asks whether the
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
-    pub(crate) fn of(sid: &str, read: Option<[&str; 5]>) -> Payer {
-        let Some([session, cfg, unseen, bill, pool]) = read else {
+    /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
+    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
+    pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
+        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
             return Payer::Unknown;
         };
-        let mine = crate::board::is_session_id(sid) && session == sid;
+        // the mark is set next, so this is said once for a claude and once more after a change of the bill
+        if from.is_empty() && api == "-" {
+            log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
+        }
+        let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
+        let mine = crate::board::is_session_id(sid) && session == sid && !ended;
         let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);
         let login = (mine && listed.len() > 1)
             .then(|| accounts::name_of(&listed, cfg, cfg_unseen(unseen)))
             .flatten();
         if bill.is_empty() {
-            return Payer::Login(login.filter(|n| n != accounts::UNSEEN));
+            return Payer::Login {
+                name: login.filter(|n| n != accounts::UNSEEN),
+                answered: from == RL_OWN || grew(from, sid, api),
+            };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
+    }
+
+    /// Whether the payload's limits are the login's own.
+    pub(crate) fn limits(&self) -> bool {
+        matches!(self, Payer::Login { answered: true, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
     pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Payer::Unknown => None,
-            Payer::Login(n) => n.as_deref(),
+            Payer::Login { name, .. } => name.as_deref(),
             Payer::Billed(n) => Some(n),
         }
     }
@@ -4550,7 +4572,24 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
 /// does (`panestate`), and a SessionStart of another claude process does
 /// (`hook::session::calls`). The one list of them.
-pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said"];
+pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
+
+/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
+/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
+/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
+/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
+/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// changes, also in the session that `/clear` starts.
+pub(crate) const RL_OWN: &str = "own";
+
+/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
+/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
+fn grew(from: &str, sid: &str, api: &str) -> bool {
+    let time = |t: &str| t.parse::<u64>().ok();
+    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
+    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+}
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
 /// ([`loaded_claude`]) or `held`. A SessionStart keeps a loaded mark that names the claude it

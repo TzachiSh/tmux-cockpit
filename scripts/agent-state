@@ -458,7 +458,8 @@ account-mod)
         am_tmux set-option -pq -t "$pane" "$am_opt" held \; set-option -pq -t "$pane" "$am_opt" held \; \
             set-option -pqu -t "$pane" @cockpit_bill \; set-option -pqu -t "$pane" @cockpit_bill \; \
             set-option -pqu -t "$pane" @cockpit_bill_file \; set-option -pqu -t "$pane" @cockpit_bill_file \; \
-            set-option -pqu -t "$pane" @cockpit_bill_said \; set-option -pqu -t "$pane" @cockpit_bill_said
+            set-option -pqu -t "$pane" @cockpit_bill_said \; set-option -pqu -t "$pane" @cockpit_bill_said \; \
+            set-option -pqu -t "$pane" @cockpit_rl_from \; set-option -pqu -t "$pane" @cockpit_rl_from
         # shellcheck source=lib/tmpdir.sh
         . "${d%/*}/lib/tmpdir.sh" ||
             { printf 'agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked\n' >&2; exit 4; }
