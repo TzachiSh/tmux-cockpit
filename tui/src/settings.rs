@@ -455,7 +455,7 @@ pub const SHOWN: [Shown; 38] = [
 ];
 
 /// The two limits that `scripts/lib/statusbar.conf` holds.
-const CONTEXT_FROM: u32 = 80;
+pub(crate) const CONTEXT_FROM: u32 = 80;
 const TOUCH_UNDER: u32 = 100;
 
 /// Where the count of a folder's files stops.

@@ -59,6 +59,30 @@ fn light_set(opts: &str) -> bool {
     }
 }
 
+/// The tmux format of option `name` with a space for each character that is not printable ASCII, so no
+/// value ends the line or the field it is asked for in.
+pub fn plain(name: &str) -> String {
+    format!("#{{s/[^ -~]/ /:{name}}}")
+}
+
+fn no_colour() -> bool {
+    std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+}
+
+/// The colour of the 256 nearest to `c`, for a program that draws our text and turns a 24-bit colour
+/// into one of them itself, as Claude Code does with a less near one (#3238): `@thm_needs`, a red,
+/// becomes a pink there. None for no colour.
+pub fn near(c: Color) -> Option<u8> {
+    let Color::Rgb(r, g, b) = c else { return None };
+    let rgb = [r, g, b].map(i32::from);
+    // 16 to 231 are a cube of these steps, and 232 to 255 the greys 8, 18, and on to 238
+    let steps = [0, 95, 135, 175, 215, 255];
+    let cube = (0..216u8).map(|n| (16 + n, [n / 36, n / 6 % 6, n % 6].map(|i| steps[usize::from(i)])));
+    let grey = (0..24u8).map(|n| (232 + n, [8 + 10 * i32::from(n); 3]));
+    let far = |x: &[i32; 3]| -> i32 { x.iter().zip(rgb).map(|(a, b)| (a - b).pow(2)).sum() };
+    cube.chain(grey).min_by_key(|(_, x)| far(x)).map(|(n, _)| n)
+}
+
 pub(crate) fn hex(s: &str) -> Option<Color> {
     let h = s.trim().trim_matches('"').trim_start_matches('#');
     if h.len() != 6 {
@@ -93,13 +117,10 @@ fn ink(fill: Color) -> Color {
 }
 
 impl Theme {
-    /// One tmux call, once per process. The light set follows `light_set`.
+    /// One tmux call, once per process, read by [`Theme::from_said`].
     pub fn load() -> Self {
-        if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
-            return Self {
-                g: Glyphs::from_env(),
-                ..Self::no_color()
-            };
+        if no_colour() {
+            return Self::from_said("");
         }
         // A bare display-message in a popup resolves the most recently active
         // client (the one whose key or click opened the popup). 3.8 prints it
@@ -115,7 +136,27 @@ impl Theme {
                 log(&format!("tmux gave no theme options: {said}; the shipped colours are in use"));
                 String::new()
             });
-        let light = light_set(&opts);
+        Self::from_said(&opts)
+    }
+
+    /// The tmux format of the lines [`Theme::from_said`] reads for the roles `opts`, for a caller that
+    /// has a tmux call of its own.
+    pub fn ask(opts: &[&str]) -> String {
+        let role = |o: &&str| format!("\n{o} {}\n{o}_light {}", plain(o), plain(&format!("{o}_light")));
+        let roles: String = opts.iter().map(role).collect();
+        format!("theme #{{theme}}\nclient_theme=#{{client_theme}}{roles}")
+    }
+
+    /// The theme of `opts`, lines as show-options prints them, `theme` and `client_theme=` among
+    /// them. A role without a line takes its shipped colour. The light set follows `light_set`.
+    pub fn from_said(opts: &str) -> Self {
+        if no_colour() {
+            return Self {
+                g: Glyphs::from_env(),
+                ..Self::no_color()
+            };
+        }
+        let light = light_set(opts);
         let mut c = [Color::Reset; 12];
         for (i, opt) in ROLES.iter().enumerate() {
             let name = if light { format!("{opt}_light") } else { opt.to_string() };
@@ -308,9 +349,14 @@ const ASCII_THICK: border::Set = border::Set {
 
 impl Glyphs {
     pub fn from_env() -> Self {
-        match std::env::var("COCKPIT_GLYPHS").as_deref() {
-            Ok("ascii") => Self::ascii(),
-            Ok("nerd") => Self::nerd(),
+        Self::of(&std::env::var("COCKPIT_GLYPHS").unwrap_or_default())
+    }
+
+    /// The tier `@cockpit_icons` names.
+    pub fn of(icons: &str) -> Self {
+        match icons {
+            "ascii" => Self::ascii(),
+            "nerd" => Self::nerd(),
             _ => Self::unicode(),
         }
     }

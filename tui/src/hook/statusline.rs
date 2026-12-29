@@ -3,10 +3,12 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, Lines, ROLE, tmux_write};
+use crate::data::{Allowance, Lines, ROLE, WARN_AT, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
-use crate::theme::Glyphs;
+use crate::settings::CONTEXT_FROM;
+use crate::theme::{Glyphs, Theme, near, plain};
+use ratatui::style::Color;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
@@ -24,8 +26,8 @@ pub struct Seen {
     /// `@panestate_rl`: `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, `-_-` for a window the
     /// payload lacks, and empty with neither. It starts with a digit, so tmux reads it as no flag.
     rl: String,
-    /// The used share of the 5-hour and the weekly window in `rl`, for one still open.
-    used: [Option<u8>; 2],
+    /// When the payload was read, in unix seconds.
+    now: u64,
     /// The session's name, on one line of up to 120 characters, empty with none.
     title: String,
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
@@ -59,13 +61,10 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         m @ (Value::Number(_) | Value::Bool(true)) => m.to_string(),
         _ => String::new(),
     };
-    let pct = fill(at(&v, "context_window")?)?;
-    let rl = allowance(at(&v, "rate_limits")?, now);
-    let open = Allowance::parse(&rl, now, Lines::NONE);
     Some(Seen {
-        pct,
-        used: open.map_or([None; 2], |a| [a.five, a.week].map(|w| w.map(|w| w.used))),
-        rl,
+        pct: fill(at(&v, "context_window")?)?,
+        rl: allowance(at(&v, "rate_limits")?, now),
+        now,
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
         model: if model.is_empty() { "claude".into() } else { model },
@@ -126,15 +125,107 @@ pub fn room(cols: Option<&str>) -> usize {
         .map_or(usize::MAX, |c| c.saturating_sub(4))
 }
 
-/// A bar of `n` cells for `used` percent. It is empty at 0 alone and full at 100 alone.
-fn bar(used: u8, n: usize, g: &Glyphs) -> String {
-    let used = usize::from(used);
-    let on = match used {
-        0 | 100.. => used.min(100) * n / 100,
-        _ => ((used * n + 50) / 100).clamp(1, n - 1),
+/// The cells of a bar of `n` for `used` percent that are used. None at 0 alone and all at 100 alone.
+fn cells(used: u8, n: usize) -> usize {
+    match usize::from(used) {
+        used @ (0 | 100..) => used.min(100) * n / 100,
+        used => ((used * n + 50) / 100).clamp(1, n - 1),
+    }
+}
+
+/// The local time of unix second `at`, with its day where that is not the day of `now`.
+fn clock(at: u64, now: u64) -> Option<String> {
+    let local = |s: u64| {
+        let s = libc::time_t::try_from(s).ok()?;
+        // SAFETY: both pointers are to values of this frame, and tm is a plain struct of numbers
+        // and a pointer nobody reads here.
+        unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            (!libc::localtime_r(&s, &mut tm).is_null()).then_some(tm)
+        }
     };
-    let off = if g.ascii { g.bar_track } else { "░" };
-    g.eighths[8].repeat(on) + &off.repeat(n - on)
+    let (tm, today) = (local(at)?, local(now)?);
+    let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+    if (tm.tm_year, tm.tm_yday) == (today.tm_year, today.tm_yday) {
+        return Some(time);
+    }
+    let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].get(usize::try_from(tm.tm_wday).ok()?)?;
+    Some(format!("{day} {time}"))
+}
+
+/// How the line looks, as the options of the pane's server say.
+pub struct Look {
+    th: Theme,
+    lines: Lines,
+}
+
+impl Look {
+    /// The roles the line draws in.
+    const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
+
+    /// The tmux format of what [`Look::from_said`] reads.
+    fn ask() -> String {
+        let [icons, five, week] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"].map(plain);
+        format!("{icons}{US}{five}{US}{week}{US}{}", Theme::ask(&Self::ROLES))
+    }
+
+    fn from_said(said: &str) -> Option<Self> {
+        let [icons, five, week, theme] = said.splitn(4, US).collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let g = Glyphs::of(icons.trim());
+        Some(Look {
+            th: Theme {
+                g,
+                ..Theme::from_said(theme)
+            },
+            // the board logs a value it refuses
+            lines: Lines {
+                five: warn_line(five, WARN_AT.0).ok(),
+                week: warn_line(week, WARN_AT.1).ok(),
+            },
+        })
+    }
+
+    /// With no tmux to ask, as a worker has none: the shipped lines, and no colour, since nobody says
+    /// whether the terminal is light.
+    pub fn shipped() -> Self {
+        Look {
+            th: Theme {
+                g: Glyphs::from_env(),
+                ..Theme::no_color()
+            },
+            lines: Lines {
+                five: Some(WARN_AT.0),
+                week: Some(WARN_AT.1),
+            },
+        }
+    }
+}
+
+/// One part of the line, in its place.
+struct Part {
+    /// The order in which parts come into a line that has no room for all.
+    rank: u8,
+    /// What stands between this part and the one before it.
+    gap: &'static str,
+    /// Its text and each text's colour. Claude Code draws text without one grey.
+    text: Vec<(String, Color)>,
+}
+
+impl Part {
+    fn width(&self) -> usize {
+        self.text.iter().map(|(s, _)| s.width()).sum()
+    }
+}
+
+/// The columns of `parts` in one line.
+fn width(parts: &[Part]) -> usize {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| p.width() + if i > 0 { p.gap.width() } else { 0 })
+        .sum()
 }
 
 /// The job marker of the payload's session, or none for a session id the poller would not read back.
@@ -144,50 +235,109 @@ pub fn mark(payload: &[u8]) -> Option<String> {
 }
 
 impl Seen {
-    /// The line in `w` columns: a bar for the context and for each limit, as far as used, then the
-    /// model. Where not all fits, the bars are short, then the model's name is cut in the middle, with
-    /// [`NAME_W`] columns or more, and after that the parts go from the end. The first stays. A worker's
-    /// marker `mark` is the first `·`, and leads a line that has none.
-    pub fn line(&self, w: usize, mark: Option<&str>) -> String {
-        let g = Glyphs::from_env();
-        let bars = |n: usize| -> Vec<String> {
-            [("context", self.pct), ("5h", self.used[0]), ("7d", self.used[1])]
-                .into_iter()
-                .filter_map(|(name, used)| Some(format!("{name} {}", bar(used?, n, &g))))
-                .collect()
+    /// The parts of the line with bars of `n` cells, each in its place, but for the model: the context
+    /// and each limit as far as used, one that is low with a mark and in a colour, and what comes next
+    /// for it.
+    fn parts(&self, n: usize, look: &Look) -> Vec<Part> {
+        let (th, g) = (&look.th, &look.th.g);
+        let mut parts = vec![];
+        let mut put = |rank: [u8; 3], name: &str, used: u8, low: Option<(Color, Option<String>)>| {
+            let on = cells(used, n);
+            let off = if g.ascii { g.bar_track } else { "░" };
+            let (full, free) = (g.eighths[8].repeat(on), off.repeat(n - on));
+            let Some((c, next)) = low else {
+                let text = vec![(format!("{name} "), Color::Reset), (full, th.value), (free, th.faint)];
+                return parts.push(Part {
+                    rank: rank[1],
+                    gap: " · ",
+                    text,
+                });
+            };
+            let text = vec![(format!("{} {name} {full}{free}", g.warn), c)];
+            parts.push(Part {
+                rank: rank[0],
+                gap: " · ",
+                text,
+            });
+            if let Some(next) = next {
+                parts.push(Part {
+                    rank: rank[2],
+                    gap: " ",
+                    text: vec![(next, c)],
+                });
+            }
         };
-        let free = |p: &[String]| w.saturating_sub(p.iter().map(|s| s.width() + 3).sum());
-        let mut parts = bars(BAR[0]);
+        if let Some(pct) = self.pct {
+            let low = u32::from(pct) >= CONTEXT_FROM;
+            put([0, 0, 7], "context", pct, low.then(|| (th.error, Some("/compact soon".into()))));
+        }
+        let open = Allowance::parse(&self.rl, self.now, look.lines);
+        let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
+        for (rank, name, w) in [([1, 3, 5], "5h", five), ([2, 4, 6], "7d", week)] {
+            let Some(w) = w else { continue };
+            let c = if w.used == 100 { th.needs } else { th.error };
+            let next = || clock(self.now + w.left, self.now).map(|t| format!("resets {t}"));
+            put(rank, name, w.used, (w.warn || w.used == 100).then(|| (c, next())));
+        }
+        parts
+    }
+
+    /// The line in `w` columns: [`Seen::parts`], then the model. Where not all fits, the bars are short
+    /// and the parts come in by rank until one does not fit. The model is the last, and its name is
+    /// cut in the middle, to [`NAME_W`] columns or more. The first part stays at any width. A worker's
+    /// marker `mark` is the first `·`, and leads a line that has none.
+    pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
+        let model = |name: String| Part {
+            rank: 8,
+            gap: " · ",
+            text: vec![(name, Color::Reset)],
+        };
+        let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
+        let mut parts = self.parts(BAR[0], look);
         if self.model.width() > free(&parts) {
-            parts = bars(BAR[1]);
+            parts = self.parts(BAR[1], look);
+        }
+        let mut kept = true;
+        while parts.len() > 1 && width(&parts) > w {
+            let last = parts.iter().map(|p| p.rank).max();
+            parts.retain(|p| Some(p.rank) != last);
+            kept = false;
         }
         let left = free(&parts);
-        if self.model.width() <= left || left >= NAME_W {
-            parts.push(g.trunc_middle(&self.model, left));
+        if kept && (self.model.width() <= left || left >= NAME_W) {
+            parts.push(model(look.th.g.trunc_middle(&self.model, left)));
         }
-        while parts.len() > 1 && parts.join(" · ").width() > w {
-            parts.pop();
+        let mut line = String::new();
+        for (i, p) in parts.iter().enumerate() {
+            line += if i > 0 { p.gap } else { "" };
+            for (text, c) in &p.text {
+                match near(*c) {
+                    Some(n) if !text.is_empty() => line += &format!("\x1b[38;5;{n}m{text}\x1b[39m"),
+                    _ => line += text,
+                }
+            }
         }
-        let line = parts.join(" · ");
         let line = match mark {
-            Some(m) if parts.len() > 1 => line.replacen('·', m, 1),
+            Some(m) if line.contains(" · ") => line.replacen('·', m, 1),
             Some(m) => [m, &line].join(" ").trim_end().into(),
             None => line,
         };
         if line.is_empty() { line } else { line + "\n" }
     }
 
-    /// Writes what moved on `pane`. The allowance, when the account's file is to have it too: one that
-    /// moved, once the payload has a context figure.
+    /// Writes what moved on `pane`. How the line looks, and the allowance when the account's file is to
+    /// have it too: one that moved, once the payload has a context figure.
     ///
     /// The first call prints what the pane holds before it writes, so a reading that moved is known
     /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
     /// that differs: the last field is a 1 only a whole read prints (#707).
-    pub fn write(&self, pane: &str) -> Option<&str> {
+    pub fn write(&self, pane: &str) -> (Look, Option<&str>) {
         let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
         if crate::data::replaced() {
-            return None; // the pane's account is the new claude's (#3070)
+            return (Look::shipped(), None); // the pane's account is the new claude's (#3070)
         }
+        let (look, said) = said.split_once(END).unwrap_or_default();
+        let look = Look::from_said(look).unwrap_or_else(Look::shipped);
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
@@ -203,7 +353,8 @@ impl Seen {
                 false => tmux_write(&["set-option", "-p", "-t", pane, "@cockpit_title", &name]),
             };
         }
-        (self.pct.is_some() && !self.rl.is_empty() && rl != self.rl).then_some(self.rl.as_str())
+        let moved = self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
+        (look, moved.then_some(self.rl.as_str()))
     }
 
     /// The one tmux call of a run. An unchanged set-option still redraws, so each value is compared
@@ -214,7 +365,8 @@ impl Seen {
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
         let read = format!(
-            "#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}"
+            "{}{END}#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
+            Look::ask()
         );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
         let Some(pct) = self.pct else { return c };
@@ -241,6 +393,8 @@ impl Seen {
 }
 
 const US: char = '\u{1f}';
+/// Ends what [`Look::ask`] asks for. No value there holds it.
+const END: char = '\u{1e}';
 
 #[cfg(test)]
 mod tests {
@@ -250,7 +404,7 @@ mod tests {
     fn the_toolbar_keeps_the_context_at_any_width() {
         let line = |model: &str, says: &str, cols: &str, mark| {
             let p = format!(r#"{{"model":{{"display_name":"{model}"}},{says}}}"#);
-            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), mark)
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(), mark)
         };
         let used = |ctx: u8, five: u8| {
             format!(
@@ -270,11 +424,11 @@ mod tests {
         assert_eq!(line("Fable 5.2", &half, "20", Some("M")), "M context ███░░░\n");
         assert_eq!(
             line("Fable 5.2", &used(1, 100), "44", None),
-            "context █░░░░░ · 5h ██████ · 7d █░░░░░\n"
+            "context █░░░░░ · ⚠ 5h ██████ · 7d █░░░░░\n"
         );
         assert_eq!(
             line("Fable 5.2", &used(99, 0), "44", None),
-            "context █████░ · 5h ░░░░░░ · 7d █░░░░░\n"
+            "⚠ context █████░ · 5h ░░░░░░ · 7d █░░░░░\n"
         );
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         // a plan can have one limit alone
