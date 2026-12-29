@@ -156,8 +156,8 @@ shows the text with the question under it:
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
 The button that changes nothing is lit, and `esc` is the same as it, but for your own words with
-file references, where "Put in pane" is lit. A click on a yes only lights it, and a second click does it. So does a click on
-"Send now" when the pane does not run Claude.
+file references, where "Put in pane" is lit. A click on a yes only lights it, and a second click does it. So it is with each button and row that
+pays, deletes, replaces a saved text, or sends to a pane that does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
 blanked before anything is sent (#937). The window's command is a program's
@@ -1267,6 +1267,7 @@ In both modes:
   marked then are those the drag was on inside it. Let go over a pane in copy mode, tmux runs that
   pane's own key, so nothing is copied and the marks stay until the next key, click or resize.
   The marks also end when the text gets another place or size, as with a smaller window.
+  **Shift** and drag is the terminal's own selection, for a part of a row. It knows no panes, so it takes the text beside the panel too.
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap
@@ -1292,7 +1293,8 @@ In both modes:
   a paid call), so a tap on a card the user cannot read must not lose anything.
   The `esc` key still goes back, but for an Answer and a changed template, where
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
-- **A tap on a button does what it says.** A paid one that is not lit takes two taps: the first
+- **A tap on a button does what it says.** One that pays, sends to anything but Claude, deletes or
+  writes over something takes two taps while it is not lit (`App::takes_two`, for every button and row): the first
   lights it, so you read its line. More's list works the same.
 - **A double tap answers nothing.** Two defences, as in type-panel, whose tap
   guard was there for the same reason:
@@ -1318,7 +1320,7 @@ In tablet mode:
 - **The button row** of a result stays at the bottom, over those buttons.
 - **An armed Answer** gets a big `discard it`
   (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
-  `[ keep it ]` in place. Its note says "go back again to drop this conversation".
+  `[ keep it ]` in place. Its note names "discard it".
 
 At 40x20, a phone in portrait, a send of two lines:
 
