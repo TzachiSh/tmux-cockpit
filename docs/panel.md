@@ -155,8 +155,8 @@ shows the text with the question under it:
 - **Every [file reference](#the-prompt-basket) out of the basket.** "Take all out" shows them and asks, as it can't be undone.
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
-The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
-"Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
+The button that changes nothing is lit, and `esc` is the same as it, but for your own words with
+file references, where "Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
 "Send now" when the pane does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
