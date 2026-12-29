@@ -84,7 +84,8 @@ file and the answer to a private temp file for the paste.
   follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
   it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
   `Esc` goes back and leaves your words in the box, until you send or delete them or leave the
-  conversation they belong to. A panel that closes keeps them too. From the first question about code,
+  conversation they belong to. A panel that closes keeps them too, unless it closes by "Put in pane" or
+  "Send now": then they go, a question left in "In your own words" too. From the first question about code,
   which has nothing to go back to, they go in the panel's own box.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and

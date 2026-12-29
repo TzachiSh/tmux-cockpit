@@ -3061,11 +3061,18 @@ impl App {
             format!("{} and {last}", sent.join(", "))
         };
         let reads = match flow {
-            Flow::Ask(_) => format!(" It may read the project's files, and stops at ${:.2}.", super::ask::BUDGET_USD),
+            Flow::Ask(_) => format!(
+                " It may read the project's files and the web, and stops at ${:.2}.",
+                super::ask::BUDGET_USD
+            ),
             _ if self.explores(flow) => " It may read the project's files.".into(),
             _ => String::new(),
         };
-        let may = if reads.is_empty() { "" } else { " Reads files." };
+        let may = match flow {
+            Flow::Ask(_) => " Reads files, web.",
+            _ if reads.is_empty() => "",
+            _ => " Reads files.",
+        };
         (
             format!("Sends {what} to {model}.{reads} {}", buttons::COST),
             format!("Sends {} to {model}.{may} {}", few.join(", "), buttons::COST),
