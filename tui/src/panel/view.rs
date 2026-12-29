@@ -1853,9 +1853,11 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
     let cols = crate::chrome::areas(Rect::new(0, 0, w, 1), false).cols();
     let page = measure(app, th, cols, tick, app.tablet, usize::MAX);
     let mut lines = page.body.lines.len();
-    if app.view == View::Compose {
+    let typed: usize = page.body.typing.iter().filter(|t| !t.head).map(|t| t.rows.1 - t.rows.0).sum();
+    if typed > 0 {
         // room for a few rows of words, then for a few more, so a letter seldom moves the window
-        lines = BOX_ROWS.0 + lines.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
+        let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
+        lines += room - typed;
     }
     let text = page.body.head.len() + lines;
     let mut under = page.under(app, th, cols, ALL).0.len();
@@ -2241,12 +2243,12 @@ impl Pace {
 }
 
 /// Gives the panel the rows its next frame needs, before it is drawn, so no screen shows first at the wrong size.
-fn sizes(app: &mut App, th: &Theme, tick: u64) -> bool {
+fn sizes(app: &mut App, th: &Theme, tick: u64, ms: u64) -> bool {
     let (Some(own), Ok((w, _))) = (app.own.clone(), crossterm::terminal::size()) else {
         return false;
     };
     let rows = needs(app, th, w, tick);
-    let Some(to) = app.grows(rows, w).and_then(|rows| crate::push::panel_rows(&own, rows)) else {
+    let Some(to) = app.grows(rows, w, ms).and_then(|rows| crate::push::panel_rows(&own, rows)) else {
         return false;
     };
     // tmux tells a pane's terminal at most once in 250 ms
@@ -2343,7 +2345,7 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
-        let sized = sizes(app, &th, tick);
+        let sized = sizes(app, &th, tick, ms());
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
@@ -2379,10 +2381,16 @@ pub fn run(app: &mut App) -> bool {
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then(|| ms() + 100);
+        // the size that a click put off
+        let later = app.press.again_until().filter(|t| *t > ms());
+        let tick = tick.into_iter().chain(later).min();
         let next = input.next(&mut app.wait, tick);
         // a drag whose release got lost is over, so a later one of another drag copies nothing
         if matches!(&next, Ok(Some((_, e))) if !matches!(e, Event::Mouse(_))) {
             app.drag = None;
+        }
+        if let Ok(Some((at, e))) = &next {
+            app.press = app.press.after(e, *at);
         }
         match next {
             Ok(Some((at, _))) if at < from => {}

@@ -1206,7 +1206,9 @@ row under its title and one over its key line. A lower window it may fill.
 
 - A new screen gets its own height. The same screen only grows, so nothing jumps while you type. While Claude works the
   panel keeps the height it has.
-- The box opens with 5 rows for words. When they are full it gets 4 more.
+- A box opens with 5 rows for words. When they are full it gets 4 more.
+- Its size never changes while a mouse button is down, as tmux gives the release to the pane it finds under the mouse. It
+  gets lower only 300 ms after the release, so a double click's second press lands on it too. A key ends the wait.
 - The buttons stand at the lower edge, and spare rows are between them and the text.
 - A click in the first 300 ms after a growth is dropped, as it was aimed at the old place. An `Enter` is taken.
 
