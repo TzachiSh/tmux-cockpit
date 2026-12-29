@@ -446,7 +446,8 @@ paste. The popup opens, by name, on the most recently active client attached
 to the agent's session that is not in control mode (#2630). tmux 3.8's
 `list-clients -O activity` sorts the clients by activity time to the microsecond,
 and an exact tie goes to the first by name. With no such client, `--request` says
-so and exits 1. So it does when tmux refuses the popup, with tmux's words (#2629), or `@cockpit_popup_width` is no size, and when no review popup ran, most
+so and exits 1. So it does when tmux refuses the popup, with tmux's words (#2629), or `@cockpit_popup_width` or
+`@cockpit_popup_height` is no size, and when no review popup ran, most
 likely because a popup is already open where it would show, which tmux turns
 down with no words (#2768). Then the agent asks the human to close that popup,
 or to finish it if it is this review, and runs `--request` again only when
