@@ -4000,19 +4000,22 @@ is "#3198: a menu that opens between the paste and the Enter gets no Enter, and 
         "$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
 
 # #3229: in copy mode tmux brackets no paste, so a line break is an Enter, and a key goes to the mode. The
-# stand-in shows each byte it gets.
+# stand-in shows each byte it gets. #3236: so does the pane beside it, to which tmux copies each key.
 printf '<text>line one\nline two</text>' > "$PND/reply"
 PNC=
 for key in Tab BTab; do
     pn_menu_send "printf '\\033[?2004h'; stty raw -echo; cat -v; :"
+    PNS=$("$TMUX_REAL" -L "$PN" split-window -d -P -F '#{pane_id}' -t "$PNA" 'stty raw -echo; echo beside; cat -v')
+    until_cap "$PN" "$PNS" '*beside*' >/dev/null
+    "$TMUX_REAL" -L "$PN" set-option -w -t "$PNA" synchronize-panes on
     "$TMUX_REAL" -L "$PN" copy-mode -t "$PNA"
     [ "$key" = Tab ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$key"
     pn_enter
     pn_gone "$PNB" || PNC="$PNC the panel stays"
-    PNC="$PNC|$(until_cap "$PN" "$PNA" '*line two*' >/dev/null; "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -F line)"
+    PNC="$PNC|$(until_cap "$PN" "$PNA" '*line two*' >/dev/null; "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -F line) $("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNS" | grep .)"
 done
-is "#3229: two lines for a pane in copy mode come as one paste, with one Enter for Send now and none for Put in pane" \
-    '|^[[200~line one^Mline two^[[201~^M|^[[200~line one^Mline two^[[201~' "$PNC"
+is "#3229: two lines for a pane in copy mode come as one paste, with one Enter for Send now and none for Put in pane, and nothing reaches a synchronized pane" \
+    '|^[[200~line one^Mline two^[[201~^M beside|^[[200~line one^Mline two^[[201~ beside' "$PNC"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"

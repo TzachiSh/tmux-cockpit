@@ -521,7 +521,9 @@ act() {
     done
     # A menu may have opened since the paste (#3198), and may have dropped the text: a buffer keeps it.
     unsent "pasted into the pane, Enter may be pressed, as the panel closed at that moment"
-    if ! off_menu "$target" "send-keys -t $target Enter"; then
+    # The Enter is a paste too, with no brackets: with synchronize-panes on, tmux gives a key to every pane
+    # of the window, and a paste to this one alone (#3236).
+    if ! off_menu "$target" "set-buffer -b $buf \"\\n\" ; paste-buffer -d -b $buf -t $target"; then
         no_enter "the text is in the pane, Enter not pressed: Claude is on a menu there or tmux did not answer"
         return 0
     fi
