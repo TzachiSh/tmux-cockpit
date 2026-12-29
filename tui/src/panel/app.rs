@@ -342,6 +342,8 @@ pub enum Asked {
     Anyway { verb: &'static str, risk: String, text: String },
     /// A text would take the place of words in the box that it was not made from (#2900).
     Words,
+    /// Every file reference would go out of the basket.
+    NoRefs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,8 +583,8 @@ pub struct Seen {
     question: Option<(usize, bool)>,
     /// The panel's own question, by its number.
     asked: Option<usize>,
-    /// The empty answers of a template it was told of.
-    gaps: usize,
+    /// How often a button did something: what is there after it is new, also on the same screen.
+    acts: usize,
     /// A row that a press only showed is to be read first.
     shows: usize,
     help: bool,
@@ -710,6 +712,8 @@ pub struct App {
     again: Option<Again>,
     /// How many were asked.
     asks: usize,
+    /// How often [`App::act_on`] was called.
+    acts: usize,
     /// The templates' folder (#2922), `None` when nothing names one. [`App::new`] names none, so no test
     /// reaches the person's own: `panel` in main.rs sets it.
     pub templates: Option<PathBuf>,
@@ -848,6 +852,7 @@ impl App {
             seen: Cell::new(true),
             shows: 0,
             asks: 0,
+            acts: 0,
             templates: None,
             reopened: false,
             closed: false,
@@ -1031,6 +1036,10 @@ impl App {
             Asked::Words => {
                 self.view = *back;
                 self.edit();
+            }
+            Asked::NoRefs => {
+                self.view = *back;
+                self.keep_refs(vec![], 0);
             }
         }
     }
@@ -1518,7 +1527,7 @@ impl App {
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
             // a double tap never answers the question its first tap asked, also one asked anew on its screen
             asked: (self.again().is_some() || matches!(self.view, View::Taken { .. } | View::Ask { .. })).then_some(self.asks),
-            gaps: self.fill.as_ref().map_or(0, Fill::gaps),
+            acts: self.acts,
             shows: self.shows,
             help: self.help.is_some(),
             tiny: self.tiny,
@@ -1674,7 +1683,7 @@ impl App {
         self.copy = Some(text);
     }
 
-    /// What became of the text `x` queued.
+    /// What became of the text [`App::copy_out`] queued.
     pub fn copied(&mut self, text: &str, how: Result<String, String>) {
         match how {
             Err(why) => self.say(Level::Warn, why),
@@ -2001,11 +2010,11 @@ impl App {
     pub fn question(&self) -> Option<String> {
         let View::Ask { what, .. } = &self.view else { return None };
         Some(match what {
-            Asked::Goes(_) if self.basket_body.is_some() => match self.basket.len() {
+            Asked::Goes(_) => match self.basket.len() {
                 1 => "This is the whole text, with your file reference.".into(),
                 n => format!("This is the whole text, with your {n} file references."),
             },
-            Asked::Goes(_) | Asked::Refused { .. } => return None,
+            Asked::Refused { .. } => return None,
             Asked::Lines { text, send } => {
                 let (verb, to) = if *send { ("Send", "to") } else { ("Put", "in") };
                 let runs = self.runs_lines().replacen(&self.cap.cmd, "It", 1);
@@ -2014,6 +2023,7 @@ impl App {
             Asked::Anyway { verb: "send", risk, .. } => format!("{risk} Send it all the same?"),
             Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
             Asked::Words => "Your words in the box are not in this text. Put it in their place?".into(),
+            Asked::NoRefs => format!("Take all {} file references out? This can't be undone.", self.basket.len()),
         })
     }
 
@@ -3163,6 +3173,7 @@ impl App {
                     ("Go back", format!("{to} Nothing is sent."))
                 }
                 View::Ask { what: Asked::Words, .. } => ("No, go back", "Your words stay in the box.".into()),
+                View::Ask { what: Asked::NoRefs, .. } => ("No, go back", "They all stay.".into()),
                 _ => ("No, go back", "Nothing is sent.".into()),
             },
             Do::Yes => match view {
@@ -3187,6 +3198,7 @@ impl App {
                     ..
                 } => ("Yes, send it", "Puts the text in the pane and presses Enter.".into()),
                 View::Ask { what: Asked::Words, .. } => ("Yes, use this text", "Your words in the box are gone then.".into()),
+                View::Ask { what: Asked::NoRefs, .. } => ("Yes, take them out", "The files themselves stay.".into()),
                 _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
             },
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
@@ -3262,7 +3274,10 @@ impl App {
                 "Take it out",
                 "Takes the picked one out of the basket. The file itself stays.".into(),
             ),
-            Do::TakeAll => ("Take all out", "Empties the basket. The files themselves stay.".into()),
+            Do::TakeAll => (
+                "Take all out",
+                "Asks first, then empties the basket. The files themselves stay.".into(),
+            ),
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
@@ -3517,6 +3532,7 @@ impl App {
         let text = self.acted(&here);
         let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
         self.view = here;
+        self.acts += 1;
         match act {
             Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill(act) => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
@@ -3640,7 +3656,7 @@ impl App {
                 keep.remove(sel);
                 self.keep_refs(keep, sel);
             }
-            Do::TakeAll => self.keep_refs(vec![], 0),
+            Do::TakeAll => self.asks_now(Asked::NoRefs, self.view.clone()),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
@@ -3853,7 +3869,7 @@ impl App {
 
     fn write(&mut self) {
         if self.need_draft() {
-            // a write is a run of its own: the thread an ask's `c` kept ends here
+            // a write is a run of its own: the thread behind a draft made from an answer ends here
             self.compose_back = None;
             let flow = self.write_flow();
             self.start(flow, vec![], vec![], ROUNDS_WRITE, View::Compose);

@@ -1302,6 +1302,10 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             let text = match what {
                 Asked::Goes(text) | Asked::Lines { text, .. } => text.clone(),
                 Asked::Words => app.draft.clone(),
+                Asked::NoRefs => {
+                    let rows: Vec<_> = app.basket.iter().enumerate().map(|(i, r)| basket_row(app, r, i)).collect();
+                    rows.join("\n")
+                }
                 Asked::Refused { text, .. } => text.clone().unwrap_or_default(),
                 Asked::Anyway { text, .. } => text.clone(),
             };
@@ -1421,6 +1425,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
             Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
             Asked::Words => return Some("Your words".into()),
+            Asked::NoRefs => return Some("File references".into()),
         },
         View::Delete { what, .. } => {
             let name = match &what.key {

@@ -395,9 +395,11 @@ fn a_draft_never_sent_is_lost_only_after_a_question() {
     };
     // another text goes to the pane at once, and the next panel has the draft
     type Goes = fn(&mut App);
-    let goes: [Goes; 2] = [|a| act(a, Do::Put), |a| act(a, Do::Send)];
-    for (i, go) in goes.into_iter().cycle().take(4).enumerate() {
-        let mut a = if i < 2 { result() } else { answer() };
+    let (put, send): (Goes, Goes) = (|a| act(a, Do::Put), |a| act(a, Do::Send));
+    for (i, (mut a, go)) in [(result(), put), (result(), send), (answer(), put), (answer(), send)]
+        .into_iter()
+        .enumerate()
+    {
         go(&mut a);
         if a.action.is_none() {
             act(&mut a, Do::Put);

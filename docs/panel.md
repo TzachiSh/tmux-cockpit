@@ -117,7 +117,8 @@ file and the answer to a private temp file for the paste.
   without a call, "Edit it here" under More puts the text in the box.
 - **An answer** has a row of buttons too. "Ask more" opens a box for one more question. With a prompt
   for the agent under it, the lit one is "Put in pane", then "Send now" and "Ask more".
-  The first two take that prompt. More has Copy and "Edit it here", for the prompt or else the last answer.
+  The first two take that prompt. More has Copy, for the prompt or else the last answer, and "Edit it here", for the
+  prompt or else your question and the start of the answer.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
@@ -149,8 +150,9 @@ shows the text with the question under it:
   is bracketed only when the program asked for that.
 - **Your own words with [file references](#the-prompt-basket).** You see the whole text, with
   "Put in pane" lit and "Send now" beside it.
-- **Another text in place of your words.** "Edit it here", or `c` on an answer, asks when the box holds other words,
+- **Another text in place of your words.** "Edit it here" asks when the box holds other words,
   which the text was not made from.
+- **Every [file reference](#the-prompt-basket) out of the basket.** "Take all out" shows them and asks, as it can't be undone.
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
 The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
@@ -1650,7 +1652,7 @@ basket's contents are never logged.
 
 The panel shows the basket in Compose: the line under "Write prompt" names the refs that go out,
 three at most and a count past them. "File references" in More lists them all, each from the
-pane's folder, drawn clean, a whole file marked `(whole file)`. `↑↓` pick one, "Take it out" removes it, "Take all out" empties
+pane's folder, drawn clean, a whole file marked `(whole file)`. `↑↓` pick one, "Take it out" removes it, "Take all out" asks and then empties
 the basket, and esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
 
