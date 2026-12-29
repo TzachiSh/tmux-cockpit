@@ -329,6 +329,11 @@ impl Pick {
         chrome::areas(area, !self.named)
     }
 
+    /// The title that the frame draws, when the border does not say it.
+    pub fn titled(&self) -> Option<(&str, &str)> {
+        (!self.named).then_some((self.title.as_str(), ""))
+    }
+
     /// The row lit of those shown, as "3 of 12".
     fn count(&self) -> String {
         match &self.count {
@@ -541,7 +546,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         return chrome::help(f, area, th, &look.help.clone().unwrap_or_else(own), top).2;
     }
     let shell = Shell {
-        title: (!p.named).then_some((p.title.as_str(), "")),
+        title: p.titled(),
         hints: look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy)),
         count: p.count(),
     };

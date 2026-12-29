@@ -3530,7 +3530,7 @@ KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
 until_cap "$KB" "$KBW" '*Find: *'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
 until_cap "$KB" "$KBW" '*Find: two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
 is "the sessions popup counts the agent stopped behind another one" 0 \
-    "$(until_cap "$KB" "$KBW" '*kill two? 2 agents, 1 stopped*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*Kill two? 2 agents, 1 stopped*'; echo $?)"
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
 KA=$(mktmpd); kb_open "$KBS" "$KA"; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 is "x names the agent stopped behind the one in front" 0 \
@@ -5326,9 +5326,9 @@ is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
 
 sv_server b3; SVD=$(mktmpd)
 sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
-sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*kill gamma?*'; sv_key C-x
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*Kill gamma?*No, go back*'; sv_key y
 until_out 'alpha beta ' sv_names
-is "^X twice kills the session through tm" "alpha beta " "$(sv_names)"
+is "^X and a yes kill the session through tm" "alpha beta " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 

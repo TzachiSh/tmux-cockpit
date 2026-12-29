@@ -561,6 +561,95 @@ fn bar_lines(bar: &[Span<'static>], full: usize, tw: usize, pad: &str, dim: Styl
     out
 }
 
+/// Where text goes in `body`, from the window's edge, as the mark of a lit row stands in the margin.
+pub fn with_margin(area: Rect, body: Rect) -> Rect {
+    Rect {
+        x: area.x,
+        width: body.right().saturating_sub(area.x),
+        ..body
+    }
+}
+
+/// A row of [`choice`]: its text, the letter before it and the fact after it.
+#[derive(Clone, Copy, Default)]
+pub struct Answer<'a> {
+    pub key: Option<char>,
+    pub text: &'a str,
+    pub note: &'a str,
+}
+
+/// The row of [`choice`] that changes nothing. It is the first one, and lit at the start.
+pub const NO: Answer = Answer {
+    key: None,
+    text: "No, go back",
+    note: "",
+};
+
+/// The question's lines in `body`, no wider than text that reads well.
+fn asked(g: &Glyphs, say: &str, body: Rect) -> Vec<String> {
+    let say = if g.ascii { say.replace('·', g.dot) } else { say.to_string() };
+    wrap(&say, usize::from(body.width.min(86)))
+}
+
+/// #2671: whether the whole question and its `n` rows show in `body`. Where they do not, [`choice`] says so in
+/// place of a cut question, and nothing may say yes.
+pub fn choice_fits(g: &Glyphs, say: &str, n: usize, body: Rect) -> bool {
+    asked(g, say, body).len() + n <= usize::from(body.height)
+}
+
+/// A question with a row for each answer, which show while `lit` says which is lit.
+#[derive(Clone, Copy)]
+pub struct Choice<'a> {
+    pub say: &'a str,
+    pub rows: &'a [Answer<'a>],
+    pub lit: Option<usize>,
+}
+
+/// Draws `c` in `body`. Each row is [`Hit::Answer`] of its place.
+pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, drawn: &mut Drawn) {
+    let (g, Choice { say, rows, lit }) = (&th.g, *c);
+    let at = with_margin(area, body);
+    let fits = choice_fits(g, say, rows.len(), body);
+    let mut say = if fits {
+        asked(g, say, body)
+    } else {
+        let taller = "Make the window taller to read the whole question. It takes no yes until then.";
+        wrap(taller, usize::from(body.width))
+    };
+    if say.len() + 1 + rows.len() <= usize::from(body.height) {
+        say.push(String::new());
+    }
+    let text = Style::new().fg(th.value);
+    let margin = usize::from(body.x - area.x);
+    let mut lines: Vec<Line> = say
+        .into_iter()
+        .map(|l| Line::styled(format!("{}{l}", " ".repeat(margin)), text))
+        .collect();
+    let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
+    for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
+        let lit = lit == Some(i);
+        let bold = |s: Style| if lit { text.add_modifier(Modifier::BOLD) } else { s };
+        let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
+        let room = usize::from(body.width).saturating_sub(key.width());
+        let name = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
+        let name = g.trunc_middle(&name, room);
+        let mut row = vec![
+            self::lit(th, lit),
+            Span::styled(format!("{}{key}{name}", " ".repeat(margin.saturating_sub(1))), bold(text)),
+        ];
+        if !r.note.is_empty() {
+            let gap = wide.saturating_sub(name.width()) + 3;
+            let note = g.trunc(r.note, room.saturating_sub(name.width() + gap));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(Style::new().fg(th.meta))));
+        }
+        if let Some(row) = at.rows().nth(lines.len()) {
+            drawn.add(row, Hit::Answer(i));
+        }
+        lines.push(Line::from(row));
+    }
+    f.render_widget(Paragraph::new(lines), at);
+}
+
 /// A question as the panel and the ask popup draw it: "question k of N" when
 /// `place` holds more than one, the text, a blank line, then each option's
 /// tile, `inset` columns narrower than `w` for the caller's box around it.
