@@ -1445,7 +1445,7 @@ template that is filled in, its file's text, what the window had for its own pla
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-It is read again after each step that goes to the pane too, by `--last ok:<verb>|failed:<why>`. The read is strict (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
