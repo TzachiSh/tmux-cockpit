@@ -60,9 +60,11 @@ file and the answer to a private temp file for the paste.
   no call: `Tab` lights it, and `Esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
   row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
-  else: type it", and "You decide, and say what you assumed". A digit answers at once, and
-  `Enter` answers the lit row. The line under the rows says what the lit one does and
-  costs. In tablet mode the first tap on a row that pays only lights it. A write
+  else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
+  row, and a digit its own row at once. The line under the rows says what the lit one does
+  and costs, so a digit of a row that pays only lights it while that line says another
+  cost, and the second press answers. "You decide" is also for the questions of a batch
+  still to come, and its row says so. In tablet mode the first tap on a row that pays only lights it. A write
   asks rather than guesses what only you know, with 2 options a question, and
   may ask up to 3 independent questions at once: you answer them one by one, and they go
   back together. A
@@ -1347,7 +1349,7 @@ pane brings it back, for a day.
 - **Kept with the work:** your words, with the cursor at its end, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
-  agent, and the model the call went to and why. With no model picked, the option as it is now
+  agent, and the model the call went to. With no model picked, the option as it is now
   replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
@@ -1421,7 +1423,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
+It is version 9 of the panel's state file: a `cockpit-panel-state 9` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more

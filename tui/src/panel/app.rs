@@ -419,9 +419,8 @@ pub struct Run {
     /// Explain's transcript: `(true, text)` is the user, `false` Claude.
     pub log: Vec<(bool, String)>,
     pub ready: Option<String>,
-    /// The model the call goes to, and the rule or choice that picked it.
+    /// The model the call goes to.
     pub model: String,
-    pub why: String,
     /// The last turn and log entry were added for the call in flight.
     pub pending_turn: bool,
     /// The rounds before a best guess or a change, so a cancelled one can be undone.
@@ -444,6 +443,14 @@ impl Run {
             buttons::COST_TWO
         } else {
             buttons::COST
+        }
+    }
+
+    /// The question on screen and those of its batch still to come, in words.
+    pub fn left(&self) -> String {
+        match self.ahead.len() {
+            1 => "this and 1 more question".into(),
+            k => format!("this and {k} more questions"),
         }
     }
 
@@ -998,8 +1005,7 @@ impl App {
             let first = self.chosen();
             let before = self.before.iter_mut().map(|b| &mut b.run);
             for r in self.run.iter_mut().chain(before) {
-                let Route { model, why, .. } = route(&r.flow, first);
-                (r.model, r.why) = (model, why);
+                r.model = route(&r.flow, first).model;
             }
         }
         self.kept = h.kept;
@@ -1116,7 +1122,7 @@ impl App {
         let i = match t {
             Tap::Key(k) => return self.key(k),
             Tap::Button(i) => {
-                if self.help.is_some() || self.lights(i, self.lit, &self.buttons(&self.view), now) {
+                if self.help.is_some() || self.lights(i, self.lit, &self.buttons(&self.view), Some(now)) {
                     return;
                 }
                 return self.key(KeyEvent::from(KeyCode::Enter));
@@ -1141,7 +1147,7 @@ impl App {
             View::Question { sel, .. } => Some((*sel, self.answers())),
             _ => None,
         };
-        let reads = was.is_some_and(|(sel, all)| self.lights(i, sel, &all, now));
+        let reads = was.is_some_and(|(sel, all)| self.lights(i, sel, &all, Some(now)));
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
@@ -1194,18 +1200,20 @@ impl App {
         }
     }
 
-    /// A tap on button `i` of `all` while `lit` is lit. A paid one is only lit by it, true, and the
-    /// second half of a double tap does not press it.
-    fn lights(&mut self, i: usize, lit: usize, all: &[Button<Do>], now: u64) -> bool {
+    /// Button `i` of `all` is chosen while `lit` is lit, by a tap at `tap` or by its digit. True: a paid
+    /// one is only lit by it, and the line then says its cost. A digit does what it says at once where the
+    /// line on the screen has the same cost. The second half of a double tap does not press it.
+    fn lights(&mut self, i: usize, lit: usize, all: &[Button<Do>], tap: Option<u64>) -> bool {
         if i == lit {
             return false;
         }
         (self.lit, self.again) = (i, None);
-        let paid = all.get(i).is_some_and(|b| b.paid);
-        if paid {
+        let told = tap.is_none() && all.get(i).map(|b| &b.short) == all.get(lit).map(|b| &b.short);
+        let only = !told && all.get(i).is_some_and(|b| b.paid);
+        if let Some(now) = tap.filter(|_| only) {
             self.wait.guard_taps(now);
         }
-        paid
+        only
     }
 
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
@@ -1240,7 +1248,12 @@ impl App {
         let into = self
             .types()
             .filter(|_| matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT));
+        let digit = self.calls(k);
         self.key(k);
+        if digit && matches!(self.view, View::Question { .. }) {
+            // it may have lit a row that pays: held down, it must not press it too
+            self.wait.start(now);
+        }
         if enter {
             self.shuts(now);
         } else if into.is_some() && into == self.types() {
@@ -3457,8 +3470,7 @@ impl App {
                     if let Flow::Write { out, .. } = &mut r.flow {
                         *out = OutType::Prompt;
                     }
-                    let Route { model, why, .. } = route(&r.flow, chosen);
-                    (r.model, r.why) = (model, why);
+                    r.model = route(&r.flow, chosen).model;
                 }
                 (self.out, self.compose_back) = (OutType::Prompt, None);
                 self.busy(self.view.clone());
@@ -3624,7 +3636,7 @@ impl App {
     /// [`hint`], but for a call with caps of its own: a write's that explores and an ask's are fixed, an
     /// Explain's move only with the effort (#1666), and `@cockpit_panel_timeout` raises none. A write's
     /// esc leads back to the draft from any view a call starts on, and More is there; an
-    /// Explain has no toggle, so its hint offers r alone. An ask's esc leads back to the question (#3125).
+    /// Explain has no toggle, so its hint names none. An ask's esc leads back to the question (#3125).
     fn fail_hint(&self, f: &Fail) -> Option<String> {
         let capped = |flow: &&Flow| matches!(flow, Flow::Ask(_)) || self.explores(flow);
         if let Some(flow) = self.run.as_ref().map(|r| &r.flow).filter(capped)
@@ -3687,7 +3699,7 @@ impl App {
     }
 
     fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
-        let Route { model, why, .. } = route(&flow, self.chosen());
+        let model = route(&flow, self.chosen()).model;
         self.before = None;
         self.run = Some(Run {
             flow,
@@ -3701,7 +3713,6 @@ impl App {
             log,
             ready: None,
             model,
-            why,
             pending_turn: false,
             guessed_from: None,
         });
@@ -4381,7 +4392,13 @@ impl App {
         let last = r.turns.last_mut().filter(|t| t.role == Role::User && pending);
         if !write || last.as_ref().is_some_and(|t| t.text.ends_with(WRITE_NOW)) {
             let line = format!("Claude has no questions left and still asks: {text}");
-            return self.fault(line, Some("Put the answer in your words.".into()), Cure::Words);
+            // it fits the button that leads back
+            let hint = match self.busy_back {
+                Some(View::Question { .. }) => "\"Something else\" there takes an answer in your words.",
+                Some(View::Input { .. }) => "Say it in other words.",
+                _ => "Put the answer in your words.",
+            };
+            return self.fault(line, Some(hint.into()), Cure::Words);
         }
         crate::out::err_line("cockpit-tui: a write asked with no questions left, retrying once");
         // into the turn in flight, so a cancel drops the answer with it
@@ -4555,7 +4572,14 @@ impl App {
                 let scroll = scroll.map(|s| s + page).filter(|&s| s < self.bottom);
                 self.view = View::Question { sel, scroll }
             }
-            KeyCode::Char(c @ '1'..='9') => self.answer_row(c as usize - '1' as usize),
+            KeyCode::Char(c @ '1'..='9') => {
+                let i = c as usize - '1' as usize;
+                if self.lights(i, sel, &self.answers(), None) {
+                    self.view = View::Question { sel: i, scroll: None };
+                } else {
+                    self.answer_row(i);
+                }
+            }
             KeyCode::Enter => self.answer_row(sel),
             KeyCode::Esc => self.back(),
             _ => {}
@@ -4617,10 +4641,7 @@ impl App {
         let own = match r.ahead.len() {
             0 if guess => "Claude decides. Sends that".into(),
             0 => "Answers Claude and sends it".into(),
-            k => format!(
-                "Claude decides this and {k} more question{}. Sends that",
-                if k == 1 { "" } else { "s" }
-            ),
+            _ => format!("Claude decides {}. Sends that", r.left()),
         };
         let free = "Nothing is sent yet.";
         match i {

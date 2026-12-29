@@ -171,6 +171,8 @@ struct Body {
     count: bool,
     /// A cut-off body ends in "… N more lines".
     more: bool,
+    /// The first rows of `lines` that go, from the last one up to the first, where the rest needs the room.
+    gives: usize,
     /// Line ranges a tap selects or picks, in tablet mode.
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
@@ -715,6 +717,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         footer: vec![],
         count: false,
         more: false,
+        gives: 0,
         taps: vec![],
         cells: vec![],
         big: vec![],
@@ -789,6 +792,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 (_, r) => r.map_or_else(Default::default, |r| (r.model.clone(), r.words())),
             };
             b.lines = own(app, g, words, w, value);
+            b.gives = b.lines.len();
             b.lines.push(plain(""));
             let does = match run.map(|r| &r.flow) {
                 _ if reuse.is_some() => "reading your text",
@@ -846,7 +850,11 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         }
         View::Question { sel, .. } => {
             let Some(r) = run else { return b };
-            let fixed = ["Something else: type it", "You decide, and say what you assumed"];
+            let guess = match r.ahead.len() {
+                0 => "You decide, and say what you assumed".into(),
+                _ => format!("You decide {}, and say what you assumed", r.left()),
+            };
+            let fixed = ["Something else: type it", &guess];
             let all = r.options.iter().map(|o| (o.label.as_str(), o.recommended));
             let rows: Vec<crate::chrome::Row> = all
                 .chain(fixed.map(|x| (x, false)))
@@ -1460,13 +1468,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         },
         View::Question { .. } => {
             let r = app.run.as_ref()?;
-            return Some(match r.max {
-                1 => "Claude asks".into(),
-                n => format!(
-                    "Claude asks {rule} {} of at most {n} questions",
-                    r.rounds - r.ahead.len().min(r.rounds)
-                ),
-            });
+            let at = r.rounds - r.ahead.len().min(r.rounds);
+            return Some(format!("Claude asks {rule} {at} of at most {} questions", r.max));
         }
         View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
         View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => return Some("No answer".into()),
@@ -1869,6 +1872,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
     let mut room = rows.saturating_sub(b.head.len());
+    let over = b.lines.len().saturating_sub(room);
+    if b.gives > 1 && over > 0 {
+        let keep = b.gives.saturating_sub(over).max(1);
+        b.lines.drain(keep..b.gives);
+        let last = &mut b.lines[keep - 1];
+        let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
+        *last = Line::styled(
+            th.g.trunc(&format!("{t} {}", th.g.ellipsis), w),
+            last.spans.first().map_or(last.style, |s| s.style),
+        );
+    }
     let mut total = b.lines.len();
     let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
         let mut top = scroll.min(total.saturating_sub(room));
