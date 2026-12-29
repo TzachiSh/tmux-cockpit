@@ -32,7 +32,7 @@
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
 //!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
-//!   it does not name. Off deletes the buffer of a review queued for the pane, which its read names
+//!   it does not name: the pane's own part alone goes with the id then ([`Req::Own`]). Off deletes the buffer of a review queued for the pane, which its read names
 //!   ([`OFF_READ`]).
 //! - SessionEnd under `sub-end`: the session ends, off with its marks and counts dropped,
 //!   `@cockpit_fg` taken away and the folder it found put back ([`Req::Ended`], #323, #448,
@@ -125,6 +125,7 @@ impl Plugin for PaneState {
                 _ => Req::Stopped,
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
+            Body::SessionStart(_) => Req::Own,
             Body::SessionEnd(e) => {
                 use crate::data::agents::{proc_mark, proc_root};
                 let me = cx.claude_pid.and_then(|p| proc_mark(&proc_root(), p));
@@ -255,4 +256,44 @@ fn program(command: Option<&RawValue>) -> Option<String> {
     }
     let w = w.rsplit('/').next()?;
     (!w.is_empty()).then(|| w[..w.len().min(PROGRAM_MAX)].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hook::{Verb, event};
+    use crate::panestate::{Config, Own, own_call};
+
+    /// Claim 6: a session's id goes to the pane at each SessionStart, so the config folder of its
+    /// claude goes with it, by which the pane's account is named. A fork's start had left it out.
+    #[test]
+    fn each_session_start_writes_the_config_folder() {
+        for source in ["startup", "resume", "clear", "compact", "fork"] {
+            let p = format!(r#"{{"hook_event_name":"SessionStart","source":"{source}"}}"#);
+            let ev = event::read(Verb::Session, p.as_bytes()).unwrap();
+            let cx = Ctx {
+                now: 1,
+                us: 0,
+                pane: Some("%1"),
+                config: None,
+                said: Some("%1\u{1f}\u{1f}"),
+                tmux_review: None,
+                root: None,
+                tmux: None,
+                rewake_cap: "",
+                sets: true,
+                faulted: false,
+                claude_pid: None,
+            };
+            let r = PaneState.on(&ev, &cx).unwrap().state.unwrap();
+            let own = Own {
+                config: Config::Dir("/h/.claude-2".into()),
+                scrub: false,
+            };
+            let call = own_call("%1", r, 1, &own, None).join(" ");
+            assert!(call.contains("-t %1 @cockpit_cfg /h/.claude-2 ;"), "{source}: {call}");
+            let off = call.contains("-t %1 @panestate");
+            assert_eq!(off, !matches!(source, "compact" | "fork"), "{source}: {call}");
+        }
+    }
 }
