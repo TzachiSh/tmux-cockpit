@@ -2,12 +2,12 @@
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
+use crate::chrome::{self, Areas, Shell, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::{
     Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
 };
-use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
 use ansi_to_tui::IntoText;
@@ -16,7 +16,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -153,7 +153,7 @@ pub struct Grid {
 pub fn grid(area: Rect, n: usize) -> Grid {
     let cols = ((area.width / MIN_TILE_W) as usize).clamp(1, 3).min(n.max(1));
     let rows = n.div_ceil(cols).max(1);
-    let avail = area.height.saturating_sub(2) as usize;
+    let avail = chrome::areas(area, true).rows();
     let rows_shown = if avail / rows >= 5 { rows } else { (avail / 5).max(1).min(rows) };
     Grid {
         cols,
@@ -163,15 +163,13 @@ pub fn grid(area: Rect, n: usize) -> Grid {
     }
 }
 
-/// Below this the tiles are narrower than a pane name, so a row would lie about
-/// which agent it names. fleet.rs refuses at the same width.
-pub const MIN_BOARD_W: u16 = 40;
-/// Header, footer and one tile with a border, its header and a preview row.
-pub const MIN_BOARD_H: u16 = 8;
+/// Under this width a row would lie about which agent it names, and under this height there is no room for
+/// a tile with its border, its header and one row, between the first row and the key line.
+pub const LEAST: (u16, u16) = (40, 8);
 
 /// Under the floor the card hides the board, so only its way out does anything.
 pub fn too_small(area: Rect) -> bool {
-    area.width < MIN_BOARD_W || area.height < MIN_BOARD_H
+    chrome::too_small(area, LEAST)
 }
 
 pub fn render(f: &mut Frame, area: Rect, v: &View) {
@@ -180,15 +178,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         confirm: v.confirm.filter(|c| c.shown(Instant::now())),
         ..*v
     };
-    // below either floor every tile fails its own size guard and the board is a
-    // blank rectangle with nothing saying why
-    if area.width < MIN_BOARD_W {
-        crate::chrome::floor(f, area, v.th, "board", "make the window larger or rotate", "esc or q closes");
-        return;
-    }
-    if area.height < MIN_BOARD_H {
-        let msg = format!("too short {} make the window larger or rotate", v.th.g.dot);
-        crate::chrome::floor(f, area, v.th, "board", &msg, "esc or q closes");
+    if chrome::small(f, area, v.th, LEAST) {
         return;
     }
     if let Some(top) = v.help {
@@ -196,31 +186,63 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
             Some(_) => confirm_help_rows(),
             None => help_rows(&v.th.g, v.list.is_some()),
         };
-        crate::chrome::help(f, area, v.th, &ks, top);
+        chrome::help(f, area, v.th, &ks, top);
         return;
     }
     if v.panes.is_empty() {
-        // no key bar here, but a note still has to be seen: a failure takes the next esc
-        let foot = u16::from(v.note.is_some());
-        let [head, body, row] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(foot)]).areas(area);
-        header(f, head, v, &grid(area, 0), 0, None);
-        if let Some(n) = v.note {
-            f.render_widget(note_line(v.th, n, row.width as usize), row);
+        let at = frame(f, area, v, vec![], String::new());
+        // a board that never read its agents can't say that there are none
+        if v.lost {
+            lost(f, at.body, v);
+        } else {
+            let say = wrap("No agents yet. Start claude in any pane, and it shows up here.", at.cols());
+            f.render_widget(Paragraph::new(say.join("\n")).style(Style::new().fg(v.th.meta)), at.body);
         }
-        // the empty card's border would peek out from under the lost one
-        if !v.lost {
-            empty(f, body, v.th);
-        }
-    } else if let Some(nav) = v.list {
-        list_board(f, area, v, nav);
-    } else {
-        grid_board(f, area, v);
+        return;
     }
-    if let Some(c) = v.confirm.filter(|_| !v.panes.is_empty()) {
-        confirm_card(f, body_of(area), v.th, c);
+    if let Some(c) = v.confirm {
+        let at = frame(f, area, v, confirm_hints(&v.th.g, c), String::new());
+        return question(f, rows_of(area), at.body, v.th, c);
+    }
+    match v.list {
+        Some(nav) => list_board(f, area, v, nav),
+        None => grid_board(f, area, v),
     }
     if v.lost {
-        lost_card(f, area, v);
+        lost(f, chrome::areas(area, true).body, v);
+    }
+}
+
+/// Draws the frame of the board: its first row, and the key line with `hints` before `?` and `esc`, or the note in
+/// its place. A confirm's and the find's hints name their own.
+fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Areas {
+    let note = v.note.filter(|_| v.confirm.is_none());
+    if v.lost {
+        hints = chrome::pairs(&[("^L", "retry")]);
+    }
+    if !hints.iter().any(|(k, _)| k == "esc") {
+        hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
+    }
+    let shell = Shell {
+        title: Some(("", "")),
+        hints: if note.is_some() { vec![] } else { hints },
+        count: if note.is_some() { String::new() } else { count },
+    };
+    let at = shell.draw(f, area, v.th);
+    header(f, at.first, v);
+    if let Some(n) = note {
+        f.render_widget(note_line(v.th, n, usize::from(at.keys.width)), at.keys);
+    }
+    at
+}
+
+/// The body with the margin left of it, where the lit row's mark stands.
+fn rows_of(area: Rect) -> Rect {
+    let body = chrome::areas(area, true).body;
+    Rect {
+        x: area.x,
+        width: body.right().saturating_sub(area.x),
+        ..body
     }
 }
 
@@ -232,93 +254,78 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) {
         top: v.top.min(g.rows.saturating_sub(1)),
         ..*v
     };
-    let [head, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-
-    header(f, head, v, &g, ord.len(), None);
-    tiles(f, body, v, &ord, &g);
-    let p = &v.panes[ord[v.sel.min(ord.len() - 1)]];
-    footer(f, foot, v, Focus::Agent(needs(p)), Some(p));
+    let sel = v.sel.min(ord.len() - 1);
+    let p = &v.panes[ord[sel]];
+    let count = format!("{} of {}", sel + 1, ord.len());
+    let at = frame(f, area, v, keys_on(v, Focus::Agent(needs(p)), Some(p)), count);
+    // the tiles have frames of their own, so they take the margin too
+    let all = Rect {
+        x: area.x,
+        width: area.width,
+        ..at.body
+    };
+    tiles(f, all, v, &ord, &g);
 }
 
-/// `sessions` is the list's: it adds the session and error counts (6.1).
-/// Parts that do not fit drop whole, never cut mid-word: the session count
-/// first, then the agent count, then the error and needs counts, then why the
-/// agent view cannot poll (#1738), its message cut to fit beside " board" and
-/// the stale age. The stale age goes last, as it is the one that says the rest
+/// The first row: "Board" where no border says it, then the counts.
+/// Parts that do not fit drop whole, never cut mid-word: the agent count
+/// first, then the filter that is kept, then the error and needs counts, then why the
+/// agent view cannot poll (#1738), its message cut to fit beside the
+/// stale age. The stale age goes last, as it is the one that says the rest
 /// may be wrong, and only it says that a read failed.
-fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Option<usize>) {
+fn header(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
+    let n = v.panes.len();
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
     let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
-    let d = th.g.dot;
     let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let part = |rank: u8, t: String, c| (rank, Span::styled(t, Style::new().fg(c)));
-    // (drop rank, text): the lowest rank goes first; " board" never does
-    let mut parts = vec![
-        part(u8::MAX, " board".into(), th.label),
-        part(1, format!(" {d} {n} agent{}", plural(n)), th.label),
-    ];
-    if let Some(s) = sessions {
-        parts.push(part(0, format!(" {d} {s} session{}", plural(s)), th.label));
+    let name = if chrome::named() { "" } else { "Board  " };
+    let sep = ", ";
+    let w = usize::from(area.width).saturating_sub(name.width());
+    // (drop rank, text, colour): the lowest rank goes first
+    let mut parts = vec![];
+    if n > 0 {
+        parts.push((1, format!("{n} agent{}", plural(n)), th.meta));
     }
     if needs > 0 {
-        parts.push(part(3, format!(" {d} {needs} needs you"), th.needs));
+        parts.push((4, format!("{needs} needs you"), th.needs));
     }
-    if sessions.is_some() && errors > 0 {
-        parts.push(part(2, format!(" {d} {errors} error{}", plural(errors)), th.error));
+    if errors > 0 {
+        parts.push((3, format!("{errors} error{}", plural(errors)), th.error));
     }
-    let stale = v.stale.filter(|_| !v.never).map(|s| format!(" {d} stale {}", fmt_dur(s)));
-    let stale_w = stale.as_ref().map_or(0, |s| s.width());
+    if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
+        parts.push((2, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
+    }
+    let stale = v.stale.filter(|_| !v.never).map(|s| format!("stale {}", fmt_dur(s)));
+    let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push(part(5, s, th.error));
+        parts.push((6, s, th.error));
     }
     if !v.poll_err.is_empty() {
-        let head = format!(" {d} {} agent view cannot poll: ", th.g.error);
-        let room = (area.width as usize).saturating_sub(" board".width() + head.width() + stale_w);
-        parts.push(part(4, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
+        let head = format!("{} agent view cannot poll: ", th.g.error);
+        let room = w.saturating_sub(head.width() + stale_w);
+        parts.push((5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
     }
-    while parts.iter().map(|p| p.1.width()).sum::<usize>() > area.width as usize {
-        let Some(k) = (0..parts.len()).filter(|&k| parts[k].0 < u8::MAX).min_by_key(|&k| parts[k].0) else {
+    while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
+        let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
             break;
         };
         parts.remove(k);
     }
-    let left: Vec<Span> = parts.into_iter().map(|p| p.1).collect();
-    f.render_widget(Line::from(left), area);
-    // the list says where it is in its own frame's title (D19)
-    if sessions.is_some() {
-        return;
+    let mut spans = vec![Span::styled(name, Style::new().fg(th.value).add_modifier(Modifier::BOLD))];
+    for (i, (_, t, c)) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep, Style::new().fg(th.meta)));
+        }
+        spans.push(Span::styled(t, Style::new().fg(c)));
     }
-
-    let first = v.top * g.cols;
-    let last = n.min((v.top + g.rows_shown) * g.cols);
-    if first == 0 && last == n {
-        return;
-    }
-    let mut right = format!("{}-{last} of {n}   ", first + 1);
-    if first > 0 {
-        right.push_str(&format!("{}{first} ", th.g.up));
-    }
-    if last < n {
-        right.push_str(&format!("{}{} ", th.g.down, n - last));
-    }
-    f.render_widget(Line::from(Span::styled(right, Style::new().fg(th.meta))).right_aligned(), area);
+    f.render_widget(Line::from(spans), area);
 }
 
-/// `p` is the selected agent, which decides the extras offered (#301).
-fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
-    let th = v.th;
-    // the confirm owns the keys, so its keys are the bar, over any note (D19)
-    if let Some(c) = v.confirm {
-        f.render_widget(crate::chrome::footer(th, confirm_hints(&th.g, c), area.width as usize, 3), area);
-        return;
-    }
-    if let Some(n) = v.note {
-        f.render_widget(note_line(th, n, area.width as usize), area);
-        return;
-    }
+/// The hints for what has the keys. `p` is the selected agent, which decides the extras offered (#301).
+fn keys_on(v: &View, focus: Focus, p: Option<&Pane>) -> Vec<(String, String)> {
     let live = Pane::default();
-    let mut ks = hints_on(&th.g, v.list.is_some(), focus, p.unwrap_or(&live));
+    let mut ks = hints_on(&v.th.g, v.list.is_some(), focus, p.unwrap_or(&live));
     // #313: `s` where the agent's tree gets a line, its verb the tree's state, after `a`
     if let (Some(nav), Focus::Agent(_), Some(p)) = (v.list, focus, p)
         && nav.shows(v.panes, &p.id)
@@ -329,10 +336,10 @@ fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
-        let at = ks.iter().position(|(k, _)| k == "?").unwrap_or(ks.len());
-        ks.insert(at, ("esc".into(), "clear filter".into()));
+        ks.retain(|(k, _)| k != "esc");
+        ks.push(("esc".into(), "clear filter".into()));
     }
-    f.render_widget(crate::chrome::footer(th, ks, area.width as usize, 3), area);
+    ks
 }
 
 /// A failure note ends with its way out, `esc dismiss`, which the cut never
@@ -340,18 +347,15 @@ fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
 fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
     if !n.failed {
-        return Line::from(Span::styled(
-            format!(" {}", g.trunc(&n.text, w.saturating_sub(1))),
-            Style::new().fg(th.value),
-        ));
+        return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
     }
     let tail = format!(" {} ", g.dot);
     let text = g.trunc(
         &format!("{} {}", g.error, n.text),
-        w.saturating_sub(1 + tail.width() + "esc dismiss".width()),
+        w.saturating_sub(tail.width() + "esc dismiss".width()),
     );
     Line::from(vec![
-        Span::styled(format!(" {text}"), Style::new().fg(th.error)),
+        Span::styled(text, Style::new().fg(th.error)),
         Span::styled(tail, Style::new().fg(th.value)),
         Span::styled("esc", Style::new().fg(th.accent)),
         Span::styled(" dismiss", Style::new().fg(th.value)),
@@ -398,7 +402,13 @@ pub fn hints_on(g: &Glyphs, list: bool, focus: Focus, p: &Pane) -> Vec<(String, 
             } else {
                 k.keys.split_whitespace().next().unwrap_or(k.keys)
             };
-            Some((names(g, key), verb.to_string()))
+            // the key line's own names: Enter, and esc for what closes (#3238)
+            let key = match key {
+                "↵" => "Enter".to_string(),
+                "q" => "esc".to_string(),
+                k => names(g, k),
+            };
+            Some((key, verb.to_string()))
         })
         .collect();
     // #228's actions need an agent, or a header where they act on one (#2671); they go last
@@ -529,7 +539,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
     let panel = panel_mark(p, th);
     let panel_w = panel.as_ref().map_or(0, |m| m.content.width() + 1);
     let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1 + panel_w;
-    let wher = g.trunc(&p.wher, inner_w.saturating_sub(fixed + 1));
+    let wher = g.trunc_middle(&p.wher, inner_w.saturating_sub(fixed + 1));
     let sep = format!(" {} ", g.dot);
     let title_w = inner_w.saturating_sub(fixed + wher.width() + sep.width() + 1);
 
@@ -791,94 +801,48 @@ fn fold(s: &str, first_w: usize, rest_w: usize, rows: usize, g: &Glyphs) -> Vec<
     out
 }
 
-/// A centred card, the shape every state screen shares. The body wraps, never
-/// cut: at 60 columns the advice is the half a reader needs.
-fn card(f: &mut Frame, area: Rect, th: &Theme, title: &str, body: &[&str], foot: &[(&str, &str)]) {
-    let g = &th.g;
-    let w = 62.min(area.width);
-    let lines: Vec<Line> = body
-        .iter()
-        .flat_map(|l| {
-            if l.is_empty() {
-                return vec![Line::default()];
-            }
-            wrap(l, w.saturating_sub(4) as usize)
-                .into_iter()
-                .map(|l| Line::from(Span::styled(l, Style::new().fg(th.value))))
-                .collect()
-        })
-        .collect();
-    let r = area.centered(Constraint::Length(w), Constraint::Length(lines.len() as u16 + 2));
-    let mut block = Block::bordered()
-        .border_set(g.round)
-        .border_style(Style::new().fg(th.faint))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.label))));
-    if !foot.is_empty() {
-        let mut spans = vec![];
-        for (i, (key, verb)) in foot.iter().enumerate() {
-            spans.push(Span::styled(
-                format!("{}{key}", if i == 0 { " " } else { "  " }),
-                Style::new().fg(th.accent),
-            ));
-            spans.push(Span::styled(format!(" {verb} "), Style::new().fg(th.value)));
-        }
-        block = block.title_bottom(Line::from(spans));
-    }
-    let inner = block.inner(r);
-    f.render_widget(Clear, r);
-    f.render_widget(block, r);
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
-fn empty(f: &mut Frame, area: Rect, th: &Theme) {
-    card(
-        f,
-        area,
-        th,
-        "board",
-        &[
-            "",
-            "no agent panes",
-            "",
-            "cockpit tracks a pane once an agent runs in it.",
-            "start an agent in any pane and it shows up here.",
-            "",
-        ],
-        &[("q", "close")],
-    );
-}
-
-/// D16's second stage, over the last good read's tiles. It names why the newest fetch gave no
+/// D16's second stage, over the last rows of the last good read. It names why the newest fetch gave no
 /// panes, the tmux call it failed on (#2378) or a listing tmux cut at each read (#2718), or says
 /// tmux is not answering while a read hangs with none failed. Only a failed call or a hang may
 /// mean the server exited: tmux answered every read of a cut listing.
-fn lost_card(f: &mut Frame, area: Rect, v: &View) {
-    let d = v.th.g.dot;
+fn lost(f: &mut Frame, body: Rect, v: &View) {
     let cause = v.cause.map_or_else(|| "tmux is not answering".to_string(), ReadFail::to_string);
-    if v.never {
-        let body = format!("{cause} {d} no read has worked yet.");
-        return card(f, area, v.th, "board", &["", &body, ""], &[("^L", "retry"), ("q", "close")]);
-    }
     let age = fmt_dur(v.stale.unwrap_or(0));
     let read = match v.cause {
-        Some(ReadFail::Listing(_)) => format!("last good read {age} ago."),
-        _ => format!("last good read {age} ago {d} the server may have exited."),
+        _ if v.never => "No read has worked yet.".to_string(),
+        Some(ReadFail::Listing(_)) => format!("The rows are from {age} ago."),
+        _ => format!("The rows are from {age} ago. The server may have exited."),
     };
-    card(
-        f,
-        area,
-        v.th,
-        &format!("board {d} stale {age}"),
-        &["", &cause, "", &read, "the tiles below are from that read.", ""],
-        &[("^L", "retry"), ("q", "close")],
-    );
+    let w = usize::from(body.width);
+    let say = [cause, read].iter().flat_map(|t| wrap(t, w)).collect::<Vec<_>>();
+    let (h, over) = (say.len() as u16, !v.panes.is_empty());
+    let h = if over { (h + 1).min(body.height) } else { body.height };
+    let at = Rect {
+        y: body.bottom() - h,
+        height: h,
+        ..body
+    };
+    f.render_widget(Clear, at);
+    let mut lines: Vec<Line> = if over { vec![Line::default()] } else { vec![] };
+    lines.extend(say.into_iter().map(|l| Line::styled(l, Style::new().fg(v.th.needs))));
+    f.render_widget(Paragraph::new(lines), at);
 }
 
 /// Drawn before the first fetch, which is slow enough that a black popup reads
 /// as a hang.
 pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
-    card(f, area, th, "board", &["", "reading the fleet \u{2026}", ""], &[]);
+    if chrome::small(f, area, th, LEAST) {
+        return;
+    }
+    let name = if chrome::named() { "" } else { "Board" };
+    let shell = Shell {
+        title: Some((name, "")),
+        hints: vec![],
+        count: String::new(),
+    };
+    let at = shell.draw(f, area, th);
+    let say = format!("Reading the agents{}", th.g.ellipsis);
+    f.render_widget(Line::styled(say, Style::new().fg(th.meta)), at.body);
 }
 
 /// The `?` rows for the layout on screen (D2): the key table by group, then
@@ -1939,10 +1903,9 @@ pub struct Nav {
     room: usize,
 }
 
-/// The list rows a screen of `area` shows: the header, the frame's two
-/// borders and the footer take four.
+/// The list rows a screen of `area` shows.
 pub fn list_room(area: Rect) -> usize {
-    area.height.saturating_sub(4) as usize
+    chrome::areas(area, true).rows()
 }
 
 /// `n` steps along `ks` (sorted rows) from `r`, wrapping; `None` when empty.
@@ -2079,7 +2042,7 @@ impl Nav {
         out
     }
 
-    /// The rows the list shows in `room`: the open field and its rule take two.
+    /// The rows the list shows in `room`: the open field and the empty row under it take two.
     pub fn fit(&self, room: usize) -> usize {
         room.saturating_sub(if self.field { 2 } else { 0 })
     }
@@ -2458,7 +2421,7 @@ fn loc_cell(p: &Pane, g: &Glyphs, left: usize, folder: bool) -> Option<String> {
     if br.is_empty() {
         return None;
     }
-    let cell = format!("{}{}", branch_mark(g, br), g.trunc(br, 16));
+    let cell = format!("{}{}", branch_mark(g, br), g.trunc_middle(br, 16));
     let wt = Some(facts::worktree(&p.loc))
         .filter(|w| !folder || *w != place_of(p).1)
         .unwrap_or_default();
@@ -2466,15 +2429,15 @@ fn loc_cell(p: &Pane, g: &Glyphs, left: usize, folder: bool) -> Option<String> {
     let full = if wt.is_empty() {
         cell.clone()
     } else {
-        format!("{cell}{sep}{}", g.trunc(wt, 16))
+        format!("{cell}{sep}{}", g.trunc_middle(wt, 16))
     };
     let fit = left.saturating_sub(1 + cell.width() + sep.width());
     if fits(&full) {
         Some(full)
-    } else if !wt.is_empty() && fit > g.ellipsis.width() && g.trunc(wt, fit) != g.ellipsis {
+    } else if !wt.is_empty() && fit > g.ellipsis.width() && g.trunc_middle(wt, fit) != g.ellipsis {
         // a cut keeps at least one character beside the ellipsis; a wide
         // first character that cannot fit leaves only the ellipsis: drop it
-        Some(format!("{cell}{sep}{}", g.trunc(wt, fit)))
+        Some(format!("{cell}{sep}{}", g.trunc_middle(wt, fit)))
     } else if fits(&cell) {
         Some(cell)
     } else {
@@ -2579,8 +2542,7 @@ fn win_w(ps: &[Pane]) -> usize {
     ps.iter().map(|p| window(p).width()).max().unwrap_or(1).max(1)
 }
 
-/// The selected row's text is fg, never the dim role: dim on `sel` is only
-/// 3.4:1 (D17). The band is the `sel` background; under NO_COLOR, where every
+/// The selected row's text: bold, and fg, never the dim role (#3238). Under NO_COLOR, where every
 /// role is Reset, it is reverse video, which reads with no colour at all.
 fn band(st: Style, sel: bool, th: &Theme) -> Style {
     if !sel {
@@ -2590,7 +2552,7 @@ fn band(st: Style, sel: bool, th: &Theme) -> Style {
     if th.sel == Default::default() {
         st.fg(th.value).add_modifier(Modifier::REVERSED)
     } else {
-        st.fg(th.value).bg(th.sel)
+        st.fg(th.value).add_modifier(Modifier::BOLD)
     }
 }
 
@@ -2921,7 +2883,7 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
     }
     let counts_w: usize = counts.iter().map(|s| s.content.width()).sum::<usize>() + 2;
     // `▎ ▾ ` + name + ` ` + rule + counts + ` ` + the active column
-    let name = g.trunc(name, w.saturating_sub(4 + 1 + 3 + counts_w).max(1));
+    let name = g.trunc_middle(name, w.saturating_sub(4 + 1 + 3 + counts_w).max(1));
     let rule = w.saturating_sub(4 + name.width() + 1 + counts_w);
     let mut spans = vec![
         Span::styled(if sel { g.active } else { " " }, Style::new().fg(th.accent)),
@@ -2939,68 +2901,50 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
 
 fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
     let th = v.th;
-    let g = &th.g;
-    let [head, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let gs = groups(v.panes);
-    header(f, head, v, &grid(area, 0), v.panes.len(), Some(gs.len()));
+    let room = nav.fit(list_room(area)).max(1);
+    let rows = nav.rows_in(v.panes, room);
+    let r = nav.find(&rows, v.panes);
+    // the same clamp Nav applies; a resize can land between a key and a draw
+    let top = view_top(&rows, nav.top, r, room);
+    let last = rows.len().min(top + room);
+    // which agent has the keys, of those the filter keeps
+    let kept: Vec<usize> = gs
+        .iter()
+        .flat_map(|(_, m)| m)
+        .copied()
+        .filter(|&i| !nav.filtering() || find_match(&v.panes[i], &nav.filter))
+        .collect();
+    let at = rows.get(r).and_then(|row| match row {
+        Row::Agent(i) => kept.iter().position(|k| k == i),
+        _ => None,
+    });
+    let count = match at {
+        Some(k) => format!("{} of {}", k + 1, kept.len()),
+        None if kept.is_empty() => format!("0 of {}", v.panes.len()),
+        None => String::new(),
+    };
+    let hints = if nav.field {
+        // the field has the keys, so its keys are the bar (D19)
+        find_hints(&th.g, !rows.is_empty())
+    } else if rows.is_empty() && nav.filtering() {
+        chrome::pairs(&[("/", "edit"), ("?", "keys"), ("esc", "clear filter")])
+    } else {
+        keys_on(v, nav.focus(v.panes), nav.pane(v.panes))
+    };
+    frame(f, area, v, hints, count);
+    let body = rows_of(area);
     // D1: at 96 columns and over the selection's pane takes the right of the body
-    let (body, side) = match list_w(area.width) {
+    let (mut inner, side) = match list_w(area.width) {
         Some(lw) => {
             let [l, r] = Layout::horizontal([Constraint::Length(lw), Constraint::Min(0)]).areas(body);
             (l, Some(r))
         }
         None => (body, None),
     };
-
-    let room = nav.fit(list_room(area)).max(1);
-    let rows = nav.rows_in(v.panes, room);
-    let r = nav.find(&rows, v.panes);
-    // the same clamp Nav applies; a resize can land between a key and a draw
-    let top = view_top(&rows, nav.top, r, room);
-    // a confirm holds the rows still, and the title says so (D18)
-    let title = if v.confirm.is_some() {
-        format!(" sessions {} held ", g.dot)
-    } else {
-        " sessions ".to_string()
-    };
-    let mut block = Block::bordered()
-        .border_set(g.plain)
-        .border_style(Style::new().fg(th.faint))
-        .title(Line::from(Span::styled(title, Style::new().fg(th.label))));
-    let last = rows.len().min(top + room);
-    // what the filter keeps, then where the list is when it does not fit (D19, P10)
-    let mut right = vec![];
-    if nav.field || nav.filtering() {
-        let hits = v.panes.iter().filter(|p| find_match(p, &nav.filter)).count();
-        let of = format!("{hits} of {}", v.panes.len());
-        right.push(if nav.field {
-            of
-        } else {
-            format!("/ {} {} {of}", g.trunc(nav.filter.trim(), 24), g.dot)
-        });
-    }
-    if top > 0 || last < rows.len() {
-        right.push(format!("{}-{last} of {}", top + 1, rows.len()));
-    }
-    if !right.is_empty() {
-        let t = format!(" {} ", right.join(&format!(" {} ", g.dot)));
-        block = block.title(Line::from(Span::styled(t, Style::new().fg(th.value))).right_aligned());
-    }
-    let mut inner = block.inner(body);
-    f.render_widget(block, body);
-
     if nav.field && inner.height >= 2 {
-        let [field, rule, rest] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+        let [field, _, rest] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
         f.render_widget(find_field(th, &nav.filter, field.width as usize), field);
-        // the rule meets the frame: `├───┤`, over the borders
-        let (l, r) = if g.ascii { ("+", "+") } else { ("├", "┤") };
-        let line = format!("{l}{}{r}", g.plain.horizontal_top.repeat(body.width.saturating_sub(2) as usize));
-        let at = Rect {
-            x: body.x,
-            width: body.width,
-            ..rule
-        };
-        f.render_widget(Line::from(Span::styled(line, Style::new().fg(th.faint))), at);
         inner = rest;
     }
 
@@ -3056,22 +3000,6 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
         };
         side_pane(f, side, v, i);
     }
-    if nav.field && v.confirm.is_none() {
-        // the field has the keys, so its keys are the bar (D19), under any note
-        if let Some(n) = v.note {
-            f.render_widget(note_line(th, n, foot.width as usize), foot);
-        } else {
-            f.render_widget(find_footer(th, !rows.is_empty(), foot.width as usize), foot);
-        }
-        return;
-    }
-    if rows.is_empty() && nav.filtering() && v.confirm.is_none() && v.note.is_none() {
-        let ks = [("/", "edit"), ("esc", "clear"), ("?", "keys"), ("q", "close")];
-        let ks = ks.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
-        f.render_widget(crate::chrome::footer(th, ks, foot.width as usize, 3), foot);
-        return;
-    }
-    footer(f, foot, v, nav.focus(v.panes), nav.pane(v.panes));
 }
 
 // ------------------------------------------------ the right pane (D1, #284)
@@ -3086,38 +3014,36 @@ pub fn list_w(w: u16) -> Option<u16> {
     (w >= SPLIT_W).then(|| (w / 3 + 8).clamp(40, 64))
 }
 
-/// The pane's rows above the screen: where, asked, said, doing, a blank, the rule.
-const PANE_HEAD: u16 = 6;
+/// The pane's rows above the screen: its name, where, asked, said, doing, a blank, the rule.
+const PANE_HEAD: u16 = 7;
 
 /// The screen rows the pane shows on a board of `area`, which is what the worker
-/// captures: the top line, the frame and the footer take four.
+/// captures.
 pub fn pane_rows(area: Rect) -> usize {
-    area.height.saturating_sub(4 + PANE_HEAD) as usize
+    list_room(area).saturating_sub(usize::from(PANE_HEAD))
 }
 
 /// The mark on a screen line cut at the pane's edge, one cell in both tiers:
 /// the ellipsis is three in ascii, and a pane line may end in `…` of its own.
 const CLIP_MARK: (&str, &str) = ("›", ">");
 
-/// The selection's pane: its frame titled as the list names it, its state and age;
+/// The selection's pane, behind one line: its name as the list has it, its state and age;
 /// where it runs, what was asked, said, and is being done; then its screen, the
 /// newest line on the last row. `i` indexes the panes; `None` is no agent selected.
 fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     let th = v.th;
     let g = &th.g;
+    let block = Block::new()
+        .borders(Borders::LEFT)
+        .border_set(g.plain)
+        .border_style(Style::new().fg(th.faint))
+        .padding(Padding::left(1));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = inner.width as usize;
     let Some(i) = i else {
-        let block = Block::bordered()
-            .border_set(g.plain)
-            .border_style(Style::new().fg(th.faint))
-            .padding(Padding::horizontal(1))
-            .title(Line::from(Span::styled(" no agent selected ", Style::new().fg(th.label))));
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-        let say = Span::styled(
-            g.trunc("the agent you pick shows here.", inner.width as usize),
-            Style::new().fg(th.value),
-        );
-        f.render_widget(Paragraph::new(Line::from(say)), inner);
+        let say = g.trunc("The agent you pick shows here.", w);
+        f.render_widget(Line::styled(say, Style::new().fg(th.meta)), inner);
         return;
     };
     let p = &v.panes[i];
@@ -3131,38 +3057,34 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     let word = if needs(p) { "needs you" } else { pane_word(p) };
     // the list row's age rule: idle has none worth reading
     let right = match (p.state, p.since) {
-        (State::Unknown, _) | (_, None) => format!(" {word} "),
-        (_, Some(s)) => format!(" {word} {} {} ", g.dot, fmt_dur(s)),
+        (State::Unknown, _) | (_, None) => format!(" {word}"),
+        (_, Some(s)) => format!(" {word} {} {}", g.dot, fmt_dur(s)),
     };
     let (gl, gl_c) = glyph(th, p);
     let (rv, rv_c) = th.review_mark(&p.review);
-    let room = (area.width as usize).saturating_sub(2 + right.width() + 1 + 1 + gl.width() + rv.width() + 1);
+    let room = w.saturating_sub(right.width() + gl.width() + rv.width() + 1);
     let wher = format!("{} {} ", crate::pick::clean(&p.wher), g.dot);
-    let name = g.trunc(&format!("{wher}{}", shown_label(p, g, room.saturating_sub(wher.width())).0), room);
-    let block = Block::bordered()
-        .border_set(g.thick)
-        .border_style(Style::new().fg(urgent_c.unwrap_or(th.accent)))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(vec![
-            Span::raw(" "),
-            Span::styled(gl, Style::new().fg(gl_c)),
-            Span::styled(rv, Style::new().fg(rv_c)),
-            Span::raw(" "),
-            Span::styled(format!("{name} "), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
-        ]))
-        .title(Line::from(Span::styled(right, Style::new().fg(urgent_c.unwrap_or(th.meta)))).right_aligned());
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let w = inner.width as usize;
+    let name = g.trunc_middle(&format!("{wher}{}", shown_label(p, g, room.saturating_sub(wher.width())).0), room);
+    let name_st = Style::new()
+        .fg(if dimmed(p) { th.meta } else { th.value })
+        .add_modifier(Modifier::BOLD);
+    let title = Line::from(vec![
+        Span::styled(gl, Style::new().fg(gl_c)),
+        Span::styled(rv, Style::new().fg(rv_c)),
+        Span::raw(" "),
+        Span::styled(name, name_st),
+    ]);
     let head_h = PANE_HEAD.min(inner.height);
     let [hd, body] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
     let pv = v.pvs.get(i).map(|o| o.as_deref());
     let (screen, shot) = screen_lines(pv, body.height as usize, w, th);
-    let mut head = vec![where_line(p, w, th)];
+    let mut head = vec![title, where_line(p, w, th)];
     head.extend(said_lines(p, w, th));
     head.push(Line::default());
     head.push(rule(&shot, w, th));
     f.render_widget(Paragraph::new(head), hd);
+    let right = Line::styled(right, Style::new().fg(urgent_c.unwrap_or(th.meta)));
+    f.render_widget(right.right_aligned(), Rect { height: 1, ..hd });
     let mut para = Paragraph::new(screen);
     if dimmed(p) {
         // as the tile's: a terminal that ignores DIM still has the meta title
@@ -3187,7 +3109,7 @@ fn where_line(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
     let tail = if br.is_empty() {
         String::new()
     } else {
-        format!("{}{}", branch_mark(g, br), g.trunc(br, 32))
+        format!("{}{}", branch_mark(g, br), g.trunc_middle(br, 32))
     };
     let gap = if review.is_empty() { 0 } else { 3 + review.width() };
     let room = w.saturating_sub(gap);
@@ -3366,11 +3288,11 @@ fn trailing_blanks(l: &Line) -> usize {
     n
 }
 
-/// The field's line: ` / text▏`. A filter wider than the line shows its end,
+/// The field's line: `  Find: text▏`. A filter wider than the line shows its end,
 /// where the typing is.
 fn find_field(th: &Theme, filter: &str, w: usize) -> Line<'static> {
     let g = &th.g;
-    let room = w.saturating_sub(3 + g.cursor.width());
+    let room = w.saturating_sub("  Find: ".len() + g.cursor.width());
     let mut shown: Vec<char> = vec![];
     let mut used = 0;
     for c in filter.chars().rev() {
@@ -3383,70 +3305,31 @@ fn find_field(th: &Theme, filter: &str, w: usize) -> Line<'static> {
     }
     let shown: String = shown.into_iter().rev().collect();
     Line::from(vec![
-        Span::styled(" / ", Style::new().fg(th.accent)),
+        Span::styled("  Find: ", Style::new().fg(th.meta)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(g.cursor, Style::new().fg(th.accent)),
     ])
 }
 
-/// D21: the field stays, and the list says what find reads and the way out.
+/// D21: the field stays, and the list says what find reads.
 fn no_match(th: &Theme, nav: &Nav, w: usize) -> Vec<Line<'static>> {
-    let g = &th.g;
-    let tw = w.saturating_sub(2);
-    let say = |t: &str| Line::from(Span::styled(format!(" {t}"), Style::new().fg(th.value)));
-    let mut out = vec![Line::default()];
-    out.push(say(&g.trunc(&format!("no agent matches \"{}\"", nav.filter.trim()), tw)));
-    out.push(Line::default());
-    out.extend(
-        wrap(
-            "find reads the session, name, project, folder, title, state word and last line.",
-            tw,
-        )
+    let none = format!("No agent matches \"{}\".", nav.filter.trim());
+    let reads = "Find reads the session, name, project, folder, title, state word and last line.";
+    [none.as_str(), reads]
         .iter()
-        .map(|l| say(l)),
-    );
-    out.push(Line::default());
-    let keys: &[(&str, &str)] = if nav.field {
-        &[(g.key_bksp, "edits"), ("^U", "clears"), ("esc", "clears")]
-    } else {
-        &[("/", "edits"), ("esc", "clears")]
-    };
-    let mut spans = vec![Span::raw(" ")];
-    for (i, (k, v)) in keys.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw("  "));
-        }
-        spans.push(Span::styled(k.to_string(), Style::new().fg(th.accent)));
-        spans.push(Span::styled(format!(" {v} "), Style::new().fg(th.value)));
-    }
-    out.push(Line::from(spans));
-    out
+        .flat_map(|t| wrap(t, w.saturating_sub(2)))
+        .map(|l| Line::styled(format!("  {l}"), Style::new().fg(th.meta)))
+        .collect()
 }
 
-/// The field's key bar (D19). `move` only with a row to move to (D21). The
-/// cut takes the least needed first, never `↵ keep` or `esc clear`.
-pub fn find_hints(g: &Glyphs, any: bool, w: usize) -> Vec<(String, String)> {
-    let mut ks: Vec<(String, String)> = vec![("type".into(), "to filter".into())];
+/// The field's key bar (D19). `move` only with a row to move to (D21).
+pub fn find_hints(g: &Glyphs, any: bool) -> Vec<(String, String)> {
+    let mut ks = chrome::pairs(&[("Enter", "keep")]);
     if any {
         ks.push((g.key_updown.into(), "move".into()));
     }
-    ks.extend([
-        (g.key_bksp.to_string(), "edit".to_string()),
-        ("^U".into(), "clear".into()),
-        (g.key_enter.into(), "keep".into()),
-        ("esc".into(), "clear".into()),
-    ]);
-    for drop in ["type", g.key_bksp, "^U", g.key_updown] {
-        if crate::chrome::fit(ks.clone(), w, 3).len() == ks.len() {
-            break;
-        }
-        ks.retain(|(k, _)| k != drop);
-    }
+    ks.extend(chrome::pairs(&[("F1", "keys"), ("esc", "clear")]));
     ks
-}
-
-fn find_footer(th: &Theme, any: bool, w: usize) -> Line<'static> {
-    crate::chrome::footer(th, find_hints(&th.g, any, w), w, 3)
 }
 
 // ------------------------------------------------ the return trip (D9, D20)
@@ -4365,7 +4248,7 @@ pub struct Confirm {
     pub verb: &'static str,
     /// `y`'s verb in the footer
     pub yes: &'static str,
-    /// the target as the board names it: the frame's title and the row of the yes end with it
+    /// the target as the board names it, which the row of the yes ends with
     pub target: String,
     /// The row of the yes is lit, not "No, go back". A new question lights the no again.
     pub lit: bool,
@@ -4664,73 +4547,51 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
         .collect())
 }
 
-/// The board's body in `area`: the area less the header row and the key bar, where the list or
-/// the tiles go and the confirm opens.
-pub fn body_of(area: Rect) -> Rect {
-    let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    body
+/// #2671: whether the confirm's whole question and the two rows show in the board of `area`. Where they do
+/// not, the board says so in place of a cut question, and nothing says yes, as below the floor.
+pub fn confirm_fits(area: Rect, g: &Glyphs, c: &Confirm) -> bool {
+    let at = chrome::areas(area, true);
+    asked(g, c, at.body).len() + 2 <= at.rows()
 }
 
-/// #2671: whether the confirm's whole question shows in the board's body `body`
-/// ([`body_of`]): its lines as [`confirm_card`] wraps them, and the two rows, in the card's
-/// frame. Where they do not fit the card says so in place of a cut question, and nothing says yes,
-/// as below the floor.
-pub fn confirm_fits(body: Rect, g: &Glyphs, c: &Confirm) -> bool {
+/// The confirm's question as its lines in `body`, no wider than text that reads well.
+fn asked(g: &Glyphs, c: &Confirm, body: Rect) -> Vec<String> {
     let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
-    wrap(&ask, 62.min(body.width).saturating_sub(4) as usize).len() + 4 <= body.height as usize
+    wrap(&ask, usize::from(body.width.min(86)))
 }
 
-/// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
-fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
+/// The confirm in the list's place: the question, and a row for each answer. `rows` is `body` with its margin.
+fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm) {
     let g = &th.g;
-    let dot = |s: &str| if g.ascii { s.replace('·', g.dot) } else { s.to_string() };
-    let w = 62.min(area.width);
-    let tw = w.saturating_sub(4) as usize;
-    // a question cut would hide what a yes loses: below its height the card asks for room
-    let fits = confirm_fits(area, g, c);
-    let ask = if fits {
-        dot(&c.ask)
-    } else {
-        "make the window taller to read the whole question; it takes no yes until then".to_string()
-    };
+    let mut say = asked(g, c, body);
+    // a question cut would hide what a yes loses: below its height the board asks for room
+    let fits = say.len() + 2 <= usize::from(body.height);
+    if !fits {
+        let taller = "Make the window taller to read the whole question. It takes no yes until then.";
+        say = wrap(taller, usize::from(body.width));
+    }
     let text = Style::new().fg(th.value);
-    let mut lines: Vec<Line> = wrap(&ask, tw).into_iter().map(|l| Line::styled(l, text)).collect();
-    if lines.len() + 5 <= area.height as usize {
+    let margin = " ".repeat(usize::from(body.x - rows.x));
+    let mut lines: Vec<Line> = say.into_iter().map(|l| Line::styled(format!("{margin}{l}"), text)).collect();
+    if lines.len() + 3 <= usize::from(body.height) {
         lines.push(Line::default());
     }
     // the yes has a row once its question is there to read (#2880)
-    let mut rows = vec!["No, go back".to_string()];
+    let mut answers = vec!["No, go back".to_string()];
     if fits && c.reading.is_none() {
-        rows.push(format!("{}{} {}", c.yes[..1].to_uppercase(), &c.yes[1..], dot(&c.target)));
+        let target = if g.ascii { c.target.replace('·', g.dot) } else { c.target.clone() };
+        answers.push(format!("{}{} {target}", c.yes[..1].to_uppercase(), &c.yes[1..]));
     }
-    for (i, r) in rows.iter().enumerate() {
+    for (i, a) in answers.iter().enumerate() {
         let lit = c.lit == (i == 1);
         let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
+        let gap = " ".repeat(margin.len().saturating_sub(1));
         lines.push(Line::from(vec![
-            crate::chrome::lit(th, lit),
-            Span::styled(format!(" {}", g.trunc_middle(r, tw.saturating_sub(2))), st),
+            chrome::lit(th, lit),
+            Span::styled(format!("{gap}{}", g.trunc_middle(a, usize::from(body.width))), st),
         ]));
     }
-    let h = (lines.len() as u16 + 2).min(area.height);
-    // at the foot of the body, over the list's empty rows rather than its top,
-    // which is where the selection opens; the frame's bottom edge stays
-    let r = area.centered_horizontally(Constraint::Length(w));
-    let r = Rect {
-        y: area.y + area.height.saturating_sub(h + 1),
-        height: h,
-        ..r
-    };
-    let title = g.trunc(&dot(&format!("{} · {}", c.yes, c.target)), tw.saturating_sub(10));
-    let block = Block::bordered()
-        .border_set(g.thick)
-        .border_style(Style::new().fg(th.accent))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.value))))
-        .title(Line::from(Span::styled(" confirm ", Style::new().fg(th.label))).right_aligned());
-    let inner = block.inner(r);
-    f.render_widget(Clear, r);
-    f.render_widget(block, r);
-    f.render_widget(Paragraph::new(lines), inner);
+    f.render_widget(Paragraph::new(lines), rows);
 }
 
 const DRAW_BUDGET: u8 = 5;
@@ -4765,7 +4626,7 @@ pub fn captures(ps: &[Pane], ok: bool, want: &Want) -> Vec<(String, usize)> {
             .unwrap_or_default();
     }
     let (_, top, g) = fit(want.area, ps.len(), want.sel, want.top);
-    let tile_h = (want.area.height.saturating_sub(2) as usize) / g.rows_shown;
+    let tile_h = chrome::areas(want.area, true).rows() / g.rows_shown;
     let rows = tile_h.saturating_sub(if g.full { 4 } else { 3 }).max(1);
     let ord = order(ps);
     let shown = if ok && want.tiles {
@@ -5845,7 +5706,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             } else {
                 help_rows(&th.g, list).len()
             };
-            help = crate::chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
+            help = chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
             continue;
         }
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
@@ -5855,7 +5716,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // whole question is not (#2671)
                 // #2880: a y typed while the question is read is dropped, as nobody has read it
                 Some(Answer::Yes) if c.reading.is_some() => {}
-                Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
+                Some(Answer::Yes) if too_small(here) || !confirm_fits(here, &th.g, c) => {}
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
                     if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
@@ -5877,7 +5738,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 // the yes was said and its question is read again: that Enter, held, takes nothing back
                 Some(Answer::Back) if k.code == KeyCode::Enter && c.sure.is_some() && c.reading.is_some() => {}
-                Some(Answer::Light(yes)) => c.lit = yes && c.reading.is_none() && confirm_fits(body_of(here), &th.g, c),
+                Some(Answer::Light(yes)) => c.lit = yes && c.reading.is_none() && confirm_fits(here, &th.g, c),
                 Some(Answer::Back) => {
                     held_enter = (k.code == KeyCode::Enter).then(Instant::now);
                     // the rows the confirm held may be old: a fetch, paced

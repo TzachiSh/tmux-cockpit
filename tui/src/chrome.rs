@@ -68,7 +68,7 @@ const ROOMY: (u16, u16) = (50, 30);
 /// Where the parts of a screen stand. Its drawing, its scrolling and its taps all take them from here.
 #[derive(Clone, Copy)]
 pub struct Areas {
-    first: Rect,
+    pub first: Rect,
     pub body: Rect,
     pub keys: Rect,
 }

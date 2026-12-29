@@ -56,8 +56,9 @@ wide so every cell fits: 13 agents in 4 sessions, the first `▲` selected. At 9
 columns and over the list shares the body with the [right pane](#the-right-pane).
 
 ```
- board · 13 agents · 4 sessions · 2 needs you · 1 error
-┌ sessions ────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+│  13 agents, 2 needs you, 1 error                                                                 │
+│                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
 │▎ 1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
 │  2 ●  1 api · tests          Bash: cargo test --workspace                                  1m03s │
@@ -75,14 +76,17 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
 │    ●  0 ml · train           Bash: python train.py --epochs 40                               41m │
 │    ✓  1 ml · eval            Wrote eval/test_report.md                                     2h05m │
+│                                                                                                  │
+│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- ↵ jump   a answer   r review   f panel   i info   space fold   ? keys   q close
 ```
 
-The top line is the agent count, the session count, how many need you and
-how many are in error, and `· stale` while reads fail. When it does not fit,
-whole parts drop, never a cut word: the session count first, then the agent
-count, then the error and needs counts, and `· stale` last.
+The board is drawn in the frame that all of cockpit's screens share: one border, a first row, the
+rows, and the key line. In its popup the border says `board`, and in a window of its own the first row
+starts with `Board`. The first row is the agent count, how many need you and
+how many are in error, and `stale` while reads fail. When it does not fit,
+whole parts drop, never a cut word: the agent count first, then a kept filter,
+then the error and needs counts, and `stale` last.
 
 While `@cockpit_poll_err` is set, the line ends with why the agent view cannot
 poll, in the error colour, as the agent states and jobs may be old
@@ -90,12 +94,12 @@ poll, in the error colour, as the agent states and jobs may be old
 #1738):
 
 ```
- board · 3 agents · 1 needs you · ✕ agent view cannot poll: no claude on PATH
+ 3 agents, 1 needs you, ✕ agent view cannot poll: no claude on PATH
 ```
 
-Its message is cut to fit beside `· stale`, and the part drops before
-`· stale` alone. A failed read keeps the message of the last good one, and
-only `· stale` then says that it may be old.
+Its message is cut to fit beside `stale`, and the part drops before
+`stale` alone. A failed read keeps the message of the last good one, and
+only `stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
@@ -105,9 +109,9 @@ claude lends it no state, text, title, session, subagents or account (#2976). On
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
 tmux's active pane. The selection is
-`▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
-theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
-`NO_COLOR` the band is reverse video, so the selection still shows.
+`▎` and bold text in the value colour. Under
+`NO_COLOR` the row is reverse video, so the selection still shows. The name of a session, a branch and
+a worktree that has no room is cut in its middle, as two of them often differ only at the end.
 
 **How a pane is named.** `Builder · shop/web · Draws the shop page`: its name, its project and
 folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
@@ -138,8 +142,6 @@ folding never hides an agent waiting on you:
 │  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
 │  6 ▲  2 web · docs           plan ready: approve?                                            38s │
 │  ▸ ml ──────────────────────────────────────────────────────────────────────── 2 folded · ●1 ✓1  │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
- space unfold   l open   - fold all   = open all   n p sessions   ? keys   q close
 ```
 
 Nothing unfolds by itself: a new session appears unfolded, and a folded
@@ -155,10 +157,10 @@ header, unless the agent is `▲` or `✕` and stays on screen.
 
 **Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
 renumbered as the list scrolls, a screenful at each `[` `]` `PgUp` `PgDn`. A
-header takes no digit. When the list does not fit, its frame's title says
-`N-M of T`, counted in rows.
+header takes no digit. The right end of the key line says which agent is selected, `3 of 13`, and
+nothing on a header.
 
-**Find.** `/` opens a field at the top of the list, above a rule, and the list
+**Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
 name, title, the pane's name, its project, folder and worktree, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
@@ -167,13 +169,14 @@ ranking. Find also reads each agent's subagents' types and descriptions, so
 `explore` finds the agents running an Explore subagent. A session with no match hides.
 One with a match shows unfolded while
 the field is open, and its fold is kept for after. The matches are renumbered
-`1`-`9` as any rows are, and the frame's title says `4 of 13`, the agents that
-match out of all of them:
+`1`-`9` as any rows are, and the count at the end of the key line is of the agents that match:
 
 ```
-┌ sessions ─────────────────────────────────────────────────────────────────────────────── 4 of 13 ┐
-│ / test▏                                                                                          │
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+│  13 agents, 2 needs you, 1 error                                                                 │
+│                                                                                                  │
+│  Find: test▏                                                                                     │
+│                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
 │  1 ▲◆ 0 api · server  Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
 │▎ 2 ●  1 api · tests   Bash: cargo test --workspace                 +42 -7 ⑂feat/rate-limit 1m03s │
@@ -181,31 +184,28 @@ match out of all of them:
 │  3 ●  0 web · ui       Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
 │  4 ✓  1 ml · eval        Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│                                                                                                  │
+│  Enter keep  ↑↓ move  F1 keys  esc clear                                                 2 of 4  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear
 ```
 
 The selection stays on its agent while it matches. When the filter drops it,
 it moves to the first match. `esc` clears the filter and closes the field, and
 the selection stays on the agent find took it to. `↵` keeps the filter: the
-field closes, the list stays narrowed and the frame's title names it,
-`/ test · 4 of 13`. Kept, the folds apply again, except the group of the agent
+field closes, the list stays narrowed and the first row names it,
+`Find: test`. Kept, the folds apply again, except the group of the agent
 you picked, which unfolds (as a digit's pick does). `/` edits a kept filter,
 and `esc` on the list clears it before it would close the board. The kept
 filter is written to `board.state`, so the next board opens narrowed.
 
-With no match the field stays, and the list says so, what find reads, and the
-way out. The title reads `0 of 13`, and `↵` still keeps the filter as typed:
+With no match the field stays, and the list says so and what find reads. The count is `0 of 13`,
+and `↵` still keeps the filter as typed:
 
 ```
-│ / terrafrom▏                                                                                     │
-├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│  Find: terrafrom▏                                                                                │
 │                                                                                                  │
-│ no agent matches "terrafrom"                                                                     │
-│                                                                                                  │
-│ find reads the session, name, project, folder, title, state word and last line.                  │
-│                                                                                                  │
-│ ⌫ edits   ^U clears   esc clears                                                                 │
+│  No agent matches "terrafrom".                                                                   │
+│  Find reads the session, name, project, folder, title, state word and last line.                 │
 ```
 
 The tiles (`v`) take no filter: `/` is a list key, and a kept filter waits in
@@ -317,8 +317,7 @@ teammates. `∎` and `◦` are East Asian Width N, one cell everywhere; `■` is
 A tree takes at most 5 lines, the last reading `+N more` when it has more.
 
 Tree lines take only the rows the list leaves empty, and never more than half
-of them, so they never push a row off screen and never make the list scroll:
-`N-M of T` counts them, but a list that does not fit has no room for any. The
+of them, so they never push a row off screen and never make the list scroll. The
 selected agent's tree gets rows first, then the blocked agents', then the rest
 in board order. An agent that gets none keeps its badge. A folded group's trees
 stay shut, only the badges show.
@@ -336,41 +335,40 @@ At 96 columns and over (D1) the list takes the left of the body,
 which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 ```
- board · 6 agents · 3 sessions · 2 needs you · 1 error                                              
-┌ sessions ─────────────────────────────┐┏ ▲◆ api:0 · api · server ━━━━━━━━━━━━━ needs you · 4m12s ┓
-│  ▾ api ─────────────────────── ▲1 ●2  │┃ /src/api · ⑂feat/rate-limit   ◆ review pending          ┃
-│▎ 1 ▲◆ 0 server Do you want to … 4m12s │┃ asked  add a token-bucket rate limiter to the router    ┃
-│  2 ●  1 tests  Bash: ca…rkspace 1m03s◂│┃ said   I added the token-bucket limiter and wired it i… ┃
-│  3 ●  3 migra… Edit src…rate.rs   22s │┃ needs  Do you want to run npm test?                     ┃
-│  ▾ infra ──────────────────────── ✕1  │┃                                                         ┃
-│  4 ✕  0 terra… terraform plan:… 6m02s │┃ ── live · 13 lines ──────────────────────────────────── ┃
-│  ▾ web ─────────────────────── ▲1 ◌1  │┃ ⏺ I added the token-bucket limiter and wired it into t› ┃
-│  5 ▲  2 docs   plan ready: app…   38s │┃                                                         ┃
-│  6 ◌  0 ui     ended                  │┃ ⏺ Bash(npm test -- --runInBand)                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃  Bash command                                           ┃
-│                                       │┃                                                         ┃
-│                                       │┃    npm test -- --runInBand                              ┃
-│                                       │┃    Run the API test suite serially                      ┃
-│                                       │┃                                                         ┃
-│                                       │┃  Do you want to proceed?                                ┃
-│                                       │┃  ❯ 1. Yes                                               ┃
-│                                       │┃    2. Yes, and don't ask again for npm test commands i› ┃
-│                                       │┃    3. No, and tell Claude what to do differently (esc)  ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-│                                       │┃                                                         ┃
-└───────────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
- ↵ jump   a answer   r review   f panel   i info   space fold   / find   x kill   ? keys   q close  
+┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+│  6 agents, 2 needs you, 1 error                                                                  │
+│                                                                                                  │
+│  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │
+│▎ 1 ▲◆ 0 server Do you want to … 4m12s  │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
+│  2 ●  1 tests  Bash: ca…rkspace 1m03s◂ │ asked  add a token-bucket rate limiter to the router    │
+│  3 ●  3 migra… Edit src…rate.rs   22s  │ said   I added the token-bucket limiter and wired it i… │
+│  ▾ infra ──────────────────────── ✕1   │ needs  Do you want to run npm test?                     │
+│  4 ✕  0 terra… terraform plan:… 6m02s  │                                                         │
+│  ▾ web ─────────────────────── ▲1 ◌1   │ ── live · 13 lines ──────────────────────────────────── │
+│  5 ▲  2 docs   plan ready: app…   38s  │ ⏺ I added the token-bucket limiter and wired it into t› │
+│  6 ◌  0 ui     ended                   │                                                         │
+│                                        │ ⏺ Bash(npm test -- --runInBand)                         │
+│                                        │                                                         │
+│                                        │ Bash command                                            │
+│                                        │                                                         │
+│                                        │ npm test -- --runInBand                                 │
+│                                        │ Run the API test suite serially                         │
+│                                        │                                                         │
+│                                        │ Do you want to proceed?                                 │
+│                                        │ ❯ 1. Yes                                                │
+│                                        │ 2. Yes, and don't ask again for npm test commands i›    │
+│                                        │ 3. No, and tell Claude what to do differently (esc)     │
+│                                        │                                                         │
+│                                        │                                                         │
+│                                        │                                                         │
+│                                        │                                                         │
+│                                                                                                  │
+│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The frame is thick, in the needs or error role on a `▲` or `✕` agent and the
-accent otherwise. Its title is the row's glyph and review mark, `session:window`
-and how the pane is named. Its right end holds the state, `needs you` on a `▲`, `ended` on an
+One line parts it from the list. Its first row is the list row's glyph and review mark, `session:window`
+and how the pane is named, cut in the middle. The right end holds the state, `needs you` on a `▲`, `ended` on an
 ended agent, and the age, which an idle agent does not have. Then five rows:
 
 - where it runs: the path and `⑂branch`, then `◆ review pending` or `↵ review
@@ -382,9 +380,8 @@ ended agent, and the age, which an idle agent does not have. Then five rows:
   show reads `—`.
 - a blank row, then the rule `── live · N lines ──`.
 
-The pane shows as many screen rows as the board's height less ten: four for the
-top line, the frame and the footer, and six head rows. The worker captures that
-many.
+The pane shows as many screen rows as the frame leaves the list, less seven for the rows above the
+screen. The worker captures that many.
 
 The rest is the pane's screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
@@ -424,8 +421,7 @@ failed says `capture failed` in the error role, which is a gone pane. A blank
 screen is `live · blank`, and before the first capture of a newly selected
 agent it is `reading the screen …`.
 
-On a header, or under a find with no match, the pane is a plain frame titled
-`no agent selected` that reads `the agent you pick shows here.`
+On a header, or under a find with no match, the pane reads `The agent you pick shows here.`
 
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
 thread, never at 95 columns or under and never on a header. A new selection
@@ -445,7 +441,8 @@ Not built here: the panel docked in the right pane at 164 columns and over
 area, not the terminal's.
 
 ```
- board · 5 agents · 1 needs you
+ 5 agents, 1 needs you
+
 ┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
 │permission: Bash(sudo openvpn --config               4m12s│┃Bash: shellcheck on cockpit.tmux and tests/run.sh      32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log)  │┃While the suite and rig run: shellcheck on the two script…┃
@@ -474,7 +471,8 @@ area, not the terminal's.
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
- ↵ jump   a ask   r review   f panel   i info   ? keys   q close
+
+  Enter jump  a ask  r review  f panel  i info  ? keys  esc close                                              2 of 5
 ```
 
 Tile 1 is blocked: red border and the question in place of the doing line;
@@ -492,8 +490,8 @@ Page 1 is the triage page by construction.
 The grid is `clamp(width / 48, 1, 3)` columns, then `min(cols, n)`. Height picks
 a density: 2 header rows at `h >= 7`, 1 at `h >= 5` (the `said` line drops),
 and below that the grid scrolls by whole tile rows. A tile is never half cut and
-never resizes as you scroll. The header's `1-4 of 5   ▼1` is the indicator, not
-a scrollbar.
+never resizes as you scroll. The key line's `2 of 5` is the selected tile, and no
+scrollbar is drawn.
 
 ## Keys
 
@@ -573,17 +571,16 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
+shrinks. `?` and `esc` always stay. On an agent: `Enter jump`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
-`n p sessions`, `/ find`, `R restart`. With a kept filter, `esc clear filter` comes before
-`? keys`. In the find field the bar is the field's:
-`type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear`, `↑↓ move`
-left out when nothing matches. As it narrows, `type to filter` goes first, then
-`⌫ edit`, `^U clear` and `↑↓ move`, never `↵ keep` or `esc clear`. The footer,
-the `?` help and the floor card are the panel's own, from `chrome`.
+`n p sessions`, `/ find`, `R restart`. With a kept filter, `esc clear filter` stands in place of
+`esc close`. In the find field the bar is the field's:
+`Enter keep  ↑↓ move  F1 keys  esc clear`, `↑↓ move`
+left out when nothing matches. The key line,
+the `?` help and the card of a window that is too small are the panel's own, from `chrome`.
 
 **Extra actions.** `EXTRAS` in `board.rs`, the `// #228:` registry, holds the
 actions beyond the key table: a key, the footer's label, the `?` help row, the
@@ -674,20 +671,19 @@ HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as 
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.
 
-**The confirm.** An entry whose `confirm` gives a question opens one frame, the focus frame,
-over the foot of the list or the tiles: the action and the target in its title,
-`confirm` at its right, the question (`kill pane api:2 · server?`, the pane by its label) and two
+**The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
+the question (`kill pane api:2 · server?`, the pane by its label) and two
 rows, `No, go back` and `Kill api:2 · server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that is still held after it went
 back jumps to no pane. The confirm owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
-close the board. Every other key does nothing, a digit included. For `x`, `m` and `R` (`reads`, #2880) the frame opens at the key press and a
+close the board. Every other key does nothing, a digit included. For `x`, `m` and `R` (`reads`, #2880) the question opens at the key press and a
 thread of its own reads its question, so an account folder whose `.claude.json` gives no answer
-freezes no key. The frame says `checking the accounts ...`, for `x`
+freezes no key. It says `checking the accounts ...`, for `x`
 `checking what runs in the pane ...`, once the read has run 150 ms, and a
 read that lands sooner shows the question with nothing before it. The yes has no row and no hint, and `y`
 does nothing, until the question shows: a `y` typed ahead is dropped, not kept. `n`,
-`esc`, `?`, `q` and `^C` work from the press on. A refusal closes the frame with its note. An
+`esc`, `?`, `q` and `^C` work from the press on. A refusal closes it with its note. An
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
 moved while it was read, switch not sent`. One read of the accounts and one of what runs in
@@ -706,12 +702,11 @@ and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` 
 the pane ...` at once, so a slow read shows that the `y` was taken. If the answer is another one it
 kills nothing and asks again, with `This changed meanwhile:` in front and the no lit.
 
-A question too long for the body is never shown cut: the card says
-`make the window taller to read the whole question; it takes no yes until then`, and `y` does
+A question too long for the body is never shown cut: the board says
+`Make the window taller to read the whole question. It takes no yes until then.`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
 `Enter back   y kill   ↑↓ move   ? keys   esc back`. While it is open a refresh
-updates each row's age and text but no row moves, folds or goes. The list's
-title reads `sessions · held`. If the target's pane goes, the confirm closes
+keeps the rows as they were, so none moves, folds or goes. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
