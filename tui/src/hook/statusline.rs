@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, account_here, clean_option_of, runs_out, tmux_write, warn_line};
+use crate::data::{Allowance, FIVE, Lines, Payer, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -181,37 +181,28 @@ fn next(w: Window, kind: (u64, u64), now: u64) -> Option<String> {
 pub struct Look {
     th: Theme,
     lines: Lines,
-    /// The account the pane bills, with more than one.
-    account: Option<String>,
-    /// Whether the account mod bills the pane to another account than its login (#1817). Nobody knows
-    /// whose limits the payload has then, so the line shows none.
-    billed: bool,
+    /// Whose name the line shows, and its limits only when they are surely the login's.
+    payer: Payer,
 }
 
 impl Look {
     /// The roles the line draws in.
     const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
 
-    /// The options [`Look::from_said`] reads, in its order.
-    const OPTIONS: [&str; 7] = [
-        "@cockpit_icons",
-        "@cockpit_warn_5h",
-        "@cockpit_warn_7d",
-        "@cockpit_cfg",
-        "@cockpit_cfg_unseen",
-        "@cockpit_bill",
-        "@cockpit_pool",
-    ];
+    /// The options [`Look::from_said`] reads first, in its order, before [`Payer::OPTIONS`].
+    const OPTIONS: [&str; 3] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"];
 
     /// The tmux format of what [`Look::from_said`] reads.
     fn ask() -> String {
-        let of = Self::OPTIONS.map(|o| clean_option_of(o) + "\u{1f}").concat();
+        let of = Self::OPTIONS.iter().chain(&Payer::OPTIONS);
+        let of: String = of.map(|o| clean_option_of(o) + "\u{1f}").collect();
         format!("{of}{}", Theme::ask(&Self::ROLES))
     }
 
-    /// The look, and the rest of `said` after its fields.
-    fn from_said(said: &str) -> Option<(Self, &str)> {
-        let [icons, five, week, cfg, unseen, bill, pool, theme, rest] = said.splitn(9, US).collect::<Vec<_>>()[..] else {
+    /// The look for the claude of session `sid`, and the rest of `said` after its fields. `whole` is
+    /// whether tmux printed all of `said`.
+    fn from_said<'a>(said: &'a str, sid: &str, whole: bool) -> Option<(Self, &'a str)> {
+        let [icons, five, week, session, cfg, unseen, bill, pool, theme, rest] = said.splitn(10, US).collect::<Vec<_>>()[..] else {
             return None;
         };
         let look = Look {
@@ -224,15 +215,14 @@ impl Look {
                 five: warn_line(five, WARN_AT.0).ok(),
                 week: warn_line(week, WARN_AT.1).ok(),
             },
-            account: account_here(cfg, unseen, bill, pool),
-            billed: !bill.is_empty(),
+            payer: Payer::of(sid, whole.then_some([session, cfg, unseen, bill, pool])),
         };
         Some((look, rest))
     }
 
-    /// With no tmux to ask, as a worker has none: the shipped lines, and no colour, since nobody says
-    /// whether the terminal is light.
-    pub fn shipped() -> Self {
+    /// With no answer from tmux: the shipped lines, and no colour, since nobody says whether the
+    /// terminal is light. A pane has [`Payer::Unknown`] then. A worker has no pane, and so no bill.
+    pub fn shipped(payer: Payer) -> Self {
         Look {
             th: Theme {
                 g: Glyphs::from_env(),
@@ -242,8 +232,7 @@ impl Look {
                 five: Some(WARN_AT.0),
                 week: Some(WARN_AT.1),
             },
-            account: None,
-            billed: false,
+            payer,
         }
     }
 }
@@ -322,7 +311,8 @@ impl Seen {
             let low = u32::from(pct) >= CONTEXT_FROM;
             put([0, 0, 7], "context", pct, low.then(|| "/compact soon".into()));
         }
-        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| !look.billed);
+        let theirs = matches!(look.payer, Payer::Login(_));
+        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| theirs);
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
         for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
@@ -344,7 +334,7 @@ impl Seen {
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
         let mut parts = self.parts(n, look);
-        let account = look.account.as_deref().unwrap_or_default();
+        let account = look.payer.name().unwrap_or_default();
         // the columns of each with its gap, none for one that is not there
         let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
         let named = if account.is_empty() { 0 } else { 3 + account.width() };
@@ -408,14 +398,15 @@ impl Seen {
     ///
     /// The first call prints what the pane holds before it writes, so a reading that moved is known
     /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
-    /// that differs: the last field is a 1 only a whole read prints (#707).
+    /// that differs: the last field is a 1 only a whole read prints (#707). The payer is known only then too.
     pub fn write(&self, pane: &str) -> (Look, Option<&str>) {
         let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
         if crate::data::replaced() {
-            return (Look::shipped(), None); // the pane's account is the new claude's (#3070)
+            return (Look::shipped(Payer::Unknown), None); // the pane's account is the new claude's (#3070)
         }
-        let (look, said) = Look::from_said(&said).unwrap_or_else(|| (Look::shipped(), ""));
-        let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
+        let (said, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
+        let whole = whole == "1";
+        let (look, held) = Look::from_said(said, &self.sid, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
         let (titled, held) = held.split_once(US).unwrap_or_default();
@@ -423,7 +414,7 @@ impl Seen {
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
         let ours = whose(&self.title, kept(titled, &self.sid)) == Whose::Cockpits;
         let new = if ours || same(&self.title) == same(role) { "" } else { &self.title };
-        if whole == "1" && title != new {
+        if whole && title != new {
             let name = crate::branch::semi_esc(new.to_string());
             match name.is_empty() {
                 true => tmux_write(&["set-option", "-pu", "-t", pane, "@cockpit_title"]),
@@ -479,7 +470,9 @@ mod tests {
     fn the_toolbar_keeps_the_context_at_any_width() {
         let line = |model: &str, says: &str, cols: &str, mark| {
             let p = format!(r#"{{"model":{{"display_name":"{model}"}},{says}}}"#);
-            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(), mark)
+            read(p.as_bytes(), 0)
+                .unwrap()
+                .line(room(Some(cols)), &Look::shipped(Payer::Login(None)), mark)
         };
         let used = |ctx: u8, five: u8| {
             format!(
@@ -545,21 +538,24 @@ mod tests {
         assert_eq!(line("Fable 5.2", says, "35", None), "context █████░░░░░ · Fable 5.2\n");
         assert_eq!(line("Fable 5.2", says, "36", None), "context ███░░░ · Fable 5.2 xhigh\n");
         // the account, and no limit where nobody knows whose it is
-        let on = |cols: &str, billed: bool| {
+        let on = |cols: &str, payer: Payer| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
-            let look = Look {
-                account: Some("work-billing".into()),
-                billed,
-                ..Look::shipped()
-            };
-            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &look, None)
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
         };
         let end = "Fable 5.2 high · work-billing\n";
-        assert_eq!(on("106", false), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
-        assert_eq!(on("106", true), format!("context █████░░░░░ · {end}"));
-        assert_eq!(on("56", false), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
+        let name = "work-billing".to_string();
+        assert_eq!(
+            on("106", Payer::Login(Some(name.clone()))),
+            format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}")
+        );
+        assert_eq!(on("106", Payer::Billed(name.clone())), format!("context █████░░░░░ · {end}"));
+        assert_eq!(on("106", Payer::Unknown), "context █████░░░░░ · Fable 5.2 high\n");
+        assert_eq!(
+            on("56", Payer::Login(Some(name))),
+            "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n"
+        );
         // the dot of the icons, and a worker's marker in its place
-        let mut ascii = Look::shipped();
+        let mut ascii = Look::shipped(Payer::Login(None));
         ascii.th.g = Glyphs::of("ascii");
         let seen = read(br#"{"context_window":{"used_percentage":0},"effort":{"level":"high"}}"#, 0).unwrap();
         assert!(seen.line(99, &ascii, None).ends_with(" . claude high\n"));

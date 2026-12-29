@@ -33,7 +33,9 @@ folders in your home, with nothing to set (#1814):
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
 With two accounts or more, the board names the account on each agent's tile, before its
-allowance, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart.
+allowance, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
+name only where it is sure: none where the tile has a `?`, none until the hooks recorded this very claude, and neither a name nor a limit
+when tmux cut its read of the pane.
 
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
