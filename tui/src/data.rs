@@ -3221,6 +3221,58 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// #3238: who pays for the claude whose status line runs, and so whose limits its payload has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Payer {
+    /// Nobody knows: the pane's record was not read whole, or its bill names no account.
+    Unknown,
+    /// The account the claude is logged in to, whose limits the payload has. It has a name with two
+    /// accounts or more, once the hooks recorded this claude's folder.
+    Login(Option<String>),
+    /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
+    Billed(String),
+}
+
+impl Payer {
+    /// The options [`Payer::of`] reads, in its order.
+    pub(crate) const OPTIONS: [&str; 5] = [
+        "@cockpit_session",
+        "@cockpit_cfg",
+        "@cockpit_cfg_unseen",
+        "@cockpit_bill",
+        "@cockpit_pool",
+    ];
+
+    /// The payer for the claude of session `sid` off `read`, its pane's [`Payer::OPTIONS`], `None` when
+    /// tmux did not give them whole, as a folder or a bill that was cut reads as unset. The name is
+    /// [`account_of`]'s, by the same [`accounts::name_of`] and [`billed`]. Where [`login_of`] asks whether the
+    /// hooks recorded the pane's claude, a status line knows more, its own session: until the
+    /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
+    pub(crate) fn of(sid: &str, read: Option<[&str; 5]>) -> Payer {
+        let Some([session, cfg, unseen, bill, pool]) = read else {
+            return Payer::Unknown;
+        };
+        let mine = crate::board::is_session_id(sid) && session == sid;
+        let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);
+        let login = (mine && listed.len() > 1)
+            .then(|| accounts::name_of(&listed, cfg, cfg_unseen(unseen)))
+            .flatten();
+        if bill.is_empty() {
+            return Payer::Login(login.filter(|n| n != accounts::UNSEEN));
+        }
+        login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
+    }
+
+    /// The account's name, when it is known and there is more than one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Payer::Unknown => None,
+            Payer::Login(n) => n.as_deref(),
+            Payer::Billed(n) => Some(n),
+        }
+    }
+}
+
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir,
 /// so the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a
 /// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and

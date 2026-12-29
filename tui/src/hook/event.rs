@@ -3,7 +3,7 @@
 //! typed (#2119, #2112): the head every event carries, the session, the event's name and the prompt
 //! so far, and one struct per event with the fields its verb reads. A sub verb, `pre-tool`,
 //! `post-tool`, `needs-input` or `notify` picks the struct, and a payload that names another event is a fault
-//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes three events and `error` two, and
+//! ([`HookEvent::agrees`], ruling 4 on #2119). `session` takes four events and `error` two, and
 //! the payload's own name picks the struct ([`named`]): one that names none of them is a fault.
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
@@ -57,6 +57,7 @@ pub enum Body<'a> {
     SessionEnd(SessionEnd<'a>),
     SessionStart(SessionStart<'a>),
     UserPromptSubmit(UserPromptSubmit<'a>),
+    UserPromptExpansion(UserPromptExpansion<'a>),
     CwdChanged(CwdChanged<'a>),
     Notification(Notification<'a>),
 }
@@ -77,6 +78,7 @@ pub enum Event {
     SessionEnd,
     SessionStart,
     UserPromptSubmit,
+    UserPromptExpansion,
     CwdChanged,
     Notification,
 }
@@ -97,6 +99,7 @@ impl Event {
             Event::SessionEnd => "SessionEnd",
             Event::SessionStart => "SessionStart",
             Event::UserPromptSubmit => "UserPromptSubmit",
+            Event::UserPromptExpansion => "UserPromptExpansion",
             Event::CwdChanged => "CwdChanged",
             Event::Notification => "Notification",
         }
@@ -119,6 +122,7 @@ impl Body<'_> {
             Body::SessionEnd(_) => Event::SessionEnd,
             Body::SessionStart(_) => Event::SessionStart,
             Body::UserPromptSubmit(_) => Event::UserPromptSubmit,
+            Body::UserPromptExpansion(_) => Event::UserPromptExpansion,
             Body::CwdChanged(_) => Event::CwdChanged,
             Body::Notification(_) => Event::Notification,
         }
@@ -190,7 +194,7 @@ pub struct PostToolUse<'a> {
     pub tool_response: Option<TaskStopResponse<'a>>,
 }
 
-/// A PostToolUse's `tool_input`: a TaskStop's task id, and the file a file tool wrote, `file_path`
+/// A PostToolUse's `tool_input`: a TaskStop's task id, a Skill's name (#3238), and the file a file tool wrote, `file_path`
 /// or a NotebookEdit's `notebook_path`, each read as [`SessionStart`]'s folder is (#1658).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -201,6 +205,8 @@ pub struct ToolInput<'a> {
     pub file_path: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub notebook_path: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub skill: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -315,6 +321,17 @@ pub struct UserPromptSubmit<'a> {
     pub transcript_path: Option<&'a str>,
     #[serde(skip)]
     pub title: Title,
+}
+
+/// UserPromptExpansion, as `session` reads it: a command the user typed that became a prompt, a skill
+/// or custom command, or a prompt of an MCP server (#3238).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UserPromptExpansion<'a> {
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub expansion_type: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub command_name: Option<&'a str>,
 }
 
 /// `session_title`, the name a session was given inside Claude Code, by `/rename`, `--name` or a
@@ -449,7 +466,12 @@ fn fault(e: serde_json::Error) -> String {
 }
 
 /// The events `session` types, each by its [`Event::name`], in the order its error names them.
-const SESSION: [Event; 3] = [Event::SessionStart, Event::UserPromptSubmit, Event::CwdChanged];
+const SESSION: [Event; 4] = [
+    Event::SessionStart,
+    Event::UserPromptSubmit,
+    Event::UserPromptExpansion,
+    Event::CwdChanged,
+];
 
 /// The events `error` types, PostToolUseFailure and StopFailure, which both run `agent-state error`
 /// (#1331, #2112), in the order its error names them.
@@ -478,6 +500,7 @@ fn named<'a>(m: &Members<'a>, head: &Head<'a>, events: &[Event]) -> Result<Body<
             title: title(m),
             ..typed(m).map_err(fault)?
         }),
+        Some(Event::UserPromptExpansion) => Body::UserPromptExpansion(typed(m).map_err(fault)?),
         Some(Event::CwdChanged) => Body::CwdChanged(typed(m).map_err(fault)?),
         Some(Event::PostToolUseFailure) => Body::PostToolUseFailure(PostToolUseFailure {
             caller: caller(m),

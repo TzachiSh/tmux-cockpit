@@ -33,7 +33,9 @@ folders in your home, with nothing to set (#1814):
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
 With two accounts or more, the board names the account on each agent's tile, before its
-allowance. With one there is none to tell apart.
+allowance, and the toolbar under Claude Code's text box names the pane's (#3238). With one there is none to tell apart. The toolbar shows a
+name only where it is sure: none where the tile has a `?`, none until the hooks recorded this very claude, and neither a name nor a limit
+when tmux cut its read of the pane.
 
 - The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all, so
@@ -184,7 +186,7 @@ starts, so a folder you trust under `main` later does not ask again under the ot
 board sees a claude on that account, or cannot tell (as when tmux cut the pane listing at each of
 three reads), the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
-file, or the write fails. The popup shows why until you press a key. claude starts either way.
+file, or the write fails. The popup shows why until `Esc`, `q` or a tap. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
 When that folder is gone by then, or can't be entered, claude does not start, the window closes,
 and tmux shows `cockpit: claude for <name> did not start: <dir> is gone or can't be entered` until
@@ -216,7 +218,7 @@ It bills the pane to that account, and the mod sends the pane's next model reque
 account's setup-token (see An account's setup-token below), in the same claude and conversation. It
 says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
 account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
-files no reading for any account, as no run has shown whose allowance it reports then.
+files no reading for any account and shows no limit, as no run has shown whose allowance it reports then.
 Each set of the bill goes twice with `-q` in one tmux call, since tmux's format time limit can cut
 an option's name and lose that set (#2774), and the switch then reads the bill back. When tmux does
 not hold what was written, it says `%N is not billed to <b>: tmux holds bill "…", file "…", said

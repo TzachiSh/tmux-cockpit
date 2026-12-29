@@ -20,7 +20,7 @@ use unicode_width::UnicodeWidthStr;
 /// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
 /// anything else can be.
 fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "Enter" | "←→" | "left/right")
+    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "⌫" | "bksp" | "Enter" | "←→" | "left/right")
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
