@@ -1301,6 +1301,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         View::Ask { what, back, scroll } => {
             let text = match what {
                 Asked::Goes(text) | Asked::Lines { text, .. } => text.clone(),
+                Asked::Words => app.draft.clone(),
                 Asked::Refused { .. } | Asked::Anyway { .. } => app.held(back),
             };
             if let Asked::Refused { lines, .. } = what {
@@ -1426,6 +1427,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             Asked::Lines { send: true, .. } => return Some(format!("Send it {rule} to {}?", app.cap.cmd)),
             Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
             Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
+            Asked::Words => return Some(format!("Your words {rule} not used yet")),
         },
         View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),

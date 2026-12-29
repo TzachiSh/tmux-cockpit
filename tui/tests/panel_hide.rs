@@ -304,18 +304,21 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
         draft_left(&a, "my words");
     }
     let (mut b, mut e) = (result(), answer());
-    // each asks for itself: the warning for one act is no yes to the next
-    let asks = |a: &mut App, by: &str, press: &mut dyn FnMut(&mut App)| {
+    // Enter on the question, and Esc, are no yes
+    let asks = |a: &mut App, press: &mut dyn FnMut(&mut App)| {
+        let was = a.view.clone();
+        for no in [KeyCode::Enter, KeyCode::Esc] {
+            press(a);
+            assert!(matches!(a.view, View::Ask { what: Asked::Words, .. }), "{:?}", a.view);
+            key(a, no);
+            assert_eq!((a.draft.as_str(), a.quit, &a.view), ("my words", false, &was));
+        }
         press(a);
-        assert_eq!((a.draft.as_str(), a.quit), ("my words", false), "{by}");
-        let want = format!("{by} again goes on");
-        assert!(note(a).is_some_and(|n| n.ends_with(&want)), "{by}: {:?}", a.again());
     };
-    asks(&mut e, "c", &mut |a| key(a, KeyCode::Char('c')));
-    key(&mut e, KeyCode::Char('c'));
-    asks(&mut b, "Enter", &mut |a| act(a, Do::Edit));
-    key(&mut b, KeyCode::Enter);
-    for a in [&b, &e] {
+    asks(&mut e, &mut |a| key(a, KeyCode::Char('c')));
+    asks(&mut b, &mut |a| act(a, Do::Edit));
+    for a in [&mut b, &mut e] {
+        act(a, Do::Yes);
         assert_eq!((a.draft.as_str(), &a.view), ("theirs", &View::Compose));
     }
     let mut w = replied("my words", "<text>theirs</text>");
@@ -327,7 +330,7 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     act(&mut w, Do::Ask);
     key(&mut w, KeyCode::Char('1'));
     w.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
-    asks(&mut w, "c", &mut |a| key(a, KeyCode::Char('c')));
+    asks(&mut w, &mut |a| key(a, KeyCode::Char('c')));
 }
 
 #[test]
@@ -838,9 +841,9 @@ fn a_template_is_filled_in_for_another_project() {
     open(&mut a, Do::Templates);
     act(&mut a, Do::Edit);
     assert!(
-        note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
+        matches!(a.view, View::Ask { what: Asked::Words, .. }) && a.draft == filled,
         "{:?}",
-        note(&a)
+        a.view
     );
     // while the answers go to the pane, a draft typed in Compose waits for the next panel
     key(&mut a, KeyCode::Esc);

@@ -329,6 +329,8 @@ pub enum Asked {
     },
     /// The second question of a refused send, over the first.
     Anyway { verb: &'static str, risk: String },
+    /// A text would take the place of words in the box that it was not made from (#2900).
+    Words,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -965,6 +967,13 @@ impl App {
                 if !self.stays_closed(&back) {
                     self.keep_steps(&back, verb);
                     self.refused_out("anyway", back);
+                }
+            }
+            Asked::Words => {
+                self.view = *back;
+                match self.view {
+                    View::Answer { scroll } => self.prefill(scroll),
+                    _ => self.edit_here(self.acted(&self.view)),
                 }
             }
         }
@@ -1634,11 +1643,9 @@ impl App {
             Press::Spent => return,
             Press::Free => None,
         };
-        let warned = match yes {
-            Some(About::Draft(_)) => true,
-            Some(about) => return self.go_on(about),
-            None => false,
-        };
+        if let Some(about) = yes {
+            return self.go_on(about);
+        }
         if let Some(top) = self.help.take() {
             self.help = self.scrolled(k.code, top);
             return;
@@ -1674,9 +1681,6 @@ impl App {
         // `?` is text in a box, so F1 opens the overlay everywhere
         if k.code == KeyCode::F(1) || (!boxed && k.code == KeyCode::Char('?')) {
             self.help = Some(0);
-            return;
-        }
-        if self.loses_draft(k.code, warned) {
             return;
         }
         // the views that own text are moved out, never cloned: each handler puts its view back
@@ -1721,10 +1725,9 @@ impl App {
         }
     }
 
-    /// A yes to what was asked, but for a draft's, whose key does what it always does.
+    /// A yes to what was asked.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
                 self.view = View::Compose;
@@ -1907,6 +1910,7 @@ impl App {
             }
             Asked::Anyway { verb: "send", risk } => format!("{risk} Send it all the same?"),
             Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
+            Asked::Words => "Your words in the box are not in this text. Put it in their place?".into(),
         })
     }
 
@@ -2687,25 +2691,6 @@ impl App {
         }
     }
 
-    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where words that it was
-    /// not made from are, so the first press only says so and the second, `warned`, goes
-    /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
-    fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
-        let (drops, name) = match (&self.view, c) {
-            (_, KeyCode::Enter) => (self.act_lit() == Some(Do::Edit), "Enter"),
-            (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
-            _ => return false,
-        };
-        if !drops || warned || !self.other_words() {
-            return false;
-        }
-        self.ask_first(
-            About::Draft(c),
-            format!("your words in the box would be lost: {name} again goes on"),
-        );
-        true
-    }
-
     /// The selected entry in the view it was first shown in. A run left by a cancelled
     /// call goes: Write it again would ask it, and an insert would count its refs as sent. Its request
     /// is still Compose's draft.
@@ -3143,6 +3128,7 @@ impl App {
                     what: Asked::Refused { .. },
                     ..
                 } => ("Go back", "Your text is kept. Nothing is sent.".into()),
+                View::Ask { what: Asked::Words, .. } => ("No, go back", "Your words stay in the box.".into()),
                 _ => ("No, go back", "Nothing is sent.".into()),
             },
             Do::Yes => match view {
@@ -3166,6 +3152,7 @@ impl App {
                     what: Asked::Anyway { verb: "send", .. },
                     ..
                 } => ("Yes, send it", "Puts the text in the pane and presses Enter.".into()),
+                View::Ask { what: Asked::Words, .. } => ("Yes, use this text", "Your words in the box are gone then.".into()),
                 _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
             },
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
@@ -3541,6 +3528,7 @@ impl App {
                     back: Box::new(self.view.clone()),
                 }
             }
+            Do::Edit if self.other_words() => self.asks_now(Asked::Words, self.view.clone()),
             Do::Edit => self.edit_here(text),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
@@ -4886,6 +4874,9 @@ impl App {
                     cur: 0,
                     back,
                 };
+            }
+            KeyCode::Char('c') if self.answer_drafts() && self.other_words() => {
+                self.asks_now(Asked::Words, View::Answer { scroll });
             }
             KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
             KeyCode::Char('i' | 's') => {

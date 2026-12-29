@@ -114,7 +114,7 @@ file and the answer to a private temp file for the paste.
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
-- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
+- `esc` on an Explain's answer asks first, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
@@ -129,6 +129,8 @@ shows the text with the question under it:
   is bracketed only when the program asked for that.
 - **Your own words with [file references](#the-prompt-basket), and the prompt from an answer.** You see the whole text, with
   "Put in pane" lit and "Send now" beside it.
+- **Another text in place of your words.** "Edit it here", or `c` on an answer, asks when the box holds words
+  that the text was not made from.
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
 The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
@@ -252,8 +254,7 @@ entry written before the panel kept the window's name shows its project alone.
 - When you put or send it, the words in the box are
   [kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
   changed nothing.
-- Editing it can lose words in the box. The first `Enter` then says so, and `Enter` again goes on.
-  Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
+- Editing it can lose words in the box, so it [asks first](#before-a-text-goes-to-the-pane). It is the same on any result or steps, and for `c` on an answer. A text
   that this panel wrote from those very words does not ask. A filled [template](#templates) that
   "Edit it here" put in the box counts as your words when you typed an answer in it.
 - `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
