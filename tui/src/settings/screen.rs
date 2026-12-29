@@ -1035,9 +1035,13 @@ impl Screen {
     /// Makes the rows anew, after the search or an open group changed.
     fn list(&mut self) {
         self.nodes = if self.pick.query.is_empty() { self.tree() } else { self.found() };
-        let row = |i: usize| Row {
-            key: i.to_string().into_bytes(),
-            text: String::new(),
+        // what stands there, as `Pick` takes no tap on rows that have just become others
+        let row = |i: usize| {
+            let (around, own) = self.place(i);
+            Row {
+                key: format!("{around}\n{own}").into_bytes(),
+                text: String::new(),
+            }
         };
         self.pick.rows = (0..self.nodes.len()).map(row).collect();
         self.pick.shown = (0..self.nodes.len()).collect();
@@ -1191,23 +1195,19 @@ impl Screen {
             }
             (_, Some(Node::Part(i, _))) => {
                 let p = &self.parts[i];
-                let mut out = many(p.about, w, "", value);
                 // what a button does needs no command to run by hand
                 let right = Some(&p.right).filter(|r| p.fix.is_none() && !r.is_empty());
                 let now = right.map_or(p.now.clone(), |r| format!("{}: {r}", p.now));
-                out.extend(match is_wrong(p) {
-                    true => fact(th, "Now", &format!("! {now}."), w, needs),
-                    false => fact(th, "Now", &now, w, value),
-                });
-                return out;
+                let about = many(p.about, w, "", value);
+                return match is_wrong(p) {
+                    // first, as a small screen cuts the end
+                    true => [fact(th, "Now", &format!("! {now}."), w, needs), about].concat(),
+                    false => [about, fact(th, "Now", &now, w, value)].concat(),
+                };
             }
             _ => return vec![],
         };
         let mut out = many(e.about, w, "", value);
-        if matches!(self.view, View::Words(..) | View::Both(_)) {
-            // what stands under it has the value of now and the default
-            return out;
-        }
         let own = !e.option.is_empty() && !e.changed;
         let was: Vec<&str> = own
             .then_some("the default")
@@ -1220,13 +1220,19 @@ impl Screen {
         } else {
             format!(" ({})", was.join(", "))
         };
+        // what stands under it has the value of now and the default
+        let words = matches!(self.view, View::Words(..) | View::Both(_));
         match self.wrong(e) {
             // first, as a small screen cuts the end
             Some(f) => {
                 let now = format!("! {}{was}. It {}: {}.", e.now, f.wrong, f.right);
                 out.splice(0..0, fact(th, "Now", &now, w, needs));
             }
+            None if words => {}
             None => out.extend(fact(th, "Now", &format!("{}{was}", e.now), w, value)),
+        }
+        if words {
+            return out;
         }
         let all = !self.view.under_list();
         if let Some(s) = e.setting {
@@ -1885,6 +1891,7 @@ fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
         ("tab", "the next button"),
         ("Enter", "does what the lit button says"),
         ("click, wheel", "choose a row, open or close a group / scroll"),
+        ("click again", "change the setting, or read all on it"),
         ("esc", "back, or close"),
     ]
 }
