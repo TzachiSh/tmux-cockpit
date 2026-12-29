@@ -41,8 +41,8 @@
 # Options: a | b" or "user: <answer>" line each, oldest first: the case is then
 # its next call, with one question fewer left for each one asked.
 # A repo body is the <repo> block the panel sends for a window in a git repo
-# (capture.rs repo_state_within): branch, root, status, recent commits, diff --stat
-# and the screen's paths, each section's lines indented by two.
+# (capture.rs repo_state_within): branch, upstream, root, checkout, status, recent commits,
+# diff --stat and the screen's paths, each section's lines indented by two.
 #
 # Label rule (#503): ask when the possible readings lead to different work, or
 # when the reply would otherwise guess something only the owner knows: their
@@ -87,6 +87,7 @@ api-gateway  billing-api  docs  web
 branch: main
 upstream: origin/main
 root: /home/u/projects/shop
+checkout: main
 status: clean
 recent commits:
   2f8a1c9 billing-api: invoice export
@@ -110,6 +111,7 @@ $ git branch
 branch: main
 upstream: origin/main
 root: /home/u/projects/web
+checkout: main
 status: clean
 recent commits:
   6d0e2b1 Merge pull request #57 from u/feature/nav
@@ -131,6 +133,7 @@ api.log  api.log.1  api.log.2  worker.log
 branch: main
 upstream: origin/main
 root: /home/u/projects/api
+checkout: main
 status:
    M src/log.py
 recent commits:
@@ -173,6 +176,7 @@ Globex        2026-10-07   80.50
 branch: main
 upstream: origin/main
 root: /home/u/projects/reports
+checkout: main
 status: clean
 recent commits:
   3e1f0a2 report: group rows by customer
@@ -195,6 +199,7 @@ note: no symptom detail and nothing on screen: which customers, expected vs actu
 branch: main
 upstream: origin/main
 root: /home/u/projects/billing
+checkout: main
 status:
   ?? notes.txt
 recent commits:
@@ -290,6 +295,7 @@ deploy-prod      deploy to production
 branch: main
 upstream: origin/main [ahead 1]
 root: /home/u/projects/web
+checkout: main
 status: clean
 recent commits:
   b1e4a07 home: new hero image
@@ -335,6 +341,7 @@ $ gh pr list --author @me
 branch: main
 upstream: origin/main
 root: /home/u/projects/web
+checkout: main
 status: clean
 recent commits:
   0a7d5e2 Merge pull request #85 from u/feat/search
@@ -638,6 +645,7 @@ test result: FAILED. 41 passed; 1 failed
 --- repo
 branch: feat/negatives
 root: /home/u/projects/calc
+checkout: main
 status: clean
 recent commits:
   9f3c2a1 parser: accept a leading minus
@@ -660,6 +668,7 @@ note: #503 (card 6), was write: "my changes" are the branch and its changed file
 branch: feat/cart-discounts
 upstream: origin/feat/cart-discounts [ahead 2]
 root: /home/u/projects/shop
+checkout: main
 status:
    M shop/cart.py
    M tests/test_cart.py
@@ -687,6 +696,7 @@ Tests: 18 passed, 18 total
 branch: main
 upstream: origin/main
 root: /home/u/projects/site
+checkout: main
 status:
    M src/text/slugify.ts
 recent commits:
@@ -712,6 +722,7 @@ decode/1k    time: [41.2 µs 41.5 µs 41.9 µs]
 branch: feat/simd-decode
 upstream: origin/feat/simd-decode [ahead 3]
 root: /home/u/projects/engine
+checkout: main
 status:
    M src/decode.rs
 recent commits:
@@ -736,6 +747,7 @@ note: the branch and files are in the repo block; what the review should weigh m
 branch: feat/sso
 upstream: origin/feat/sso [ahead 4]
 root: /home/u/projects/auth
+checkout: main
 status: clean
 recent commits:
   c41d0e2 sso: map groups to roles
@@ -789,6 +801,7 @@ api-gateway  billing-api  docs  web
 branch: main
 upstream: origin/main
 root: /home/u/projects/shop
+checkout: main
 status: clean
 recent commits:
   2f8a1c9 billing-api: invoice export
@@ -975,6 +988,7 @@ $ grep -n '"test' package.json
 --- repo
 branch: fix/discount-rounding
 root: /home/u/projects/shop
+checkout: main
 status:
    M src/cart/discount.ts
 recent commits:
@@ -1038,6 +1052,7 @@ $ pytest -q
 --- repo
 branch: feat/price-parse
 root: /home/u/projects/shop
+checkout: main
 status:
    M shop/prices.py
 recent commits:
@@ -1119,6 +1134,7 @@ cart  checkout  payments  pricing  orders  settings.py
 branch: main
 upstream: origin/main
 root: /home/u/projects/shop
+checkout: main
 status: clean
 recent commits:
   8c1e2d0 checkout: stripe payment intents
@@ -1144,6 +1160,7 @@ api  components  navigation  screens  store  App.tsx
 branch: main
 upstream: origin/main
 root: /home/u/projects/field-app
+checkout: main
 status: clean
 recent commits:
   2b9d4e1 screens: job detail photos
@@ -1246,6 +1263,7 @@ cmd  go.mod  internal  migrations  web
 branch: main
 upstream: origin/main
 root: /home/u/work/clinic-booking
+checkout: main
 status: clean
 recent commits:
   7c1d2ea internal/booking: cancel by slot id
@@ -1268,6 +1286,7 @@ ingest  notebooks  pyproject.toml  tests
 branch: main
 upstream: origin/main
 root: /home/u/work/plant-telemetry
+checkout: main
 status: clean
 recent commits:
   1d4e9b0 ingest: parquet writer
@@ -1295,6 +1314,7 @@ nightly.sql.gz
 branch: main
 upstream: origin/main
 root: /home/u/work/ledger-api
+checkout: main
 status: clean
 recent commits:
   e5f20c8 migrations: 0041 split accounts
