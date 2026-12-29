@@ -1473,8 +1473,10 @@ pub struct Window {
 /// already past, is not the window's now, so it shows nothing (#1600).
 pub const RESET_MAX: u64 = 7 * 86400 + 3600;
 
-/// The weekly window's length (#1602).
-const WEEK: u64 = 7 * 86400;
+/// The weekly window's length, and its first part, in which it never runs ahead (#1602).
+pub(crate) const WEEK: (u64, u64) = (7 * 86400, 86400);
+/// The same of the 5-hour window (#3238).
+pub(crate) const FIVE: (u64, u64) = (5 * 3600, 1800);
 
 /// #1602: per window, the share left, in whole percent, at or under which the window takes the
 /// warning colour. `None`: that window has no line, as its option was refused or no read of it
@@ -1522,7 +1524,7 @@ impl Allowance {
             age,
             five,
             week,
-            ahead: week.is_some_and(|w| ahead(w, age)),
+            ahead: week.is_some_and(|w| runs_out(w, age, WEEK).is_some()),
         };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
@@ -1550,13 +1552,14 @@ pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
     Some((num(at)?, [window(u5, r5)?, window(u7, r7)?]))
 }
 
-/// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a weekly window runs ahead when
-/// its used share is 15 points or more over the share of the week gone since its reset, and
-/// never in the first 24 hours after that reset. The week gone is the reading's, `age` seconds
-/// before the fetch, as pace.py measures at its snapshot.
-fn ahead(w: Window, age: u64) -> bool {
-    let gone = WEEK.saturating_sub(w.left.saturating_add(age));
-    gone >= 86400 && u64::from(w.used) * WEEK >= 15 * WEEK + 100 * gone
+/// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a window runs ahead when its used
+/// share is 15 points or more over the share of its time gone, and never in its first part, the
+/// `quiet` seconds of `span`. The time gone is the reading's, `age` seconds before the fetch, as
+/// pace.py measures at its snapshot. Gives the seconds from the reading until it is used up at that pace.
+pub(crate) fn runs_out(w: Window, age: u64, (span, quiet): (u64, u64)) -> Option<u64> {
+    let gone = span.saturating_sub(w.left.saturating_add(age));
+    let used = u64::from(w.used);
+    (gone >= quiet && used * span >= 15 * span + 100 * gone).then(|| gone * 100u64.saturating_sub(used) / used)
 }
 
 /// #1602: a warning line's option as the board reads it: unset is `default`, anything else a

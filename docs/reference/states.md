@@ -204,7 +204,12 @@ cells to 6, then a model's name that does not fit is cut in the middle, if 24 co
 
 The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
 `@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
-`@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit used up is in `@thm_needs`. On a narrow pane a low
+`@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit that runs ahead of its
+pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, and the day alone for the week, as one point of its
+share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_out` in `tui/src/data.rs`): 15 points or more over the
+share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The board and the
+accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
+After the model comes the thinking level, `effort.level`, when it is not `medium`. A limit used up is in `@thm_needs`. On a narrow pane a low
 limit stays longer than one that is not. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
 them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
 less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux

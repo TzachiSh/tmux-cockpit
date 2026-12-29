@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, Lines, ROLE, WARN_AT, tmux_write, warn_line};
+use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, runs_out, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -33,6 +33,8 @@ pub struct Seen {
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
     sid: String,
     model: String,
+    /// The thinking level, empty for the usual one, "medium", and for a model without levels.
+    effort: String,
 }
 
 /// `v`'s field `key`. A null has null fields, and any other value that is no object is bad input.
@@ -67,6 +69,11 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         now,
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
+        effort: v["effort"]["level"]
+            .as_str()
+            .filter(|l| *l != "medium" && l.bytes().all(|c| c.is_ascii_lowercase()))
+            .unwrap_or_default()
+            .into(),
         model: if model.is_empty() { "claude".into() } else { model },
     })
 }
@@ -133,8 +140,8 @@ fn cells(used: u8, n: usize) -> usize {
     }
 }
 
-/// The local time of unix second `at`, with its day where that is not the day of `now`.
-fn clock(at: u64, now: u64) -> Option<String> {
+/// The local day and time of unix second `at`. No day where that is the day of `now`.
+fn clock(at: u64, now: u64) -> Option<(Option<&'static str>, String)> {
     let local = |s: u64| {
         let s = libc::time_t::try_from(s).ok()?;
         // SAFETY: both pointers are to values of this frame, and tm is a plain struct of numbers
@@ -145,12 +152,27 @@ fn clock(at: u64, now: u64) -> Option<String> {
         }
     };
     let (tm, today) = (local(at)?, local(now)?);
-    let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-    if (tm.tm_year, tm.tm_yday) == (today.tm_year, today.tm_yday) {
-        return Some(time);
-    }
     let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].get(usize::try_from(tm.tm_wday).ok()?)?;
-    Some(format!("{day} {time}"))
+    let other = (tm.tm_year, tm.tm_yday) != (today.tm_year, today.tm_yday);
+    Some((other.then_some(*day), format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)))
+}
+
+/// What comes next for the window `w` of `kind` that is low or runs ahead of its pace, read at `now`,
+/// or None for one that is neither. The day alone for a week that runs out: a point of its share
+/// moves the guess by hours.
+fn next(w: Window, kind: (u64, u64), now: u64) -> Option<String> {
+    let said = |at| match clock(at, now)? {
+        (Some(day), time) => Some(format!("{day} {time}")),
+        (None, time) => Some(time),
+    };
+    let out = runs_out(w, 0, kind).filter(|_| w.used < 100).map(|s| now + s);
+    let words = match out {
+        Some(at) if kind == WEEK => clock(at, now).map(|(day, _)| format!("runs out {}", day.unwrap_or("today"))),
+        Some(at) => said(at).map(|t| format!("runs out {t}")),
+        None if w.warn || w.used == 100 => said(now + w.left).map(|t| format!("resets {t}")),
+        None => return None,
+    };
+    Some(words.unwrap_or_default())
 }
 
 /// How the line looks, as the options of the pane's server say.
@@ -241,7 +263,7 @@ impl Seen {
     fn parts(&self, n: usize, look: &Look) -> Vec<Part> {
         let (th, g) = (&look.th, &look.th.g);
         let mut parts = vec![];
-        let mut put = |rank: [u8; 3], name: &str, used: u8, low: Option<(Color, Option<String>)>| {
+        let mut put = |rank: [u8; 3], name: &str, used: u8, low: Option<(Color, String)>| {
             let on = cells(used, n);
             let off = if g.ascii { g.bar_track } else { "░" };
             let (full, free) = (g.eighths[8].repeat(on), off.repeat(n - on));
@@ -259,7 +281,7 @@ impl Seen {
                 gap: " · ",
                 text,
             });
-            if let Some(next) = next {
+            if !next.is_empty() {
                 parts.push(Part {
                     rank: rank[2],
                     gap: " ",
@@ -269,21 +291,20 @@ impl Seen {
         };
         if let Some(pct) = self.pct {
             let low = u32::from(pct) >= CONTEXT_FROM;
-            put([0, 0, 7], "context", pct, low.then(|| (th.error, Some("/compact soon".into()))));
+            put([0, 0, 7], "context", pct, low.then(|| (th.error, "/compact soon".into())));
         }
         let open = Allowance::parse(&self.rl, self.now, look.lines);
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
-        for (rank, name, w) in [([1, 3, 5], "5h", five), ([2, 4, 6], "7d", week)] {
+        for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
             let c = if w.used == 100 { th.needs } else { th.error };
-            let next = || clock(self.now + w.left, self.now).map(|t| format!("resets {t}"));
-            put(rank, name, w.used, (w.warn || w.used == 100).then(|| (c, next())));
+            put(rank, name, w.used, next(w, kind, self.now).map(|n| (c, n)));
         }
         parts
     }
 
-    /// The line in `w` columns: [`Seen::parts`], then the model. Where not all fits, the bars are short
-    /// and the parts come in by rank until one does not fit. The model is the last, and its name is
+    /// The line in `w` columns: [`Seen::parts`], then the model and its thinking level. Where not all fits, the bars are short
+    /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The first part stays at any width. A worker's
     /// marker `mark` is the first `·`, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
@@ -296,7 +317,8 @@ impl Seen {
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
         let mut parts = self.parts(BAR[0], look);
-        if self.model.width() > free(&parts) {
+        let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
+        if self.model.width() + level > free(&parts) {
             parts = self.parts(BAR[1], look);
         }
         let mut kept = true;
@@ -308,6 +330,10 @@ impl Seen {
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
             parts.push(model(look.th.g.trunc_middle(&self.model, left)));
+            if level > 0 && self.model.width() + level <= left {
+                let text = vec![(self.effort.clone(), Color::Reset)];
+                parts.push(Part { rank: 9, gap: " ", text });
+            }
         }
         let mut line = String::new();
         for (i, p) in parts.iter().enumerate() {
@@ -447,10 +473,22 @@ mod tests {
             "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
         );
         // the week at 98% is under its line of 3% left
-        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", clock(60, 0).unwrap());
+        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", clock(60, 0).unwrap().1);
         assert_eq!(line("Fable 5.2", &week.replace(":18", ":98"), "106", None), low + " · Fable 5.2\n");
         let full = line("Fable 5.2", r#""context_window":{"used_percentage":80}"#, "106", None);
         assert_eq!(full, "⚠ context ████████░░ /compact soon · Fable 5.2\n");
+        // two hours into the 5 and two days into the week, 15 points too fast and a little less
+        let pace = |five: u8, week: u8| {
+            let says = used(52, five).replace(":18", &format!(":{week}"));
+            let says = says.replacen(":60", ":10800", 1).replacen(":60}", ":432000}", 1);
+            line("Fable 5.2", &(says + r#","effort":{"level":"high"}"#), "209", None)
+        };
+        let at = |s: u64| clock(s, 0).unwrap();
+        let (out, day) = (at(7200 * 45 / 55).1, at(172800 * 55 / 45).0.unwrap());
+        let fast = format!("⚠ 5h ██████░░░░ runs out {out} · ⚠ 7d █████░░░░░ runs out {day}");
+        assert_eq!(pace(55, 45), format!("context █████░░░░░ · {fast} · Fable 5.2 high\n"));
+        let calm = "context █████░░░░░ · 5h █████░░░░░ · 7d ████░░░░░░ · Fable 5.2 high\n";
+        assert_eq!(pace(54, 43), calm);
         // the red of a used up limit is the nearest of the 256, not Claude Code's pink
         assert_eq!(near(Theme::fixed().needs), Some(203));
     }
