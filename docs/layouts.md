@@ -53,7 +53,8 @@ be a session id, and the name the picker showed must still be the session's live
 name, so a kill never lands on a session renamed or replaced since the screen was
 drawn. A refusal says why with a `✕`.
 
-**Touch.** A click selects a row and a click on the selected row switches. There
+**Touch.** A click selects a row and a click on the selected row switches. A click on a hint of the key line is
+its key, so `^X kill` asks and a second one on `^X kill it` kills. There
 is no separate touch layout. Below 100 client columns the popup is full width. `set -g @cockpit_icons
 ascii` swaps the glyphs for `! x * + .` where a terminal draws them at the wrong
 width.
@@ -1127,7 +1128,7 @@ the board's `L` in the board's own popup.
   follows, under `–– last restore, <age> ago ––`. A report whose time cannot be read is a note
   in the header. Each line wraps to the preview's width, its continued parts indented, so a
   failed pane's reason is never cut.
-- **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
+- **Keys.** ↵, or a second click on the selected row (`Pick::tap`, the sessions
   picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
   else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
   then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
