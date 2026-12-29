@@ -2,9 +2,10 @@
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
 use super::app::{
-    App, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
+    App, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
 };
 use super::envelope::{Flow, OutType};
+use super::input::Input;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::Form;
@@ -171,6 +172,8 @@ struct Body {
     count: bool,
     /// A cut-off body ends in "… N more lines".
     more: bool,
+    /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
+    gives: usize,
     /// Line ranges a tap selects or picks, in tablet mode.
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
@@ -226,6 +229,18 @@ fn read(app: &App, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
         *kept = (w, text.into(), wrap(&text.replace('\t', "    "), w));
     }
     kept.2.iter().map(|l| styled(l.clone(), st)).collect()
+}
+
+/// The person's words over a wait or a failure, the end of a long text only counted: what the screen
+/// says of the call stays on it.
+fn own(app: &App, g: &Glyphs, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    let mut lines = read(app, text, w, st);
+    if lines.len() > 6 {
+        let n = lines.len() - 5;
+        lines.truncate(5);
+        lines.push(styled(format!("  {} {n} more lines", g.ellipsis), st));
+    }
+    lines
 }
 
 /// [`many`] for text that may hold fenced code (#282): the rows are the same,
@@ -686,7 +701,6 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
 
 /// `tall` boxes the tappable entries, three rows each, for tablet mode.
 fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> Body {
-    let star = th.g.star;
     let g = &th.g;
     let meta = Style::new().fg(th.meta);
     let label = Style::new().fg(th.label);
@@ -704,6 +718,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         footer: vec![],
         count: false,
         more: false,
+        gives: 0,
         taps: vec![],
         cells: vec![],
         big: vec![],
@@ -771,56 +786,40 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             ));
             b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
-        View::Busy if app.asks_reuse() => {
-            b.head.push(plain(""));
-            if let Some(r) = &app.reuse {
-                b.lines = read(app, &r.text, w, value);
-            }
-            // the wait's line stays on screen under a long text
-            if b.lines.len() > 6 {
-                let n = b.lines.len() - 5;
-                b.lines.truncate(5);
-                b.lines.push(styled(format!("  {} {n} more lines", g.ellipsis), meta));
-            }
-            b.lines.push(plain(""));
-            let spin = g.spin[(tick as usize) % g.spin.len()];
-            let secs = (tick / 10, app.timeout.as_secs());
-            let what = format!(
-                "{spin} {} reads your text, {} s. It stops by itself at {} s.",
-                app.reuse_model(),
-                secs.0,
-                secs.1
-            );
-            b.lines.extend(many(&what, w, "", Style::new().fg(th.running)));
-            b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
-            b.footer = pills(&[help, ("esc", "cancel")]);
-        }
         View::Busy => {
-            let frames = g.spin;
-            let (model, why) = run.map_or(("", ""), |r| (r.model.as_str(), r.why.as_str()));
-            let (what, flow) = match run.map(|r| &r.flow) {
-                Some(f @ Flow::Write { out, .. }) if app.explores(f) => (
-                    "reading the folder, then writing",
-                    format!("to write {}, explore first", what(*out)),
-                ),
-                Some(Flow::Write { out, .. }) => ("writing", format!("to write {}", what(*out))),
-                Some(Flow::Fix { .. }) => ("fixing the spelling", "fix spelling".into()),
-                Some(Flow::Ask(a)) => ("reading the code", format!("ask about {}", a.at)),
-                Some(f @ Flow::Explain) if app.explores(f) => ("reading the folder", "explain".into()),
-                _ => ("reading the screen", "explain".into()),
+            let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
+            let (model, words) = match (reuse, run) {
+                (Some(r), _) => (app.reuse_model(), r.text.as_str()),
+                (_, r) => r.map_or_else(Default::default, |r| (r.model.clone(), r.words())),
             };
-            let spin = frames[(tick as usize) % frames.len()];
-            b.lines.extend(many(
-                &format!("{spin} {what} {d} {model} {d} {}s", tick / 10),
-                w,
-                "",
-                Style::new().fg(th.running),
-            ));
+            b.lines = own(app, g, words, w, value);
+            b.gives = b.lines.len();
+            b.lines.push(plain(""));
+            let does = match run.map(|r| &r.flow) {
+                _ if reuse.is_some() => "reading your text",
+                Some(f @ Flow::Write { .. }) if app.explores(f) => "reading the folder, then writing",
+                Some(Flow::Write { .. }) => "writing",
+                Some(Flow::Fix { .. }) => "fixing the spelling",
+                Some(Flow::Ask(_)) => "reading the code",
+                Some(f @ Flow::Explain) if app.explores(f) => "reading the folder",
+                _ => "reading the screen",
+            };
+            let spin = g.spin[(tick as usize) % g.spin.len()];
+            let mut line = format!("{spin} {model} is {does}, {} s.", tick / 10);
+            if !app.timeout.is_zero() {
+                line.push_str(&format!(" It stops by itself at {} s.", app.timeout.as_secs()));
+            }
+            b.lines.extend(many(&line, w, "", Style::new().fg(th.running)));
+            b.more = true;
+            b.footer = pills(&[help, ("esc", "cancel")]);
+            if reuse.is_some() {
+                b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
+                return b;
+            }
             // one row, however long the model's argument is: the tool's name and the path's end stay
             if let Some(now) = app.busy_now() {
                 b.lines.push(styled(g.trunc_middle(&now, w), meta));
             }
-            b.lines.push(plain(""));
             // split as the envelope counted it (#964): a write's path is the screen's (#937),
             // and only a write sends the repo block. An Ask sends its code, never the
             // screen (#965): the envelope counts the code's keys where a write's block goes.
@@ -848,38 +847,30 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     format!("screen {} lines, {screen} hidden{talk}{block}", app.screen_lines())
                 }
             };
-            let sent = format!("sent: {sent} {d} {flow}");
-            b.lines.extend(many(&sent, w, "", meta));
-            b.lines.extend(many(&format!("model {model}: {why}"), w, "", meta));
-            if !app.timeout.is_zero() {
-                b.lines.push(styled(format!("times out at {} s", app.timeout.as_secs()), meta));
-            }
-            // tick is tenths of a second, so 300 is 30 s
-            if tick >= 300 {
-                b.lines
-                    .push(styled(format!("still working{}", th.g.ellipsis), Style::new().fg(th.needs)));
-            }
-            b.more = true;
-            b.footer = pills(&[help, ("esc", "cancel")]);
+            b.lines.extend(many(&format!("Sent: {sent}."), w, "", meta));
         }
         View::Question { sel, .. } => {
             let Some(r) = run else { return b };
-            let (k, n) = r.place();
-            let rows: Vec<crate::chrome::Row> = r
-                .options
-                .iter()
-                .map(|o| crate::chrome::Row {
-                    label: o.label.clone(),
+            let guess = match r.ahead.len() {
+                0 => "You decide, and say what you assumed".into(),
+                _ => format!("You decide {}, and say what you assumed", r.left()),
+            };
+            let fixed = ["Something else: type it", &guess];
+            let all = r.options.iter().map(|o| (o.label.as_str(), o.recommended));
+            let rows: Vec<crate::chrome::Row> = all
+                .chain(fixed.map(|x| (x, false)))
+                .map(|(label, best)| crate::chrome::Row {
+                    label: label.to_string(),
                     note: String::new(),
-                    mark: if o.recommended { star } else { " " }.to_string(),
-                    badge: None,
+                    mark: " ".to_string(),
+                    badge: best.then(|| "(Claude suggests this)".to_string()),
                     meta: vec![],
                     bar: vec![],
                     bar_full: 0,
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (k, n), &rows, *sel, w, w - tw);
+            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
             for (i, rows) in options.into_iter().enumerate() {
@@ -888,25 +879,9 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     b.sel = Some(t);
                 }
             }
-            if r.options.is_empty() {
-                b.lines.extend(many("no options: o types your answer", w, "", meta));
-            }
-            b.lines.push(plain(""));
-            let left = match n {
-                1 => format!("question {} of at most {}", r.rounds, r.max),
-                _ => format!("{} of at most {} questions asked", r.rounds, r.max),
-            };
-            b.lines.extend(many(&left, w, "", meta));
             b.count = true;
-            let n = digits(r.options.len().min(4));
-            b.footer = pills(&[
-                (&n, "pick"),
-                ("o", "other"),
-                ("g", "best guess"),
-                (g.key_bksp, "back"),
-                help,
-                ("esc", &back),
-            ]);
+            let esc = if app.asked_before() { "the question before" } else { &back };
+            b.footer = pills(&[(&digits(rows.len()), "answer"), (g.key_updown, "move"), help, ("esc", esc)]);
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
@@ -1427,14 +1402,15 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 pills(&[("y", yes), ("c", "copy"), help, ("esc", "back")])
             };
         }
-        View::Error { line, hint } => {
+        View::Error { line, hint, .. } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
             if let Some(h) = hint {
-                b.lines.push(plain(""));
                 b.lines.extend(many(h, w, "", value));
             }
+            b.lines.push(plain(""));
+            b.lines.extend(own(app, g, run.map_or("", |r| r.words()), w, meta));
             b.more = true;
-            b.footer = pills(&[("r", "retry"), help, ("esc", "back")]);
+            b.footer = row_hints(g.key_sides, &[]);
         }
     }
     if matches!(app.view, View::Answer { .. }) {
@@ -1489,6 +1465,21 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
         // the name in the title is the file's, also when another one is typed
+        View::Busy => match app.run.as_ref().map(|r| &r.flow) {
+            Some(Flow::Write { out, .. }) => format!("Writing {}", what(*out)),
+            Some(Flow::Fix { .. }) => "Fixing your spelling".into(),
+            Some(Flow::Ask(_)) => "Reading the code".into(),
+            Some(f) if app.explores(f) => "Reading the folder".into(),
+            _ => "Reading the screen".into(),
+        },
+        View::Question { .. } => {
+            let r = app.run.as_ref()?;
+            let at = r.rounds - r.ahead.len().min(r.rounds);
+            return Some(format!("Claude asks {rule} {at} of at most {} questions", r.max));
+        }
+        View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
+        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => return Some("No answer".into()),
+        View::Error { .. } => return Some(format!("No answer {rule} your words are kept")),
         View::Reuse { .. } if app.edits().is_some() => return Some(format!("{} {rule} change the template", app.edits()?.name)),
         View::Change if app.edits().is_some() => return Some(format!("{} {rule} one place", app.edits()?.name)),
         View::Name if app.edits().is_some() => return Some(format!("{} {rule} save it", app.edits()?.name)),
@@ -1533,7 +1524,7 @@ fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
-fn named(v: Option<&View>) -> &'static str {
+pub(super) fn named(v: Option<&View>) -> &'static str {
     match v {
         None | Some(View::Compose) => "the box",
         Some(View::Question { .. }) => "the question",
@@ -1575,6 +1566,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel; what you typed is kept"),
         ],
         View::Busy => vec![
+            row[0].clone(),
+            row[2].clone(),
             help,
             s("esc", &format!("cancel, back to {}", named(app.busy_back.as_ref()))),
             s("q ^C", "cancel and close the panel"),
@@ -1582,13 +1575,10 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Question { .. } => vec![
             move_,
             s(ret, "answer the selected option"),
-            s(&digits(app.run.as_ref().map_or(0, |r| r.options.len()).min(4)), "answer by number"),
-            s("o", "type your own answer"),
-            s("g", "let Claude guess"),
-            s(&format!("{bksp} {}", g.key_left), "the previous question"),
+            s(&digits(app.run.as_ref().map_or(0, |r| r.options.len() + 2)), "answer by number"),
             s("PgUp PgDn", "scroll the question"),
             help,
-            s("esc", &left),
+            s("esc", if app.asked_before() { "the question before" } else { &left }),
             quit,
         ],
         View::Input { back, .. } => vec![
@@ -1792,7 +1782,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel"),
         ],
         View::Error { .. } => vec![
-            s("r", "try again"),
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
             help,
             s("esc", &format!("back to {}", named(app.busy_back.as_ref()))),
             quit,
@@ -1834,8 +1826,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
         let room = all.saturating_sub(up + low);
-        if let (View::Question { .. }, Some(r)) = (&app.view, &app.run) {
-            return (buttons::under(th, r.cost(), w, text, room), vec![]);
+        if let View::Question { sel, .. } = app.view {
+            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
+            return (on.unwrap_or_default(), vec![]);
         }
         let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
@@ -1881,6 +1874,18 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
     let mut room = rows.saturating_sub(b.head.len());
+    let over = b.lines.len().saturating_sub(room);
+    if b.gives > 0 && over >= b.gives {
+        // the empty row under them goes too
+        b.lines.drain(..=b.gives);
+    } else if over > 0 && b.gives > 0 {
+        let keep = b.gives - over;
+        b.lines.drain(keep..b.gives);
+        let last = &mut b.lines[keep - 1];
+        let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
+        let st = last.spans.first().map_or(last.style, |s| s.style);
+        *last = Line::styled(th.g.trunc(&format!("{t} {}", th.g.ellipsis), w), st);
+    }
     let mut total = b.lines.len();
     let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
         let mut top = scroll.min(total.saturating_sub(room));
@@ -2101,14 +2106,10 @@ extern "C" fn on_stop(_: libc::c_int) {
     unsafe { libc::raise(libc::SIGWINCH) };
 }
 
-fn transient(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock)
-}
-
-/// Two keys closer than this are not typed by a person. In a paste that comes with no marks, each Enter
-/// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
-const NEAR_MS: u64 = 10;
-/// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
+/// Two keys that came closer than this are not typed by a person. In a paste that comes with no marks, each
+/// Enter comes with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
+pub(super) const NEAR_MS: u64 = 10;
+/// The last line end of such a paste may come alone, when the paste is split on its way. An Enter so
 /// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
 
@@ -2122,27 +2123,26 @@ pub enum Came {
     After,
 }
 
-/// When the last keys were read, to tell a paste that comes with no marks from typing.
+/// When the last keys came, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
-    key: u64,
-    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
-    burst: u64,
+    key: Option<u64>,
+    /// The last letter that came with another key. None after an Enter: one held down comes alone.
+    burst: Option<u64>,
 }
 
 impl Pace {
-    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
-    /// one waits right after it.
-    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
-        let after = waited || now < self.key + NEAR_MS;
+    /// How the key `k` came, at `now`. `more`: another one came right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, more: bool) -> Came {
+        let after = self.key.is_some_and(|at| now < at + NEAR_MS);
         let near = after || more;
-        let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
+        let late = k == KeyCode::Enter && self.burst.is_some_and(|at| now < at + SPLIT_MS);
         match k {
-            KeyCode::Enter => self.burst = 0,
-            KeyCode::Char(_) if near => self.burst = now,
+            KeyCode::Enter => self.burst = None,
+            KeyCode::Char(_) if near => self.burst = Some(now),
             _ => {}
         }
-        self.key = now;
+        self.key = Some(now);
         match (after || late, more) {
             (true, _) => Came::After,
             (_, true) => Came::First,
@@ -2188,13 +2188,16 @@ pub fn run(app: &mut App) -> bool {
         ..Call::from_env()
     };
     let born = std::time::Instant::now();
-    let ms = || born.elapsed().as_millis() as u64;
+    let ms = move || born.elapsed().as_millis() as u64;
     // #2900: where a hangup keeps the draft
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    let (mut pace, mut keyed) = (Pace::default(), false);
+    let mut pace = Pace::default();
+    let (mut input, reader) = Input::start(ms);
+    // a key that came before this was meant for the screen before
+    let mut from = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2224,6 +2227,10 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        if std::mem::take(&mut app.reopened) {
+            // before the draw, as the screen can be read before that is done. One of this very ms came first
+            from = ms() + 1;
+        }
         let drawn = term.draw(|f| {
             size = (f.area().width, f.area().height);
             tiny = too_small(f.area(), app.tablet);
@@ -2245,44 +2252,20 @@ pub fn run(app: &mut App) -> bool {
         if unkept {
             continue;
         }
-        if std::mem::take(&mut app.reopened) {
-            // a key typed before this first frame was shown is dropped, crossterm's queue too
-            crate::backend::flush_input();
-            while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                let _ = event::read();
-            }
-        }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let tick = app.ticks().then_some(100);
-        let unread = crate::backend::wake_unread();
-        // it came while the last key was handled and drawn, however long that took. A frame that no key
-        // asked for, such as a tick's, says nothing of the one that came during it
-        let waited = std::mem::take(&mut keyed) && matches!(event::poll(Duration::ZERO), Ok(true));
-        let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
-        let ev = if let Some(wait) = wait {
-            match event::poll(Duration::from_millis(wait)) {
-                Ok(true) => event::read().map(Some),
-                Ok(false) => {
-                    app.wait.no_input(ms(), unread);
-                    Ok(None)
-                }
-                Err(e) => Err(e),
+        let tick = app.ticks().then(|| ms() + 100);
+        match input.next(&mut app.wait, tick) {
+            Ok(Some((at, _))) if at < from => {}
+            Ok(Some((at, Event::Key(k)))) => {
+                let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
+                    break;
+                };
+                app.key_at(k, at, pace.came(k.code, at, more));
             }
-        } else {
-            event::read().map(Some)
-        };
-        match ev {
-            Ok(Some(Event::Key(k))) => {
-                let now = ms();
-                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.came(k.code, now, waited, more));
-                keyed = true;
-            }
-            Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
+            Ok(Some((_, Event::Paste(s)))) => app.paste(&s),
+            Ok(Some((at, Event::Mouse(m)))) if app.tablet => mouse(app, &page.2, m, at),
             Ok(_) => {}
-            Err(e) if transient(&e) => {}
             Err(_) => break,
         }
         if let Some(t) = app.copy.take() {
@@ -2297,6 +2280,11 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
+    // the reader ends first, and what is typed from here on is the next program's
+    drop(input);
+    // SAFETY: crossterm handles this signal, and wakes the reader by it
+    unsafe { libc::raise(libc::SIGWINCH) };
+    let _ = reader.join();
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     handed

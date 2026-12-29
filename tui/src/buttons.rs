@@ -17,6 +17,8 @@ const QUIET_MS: u64 = 750;
 
 /// The last words of a paid button's line.
 pub const COST: &str = "One paid call.";
+/// The same where Claude may ask with no questions left, as the panel then asks once more by itself.
+pub const COST_TWO: &str = "One paid call, or two if Claude still asks.";
 
 pub struct Button<A> {
     pub act: A,
@@ -42,7 +44,7 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// screen shows that an Enter must not answer unread. A loop
 /// - calls [`Wait::frame`] with the time straight after each draw, before anything slow,
 /// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
-///   [`Wait::no_input`] when the poll found nothing,
+///   [`Wait::no_input`] when the poll found nothing, or has [`panel::input`](crate::panel::input) do this,
 /// - asks [`Wait::takes_enter`] before an Enter, or another key that starts a paid call, and
 ///   [`Wait::takes_tap`] before a tap, and
 /// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
@@ -86,7 +88,7 @@ impl<S: PartialEq> Wait<S> {
     /// Whether an Enter at `now` is a new press. One held down keeps coming, so each that is not
     /// starts the wait again.
     pub fn takes_enter(&mut self, now: u64) -> bool {
-        self.since = self.since.map(|_| now);
+        self.since = self.since.map(|at| at.max(now));
         self.since.is_none()
     }
 
@@ -101,7 +103,7 @@ impl<S: PartialEq> Wait<S> {
 
     /// No Enter is a new press for a while from `now` on.
     pub fn start(&mut self, now: u64) {
-        self.since = Some(now);
+        self.since = self.since.max(Some(now));
     }
 
     /// The next Enter is a new press.
@@ -176,8 +178,12 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
 ///
 /// Those that are rows are a list under the line when all of it fits as boxes, and buttons like the others
 /// when it does not, so the lit one is on the screen at every size.
+///
+/// With `lit` past the last one none is lit, and the line is the first one's.
 pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-    let Some(on) = all.get(lit) else { return (vec![], vec![]) };
+    let Some(on) = all.get(lit).or(all.first()) else {
+        return (vec![], vec![]);
+    };
     let name = |b: &Button<A>| {
         if b.opens {
             format!("{} {}", b.name, th.g.opens)
@@ -255,9 +261,11 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     if said.len() > room && !on.short.is_empty() {
         said = many(&on.short, w, "", Style::new().fg(th.meta));
     }
-    if on.line.ends_with(COST) && said.len() > room {
-        said.truncate(room.saturating_sub(1));
-        said.push(Line::styled(format!("{} {COST}", th.g.ellipsis), Style::new().fg(th.meta)));
+    let cost = [COST, COST_TWO].into_iter().find(|c| on.line.ends_with(c));
+    if let Some(cost) = cost.filter(|_| said.len() > room) {
+        let cost = many(&format!("{} {cost}", th.g.ellipsis), w, "", Style::new().fg(th.meta));
+        said.truncate(room.saturating_sub(cost.len()));
+        said.extend(cost);
     } else if said.len() > room {
         said.truncate(room);
         if let Some(l) = said.last_mut() {
@@ -291,11 +299,15 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     (rows, at)
 }
 
-/// The line alone, for a screen whose answers are rows of its text: it is on the screen when they scroll.
-pub fn under(th: &Theme, line: &str, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
-    let mut said = many(line, w, "", Style::new().fg(th.meta));
+/// What `on` does, for a screen whose buttons are rows of its text: it is on the screen when they
+/// scroll, and in few words where the whole would take more than a third of a small window.
+pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
+    let line = |t: &str| many(t, w, "", Style::new().fg(th.meta));
+    let mut said = line(&on.line);
     if text + said.len() < room {
         said.insert(0, Line::default());
+    } else if said.len() > room / 3 {
+        said = line(&on.short);
     }
     said
 }
