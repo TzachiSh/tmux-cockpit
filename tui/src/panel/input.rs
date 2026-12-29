@@ -42,8 +42,8 @@ pub struct Input {
 
 impl Input {
     /// Starts the thread, on the loop's clock `ms`. What came before this returns has a time before it. No one
-    /// else may read the terminal, or ask it something, until the thread ended: drop this and wake it by a
-    /// SIGWINCH. It must end before the terminal's modes are put back, as [`wake_unread`] sets them too.
+    /// else may read the terminal, or ask it something, until [`Input::end`]. It must end before the terminal's
+    /// modes are put back, as [`wake_unread`] sets them too.
     pub fn start(ms: impl Fn() -> u64 + Send + 'static) -> (Self, JoinHandle<()>) {
         let (to, from) = channel();
         let mut input = Self::new(from);
@@ -71,6 +71,14 @@ impl Input {
         self.took += u64::from(!all.is_empty());
         self.next.extend(all.into_iter().map(|e| (at, sure, e)));
         Ok(())
+    }
+
+    /// Ends the thread, before the terminal's modes are put back. What is typed from here on is the next program's.
+    pub fn end(self, thread: JoinHandle<()>) {
+        drop(self);
+        // SAFETY: crossterm handles this signal, and wakes the reader by it
+        unsafe { libc::raise(libc::SIGWINCH) };
+        let _ = thread.join();
     }
 
     /// The next event and when it came, or `None` when `wait` changed, or at `tick`.

@@ -19,10 +19,9 @@ use std::time::Duration;
 
 /// The trace's folder in `tmux-cockpit/`.
 pub const DIR: &str = "trace";
-/// The contract's version, each line's `schema_version`: 5 since `msg` names the session
-/// plugin's folder among a plugin's effects, where a /clear links the new session's inbox to the
-/// old one's (#2676).
-pub const VERSION: u32 = 5;
+/// The contract's version, each line's `schema_version`: 6 since `used` names the used
+/// plugin's folder among a plugin's effects, and `UserPromptExpansion` is an event (#3238).
+pub const VERSION: u32 = 6;
 /// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
