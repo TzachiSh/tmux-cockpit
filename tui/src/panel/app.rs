@@ -632,7 +632,8 @@ pub struct App {
     again: Option<Again>,
     /// How many were asked.
     asks: usize,
-    /// The templates' folder (#2922).
+    /// The templates' folder (#2922), `None` when nothing names one. [`App::new`] names none, so no test
+    /// reaches the person's own: `panel` in main.rs sets it.
     pub templates: Option<PathBuf>,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
@@ -766,7 +767,7 @@ impl App {
             seen: Cell::new(true),
             shows: 0,
             asks: 0,
-            templates: super::template::dir(),
+            templates: None,
             reopened: false,
             closed: false,
             unhid: vec![],
