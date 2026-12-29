@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{ROLE, tmux_write};
+use crate::data::{Allowance, Lines, ROLE, tmux_write};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::theme::Glyphs;
@@ -12,6 +12,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// The least columns a model's name that has no room whole is cut to. With less it is left out.
 const NAME_W: usize = 24;
+/// A bar's cells, and those of one in a line that has no room for all its parts.
+const BAR: [usize; 2] = [10, 6];
 
 /// What the payload says, by the names of
 /// <https://code.claude.com/docs/en/statusline>, "Available data".
@@ -22,6 +24,8 @@ pub struct Seen {
     /// `@panestate_rl`: `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, `-_-` for a window the
     /// payload lacks, and empty with neither. It starts with a digit, so tmux reads it as no flag.
     rl: String,
+    /// The used share of the 5-hour and the weekly window in `rl`, for one still open.
+    used: [Option<u8>; 2],
     /// The session's name, on one line of up to 120 characters, empty with none.
     title: String,
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
@@ -55,9 +59,13 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         m @ (Value::Number(_) | Value::Bool(true)) => m.to_string(),
         _ => String::new(),
     };
+    let pct = fill(at(&v, "context_window")?)?;
+    let rl = allowance(at(&v, "rate_limits")?, now);
+    let open = Allowance::parse(&rl, now, Lines::NONE);
     Some(Seen {
-        pct: fill(at(&v, "context_window")?)?,
-        rl: allowance(at(&v, "rate_limits")?, now),
+        pct,
+        used: open.map_or([None; 2], |a| [a.five, a.week].map(|w| w.map(|w| w.used))),
+        rl,
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
         model: if model.is_empty() { "claude".into() } else { model },
@@ -118,6 +126,17 @@ pub fn room(cols: Option<&str>) -> usize {
         .map_or(usize::MAX, |c| c.saturating_sub(4))
 }
 
+/// A bar of `n` cells for `used` percent. It is empty at 0 alone and full at 100 alone.
+fn bar(used: u8, n: usize, g: &Glyphs) -> String {
+    let used = usize::from(used);
+    let on = match used {
+        0 | 100.. => used.min(100) * n / 100,
+        _ => ((used * n + 50) / 100).clamp(1, n - 1),
+    };
+    let off = if g.ascii { g.bar_track } else { "░" };
+    g.eighths[8].repeat(on) + &off.repeat(n - on)
+}
+
 /// The job marker of the payload's session, or none for a session id the poller would not read back.
 pub fn mark(payload: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(payload).ok()?;
@@ -125,19 +144,37 @@ pub fn mark(payload: &[u8]) -> Option<String> {
 }
 
 impl Seen {
-    /// The line in `w` columns: the model's name and the context figure. A name that does not fit beside
-    /// the figure is cut in the middle, and left out where under [`NAME_W`] columns are free. None
-    /// before the payload has a figure. A worker's line has its marker `mark` in the place of the `·`,
-    /// at any width, and alone with no figure yet.
+    /// The line in `w` columns: a bar for the context and for each limit, as far as used, then the
+    /// model. Where not all fits, the bars are short, then the model's name is cut in the middle, with
+    /// [`NAME_W`] columns or more, and after that the parts go from the end. The first stays. A worker's
+    /// marker `mark` is the first `·`, and leads a line that has none.
     pub fn line(&self, w: usize, mark: Option<&str>) -> String {
-        let ctx = self.pct.map(|n| format!("ctx {n}%"));
-        let name = ctx.as_ref().and_then(|c| {
-            let free = w.saturating_sub(c.width() + 3);
-            (self.model.width() <= free || free >= NAME_W).then(|| Glyphs::from_env().trunc_middle(&self.model, free))
-        });
-        let dot = mark.or(name.is_some().then_some("·"));
-        let parts: Vec<&str> = [name.as_deref(), dot, ctx.as_deref()].into_iter().flatten().collect();
-        if parts.is_empty() { String::new() } else { parts.join(" ") + "\n" }
+        let g = Glyphs::from_env();
+        let bars = |n: usize| -> Vec<String> {
+            [("context", self.pct), ("5h", self.used[0]), ("7d", self.used[1])]
+                .into_iter()
+                .filter_map(|(name, used)| Some(format!("{name} {}", bar(used?, n, &g))))
+                .collect()
+        };
+        let free = |p: &[String]| w.saturating_sub(p.iter().map(|s| s.width() + 3).sum());
+        let mut parts = bars(BAR[0]);
+        if self.model.width() > free(&parts) {
+            parts = bars(BAR[1]);
+        }
+        let left = free(&parts);
+        if self.model.width() <= left || left >= NAME_W {
+            parts.push(g.trunc_middle(&self.model, left));
+        }
+        while parts.len() > 1 && parts.join(" · ").width() > w {
+            parts.pop();
+        }
+        let line = parts.join(" · ");
+        let line = match mark {
+            Some(m) if parts.len() > 1 => line.replacen('·', m, 1),
+            Some(m) => [m, &line].join(" ").trim_end().into(),
+            None => line,
+        };
+        if line.is_empty() { line } else { line + "\n" }
     }
 
     /// Writes what moved on `pane`. The allowance, when the account's file is to have it too: one that
@@ -211,15 +248,44 @@ mod tests {
 
     #[test]
     fn the_toolbar_keeps_the_context_at_any_width() {
-        let line = |model: &str, cols: &str| {
-            let p = format!(r#"{{"model":{{"display_name":"{model}"}},"context_window":{{"used_percentage":52}}}}"#);
-            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), None)
+        let line = |model: &str, says: &str, cols: &str, mark| {
+            let p = format!(r#"{{"model":{{"display_name":"{model}"}},{says}}}"#);
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), mark)
         };
-        let long = "eu.anthropic.claude-fable-5-2-20261104-v1:0 (1M context)";
-        assert_eq!(line("Fable 5.2", "209"), "Fable 5.2 · ctx 52%\n");
-        assert_eq!(line(long, "106"), format!("{long} · ctx 52%\n"));
-        assert_eq!(line(long, "44"), "eu.anthropic.cl…0 (1M context) · ctx 52%\n");
-        assert_eq!(line(long, "37"), "ctx 52%\n");
-        assert_eq!(line("Fable 5.2", "20"), "ctx 52%\n");
+        let used = |ctx: u8, five: u8| {
+            format!(
+                r#""context_window":{{"used_percentage":{ctx}}},"rate_limits":{{
+                "five_hour":{{"used_percentage":{five},"resets_at":60}},"seven_day":{{"used_percentage":18,"resets_at":60}}}}"#
+            )
+        };
+        let half = used(52, 42);
+        let name = "eu.anthropic.claude-fable-5-2-20261104-v1:0 (1M context)";
+        let short = "context ███░░░ · 5h ███░░░ · 7d █░░░░░";
+        let whole = "context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2\n";
+        assert_eq!(line("Fable 5.2", &half, "106", None), whole);
+        assert_eq!(line("Fable 5.2", &half, "106", Some("M")), whole.replacen('·', "M", 1));
+        assert_eq!(line(name, &half, "106", None), format!("{short} · {name}\n"));
+        assert_eq!(line(name, &half, "72", None), format!("{short} · eu.anthropic.… (1M context)\n"));
+        assert_eq!(line("Fable 5.2", &half, "44", None), format!("{short}\n"));
+        assert_eq!(line("Fable 5.2", &half, "20", Some("M")), "M context ███░░░\n");
+        assert_eq!(
+            line("Fable 5.2", &used(1, 100), "44", None),
+            "context █░░░░░ · 5h ██████ · 7d █░░░░░\n"
+        );
+        assert_eq!(
+            line("Fable 5.2", &used(99, 0), "44", None),
+            "context █████░ · 5h ░░░░░░ · 7d █░░░░░\n"
+        );
+        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
+        // a plan can have one limit alone
+        let (week, five) = (half.replace("five_hour", "gone"), half.replace("seven_day", "gone"));
+        assert_eq!(
+            line("Fable 5.2", &week, "106", None),
+            "context █████░░░░░ · 7d ██░░░░░░░░ · Fable 5.2\n"
+        );
+        assert_eq!(
+            line("Fable 5.2", &five, "106", None),
+            "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
+        );
     }
 }
