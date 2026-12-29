@@ -60,7 +60,7 @@ dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset 
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
 It goes with UserPromptSubmit, SubagentStart,
 PreToolUse, PostToolUse and its failure, PermissionRequest, StopFailure, a Stop's done,
-SessionStart's off, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
+each SessionStart, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
 held Stop and a request write none of it, and the agent view's relay writes the view part.
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
@@ -1407,7 +1407,7 @@ rule for a resume. It follows no agent's new name, only one the user gives.
 ## Session identity
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
-new `session_id`. `compact` keeps it, and runs the verb for the start note alone, #3064), at `UserPromptSubmit` and at `CwdChanged`. It changes no
+new `session_id`. `compact` keeps it, and runs the verb for the start note, #3064, and the pane's own part), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-state` calls
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
