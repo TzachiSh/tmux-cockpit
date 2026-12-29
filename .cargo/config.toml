@@ -2,7 +2,7 @@
 # tmux only on a private server or a stub, never the user's (AGENTS.md).
 [env]
 COCKPIT_TEST_TMUX_GUARD = "1"
-# The runner below guards, against claude and gh both, unless this is 0, and a
+# The runner below refuses claude and gh both unless this is 0, and a
 # row of tui/tests/guard.rs fails where this is set and the guard is not
 # on PATH: another runner took its place, or the target has no key below.
 COCKPIT_TEST_CLAUDE_GUARD = "1"
