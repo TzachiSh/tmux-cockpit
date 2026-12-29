@@ -452,6 +452,10 @@ pub enum Req {
     InputEnded,
     /// TeammateIdle's wake: done, or no state, to running, with the review mark and an error kept.
     Wake,
+    /// A SessionStart that goes on with the pane's work, as a fork's or a compaction's: the pane's
+    /// own part alone. The same call writes the session's id, and the config folder must be that
+    /// claude's too, as `--fork-session` starts one in a new pane.
+    Own,
     /// A main turn's start, cockpit-event's `turn.start` (#2799): running from done, error or no
     /// state, never over a waiting ask, and the review mark dropped, as entering running does. Error
     /// too: Claude Code starts a turn on its own after a failed one, an auto continuation once a
@@ -932,7 +936,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
 
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
 /// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done, a
-/// SessionStart's off, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
+/// SessionStart's, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
 /// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
 /// whose line wrote the counts alone, nor the agent view's relay, which writes the view part
 /// instead ([`own_call`]). A request writes none whatever it is ([`request()`]).
@@ -947,6 +951,7 @@ fn owns(r: &Req) -> bool {
             | Req::Failed(_)
             | Req::Stopped
             | Req::Off(_)
+            | Req::Own
             | Req::Ended(..)
             | Req::Notice(_)
             | Req::Idle
@@ -984,6 +989,11 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         } else if c.last().is_some_and(|l| l == ";") {
             c.pop();
         }
+        return c;
+    }
+    if let Req::Own = r {
+        let mut c = own_part(pane, &own.config, own.scrub, now);
+        c.pop();
         return c;
     }
     let fg = format!(" ; {}", fg_set(pane, now));
@@ -1067,7 +1077,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => {
             return needs_call(pane, now, more, mark);
         }
-        Req::Relayed { msg: None, .. } => return Vec::new(),
+        Req::Relayed { msg: None, .. } | Req::Own => return Vec::new(),
         Req::Recount => return recount_call(pane),
         Req::Held(subs, held, ids) => {
             let mut c = counts(pane, *subs, *held, ids);
@@ -1378,7 +1388,7 @@ pub fn send_with(
 /// The state word `r`'s guarded call sets on `@panestate`, which its mark is read against (#2719):
 /// running, error, done or needs-input. None for the states that unset it (off, a session's end,
 /// idle, interrupted, input-ended, gone and left, whose `-pu` with no `-q` fails the call on a cut) and
-/// for those that set no state (a recount, a held Stop's counts, a relay with no text).
+/// for those that set no state (the own part alone, a recount, a held Stop's counts, a relay with no text).
 fn sets(r: &Req) -> Option<&'static str> {
     match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => Some("needs-input"),
