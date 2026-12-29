@@ -18,7 +18,7 @@ use super::saved::{self, Doomed, Item, Key, List};
 use super::shelf;
 use super::stream::Events;
 use super::template::{Act, Form, Id, Owner};
-use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
@@ -272,6 +272,7 @@ pub enum View {
     Delete {
         back: Box<View>,
         what: Doomed,
+        scroll: usize,
     },
     /// More on a result (#3117): [`App::more`] for the view it came from.
     More {
@@ -419,6 +420,19 @@ impl Run {
         let k = self.qstack.last().map_or(0, |s| s.at) + 1;
         (k, k + self.ahead.len())
     }
+
+    /// What an answer to the question on screen costs. A write that asks with no questions left makes
+    /// one more call by itself ([`App::write_now`]).
+    pub fn cost(&self) -> &'static str {
+        let (last, write) = (self.rounds >= self.max, matches!(self.flow, Flow::Write { .. }));
+        match (self.ahead.is_empty(), last, write) {
+            (false, _, true) => "An answer sends nothing yet. g is one paid call, or two if Claude still asks.",
+            (false, _, false) => "An answer sends nothing yet. g is one paid call.",
+            (true, true, true) => "One paid call, or two if Claude still asks.",
+            (true, false, true) => "One paid call. With g two, if Claude still asks.",
+            (true, _, false) => crate::buttons::COST,
+        }
+    }
 }
 
 /// How the turn of a change begins. The old text is in it.
@@ -515,6 +529,24 @@ pub struct Seen {
     tablet: bool,
 }
 
+/// Keys that came closer than a person types, and what was picked before the first of them.
+struct Burst {
+    view: View,
+    lit: usize,
+    /// The box or button of a view with boxes.
+    at: Option<usize>,
+    /// Text, or a line's end that pressed nothing, is in it, so it is a paste.
+    text: bool,
+}
+
+/// Whether `k` only moves what is lit or picked.
+fn moves(k: KeyEvent) -> bool {
+    matches!(
+        k.code,
+        KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k')
+    )
+}
+
 pub struct App {
     pub pane: String,
     pub cap: Capture,
@@ -556,6 +588,8 @@ pub struct App {
     pub screen_hidden: usize,
     /// The last key was the end of a pasted line ([`App::key_at`]).
     lines: bool,
+    /// The keys that came together with the last one.
+    burst: Option<Burst>,
     /// The last call's envelope's count, split by where each secret was (#964).
     sent: SentHidden,
     /// The call's limit, from [`Call`] at launch; zero until a call goes out.
@@ -716,6 +750,7 @@ impl App {
             started: None,
             screen_hidden,
             lines: false,
+            burst: None,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
             busy_back: None,
@@ -1164,12 +1199,41 @@ impl App {
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
     /// then keeps it for longer.
     ///
-    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]). An Enter
-    /// is then a line's end of a paste that the terminal did not mark, so it presses nothing. The line it
-    /// makes starts the wait again, so an Enter that is still held after it does not press either.
-    pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
+    /// `came`: whether other keys came with it, closer than a person types. They are then part of a paste
+    /// that the terminal did not mark. In a box its Enter is a line's end. Outside one it does nothing, and
+    /// what a Tab or an arrow at its start moved goes back. A burst of only those is a key held down over a
+    /// slow link, so it moves. An Enter of it starts the wait again, so one that is still held after it does
+    /// not press either.
+    pub fn key_at(&mut self, k: KeyEvent, now: u64, came: Came) {
         let enter = k.code == KeyCode::Enter;
         let lines = std::mem::take(&mut self.lines);
+        let near = came != Came::Alone;
+        if came != Came::After {
+            self.burst = Some(Burst {
+                view: self.view.clone(),
+                lit: self.lit,
+                at: self.boxes().map(Boxes::at),
+                text: false,
+            });
+        }
+        let text = self.text_key(k) || self.burst.as_ref().is_some_and(|b| b.text);
+        if let Some(b) = &mut self.burst {
+            b.text = text;
+        }
+        // only Tabs before an Enter are a person's on their way to a button, also beside a box, and so is
+        // an Enter with no text on a list
+        let into_box = self.types().is_some() && (text || self.lit == 0 && self.view != View::Saved);
+        if near && !self.quit && self.presses(k) && !into_box {
+            self.again = None;
+            self.unmoved();
+            if self.wait.over() {
+                self.say(
+                    Level::Info,
+                    "keys came all at once, as in a paste, so they did nothing: wait a second, then try again",
+                );
+            }
+            return self.wait.start(now);
+        }
         // an empty Compose gets no new line. An Enter held as the panel opens is read as Ctrl+J when it
         // came before the terminal was raw
         let ctrl_j = k.code == KeyCode::Char('j') && k.modifiers.contains(KeyModifiers::CONTROL);
@@ -1177,14 +1241,17 @@ impl App {
         if line && !self.quit && self.view == View::Compose && self.types().is_some() && self.draft.is_empty() {
             return self.wait.start(now);
         }
-        if enter && near && !self.quit && self.types().is_some() {
+        if near && enter && !self.quit {
             if lines || self.wait.over() {
                 self.paste("\n");
                 self.lines = true;
             }
             return self.wait.start(now);
         }
-        if enter && !self.wait.takes_enter(now) {
+        if near && text && !self.quit && !self.boxed() && !self.text_key(k) && moves(k) {
+            return;
+        }
+        if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
             return;
         }
         if self.quit {
@@ -1201,15 +1268,57 @@ impl App {
         }
     }
 
+    /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed.
+    pub fn presses(&self, k: KeyEvent) -> bool {
+        k.code == KeyCode::Enter || self.text_key(k) && !self.boxed()
+    }
+
+    /// Whether `k` is part of a text. `j` and `k` held down move, where no letters go.
+    fn text_key(&self, k: KeyEvent) -> bool {
+        let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        matches!(k.code, KeyCode::Char(_)) && !ctrl && (self.boxed() || !moves(k))
+    }
+
+    /// The burst has text or a line's end in it, so what its first keys moved goes back.
+    fn unmoved(&mut self) {
+        let Some(b) = &mut self.burst else { return };
+        b.text = true;
+        if std::mem::discriminant(&b.view) != std::mem::discriminant(&self.view) {
+            return;
+        }
+        (self.view, self.lit) = (b.view.clone(), b.lit);
+        if let Some(at) = b.at
+            && let Some(all) = self.boxes_mut()
+        {
+            all.pick(at);
+        }
+    }
+
+    /// Whether `k` is a letter or a digit that starts a call on the screen it is on. Held down, it
+    /// must not answer the next screen too, so it waits as Enter does.
+    fn calls(&self, k: KeyEvent) -> bool {
+        match self.view {
+            View::Question { .. } => matches!(k.code, KeyCode::Char('1'..='4' | 'g')),
+            View::ExplainAsk { .. } => matches!(k.code, KeyCode::Char('1'..='4')),
+            View::Error { .. } => k.code == KeyCode::Char('r'),
+            _ => false,
+        }
+    }
+
+    /// Whether the cursor is in a box that takes text, also when something covers it. "For" is a row of
+    /// buttons among the boxes.
+    fn boxed(&self) -> bool {
+        match self.view {
+            View::Compose | View::Input { .. } | View::Saved => true,
+            View::Fill | View::Change | View::Name => !self.on_whom() && self.boxes().is_some_and(|b| b.on().is_some()),
+            _ => false,
+        }
+    }
+
     /// The box on screen that takes text, by its view.
     fn types(&self) -> Option<std::mem::Discriminant<View>> {
-        let boxed = match self.view {
-            View::Compose | View::Input { .. } | View::Saved => true,
-            View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
-            _ => false,
-        };
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
-        (boxed && !covered).then(|| std::mem::discriminant(&self.view))
+        (self.boxed() && !covered).then(|| std::mem::discriminant(&self.view))
     }
 
     /// Text went into the box on screen: its Enter is meant for it.
@@ -1363,9 +1472,11 @@ impl App {
     /// Puts the first line on screen at `top`, wherever the picked row is.
     fn window(&mut self, top: usize) {
         match &mut self.view {
-            View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } => {
-                *scroll = top
-            }
+            View::Result { scroll, .. }
+            | View::Answer { scroll, .. }
+            | View::Confirm { scroll, .. }
+            | View::Delete { scroll, .. }
+            | View::Entry { scroll } => *scroll = top,
             View::Question { scroll, .. } | View::Reuse { scroll, .. } => *scroll = Some(top),
             v => self.wheeled = Some((std::mem::discriminant(v), top)),
         }
@@ -1580,7 +1691,7 @@ impl App {
                 }
                 KeyCode::Esc if matches!(self.view, View::Delete { .. }) => self.keep_saved(),
                 KeyCode::Esc => self.view = View::Name,
-                _ => {}
+                c => self.slide(c),
             },
             View::Busy => {
                 if k.code == KeyCode::Esc {
@@ -1679,8 +1790,11 @@ impl App {
         if let Some(top) = &mut self.help {
             return *top = (*top).min(self.bottom);
         }
-        if let View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } =
-            &mut self.view
+        if let View::Result { scroll, .. }
+        | View::Answer { scroll, .. }
+        | View::Confirm { scroll, .. }
+        | View::Delete { scroll, .. }
+        | View::Entry { scroll } = &mut self.view
         {
             *scroll = (*scroll).min(self.bottom);
         }
@@ -2941,7 +3055,21 @@ impl App {
                     format!("Saves the new one as {name}. The old one is gone then."),
                 )
             }
-            Do::Delete => ("Delete", "Deletes it from the saved prompts. Asks first.".into()),
+            Do::Delete => {
+                let picked = self.saved.as_ref().filter(|_| *view == View::Saved).and_then(List::selected);
+                let line = match (picked, &self.templates) {
+                    (Some(Item::Template(s)), Some(dir)) if s.form.is_err() => {
+                        let what = if s.seen.is_ok() {
+                            "Shows what it holds and asks first"
+                        } else {
+                            "Can't delete it from here"
+                        };
+                        format!("{what}. Its file is {}.", crate::store::shown(&s.id.file(dir)))
+                    }
+                    _ => "Deletes it from the saved prompts. Asks first.".into(),
+                };
+                ("Delete", line)
+            }
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
@@ -3054,7 +3182,7 @@ impl App {
             View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
                 Some(Item::Template(s)) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
-                Some(Item::Template(_)) => &[Do::Rework, Do::Delete],
+                Some(Item::Template(_)) => &[Do::Delete],
                 Some(Item::Entry(k)) if k.entry.is_ok() => &[Do::Use, Do::Asked, Do::Delete],
                 Some(Item::Entry(_)) => &[Do::Delete],
                 None => &[],
@@ -3234,7 +3362,7 @@ impl App {
                 match what {
                     Ok(what) => {
                         let back = Box::new(self.view.clone());
-                        (self.view, self.lit) = (View::Delete { back, what }, 0);
+                        (self.view, self.lit) = (View::Delete { back, what, scroll: 0 }, 0);
                     }
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }

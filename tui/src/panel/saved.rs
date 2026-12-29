@@ -171,7 +171,7 @@ impl Row {
 }
 
 impl List {
-    /// The list for a pane in the project `here`. A folder that can't be read is said in its part, as is
+    /// The list for a pane in the project `here`. A folder that can't be read is said in its part, before
     /// `unlisted`, why this project's own templates are not there.
     pub fn new(
         templates: Result<Vec<Saved>, String>,
@@ -185,9 +185,18 @@ impl List {
         }
         let note = |none: bool, said: &str| if none { said.into() } else { String::new() };
         let (templates, first) = templates.map_or_else(cannot, |all| {
-            let none = note(all.is_empty(), "none yet: \"Reuse it\" on a written prompt makes one");
-            (all, unlisted.unwrap_or(none))
+            let none = note(
+                all.is_empty() && unlisted.is_none(),
+                "none yet: \"Reuse it\" on a written prompt makes one",
+            );
+            (all, none)
         });
+        let first = [first]
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .chain(unlisted)
+            .collect::<Vec<_>>()
+            .join("\n");
         let (mut kept, second) = kept.map_or_else(cannot, |all| {
             let none = note(all.is_empty(), "none yet: each text the panel writes is kept here");
             (all, none)

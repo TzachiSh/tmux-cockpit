@@ -44,6 +44,11 @@ impl Boxes {
         (self.at < self.all.len()).then_some(self.at)
     }
 
+    /// Where the cursor or the light is, for [`Self::pick`].
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
     pub fn pick(&mut self, i: usize) {
         self.at = i;
     }

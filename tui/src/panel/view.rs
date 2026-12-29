@@ -1117,18 +1117,17 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ],
             );
         }
-        View::Delete { what, .. } => {
+        View::Delete { what, scroll, .. } => {
             b.head.push(plain(""));
-            b.lines = coded(th, &what.text, w, value);
-            b.lines.push(plain(""));
-            let from = b.lines.len();
             let ask = match &what.key {
                 Key::Template(id) => format!("Delete the template {}?", id.title()),
                 Key::Entry(_) => "Delete this earlier prompt?".into(),
             };
-            b.lines.extend(many(&ask, w, "", heading));
-            b.sel = Some((from, b.lines.len()));
-            b.footer = row_hints(g.key_sides, &[]);
+            b.head.extend(many(&ask, w, "", heading));
+            b.head.push(plain(""));
+            b.lines = read(app, &what.text, w, value);
+            (b.scroll, b.count) = (*scroll, true);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1259,7 +1258,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
-                ("esc", "templates"),
+                ("esc", "saved prompts"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1621,6 +1620,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[0].clone(),
             row[1].clone(),
             row[2].clone(),
+            s(&ud, "scroll"),
+            scroll,
             help,
             s("esc", "back, nothing is deleted"),
             quit,
@@ -1654,7 +1655,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the templates, asks when you changed something"
+                    "back to the saved prompts, asks when you changed something"
                 } else {
                     "back to the text, asks when there are changes"
                 },
@@ -1675,7 +1676,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the templates, asks when you typed"
+                        "back to the saved prompts, asks when you typed"
                     } else {
                         "back to the changes"
                     },
@@ -1815,12 +1816,20 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut b = body(app, th, w, all, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
-        let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
+        if let (View::Question { .. }, Some(r)) = (&app.view, &app.run) {
+            return (buttons::under(th, r.cost(), w, text, room), vec![]);
+        }
+        let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
-    if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
+    let text = b.head.len() + b.lines.len();
+    let line = match app.view {
+        View::Question { .. } => row(text, up.0.len(), btn.0.len()).0.len(),
+        _ => 0,
+    };
+    if app.tablet && text + line + up.0.len() + btn.0.len() > all {
         b = body(app, th, w, all, tick, false);
         (up, btn) = pad(&b);
     }
@@ -2066,6 +2075,16 @@ const NEAR_MS: u64 = 10;
 /// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
 
+/// Whether a key came with others, closer than a person types ([`Pace`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Came {
+    Alone,
+    /// It is the first of them.
+    First,
+    /// It came after one of them.
+    After,
+}
+
 /// When the last keys were read, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
@@ -2075,9 +2094,11 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// Whether the key `k`, read at `now`, came with others. `beside`: one waits right before or after it.
-    pub fn near(&mut self, k: KeyCode, now: u64, beside: bool) -> bool {
-        let near = beside || now < self.key + NEAR_MS;
+    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
+    /// one waits right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
+        let after = waited || now < self.key + NEAR_MS;
+        let near = after || more;
         let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
         match k {
             KeyCode::Enter => self.burst = 0,
@@ -2085,7 +2106,11 @@ impl Pace {
             _ => {}
         }
         self.key = now;
-        near || late
+        match (after || late, more) {
+            (true, _) => Came::After,
+            (_, true) => Came::First,
+            _ => Came::Alone,
+        }
     }
 }
 
@@ -2213,8 +2238,8 @@ pub fn run(app: &mut App) -> bool {
         match ev {
             Ok(Some(Event::Key(k))) => {
                 let now = ms();
-                let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.near(k.code, now, waited || after));
+                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
+                app.key_at(k, now, pace.came(k.code, now, waited, more));
                 keyed = true;
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
