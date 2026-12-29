@@ -1489,6 +1489,8 @@ pressed, the note says so, and a copy of the text is in a tmux buffer.
 Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
 end, and what you selected there is no longer selected. A review pasted into a pane does the same.
 
+With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
+
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.
 
