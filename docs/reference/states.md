@@ -190,9 +190,19 @@ queued prompt starts after `Stop` reads `done` until its first tool call (#2799)
 
 `scripts/agent-context` is a Claude Code `statusLine` shim: it hands the statusline
 JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pane's context-window fill as a percent in
-`@panestate_ctx` and prints a minimal `<model> · ctx NN%` line. The line stays 4 columns
-under the width Claude Code gives in `COLUMNS`, as its page asks ("Size output to the terminal"). A model name
-with no room is cut in the middle, and with under 24 columns free the context figure stays alone. It never blocks
+`@panestate_ctx` and prints the toolbar, one line under Claude Code's text box (#3238):
+
+```
+context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
+```
+
+Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. A bar is
+empty only at 0% and full only at 100%. A part the payload does not give is left out, as is a limit whose reset is past,
+so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
+`COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
+cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it, and then parts go from the end. The first stays.
+
+The verb never blocks
 or errors at the agent: an unparseable payload or a writer
 that stalls is a silent no-op within a bounded read, the same contract
 `agent-state` holds for hooks. Of a payload with text after its JSON value, that value is read.
@@ -222,7 +232,7 @@ option. The verb drops each code point below 32 from the name, a newline among
 them, and keeps 120. A name that ends in `;` is written whole (#1908). The read rides in the
 verb's one tmux call, with a context figure or without one: a run whose name the pane holds makes
 that one call, and a new name or a name gone adds one more, its set or its unset. A payload with
-no context figure yet, as early in a session, still writes the name and draws no status line.
+no context figure yet, as early in a session, still writes the name.
 
 The name is one the user gave with `--name` or `/rename`, the pane's name, which cockpit gives the session
 (#3151, "A session has its pane's name" below), or a title Claude Code generates from the first prompt
@@ -856,7 +866,7 @@ the job at once and not at its next tick.
   detecting it would need the guess already ruled out, and the tick still reads the job.
 
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
-prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
+prints the line's first `·`, or one before a line that has none, as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
 `[A-Za-z0-9_-]{1,64}` whole (`job_mark` in `tui/src/poll/tick.rs`). agent-context takes a run for a
 worker's when `CLAUDE_JOB_DIR` is set and `TMUX_PANE` is not. A spike on Claude Code 2.1.340
 (#2255) found `CLAUDE_JOB_DIR` set, with `TMUX_PANE` unset, in the status line run of a
