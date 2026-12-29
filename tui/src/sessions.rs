@@ -23,10 +23,13 @@ use std::sync::mpsc;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
+/// What the search line asks for while a session is renamed.
+const NEW_NAME: &str = "New name";
+
 const USAGE: &str = "cockpit-tui sessions [--needs] [--current $N]";
 const REFRESH: Duration = Duration::from_secs(2);
 /// Columns before the name: marker, digit, state glyph and their spaces.
-const LEAD: usize = 6;
+const LEAD: usize = 4;
 /// Before a waiting session's age in the widest rows (#225).
 const WAITING: &str = "waiting ";
 
@@ -131,7 +134,7 @@ impl View {
         let mut pick = Pick::new(
             rows(&v),
             &pick::Opts {
-                prompt: "session".into(),
+                title: "Sessions".into(),
                 header: String::new(),
                 preview: None,
                 copy: false,
@@ -174,7 +177,6 @@ impl View {
     fn leave(&mut self) {
         self.mode = Mode::Normal;
         self.pick.entry = None;
-        self.pick.prompt = "session".into();
     }
 
     pub fn selected(&self) -> Option<&Sess> {
@@ -262,8 +264,7 @@ impl View {
         if !self.carry {
             return self.refuse("renaming needs COCKPIT_ACTION");
         }
-        self.pick.entry = Some(old.clone());
-        self.pick.prompt = "rename".into();
+        self.pick.entry = Some((NEW_NAME, old.clone()));
         self.mode = Mode::Rename {
             id,
             old: old.clone(),
@@ -302,7 +303,7 @@ impl View {
             KeyCode::Char(c) if k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => buf.push(c),
             _ => {}
         }
-        self.pick.entry = Some(buf.clone());
+        self.pick.entry = Some((NEW_NAME, buf.clone()));
         Step::Continue
     }
 
@@ -438,13 +439,13 @@ impl View {
 
     /// The header over as many rows as `area`'s width needs, for the armed kill.
     fn wrapped(&self, area: Rect) -> Vec<String> {
-        wrap(&self.header(), area.width.saturating_sub(2) as usize)
+        wrap(&self.header(), self.pick.frame(area).cols())
     }
 
-    /// Whether the kill's whole question shows, with a row of the list under it. Where it does
+    /// Whether the kill's whole question shows, with the search over it and a row of the list under it. Where it does
     /// not, a second ^X does nothing.
     fn fits(&self, area: Rect) -> bool {
-        self.wrapped(area).len() + 3 <= area.height as usize
+        self.wrapped(area).len() + 2 <= self.pick.frame(area).rows()
     }
 
     /// Whether an armed kill waits on a read.
@@ -499,13 +500,13 @@ impl View {
     /// The footer's hints for the mode.
     fn hints(&self, area: Rect) -> Vec<(String, String)> {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-        let e = self.g.key_enter;
+        let e = "Enter";
         match &self.mode {
             Mode::Armed { .. } if self.reading() || !self.fits(area) => vec![h("esc", "keep it")],
             Mode::Armed { .. } => vec![h("^X", "kill it"), h("esc", "keep it")],
-            Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "cancel")],
+            Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
-                vec![h(e, "create"), h("F1", "keys"), h("esc", "cancel")]
+                vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]
             }
             Mode::Normal => {
                 let mut v = vec![h(e, "switch")];
@@ -513,8 +514,7 @@ impl View {
                     v.push(h("^X", "kill"));
                     v.push(h("F2", "rename"));
                 }
-                v.push(h("F1", "keys"));
-                v.push(h("esc", "cancel"));
+                v.extend([h(self.g.key_updown, "move"), h("F1", "keys"), h("esc", "close")]);
                 v
             }
         }
@@ -525,28 +525,27 @@ impl View {
         let g = &self.g;
         vec![
             r("", "type"),
-            r("any key", "adds to the filter, j k q ? included"),
-            r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the filter"),
+            r("any key", "adds to the search, j k q ? included"),
+            r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
-            r("1-9", "switch to that row while the filter is empty"),
+            r("1-9", "switch to that row while the search is empty"),
             r("click", "select a row; click it again to switch"),
             r("", "act"),
-            r(g.key_enter, "switch to the row; with no match, create the typed name"),
-            r("alt-enter", "create the typed name even when a row matches"),
+            r("Enter", "switch to the row; with no match, create the typed name"),
+            r("alt-Enter", "create the typed name even when a row matches"),
             r("^X", "kill the row; ^X again confirms, any other key keeps it"),
-            r("F2", "rename the row; enter confirms, esc cancels"),
+            r("F2", "rename the row; Enter confirms, esc goes back"),
             r("", "leave"),
-            r("esc  ^C", "cancel, print nothing"),
+            r("esc  ^C", "close, print nothing"),
             r("F1", "this help"),
         ]
     }
 
-    fn line(&self, r: &pick::Row, sel: bool, w: usize, th: &Theme) -> Line<'static> {
-        let i = self.sess.iter().position(|s| s.id.as_bytes() == r.key).unwrap_or(0);
+    fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.sess[i];
         let here = self.mine(s);
-        let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
+        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let (glyph, gc) = match s.state() {
             Some(st) => th.glyph(st),
             None => (" ", th.meta),
@@ -586,13 +585,12 @@ impl View {
         };
         let room = w.saturating_sub(LEAD + right.width() + 1);
         let tag = if here { " (here)" } else { "" };
-        let name = th.g.trunc(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
+        let name = th.g.trunc_middle(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
         let used = LEAD + name.width() + tag.len();
         let pad = w.saturating_sub(used + right.width());
         let name_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
-            if sel { Span::styled(th.g.active, accent) } else { Span::raw(" ") },
-            Span::styled(format!(" {digit} "), meta),
+            Span::styled(format!("{digit} "), meta),
             Span::styled(glyph, Style::new().fg(gc)),
             Span::raw(" "),
             Span::styled(name, name_style),
@@ -644,18 +642,17 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
     v.pick.clamp(area);
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
-    let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
+    let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        title: Some("sessions"),
         hints: Some(v.hints(area)),
         help: Some(v.help()),
         row: Some(&row),
         empty: Some(if v.pick.query.is_empty() {
-            "no sessions".into()
+            "No sessions yet. Type a name, and Enter creates it.".into()
         } else if v.carry {
-            format!("no match for \"{}\" {} {} creates it", v.pick.query, th.g.dot, th.g.key_enter)
+            format!("No session has \"{}\". Enter creates it.", v.pick.query)
         } else {
-            format!("no match for \"{}\"", v.pick.query)
+            format!("No session has \"{}\". ^U clears the search.", v.pick.query)
         }),
     };
     pick::render_with(f, area, &v.pick, th, &look);
