@@ -296,7 +296,8 @@ human presses Enter there to actually send it. Live-verified on tmux: the
 pane shows the pasted text sitting at the prompt, unexecuted, with and
 without a trailing newline on the payload. Over 2048 bytes it lands as a
 pointer to a `0600` file in `$XDG_RUNTIME_DIR` instead, so a long review is
-not a wall of text typed straight into the agent's own prompt.
+not a wall of text typed straight into the agent's own prompt. A pane that is
+scrolled back jumps to its end for it, and a selection there is gone.
 
 **A delivered review is a state, not a flash.** The notice naming the target
 pane stays up until the next message rather than blinking away in 750 ms,

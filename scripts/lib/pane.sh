@@ -87,17 +87,27 @@ marked_read() {  # marked_read ARGS... FORMAT
 AGENT_MENU='#{||:#{&&:#{!:#{E:@cockpit_lent}},#{==:#{@panestate},needs-input}},#{&&:#{C/r:^[ │]*[❯>] *[0-9]+[.] },#{||:#{&&:#{C/r:^[ │]*[❯>]? *1[.] +Yes},#{C/r:^[ │]*[❯>]? *2[.] }},#{C/ri:(esc to (cancel|exit|go back)|enter to (select|confirm))}}}}'
 AGENT_MENU="#{&&:#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{@cockpit_claude_pid},#{!:#{E:@cockpit_lent}}}},$AGENT_MENU}"
 
+# tmux's <commands> that type into <pane>, as text, with the pane out of any mode first (#3229). In copy mode,
+# or with a tree of windows over it, tmux 3.8 brackets no paste, so each line break is an Enter, and
+# a key goes to the mode and not to the program. All that cockpit types goes through here.
+to_program() {                # <pane> <commands>
+    printf 'copy-mode -q -t %s ; %s' "$1" "$2"
+}
+
 # Runs tmux's <commands> on <pane> only while the claude in it is on no menu, tested in the same
 # command. 1: a menu, nothing ran. 2: tmux cut each of three tests, nothing ran. 3: tmux failed, its
-# error in REPLY.
-off_menu() {                  # <pane> <commands>
-    local n=0
-    REPLY=''
+# error in REPLY. A paste gives its commands again for a menu (#3218): 4 says that they ran there. They
+# run only while the program asked for brackets, as a line break is an Enter without them.
+off_menu() {                  # <pane> <commands> [<commands on a menu>]
+    local n=0 menu='display-message -p menu' run
+    REPLY='' run=$(to_program "$1" "$2")
+    [ -z "${3:-}" ] || menu=$(to_program "$1" \
+        "if-shell -F -t $1 '#{bracket_paste_flag}' { $3 ; display-message -p pasted } { $menu }")
     while [ $((n += 1)) -le 3 ]; do
-        REPLY=$(tmux if-shell -F -t "$1" "#{&&:#{!:$AGENT_MENU},#{pid}}" "$2" \
-            "if-shell -F -t $1 '#{&&:$AGENT_MENU,#{pid}}' { display-message -p menu } { display-message -p again }" 2>&1) ||
+        REPLY=$(tmux if-shell -F -t "$1" "#{&&:#{!:$AGENT_MENU},#{pid}}" "$run" \
+            "if-shell -F -t $1 '#{&&:$AGENT_MENU,#{pid}}' { $menu } { display-message -p again }" 2>&1) ||
             return 3
-        case $REPLY in menu) return 1 ;; again) ;; *) return 0 ;; esac
+        case $REPLY in menu) return 1 ;; pasted) return 4 ;; again) ;; *) return 0 ;; esac
     done
     return 2
 }

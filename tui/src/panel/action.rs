@@ -62,13 +62,11 @@ pub fn strip_escapes(s: &str) -> String {
     out
 }
 
-/// `<path>.text` first, then the action line, so the wrapper never reads a
-/// line whose text is not there yet. Both are created fresh, never followed.
-/// `<path>.cmd` is the command the pane ran when it was captured, for the
+/// The action line, after `<path>.text`, so the wrapper never reads a line whose text is not there
+/// yet. Both are created fresh, never followed. `<path>.cmd` is the command the pane ran when it was captured, for the
 /// wrapper to check it still runs before the paste lands. `stay` asks it to open the panel again on
 /// `<path>.back` once the text is in the pane.
 pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) -> std::io::Result<()> {
-    fresh(Path::new(&format!("{}.text", path.display())), &sanitize(&a.text))?;
     fresh(
         Path::new(&format!("{}.cmd", path.display())),
         &format!("{}\n", sanitize(cmd).replace('\n', " ")),
@@ -77,15 +75,18 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) 
 }
 
 /// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
-/// not take along ([`left`]). An error leaves none of it, so the panel can go on and try again.
+/// not take along ([`left`]). The text comes before that: there a step is marked, and a panel killed before the
+/// action line leaves the text for a tmux buffer. An error leaves none of it, so the panel can go on and try again.
 pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
     let mut made = vec!["", ".text", ".cmd", ".basket", ".back"];
-    if let Some(h) = left(a) {
+    fresh(Path::new(&format!("{}.text", f.display())), &sanitize(&act.text))?;
+    let kept = left(a).map_or(Ok(()), |h| {
         Keep::new(a, h, f.into()).write()?;
         made.extend([".draft", ".words", ".keep"]);
-    }
-    let done = {
+        Ok(())
+    });
+    let done = kept.and_then(|()| {
         // each of these is only a way back: the action goes without it
         let said = |what: &str, r: std::io::Result<()>| {
             if let Err(e) = r {
@@ -103,7 +104,7 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
             None => crate::out::err_line("cockpit-tui: the panel could not come back"),
         }
         write_action(f, &a.pane, &a.cap.cmd, act, matches!(a.view, View::Steps { .. }))
-    };
+    });
     match done {
         // from here on a hangup writes none of it again
         Ok(()) => keep_set(None),
@@ -193,6 +194,8 @@ pub struct Hidden {
     pub compose_back: Option<View>,
     /// The words of the one-line boxes that Esc left.
     pub asides: Vec<Aside>,
+    /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
+    pub gone: Vec<String>,
     /// The work folder and the repo of the earlier prompt that the text is, and the name of its project when
     /// that is another one than the pane's.
     pub entry: Option<(String, Option<String>, Option<String>)>,
@@ -253,6 +256,7 @@ pub fn held(app: &App) -> Hidden {
         run,
         compose_back,
         asides: app.asides.clone(),
+        gone: app.gone.clone(),
         view,
     }
 }
@@ -319,6 +323,7 @@ impl Hidden {
             reuse: None,
             compose_back: None,
             asides: self.asides,
+            gone: self.gone,
             entry: None,
         }
     }
@@ -348,6 +353,7 @@ impl Hidden {
             // the answer is in the run
             compose_back: _,
             asides,
+            gone,
             // settings and where its text is from, no work
             entry: _,
             cmd: _,
@@ -389,7 +395,8 @@ impl Hidden {
         // a change has the text and the words for it in its turn
         let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
         let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
-        let lines = [typed].into_iter().chain(asides.iter().map(|a| a.text.as_str()));
+        let left = asides.iter().map(|a| &a.text).chain(gone).map(String::as_str);
+        let lines = [typed].into_iter().chain(left);
         let lines: Vec<_> = lines.filter(|t| !t.trim().is_empty()).collect();
         let name = if lines.len() > 1 { "typed lines" } else { "typed line" };
         let all = [
@@ -450,6 +457,7 @@ impl Hidden {
             reuse,
             compose_back,
             asides,
+            gone,
             entry,
         } = self;
         let mut j = json!({
@@ -467,6 +475,9 @@ impl Hidden {
             "entry": entry,
             "asides": asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect::<Vec<_>>(),
         });
+        if !gone.is_empty() {
+            j["gone"] = json!(gone);
+        }
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
         }
@@ -1080,6 +1091,10 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         }
         asides.push(Aside { kind, about, text });
     }
+    let gone = match o.0.remove("gone") {
+        None => vec![],
+        Some(v) => list(v)?.into_iter().map(text).collect::<Result<_, _>>()?,
+    };
     let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
@@ -1145,6 +1160,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         reuse,
         compose_back,
         asides,
+        gone,
         entry,
     })
 }
