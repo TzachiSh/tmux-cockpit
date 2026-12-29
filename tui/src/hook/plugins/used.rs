@@ -77,7 +77,7 @@ fn plan(ev: &HookEvent, cx: &Ctx) -> Option<Op> {
         return None;
     }
     let sid = ev.head.session_id?;
-    let held = held(cx.root?, sid);
+    let held = held(cx.root?, sid).unwrap_or_default();
     let there = parse(&held).iter().any(|u| (u.kind.as_str(), u.name.as_str()) == (kind, name));
     (!there && (held.len() as u64) < FILE_MAX).then(|| Op::Append {
         dir: Dir::Used,
@@ -86,19 +86,25 @@ fn plan(ev: &HookEvent, cx: &Ctx) -> Option<Op> {
     })
 }
 
-/// The text of the session's file, empty with none, for an id that is not plain, and in a folder
-/// that is not private.
-fn held(root: &Path, sid: &str) -> String {
+/// The text of the session's file, empty with none, or why it can't be read.
+fn held(root: &Path, sid: &str) -> Result<String, String> {
+    plain_id_str(sid).ok_or("the session's id is not plain")?;
     let dir = root.join(Dir::Used.name());
-    let mut text = Vec::new();
-    if plain_id_str(sid).is_some()
-        && crate::store::present_dir(&dir, crate::store::euid()) == Ok(true)
-        && let Ok((f, m)) = crate::store::open_unfollowed(&dir.join(sid))
-        && m.is_file()
-    {
-        let _ = f.take(FILE_MAX).read_to_end(&mut text);
+    if !crate::store::present_dir(&dir, crate::store::euid())? {
+        return Ok(String::new());
     }
-    String::from_utf8_lossy(&text).into_owned()
+    let path = dir.join(sid);
+    let why = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let (f, m) = match crate::store::open_unfollowed(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        opened => opened.map_err(why)?,
+    };
+    if !m.is_file() {
+        return Err(format!("{} is no file", path.display()));
+    }
+    let mut text = Vec::new();
+    f.take(FILE_MAX).read_to_end(&mut text).map_err(why)?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
 /// A skill or an MCP server at its first use: a line of the file.
@@ -125,13 +131,13 @@ fn parse(held: &str) -> Vec<Use> {
     all
 }
 
-/// What the session `sid` used, in the order of first use.
-pub(crate) fn list(root: &Path, sid: &str) -> Vec<Use> {
-    parse(&held(root, sid))
+/// What the session `sid` used, in the order of first use, or why its file can't be read.
+pub(crate) fn list(root: &Path, sid: &str) -> Result<Vec<Use>, String> {
+    held(root, sid).map(|h| parse(&h))
 }
 
-/// How many skills and how many MCP servers the session `sid` used.
+/// How many skills and how many MCP servers the session `sid` used, 0 when its file can't be read.
 pub(crate) fn count(root: &Path, sid: &str) -> [usize; 2] {
-    let all = list(root, sid);
+    let all = list(root, sid).unwrap_or_default();
     ["skill", "mcp"].map(|k| all.iter().filter(|u| u.kind == k).count())
 }

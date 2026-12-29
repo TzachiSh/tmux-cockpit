@@ -736,8 +736,11 @@ rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+# With both folder rows and the splits the menu is 26 rows high, and tmux opens no menu higher than the
+# client and says nothing (tmux 3.8 cmd-display-menu.c), so a short client has no splits here either.
+no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
+rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare

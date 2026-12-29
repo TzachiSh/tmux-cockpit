@@ -231,6 +231,7 @@ and `install.sh --check` names the hook.
 
 The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
 Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
+It says so when that session has ended, when `@cockpit_plugin_used` is not `on`, and when the file can't be read.
 
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer

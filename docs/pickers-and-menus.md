@@ -390,7 +390,7 @@ opens it where you tapped. Every row has its letter on screen: the board `w`
 and `t`, the panel `f`, browse folder `o` (the pane's folder
 in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
 `M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
+`x`, full screen `e`, pane info `i`, the skills and MCP servers its session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload
 `R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
 does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
 and kill session ask first.
@@ -452,7 +452,8 @@ get the note after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch
-(or `prefix + e` hid it), and the splits are left out on a touch client.
+(or `prefix + e` hid it), and the splits are left out on a touch client and on one under 26 rows, which
+the menu would not fit: tmux then opens none.
 
 A row for a plugin key replays that key, so a rebound key moves its row and an
 `off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it
