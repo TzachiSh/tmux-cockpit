@@ -3921,9 +3921,23 @@ is "#2875: a shell in front asks twice: the first y sends nothing, the second se
 
 # #3198: a menu that opened after the panel did gets no text and no Enter. The stand-in is a bash named
 # claude that says "got:" of each line it is sent, in a folder with no blank, as hold.py's is.
+# The question is as Claude Code 2.1.358 draws it, letter for letter: its keys line is in small letters,
+# which a rule for "Esc" did not see (#3202).
 PNMN=$(mktmpd)
 ln -s "$(command -v bash)" "$PNMN/claude"
 printf ' Proceed?\n ❯ 1. Yes\n   2. No\n' > "$PND/menu"
+cat > "$PND/question" <<'QUESTION'
+  Ask · Cache
+  Which cache should the build use?
+  ❯ 1. Disk
+       Keep files on disk
+    2. Memory
+       Keep files in memory
+    3. None
+       No cache
+    4. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
+QUESTION
 pn_line='while read -r l; do echo "got: $l"; done'
 pn_menu_send() {              # <claude's script>  Send now, up to its confirm
     pn_go "exec $(tq "$PNMN/claude") --norc -c $(tq "$1")" 'say hi' ||
@@ -3936,8 +3950,8 @@ pn_texts() {                  # how often PNA shows the text, and how often it w
         "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'got:')"
 }
 pn_menu_send "$pn_line"
-cat "$PND/menu" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
-until_cap "$PN" "$PNA" '*2. No*' >/dev/null
+cat "$PND/question" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
+until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
 pn_enter
 until_cap "$PN" "$PNB" '*is on a menu*y*insert anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y

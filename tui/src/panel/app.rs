@@ -65,7 +65,7 @@ const fn kind(out: OutType, name: &'static str, note: &'static str, what: &'stat
     }
 }
 
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 4] = [
     kind(
         OutType::Prompt,
         "A prompt for Claude",
@@ -81,32 +81,11 @@ pub const KINDS: [Kind; 7] = [
         "Write command",
     ),
     kind(
-        OutType::Steps,
-        "Commands in steps",
-        "several commands, one at a time",
-        "commands in steps",
-        "Write steps",
-    ),
-    kind(
         OutType::Text,
         "A message",
         "text for a person: a reply, a note, an answer",
         "a message",
         "Write message",
-    ),
-    kind(
-        OutType::Format,
-        "A config or data file",
-        "JSON, YAML, a script and the like",
-        "a file",
-        "Write file",
-    ),
-    kind(
-        OutType::Hint,
-        "A short answer",
-        "a few lines for you to read",
-        "a short answer",
-        "Write answer",
     ),
     kind(
         OutType::Auto,
@@ -623,9 +602,6 @@ pub struct App {
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     pub compose_back: Option<View>,
-    /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
-    /// unsent text, which a panel leaving with no action keeps.
-    draft_asked: String,
     /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
     /// nothing the person typed. A template's text with typed answers is not kept here.
     filled: String,
@@ -633,8 +609,8 @@ pub struct App {
     again: Option<Again>,
     /// How many were asked.
     asks: usize,
-    /// The templates' folder (#2922). [`App::new`] sets none, so no test reaches the person's own: the
-    /// panel's `main` does.
+    /// The templates' folder (#2922), `None` when nothing names one. [`App::new`] names none, so no test
+    /// reaches the person's own: `panel` in main.rs sets it.
     pub templates: Option<PathBuf>,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
@@ -754,7 +730,6 @@ impl App {
             basket_body: None,
             sent_basket: None,
             compose_back: None,
-            draft_asked: String::new(),
             filled: String::new(),
             again: None,
             saved: None,
@@ -812,9 +787,12 @@ impl App {
             verb,
             run,
         } = r;
-        // Esc goes back to the words they were written from
-        if let Some(Flow::Write { draft, .. }) = run.as_ref().map(|r| &r.flow) {
-            (self.draft, self.cur, self.draft_asked) = (draft.clone(), draft.len(), draft.clone());
+        // Esc goes back to the words they were written from, until a step of them is in the pane
+        if let Some(Flow::Write { draft, .. }) = run.as_ref().map(|r| &r.flow)
+            && last != "ok"
+            && !done.contains(&true)
+        {
+            (self.draft, self.cur) = (draft.clone(), draft.len());
         }
         self.run = run;
         let n = sel + 1;
@@ -983,7 +961,6 @@ impl App {
             }
         }
         self.kept = h.kept;
-        self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
         self.first_guard = RESUME_GUARD_MS;
@@ -1048,8 +1025,7 @@ impl App {
 
     /// The kind that a write makes now.
     fn kind(&self) -> Kind {
-        let all = self.kinds();
-        all.into_iter().find(|x| x.out == self.out).unwrap_or(all[0])
+        KINDS.into_iter().find(|x| x.out == self.out).unwrap_or(KINDS[0])
     }
 
     /// The multi-line hazard of pasting `text` into this pane, if any.
@@ -2499,8 +2475,8 @@ impl App {
         }
     }
 
-    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where a draft typed
-    /// into Compose and never sent is, so the first press only says so and the second, `warned`, goes
+    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where words that it was
+    /// not made from are, so the first press only says so and the second, `warned`, goes
     /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
     fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
         let (drops, name) = match (&self.view, c) {
@@ -2508,7 +2484,7 @@ impl App {
             (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
             _ => return false,
         };
-        if !drops || warned || !self.has_draft() {
+        if !drops || warned || !self.other_words() {
             return false;
         }
         self.ask_first(
@@ -2669,9 +2645,10 @@ impl App {
         }
     }
 
-    /// The kinds a write can make, this window's usual one first.
-    pub fn kinds(&self) -> [Kind; 7] {
-        let (usual, mut all) = (usual(&self.cap), KINDS);
+    /// The kinds to pick from, this window's usual one first. "Let Claude pick" is there where it is that one.
+    pub fn kinds(&self) -> Vec<Kind> {
+        let (usual, mut all) = (usual(&self.cap), KINDS.to_vec());
+        all.retain(|x| x.out != OutType::Auto || x.out == usual);
         for x in &mut all {
             if x.out == OutType::Command && self.on_claude() {
                 x.note = "you run it yourself, Claude here does not run it";
@@ -3463,24 +3440,15 @@ impl App {
         timeout.or_else(|| hint(f)).map(String::from)
     }
 
-    /// A typed draft no write or fix has had back yet (#2900).
-    pub fn unsent_draft(&self) -> bool {
-        !self.draft.trim().is_empty() && self.draft != self.draft_asked
-    }
-
-    /// An unsent draft that is more than a copy of a text that was on screen.
-    pub fn has_draft(&self) -> bool {
-        self.unsent_draft() && !self.draft_is_filled()
-    }
-
-    /// The box holds a text as an edit filled it in.
-    pub fn draft_is_filled(&self) -> bool {
-        self.draft == self.filled
-    }
-
-    /// A write or a fix has had this very draft back (#2900), as a hidden body records it.
-    pub fn draft_is_asked(&self) -> bool {
-        !self.draft.is_empty() && self.draft == self.draft_asked
+    /// The box holds words that the text on screen was not made from (#2900), and that are more than a
+    /// copy of a text that was on screen: an edit or a send of that text keeps them or asks first.
+    pub fn other_words(&self) -> bool {
+        let from = match self.run.as_ref().map(|r| &r.flow) {
+            Some(Flow::Write { draft, .. } | Flow::Fix { draft }) => Some(draft),
+            // an earlier prompt has no run: its words stay
+            _ => None,
+        };
+        !self.draft.trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
 
     fn need_draft(&mut self) -> bool {
@@ -4170,12 +4138,9 @@ impl App {
                 };
             }
         }
-        // #2900: a written text or a fix has come back, so the draft it was asked from is no longer
-        // the person's unsent text; a failed, timed out or cancelled call leaves it so
         if matches!(self.view, View::Result { .. } | View::Steps { .. })
-            && let Some(Flow::Write { draft, .. } | Flow::Fix { draft }) = self.run.as_ref().map(|r| &r.flow)
+            && matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. } | Flow::Fix { .. }))
         {
-            self.draft_asked = draft.clone();
             self.before = None;
             if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. })) {
                 self.out = usual(&self.cap);
