@@ -72,7 +72,7 @@ fi
 # shellcheck source=lib/review-diff.sh
 . "${d%/*}/lib/review-diff.sh" || exit 1
 
-fail() { printf '%s\n' "$*" >&2; any_key; exit 1; }
+fail() { esc_close "$*" >&2; exit 1; }
 
 DIR="${1:-}"
 # A popup's $PWD is the session's start dir, and a bare display-message picks
@@ -99,10 +99,10 @@ if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
 fi
 DIR="${DIR:-$PWD}"
 
-cd "$DIR" 2>/dev/null || fail "cockpit: no such directory: $DIR"
+cd "$DIR" 2>/dev/null || fail "cockpit: no such directory: $DIR · go to a folder that exists, then try again"
 
 # tmux only knows the local cwd, so an ssh pane would name this machine's repo.
-[ "$PANE_CMD" = ssh ] && fail "cockpit: this pane is inside ssh · $DIR is local, not that host"
+[ "$PANE_CMD" = ssh ] && fail "cockpit: this pane is inside ssh · $DIR is local, not that host · press the key in a pane on this machine"
 
 # git() refuses a repo whose config names a filter driver with '=', and the rev-parse
 # below would then read as "not a git repository" (#330). One line, before any git read.
@@ -117,7 +117,7 @@ why=$(git rev-parse --git-dir 2>&1 >/dev/null); rc=$?
 ! git_why "$rc" rev-parse || fail "cockpit: $REPLY in $DIR"
 if [ "$rc" != 0 ]; then
     [ "$rc" = 128 ] && git_entry_above . && fail "cockpit: git refuses $DIR:"$'\n'"$why"
-    fail "cockpit: not a git repository: $DIR"
+    fail "cockpit: not a git repository: $DIR · go to a repo, or run git init here"
 fi
 
 redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
@@ -157,7 +157,7 @@ fi
 case "$rc" in
     0) ;;
     1) exit 0 ;;
-    *) any_key; exit 1 ;;
+    *) tui_ended "the branch picker" "$rc"; fail "$REPLY" ;;
 esac
 if [ -n "$pick" ]; then
     stale_fix

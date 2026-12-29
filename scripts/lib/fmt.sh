@@ -240,6 +240,45 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
+# Says TEXT, if any, in red and wrapped at its words, and keeps a popup's lines on screen until esc, q
+# or a tap: the popup closes when its script exits, and takes the lines with it. The shell draws it,
+# as the text may say that cockpit-tui broke (#3238). A name in TEXT goes through plain_name, line by
+# line, so it moves and colours nothing. No fold: it counts bytes, and cuts a Hebrew letter in two.
+# What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
+esc_close() {                 # [text]
+    local k rest line word out cols='' col=0
+    if [ -n "${1:-}" ]; then
+        read -r _ cols < <(stty size 2>/dev/null)
+        [ "${cols:-0}" -gt 0 ] || cols=80
+        printf '\033[91m'
+        while IFS= read -r line; do
+            line="$(plain_name "$line") " out='' col=0
+            while [ -n "$line" ]; do
+                word=${line%% *} line=${line#* }
+                if [ "$col" -gt 0 ] && [ $((col + 1 + ${#word})) -gt "$cols" ]; then
+                    out+=$'\n' col=0
+                elif [ "$col" -gt 0 ]; then
+                    out+=' ' col=$((col + 1))
+                fi
+                # a word wider than the line is the terminal's to wrap, which cuts no letter
+                out+=$word col=$(((col + ${#word}) % cols))
+            done
+            printf '%s\n' "$out"
+        done <<< "$1"
+        printf '\033[0m'
+    fi
+    printf '\n\033[2mesc close\033[0m\033[?1000h\033[?1006h'
+    read -rs -d '' -n 9999 -t 0.1 _
+    while IFS= read -rsn1 k; do
+        [ "$k" != q ] || break
+        [ "$k" = $'\033' ] || continue
+        rest=''
+        IFS= read -rs -d '' -n 99 -t 0.05 rest
+        case $rest in ''|'[<0;'*M*) break ;; esac
+    done
+    printf '\033[?1006l\033[?1000l'
+}
+
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
 # gives no status that tells a refusal: it waits until the popup closes (tmux 3.8
 # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
