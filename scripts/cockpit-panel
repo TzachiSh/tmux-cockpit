@@ -457,10 +457,10 @@ act() {
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     # a hangup from here until the text went finds the text kept, though it may have arrived
     unsent "the panel closed as the text was pasted, so it may have arrived"
+    x="paste-buffer -p -d -b $buf -t $target"
     if [ -n "$anyway" ] && [ -n "$kept_menu" ]; then
-        err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1) && rc=0 || rc=3
+        err=$(tmux if-shell -F 1 "$(to_program "$target" "$x")" 2>&1) && rc=0 || rc=3
     else
-        x="paste-buffer -p -d -b $buf -t $target"
         off_menu "$target" "$x" "$x"; rc=$? err=$REPLY
         # decided here for the Enter too: the text can move Claude off the menu's rows, to its text field
         [ "$rc" -ne 4 ] || asks=1 rc=0

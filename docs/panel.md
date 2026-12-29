@@ -1483,6 +1483,9 @@ now and gives each reason, at most five lines, over the text. The text is not lo
 A menu can also open after the text is in the pane and before its Enter. The Enter is then not
 pressed, the note says so, and a copy of the text is in a tmux buffer.
 
+Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
+end, and what you selected there is no longer selected. A review pasted into a pane does the same.
+
 ### While Claude asks something
 
 With a question, a permission prompt or a menu open in Claude (#3218), "Put in pane" and "Send now" put
@@ -1490,9 +1493,8 @@ the text in the pane, so it reaches the question's own text field. Neither press
 answer Claude. The closing note says that the text is in the pane and that Enter was not pressed, and
 names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted.
 
-The text goes in only while tmux brackets the paste, as each line break is an Enter without that. tmux
-brackets none in a pane that is scrolled back, nor for a program that did not ask for it. There the
-send is refused as above, and the text is kept.
+The text goes in only when Claude asked tmux for bracketed pastes, as each line break is an Enter without
+that. Else the send is refused as above, and the text is kept.
 
 cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
 can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their
