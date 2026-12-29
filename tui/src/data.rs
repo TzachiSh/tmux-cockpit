@@ -3256,7 +3256,7 @@ impl Payer {
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
     /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
-    /// `api` is the payload's time spent on answers.
+    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
     pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
         let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
             return Payer::Unknown;
@@ -3274,7 +3274,7 @@ impl Payer {
         if bill.is_empty() {
             return Payer::Login {
                 name: login.filter(|n| n != accounts::UNSEEN),
-                answered: !from.is_empty() && from != api,
+                answered: from == RL_OWN || grew(from, sid, api),
             };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
@@ -4574,10 +4574,22 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// (`hook::session::calls`). The one list of them.
 pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
 
-/// #3254: the payload's time spent on answers (hook/statusline.rs) at the first status line
-/// since the pane's bill last changed. The payload repeats the limits of the last answer, so they
-/// are the login's only once that time is another. Each write that changes the bill unsets it.
+/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
+/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
+/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
+/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
+/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// changes, also in the session that `/clear` starts.
+pub(crate) const RL_OWN: &str = "own";
+
+/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
+/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
+fn grew(from: &str, sid: &str, api: &str) -> bool {
+    let time = |t: &str| t.parse::<u64>().ok();
+    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
+    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+}
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
 /// ([`loaded_claude`]) or `held`. A SessionStart keeps a loaded mark that names the claude it

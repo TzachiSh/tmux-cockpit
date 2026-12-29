@@ -252,9 +252,11 @@ The payload doesn't say whose limits it has, and it repeats those of the last an
 the account's file get them only when they are surely of the pane's login (#3254):
 
 - the account mod bills the pane to no other account, and
-- an answer came since that last changed. `@cockpit_rl_from` holds the payload's `cost.total_api_duration_ms`,
-  the "Total time spent waiting for API responses in milliseconds", of the first line since then, and the time is another now. Each
-  write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a new claude's `SessionStart` do.
+- an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
+  the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
+  higher time, the mark is `own`. A line of another session sets the mark anew and proves nothing, as `/clear` starts the
+  time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
+  new claude's `SessionStart` do. An `own` mark stays through a `/clear`, so the limits do too.
 
 The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
 its limits come with the first answer after it. A payload with no such time never counts, and

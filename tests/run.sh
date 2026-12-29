@@ -4495,21 +4495,22 @@ asw_mark '0 own'
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-asw_line() {                  # <time spent on answers>: a status line whose limit is used up
-    feed '{"cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
+asw_line() {                  # <time spent on answers> [<session's last digit>]: a status line whose limit is used up
+    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
         env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
             TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
             "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
 }
 # #3254: limits of answers under a bill to main are not account 3's, nor is the last of them, which
-# the payload repeats once the bill is dropped. The next answer's are.
+# the payload repeats once the bill is dropped, also after a /clear, whose new session starts its time
+# at 0. The next answer's are.
 asw_line 1; asw_line 2
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
-asw_line 2
-is "#3254: a billed account's limits are not filed under the login, also once the bill is dropped" "none" \
+asw_line 2; asw_line 0 2
+is "#3254: a billed account's limits are not filed under the login, also once the bill is dropped and after a /clear" "none" \
     "$([ -e "$aswd/state/tmux-cockpit/accounts/3" ] && echo filed || echo none)$(
         "$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate_rl 2>/dev/null)"
-asw_line 3
+asw_line 3 2
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \

@@ -3,7 +3,9 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, Payer, RL_FROM, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
+use crate::data::{
+    Allowance, FIVE, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line,
+};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -466,6 +468,19 @@ impl Seen {
                 Some(w) => [w.into(), format!("if -F -t {pane} '{test}' {{}} {{ {set} }}"), String::new()],
             });
         };
+        // #3254: [`Payer::limits`]' rule, asked again in the write's own call, as a switch may have
+        // come since the read. Each 1 is picked last, so a test that tmux cut writes nothing
+        let sid = Some(&self.sid).filter(|s| self.api != "-" && crate::board::is_session_id(s));
+        let own = format!("#{{==:#{{{RL_FROM}}},{RL_OWN}}}");
+        // the mark is of this session, and its time compares so with the payload's
+        let time = |than: &str| match sid {
+            Some(sid) => format!(
+                "#{{&&:#{{m:{sid}_*,#{{{RL_FROM}}}}},#{{e|{than}:{},#{{s/^.*_//:#{{{RL_FROM}}}}}}}}}",
+                self.api
+            ),
+            None => "0".into(),
+        };
+        let theirs = format!("#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},#{{||:{own},{}}}}},1,0}}", time(">"));
         if let Some(pct) = self.pct {
             let cells = crate::panestate::CELLS;
             let sum = format!("#{{?#{{e|==:{cells},#{{@cockpit_ctx_all}}}},1,0}}");
@@ -478,24 +493,20 @@ impl Seen {
             );
             let rl = &self.rl;
             let held = format!("#{{?#{{==:#{{@panestate_rl}},{rl}}},1,0}}");
-            // #3254: [`Payer::limits`]' rule, asked again in the write's own call, as a switch may have
-            // come since the read. The 1 is picked last, so a test that tmux cut writes nothing
-            let theirs = format!(
-                "#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},#{{&&:#{{!=:#{{{RL_FROM}}},}},#{{!=:#{{{RL_FROM}}},{}}}}}}},1,0}}",
-                self.api
-            );
             match rl.is_empty() {
                 true => put(None, &held, &format!("set-option -pqu -t {pane} @panestate_rl"), ""),
                 false => put(Some(&theirs), &held, &format!("set-option -pq -t {pane} @panestate_rl {rl}"), ""),
             }
         }
-        // last, so the first line since the bill changed counts no limits
-        put(
-            None,
-            &format!("#{{?#{{!=:#{{{RL_FROM}}},}},1,0}}"),
-            &format!("set-option -pq -t {pane} {RL_FROM} {}", self.api),
-            "",
-        );
+        // last, so the first line since the bill changed, or of another session, counts no limits
+        let set = |mark: &str| format!("set-option -pq -t {pane} {RL_FROM} {mark}");
+        put(Some(&theirs), &format!("#{{?{own},1,0}}"), &set(RL_OWN), "");
+        let (mark, stays) = match sid {
+            Some(sid) => (format!("{sid}_{}", self.api), time(">=")),
+            None => ("-".into(), format!("#{{==:#{{{RL_FROM}}},-}}")),
+        };
+        let stays = format!("#{{||:{own},{stays}}}");
+        put(Some(&format!("#{{?{stays},0,1}}")), &format!("#{{?{stays},1,0}}"), &set(&mark), "");
         c
     }
 }
