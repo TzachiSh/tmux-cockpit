@@ -1,20 +1,21 @@
 //! The chrome the board and the panel share (D14): the footer's hints, the
 //! full-popup `?` help, the floor card, and the question view with its option
 //! tiles (#1516). Callers bring their own key tables.
-use crate::panel::view::{many, plain, styled, wrap};
+pub(crate) use crate::panel::view::wrap;
+use crate::panel::view::{many, plain, styled};
 use crate::theme::Theme;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-/// The way out, the way to the help, and what Enter and the arrows do on a row of buttons: never dropped while
+/// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
 /// anything else can be.
 fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "Enter" | "←→" | "left/right")
+    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "Enter" | "←→" | "left/right")
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
@@ -53,6 +54,147 @@ pub fn footer(th: &Theme, ps: Vec<(String, String)>, w: usize, gap: usize) -> Li
     Line::from(spans)
 }
 
+/// Hints and help rows, owned.
+pub fn pairs(ps: &[(&str, &str)]) -> Vec<(String, String)> {
+    ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// Hints of [`Shell`] stand this far apart, a key and its verb by one space.
+const GAP: usize = 2;
+/// From this height a frame has an empty row under its title and one over its key line, and from
+/// this width two columns at each side.
+const ROOMY: (u16, u16) = (50, 30);
+
+/// Where the parts of a screen stand. Its drawing, its scrolling and its taps all take them from here.
+#[derive(Clone, Copy)]
+pub struct Areas {
+    first: Rect,
+    pub body: Rect,
+    pub keys: Rect,
+}
+
+/// Whether the border around this program names its view: a popup's launcher says so (`popup_open`).
+pub fn named() -> bool {
+    std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
+}
+
+/// The frame of one screen (#3238): the first row, the text's room and the key line. It draws no border, as tmux
+/// or the terminal has one around it. `title` is the view's name and a short fact, and None when that border
+/// names the view already.
+pub struct Shell<'a> {
+    pub title: Option<(&'a str, &'a str)>,
+    /// the keys, in the order Enter, other actions, move, help, esc
+    pub hints: Vec<(String, String)>,
+    /// what is on the screen of what there is, as "1-13 of 21"; "" when all of it is
+    pub count: String,
+}
+
+/// The parts of `area`, with a first row when `titled`.
+pub fn areas(area: Rect, titled: bool) -> Areas {
+    let side = if area.width < ROOMY.0 { 1 } else { 2 };
+    let gap = u16::from(area.height >= ROOMY.1);
+    let inner = Rect {
+        x: area.x + side.min(area.width),
+        width: area.width.saturating_sub(2 * side),
+        ..area
+    };
+    let [first, _, body, _, keys] = Layout::vertical([
+        Constraint::Length(u16::from(titled)),
+        Constraint::Length(gap),
+        Constraint::Min(0),
+        Constraint::Length(gap),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    Areas { first, body, keys }
+}
+
+impl Areas {
+    pub fn rows(&self) -> usize {
+        usize::from(self.body.height)
+    }
+
+    pub fn cols(&self) -> usize {
+        usize::from(self.body.width)
+    }
+
+    /// The key of the hint at `x`, `y` on the key line that [`Shell::draw`] drew.
+    pub fn hint(&self, sh: &Shell, x: u16, y: u16) -> Option<String> {
+        let mut at = usize::from(self.keys.x);
+        for (k, v) in sh.line(usize::from(self.keys.width)).0 {
+            let end = at + k.width() + 1 + v.width();
+            if y == self.keys.y && (at..end).contains(&usize::from(x)) {
+                return Some(k);
+            }
+            at = end + GAP;
+        }
+        None
+    }
+}
+
+impl Shell<'_> {
+    /// The hints and the count that `w` has room for. The keys that always stay come before the count.
+    fn line(&self, w: usize) -> (Vec<(String, String)>, &str) {
+        // `fit` counts a space at each end, which this line has not
+        let c = if self.count.is_empty() { 0 } else { self.count.width() + GAP };
+        let keep = |ps: &[(String, String)]| ps.iter().filter(|p| kept(&p.0)).count();
+        let ps = fit(self.hints.clone(), (w + 2).saturating_sub(c), GAP);
+        if c > 0 && (keep(&ps) < keep(&self.hints) || width(&ps, GAP) + c > w + 2) {
+            return (fit(self.hints.clone(), w + 2, GAP), "");
+        }
+        (ps, &self.count)
+    }
+
+    /// Clears `area`, draws the first row and the key line, and gives the parts back.
+    pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Areas {
+        let at = areas(area, self.title.is_some());
+        f.render_widget(Clear, area);
+        let dim = Style::new().fg(th.meta);
+        if let Some((name, fact)) = self.title {
+            let w = usize::from(at.first.width);
+            let name = th.g.trunc_middle(name, w);
+            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
+            let bold = Style::new().fg(th.value).add_modifier(Modifier::BOLD);
+            f.render_widget(
+                Line::from(vec![Span::styled(name, bold), Span::raw(" "), Span::styled(fact, dim)]),
+                at.first,
+            );
+        }
+        let (ps, count) = self.line(usize::from(at.keys.width));
+        let text: Vec<String> = ps.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        f.render_widget(Line::styled(text.join(&" ".repeat(GAP)), dim), at.keys);
+        f.render_widget(Line::styled(count, dim).right_aligned(), at.keys);
+        at
+    }
+}
+
+/// The mark of the lit row, or a blank. It stands in the column left of the text, and the row's name is bold.
+pub fn lit(th: &Theme, on: bool) -> Span<'static> {
+    if on {
+        Span::styled(th.g.active, Style::new().fg(th.accent))
+    } else {
+        Span::raw(" ")
+    }
+}
+
+/// The card of a screen under its own limit, `least`: true when it was drawn, and nothing else is to be.
+pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> bool {
+    if !too_small(area, least) {
+        return false;
+    }
+    f.render_widget(Clear, area);
+    let [text, back] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let said = wrap("Make the window larger or rotate", usize::from(area.width).max(1));
+    let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs))).collect();
+    f.render_widget(Paragraph::new(said), text);
+    f.render_widget(Line::styled("esc close", Style::new().fg(th.meta)), back);
+    true
+}
+
+pub fn too_small(area: Rect, least: (u16, u16)) -> bool {
+    area.width < least.0 || area.height < least.1
+}
+
 /// The help's offset after a scroll key, or `None` for any other key, which
 /// closes it. `bottom` is the last offset, `room` the rows on screen.
 pub fn scroll(code: KeyCode, top: usize, bottom: usize, room: usize) -> Option<usize> {
@@ -80,31 +222,25 @@ pub fn scroll(code: KeyCode, top: usize, bottom: usize, room: usize) -> Option<u
 /// would clip the rows it exists to show. A row with an empty key is a heading.
 /// Returns the row count and the rows shown, to clamp the scroll by.
 pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top: usize) -> (usize, usize) {
-    let (total, rows) = (ks.len(), (area.height as usize).saturating_sub(2));
+    let (total, rows) = (ks.len(), help_room(area));
     let top = top.min(ks.len().saturating_sub(rows));
-    let mut block = Block::new()
-        .borders(Borders::ALL)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(" keys ", Style::new().fg(th.accent))));
     let last = (top + rows).min(ks.len());
-    let close = if top > 0 || last < ks.len() {
-        let n = format!(" {}-{last} of {} ", top + 1, ks.len());
-        block = block.title(Line::from(Span::styled(n, Style::new().fg(th.meta))).right_aligned());
-        format!("{} scroll  any other key closes", th.g.key_updown)
-    } else {
-        "any key closes".into()
+    let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let (mut hints, mut count) = (vec![kv("esc", "back")], String::new());
+    if top > 0 || last < ks.len() {
+        hints.insert(0, kv(th.g.key_updown, "scroll"));
+        count = format!("{}-{last} of {}", top + 1, ks.len());
+    }
+    let shell = Shell {
+        title: Some(("Keys", "")),
+        hints,
+        count,
     };
-    let close = format!(" {} ", th.g.trunc(&close, (area.width as usize).saturating_sub(4)));
-    block = block.title_bottom(Line::from(Span::styled(close, Style::new().fg(th.value))));
-    let inner = block.inner(area);
     let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
+        y: area.y + 1,
+        height: rows as u16,
+        ..shell.draw(f, area, th).body
     };
-    f.render_widget(Clear, area);
-    f.render_widget(block, area);
     let kw = ks.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
     let room = (inner.width as usize).saturating_sub(kw + 2);
     let lines: Vec<Line> = ks
@@ -122,6 +258,11 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
     (total, rows)
+}
+
+/// The rows of [`help`]: all but the first and the key line, however high the window is.
+pub fn help_room(area: Rect) -> usize {
+    usize::from(area.height).saturating_sub(2)
 }
 
 /// The one card drawn under a screen's floor: what is wrong, then the way out.

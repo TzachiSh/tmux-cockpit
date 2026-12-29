@@ -716,8 +716,8 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 
 **No mouse on the board.** It is a screen you hold for seconds, and its keys do
 all of it. With tmux's `mouse off`, capture would also take your terminal's text
-selection away while the board is open. The panel captures the mouse in tablet mode: see
-[The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
+selection away while the board is open. The panel captures the mouse, and copies
+what you drag over itself: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
@@ -832,54 +832,54 @@ selection, the folds and the filter only. The reopened board shows the loading c
 ## The help
 
 `?` covers the whole board, one column, so nothing is cut at 60 columns, and
-lists the keys of the layout on screen. Rows that do not fit scroll: the top
-border says `1-28 of 41` and the bottom one `↑↓ scroll  any other key closes`.
-The panel's `?` is the same code. The list's:
+lists the keys of the layout on screen. Rows that do not fit scroll: the last
+line says `↑↓ scroll  esc back` and, at its end, `1-28 of 41`. Any other key closes it.
+Every screen's `?` is the same code. The list's:
 
 ```
-╭ keys ────────────────────────────────────────────────────────╮
-│ move                                                         │
-│ j k  ↑ ↓  row                                                │
-│ ⇥ ⇧⇥      next / previous agent                              │
-│ 1-9       agent by its number on screen                      │
-│ g G       first / last                                       │
-│ u         next blocked                                       │
-│ [ ]       scroll a screenful                                 │
-│ n p       next / previous session                            │
-│                                                              │
-│ groups                                                       │
-│ space     fold / unfold the group                            │
-│ h ←       fold the group                                     │
-│ l →       unfold, or enter an open group                     │
-│ -         fold all                                           │
-│ =         unfold all                                         │
-│                                                              │
-│ act on the selected agent                                    │
-│ ↵         jump to this pane; on a header, fold / unfold      │
-│ a         answer / ask this agent                            │
-│ r         review its diff                                    │
-│ f         panel for this pane                                │
-│ i         info for this pane                                 │
-│                                                              │
-│ view                                                         │
-│ ?         this help                                          │
-│ v         tiles / list                                       │
-│ ^L        refresh now                                        │
-│ q esc     close the board                                    │
-│                                                              │
-│ on a row                                                     │
-│ ▲         needs you                                          │
-│ ✕         error                                              │
-│ ●         running                                            │
-│ ✓         done                                               │
-│ ○         idle                                               │
-│ ◆         review pending                                     │
-│ ↵         review sent                                        │
-│ ▾         an open group                                      │
-│ ▸         a folded group                                     │
-│ ▎         the selection                                      │
-│ ◂         tmux's active pane                                 │
-╰ any key closes ──────────────────────────────────────────────╯
+Keys
+move
+j k  ↑ ↓  row
+⇥ ⇧⇥      next / previous agent
+1-9       agent by its number on screen
+g G       first / last
+u         next blocked
+[ ]       scroll a screenful
+n p       next / previous session
+
+groups
+space     fold / unfold the group
+h ←       fold the group
+l →       unfold, or enter an open group
+-         fold all
+=         unfold all
+
+act on the selected agent
+↵         jump to this pane; on a header, fold / unfold
+a         answer / ask this agent
+r         review its diff
+f         panel for this pane
+i         info for this pane
+
+view
+?         this help
+v         tiles / list
+^L        refresh now
+q esc     close the board
+
+on a row
+▲         needs you
+✕         error
+●         running
+✓         done
+○         idle
+◆         review pending
+↵         review sent
+▾         an open group
+▸         a folded group
+▎         the selection
+◂         tmux's active pane
+esc back
 ```
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
@@ -896,10 +896,10 @@ lane's `ux.md` §2.
 
 `a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread draws
 that ask over the board (#1506). The board's transcript fold reads the ask each tick, so the
-popup reads no transcript and starts no process. It is read-only: the footer says
-`read-only · answer in the pane · ↵ jump`, and the answer is given in the pane.
+popup reads no transcript and starts no process. It is read-only: its first row says
+`Ask read-only, answer in the pane`, and the answer is given in the pane.
 
-The top line lists each question's header, then `check`. The one on screen is marked by `▎`
+The line under it lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
 "question k of N" when there are several, and its options as the panel draws them, each
 option's description wrapped in full under its label. The option under the cursor also shows
@@ -938,7 +938,7 @@ compare, stay in the text.
 When a new read finds the pane's ask gone (answered or dismissed in the pane, or the pane
 closed), the popup closes with the note `the question is no longer open`; when it finds
 another ask in its place, with `a newer ask replaced it`. A board too
-small for the popup shows `make the window larger or rotate`, and any key closes it.
+small for the popup shows `Make the window larger or rotate`, and any key closes it.
 
 ## The info screen
 

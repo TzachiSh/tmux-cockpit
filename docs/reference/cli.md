@@ -216,7 +216,7 @@ acts on the one line it prints. The binary never mutates.
 | `alt-i` | shows or hides what `.gitignore`, `.ignore` and git's global excludes hide (the `ignore` crate, one level). Shown entries are dim, and `.git` is never listed |
 | `alt-c` | prints `copy <path>` for the row, a folder included |
 | `alt-a` | on a file, prints `add <path>`: the pane's prompt basket ([The prompt basket](../panel.md#the-prompt-basket)). On a folder, a `✕` note and nothing |
-| `esc` `^C` | cancels, prints nothing, exit 1 |
+| `esc` `^C` | closes, prints nothing, exit 1 |
 
 Folders come first, then names without regard to case. A symlink to a folder is a
 folder, a broken one a file. A folder over 20000 entries lists the first 20000 and
@@ -233,8 +233,12 @@ folder: the dotfiles on when it is a dotfile, the ignored entries on when the
 ignore files hide it, the first row when the folder does not hold it. The name is
 one entry, never a path: an empty name, a `/` or a control character is exit 2.
 The script passes it when the viewer it opened closes with nothing printed, and
-runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `q` hint and help
+runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `esc` hint and help
 say `back` instead of `close`.
+
+A program that `popup_open` starts in a popup gets `COCKPIT_NAMED=1`: the border names its view, so `info` and
+`view` draw no first row with the name (#3238). The viewer in the files popup or the path picker gets `0`, as that
+border names another view.
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the

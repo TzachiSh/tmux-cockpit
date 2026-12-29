@@ -45,7 +45,7 @@ pub enum Flow {
         draft: String,
     },
     Explain,
-    /// the viewer's `?` (#365): a question about lines of a file
+    /// the viewer's `c` (#365): a question about lines of a file
     Ask(AskCode),
 }
 

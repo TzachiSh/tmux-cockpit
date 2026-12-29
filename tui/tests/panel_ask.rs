@@ -1,4 +1,4 @@
-//! The viewer's `?` in the panel (#365 child 4): the lines read for a question,
+//! The viewer's `c` in the panel (#365 child 4): the lines read for a question,
 //! the envelope, the read-only call it makes, and the Q&A it opens. No tmux,
 //! no claude: files are scratch files, the app is driven by keys.
 mod fake;

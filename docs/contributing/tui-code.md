@@ -15,7 +15,7 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
   wedges the parser and swallows all later input, and tmux emits exactly that
   family around a popup. Keep an exit that does not route through Escape
   parsing: `^C` in the panel, `q` on the other screens.
-- **No mouse on the board, and on the panel only in tablet mode,** which turns it
+- **No mouse on the board.** The panel takes it in every mode, and turns it
   off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
@@ -342,7 +342,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `buttons` | the button row (#3117): the buttons with one lit and the line that says what it does, what it sends and what it costs, wrapped to the width, the keys that move the light, and `Wait`, which says when a loop's screen takes an Enter or a tap. The panel uses both |
-| `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |
+| `chrome` | what the screens share: the frame of a screen (`Shell`: first row, text's room, key line, count, with no border of its own, #3238), its "too small" card (`small`), the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders, and whose `restore_now()` hands the terminal back with async-signal-safe calls only. `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make |
