@@ -1,7 +1,7 @@
 //! Saved prompts (#3193): one list of the templates [`super::shelf`] has and of the earlier prompts
 //! [`super::history`] keeps, under one search. This project's come first in each.
 use super::history::{Entry, Kept};
-use super::project::Project;
+use super::project::{Names, Project};
 use super::shelf::Saved;
 use super::template::Id;
 use crate::pick::{self, clean};
@@ -118,7 +118,8 @@ impl Item {
         })
     }
 
-    fn row(self, here: Project, now: u64) -> Row {
+    /// `project` is the name of an entry's.
+    fn row(self, project: Option<String>, now: u64) -> Row {
         let (cells, rest) = match &self {
             Item::Template(s) => {
                 let (n, rest) = match &s.form {
@@ -140,7 +141,7 @@ impl Item {
                         } else {
                             format!("{}: {first}", clean(kind))
                         };
-                        (vec![age, of(e).named(here)], rest)
+                        (vec![age, project.unwrap_or_default()], rest)
                     }
                     Err(why) => (vec![age, "cannot be read".into()], why.clone()),
                 }
@@ -204,8 +205,14 @@ impl List {
         // one that cannot be read is nobody's, so it is never far down
         let ours = |k: &Kept| k.entry.as_ref().map_or(true, |e| of(e).same(here));
         kept.sort_by_cached_key(|k| (!ours(k), Reverse(k.ms)));
-        let items = templates.into_iter().map(Item::Template).chain(kept.into_iter().map(Item::Entry));
-        let rows: Vec<Row> = items.map(|i| i.row(here, now)).collect();
+        let projects: Vec<_> = {
+            let names = Names::new(here, kept.iter().filter_map(|k| k.entry.as_ref().ok()).map(of));
+            let named = |k: &Kept| k.entry.as_ref().ok().map(|e| names.of(of(e)));
+            kept.iter().map(named).collect()
+        };
+        let templates = templates.into_iter().map(|s| Item::Template(s).row(None, now));
+        let kept = kept.into_iter().zip(projects);
+        let rows: Vec<Row> = templates.chain(kept.map(|(k, p)| Item::Entry(k).row(p, now))).collect();
         let mut l = Self {
             texts: rows.iter().map(Row::searched).collect(),
             rows,
@@ -360,7 +367,11 @@ impl Row {
         let mark = if sel { th.g.active } else { " " };
         let mut l = Line::from(vec![Span::styled(format!("{mark} "), Style::new().fg(th.accent))]);
         for (i, (cell, &n)) in self.cells.iter().zip(cols).enumerate() {
-            let cell = th.g.trunc(cell, n);
+            // a long project's name keeps both ends: the folder above that tells it from another, and its own
+            let cell = match self.item {
+                Item::Entry(_) => th.g.trunc_middle(cell, n),
+                Item::Template(_) => th.g.trunc(cell, n),
+            };
             let pad = " ".repeat(n - cell.width() + 2);
             l.push_span(Span::styled(format!("{cell}{pad}"), if i == 0 { name } else { meta }));
         }
@@ -433,6 +444,9 @@ mod tests {
             kept("old", 1, here),
             kept("other", 9, there),
             kept("namesake", 8, Some("/up/here/.git")),
+            kept("one", 7, Some("/acme/x/api/.git")),
+            kept("two", 6, Some("/beta/x/api/.git")),
+            kept("root", 5, Some("/api")),
             kept("broken", 2, None),
             kept("new", 3, here),
         ];
@@ -442,12 +456,21 @@ mod tests {
         };
         let l = List::new(Ok(vec![]), Ok(all), pane, None, 9);
         let names: Vec<_> = l.rows.iter().map(|r| r.item.key()).collect();
-        assert_eq!(names, ["new", "broken", "old", "other", "namesake"].map(|n| Key::Entry(n.into())));
-        let projects: Vec<_> = l.rows.iter().map(|r| r.cells[1].as_str()).collect();
         assert_eq!(
-            projects,
-            ["here", "cannot be read", "here", "there", "up/here"],
-            "each row says whose it is"
+            names,
+            ["new", "broken", "old", "other", "namesake", "one", "two", "root"].map(|n| Key::Entry(n.into()))
         );
+        let projects: Vec<_> = l.rows.iter().map(|r| r.cells[1].as_str()).collect();
+        let named = [
+            "here",
+            "cannot be read",
+            "here",
+            "there",
+            "up/here",
+            "acme/x/api",
+            "beta/x/api",
+            "/api",
+        ];
+        assert_eq!(projects, named, "no two projects look the same");
     }
 }

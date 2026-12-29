@@ -224,9 +224,9 @@ newest on top. The words in the box stay while you look.
 
 A template's row has its name, how many places it has, whom it is for and what it is about. An
 earlier prompt's row has its age, its project and its first line, with the kind before the text
-when it is not a prompt. Another project whose folder has the same name as this one's has the folder
-above in its name too, as `other/shop`. In a narrow window the row keeps the first columns that fit,
-and always the project of an earlier prompt.
+when it is not a prompt. When two projects have folders of the same name, the ones that are not this
+pane's have the folder above in the name too, as `acme/api` and `beta/api`. In a narrow window the
+row keeps the first columns that fit, and always the project of an earlier prompt.
 
 - Letters go in "Find" and leave the rows that hold them: in a template's name or any text of it, in an
   entry's request, questions, answers and text, or in the name of its project or its window. A pasted line

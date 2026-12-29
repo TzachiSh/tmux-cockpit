@@ -4171,7 +4171,7 @@ impl App {
         };
         let kept = match dir {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
-            Err(why) => Err(format!("not kept in the history: {why}")),
+            Err(why) => Err(format!("not kept in the earlier prompts: {why}")),
         };
         self.kept = kept.is_ok();
         let why = match kept {
