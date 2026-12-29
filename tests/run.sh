@@ -3911,8 +3911,8 @@ until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_comman
 pn_enter
 until_cap "$PN" "$PNB" '*not sent*y*insert anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
-PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
+PNC=$(until_cap "$PN" "$PNB" '*y again inserts it all the same*' || echo 'no second question, '
+    "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
 pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
@@ -3955,8 +3955,8 @@ until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
 pn_enter
 until_cap "$PN" "$PNB" '*is on a menu*y*insert anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
-PNC=$(pn_texts)
+PNC=$(until_cap "$PN" "$PNB" '*y again inserts it all the same*' || echo 'no second question, '
+    pn_texts)
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
 pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
