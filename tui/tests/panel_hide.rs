@@ -1540,6 +1540,11 @@ fn a_cleared_box_is_empty_and_comes_back() {
     (0..1500).for_each(|_| key(&mut a, KeyCode::Backspace));
     ctrl(&mut a, 'z');
     assert_eq!(a.draft, format!("new second{whole}"));
+    // a kind picked since the clear stays
+    ctrl(&mut a, 'u');
+    a.out = OutType::Command;
+    ctrl(&mut a, 'z');
+    assert_eq!(a.out, OutType::Command);
     // another box has none of it
     ctrl(&mut a, 'u');
     a.view = View::Input {

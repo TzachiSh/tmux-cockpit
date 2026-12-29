@@ -90,7 +90,8 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 18 since session asks no claude for a name or a
+# number, refuses every hook verb the scripts move to it. 19 since post-tool and session keep the skills and
+# MCP servers a session used, for the toolbar (#3238), 18 before it since session asks no claude for a name or a
 # description at a prompt (#3230), 17 before it since session asks for a pane's name and description
 # and sub-reconcile gives those left out (#3112), 16 before it since launch prints the test that agent-state's own
 # writes start with (#3070), 15 before it since statusline draws agent-context's
@@ -104,7 +105,7 @@ tui_state() {
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=18
+HOOK_ABI=19
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -127,15 +128,6 @@ TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui
 # before it and exports in the subshell that execs the binary (#1969).
 tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_icons 2>/dev/null); }
 tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS"; }
-
-# any_key keeps a popup's last lines on screen until a key: the popup closes when its script exits,
-# taking any error with it.
-any_key() {
-    printf '\n[any key]\033[?1000h\033[?1006h'
-    read -rs -d '' -n 9999 -t 0.1 _
-    read -rsn1 _
-    printf '\033[?1006l\033[?1000l'
-}
 
 # pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
 # $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
@@ -217,6 +209,9 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
+# tui_ended WHAT RC: a picker that ended with a status of no answer, after it said why on stderr. The
+# line in REPLY says what to do about it.
+tui_ended() { REPLY="cockpit: $1 exited $2, for the reason above. Open it again, and if that fails too, run ./install.sh --check"; }
 # tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
 # TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
