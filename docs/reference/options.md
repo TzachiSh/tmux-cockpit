@@ -220,6 +220,8 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days ([Layout saves](../layouts.md#layout-saves)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](../layouts.md#layout-saves)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
+| `@cockpit_links` | (state) | `on` while a click on the Claude toolbar's links is cockpit's, so the toolbar draws them (#3238) |
+| `@cockpit_link_press` | (state) | who took the last press on such a link: `taken` by cockpit, or `late`, when tmux made it a drag end (#3238) |
 | `@cockpit_drag_end` | (state) | the column on the bar where a drag ended with the panel in front, for the tab click that tmux took for one (#21) |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab: old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
