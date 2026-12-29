@@ -209,7 +209,7 @@ tabs all reading `claude`:
 ```
 
 A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
-place of the session's name. The border, the board and the agents popup do so for a pane with a name too, after it
+place of the session's name. The border and the board do so for a pane with a name too, after it
 ([reference/states.md](reference/states.md#a-pane-an-agent-named)).
 
 An agent with neither shows its **folder's name**: `@cockpit_folder`,
@@ -217,7 +217,7 @@ which the session hook publishes from the folder `cockpit-tui workdir` names, el
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a
 session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md)).
-The border, the board and the agents popup show the same name: the board reads the
+The border and the board show the same name: the board reads the
 tab's own format, `@cockpit_agent_name`, which holds the order once. With another agent in
 front of the claude the name speaks of, the tab and the border show the folder's name instead
 (`@cockpit_front_name`). The tab counts a
@@ -227,7 +227,7 @@ crashed agent whose pane keeps its state, or one behind a wrapper the list misse
 shows its window name on the tab and its agent name on the board.
 
 With another agent in front than the claude whose hooks wrote the pane's state, as a codex started
-after ^Z, the bar, the agents popup and the session picker show none of that state, its title or its
+after ^Z, the bar and the session picker show none of that state, its title or its
 gauge (`@cockpit_lent`, #3009). A claude that waits for an answer still shows, as
 `▲ claude: <its ask>`, also behind a shell or a pager (#3036). A tab's glyph and the counts follow at the next hook write or window event, as
 tmux tells no hook that a pane's command changed. Behind a shell the bar shows nothing else of a claude.
@@ -235,7 +235,7 @@ tmux tells no hook that a pane's command changed. Behind a shell the bar shows n
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
 agents but Claude leave it at the host name. A name too long for its tab is cut at
-the end, so it keeps its start. Each tab but the current one gets an equal share of the row. The agents popup and the messages say the program of a pane beside
+the end, so it keeps its start. Each tab but the current one gets an equal share of the row. The messages say the program of a pane beside
 the active one, in a window tmux names after that one.
 
 tmux names a window after the pane's own name (`@cockpit_role`), as `Builder`, and as

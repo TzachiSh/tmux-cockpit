@@ -40,7 +40,7 @@ the path or the branch, and the two splits are left out on a touch client.
 |-----|--------|
 | Board of every agent | `w` |
 | Panel for this pane | `f` |
-| What is each agent doing? (every pane and its state) | `t` |
+| What is each agent doing? (the board too) | `t` |
 | Browse folder | `o` |
 | Switch branch | `b` |
 | New window | `c` |
