@@ -252,6 +252,8 @@ pub struct Geo {
     /// Where the caller draws, under the list or beside it.
     pub part: Rect,
     line: Option<Rect>,
+    /// The row under a list with a part beside it that has more rows than fit, for the caller to say so.
+    pub under: Option<Rect>,
 }
 
 pub fn geo(area: Rect, p: &Pick) -> Geo {
@@ -286,6 +288,12 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
     } else {
         (list, None, part)
     };
+    let (list, under) = if p.beside && p.shown.len() > usize::from(list.height) {
+        let [list, under] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list);
+        (list, Some(under))
+    } else {
+        (list, None)
+    };
     let list = Rect {
         x: list.x.saturating_sub(1),
         width: list.width + 1,
@@ -298,6 +306,7 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
         preview,
         part,
         line,
+        under,
     }
 }
 

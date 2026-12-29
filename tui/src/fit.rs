@@ -18,6 +18,8 @@ const ROOM: u32 = 4;
 /// tmux opens no popup under this, either way, and says nothing (tmux 3.8 popup.c:585-586).
 const LEAST: u32 = 3;
 const BORDER: u32 = 2;
+/// The columns inside that popup of two parts. The settings stand side by side from there on.
+pub const TWO_PARTS_INSIDE: u16 = (TWO_PARTS.0 - BORDER) as u16;
 /// The rows of the sessions screen beside its list: the prompt, the header, the key line and the border.
 const AROUND: u32 = 5;
 

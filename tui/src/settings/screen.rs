@@ -26,8 +26,6 @@ use unicode_width::UnicodeWidthStr;
 const LIST_MIN: usize = 3;
 /// From this height on there is a blank line above the list.
 const TALL: u16 = 30;
-/// From this width on the text of a row stands beside the list, not under it.
-const BESIDE: u16 = 130;
 /// The most columns of a text that has the whole screen.
 const PAGE: u16 = 86;
 /// The rows of the text under the list, whatever it says. A change may take more of the list's.
@@ -271,8 +269,9 @@ struct Screen {
     view: View,
     /// The name of the button that was lit, and where: see [`Screen::lit`].
     light: Option<(Spot, &'static str)>,
-    /// The first line of a text that is longer than its room.
+    /// The first line of a text that is longer than its room, and where that text was.
     top: usize,
+    top_at: Option<Spot>,
     /// Whether the last line of the command was on screen: before that it cannot be saved.
     read: bool,
     /// What the last change did, or why it did not, until the next key.
@@ -372,6 +371,7 @@ impl Screen {
             view: View::List,
             light: None,
             top: 0,
+            top_at: None,
             read: false,
             said: None,
             todo: None,
@@ -430,8 +430,13 @@ impl Screen {
         self.light = self.buttons().get(i).map(|b| (self.spot(), b.name));
     }
 
-    /// Forgets the light of a row that was left, so it is not there again on the way back.
-    fn forget_light(&mut self) {
+    /// Forgets the light of a row that was left, so it is not there again on the way back, and how far its text
+    /// was scrolled.
+    fn forget_row(&mut self) {
+        let spot = Some(self.spot());
+        if self.top_at != spot {
+            (self.top, self.top_at) = (0, spot);
+        }
         if self.light.as_ref().is_some_and(|(at, _)| *at != self.spot()) {
             self.light = None;
         }
@@ -877,6 +882,10 @@ impl Screen {
     /// Presses the lit button.
     fn press(&mut self) -> bool {
         let lit = self.buttons().into_iter().nth(self.lit());
+        if matches!(self.view, View::List) {
+            // what it did shows from its first line
+            self.top = 0;
+        }
         lit.is_some_and(|b| self.act(b.act))
     }
 
@@ -1172,7 +1181,7 @@ impl Screen {
             (_, Some(Node::Part(..))) => format!(" in {} ", CLAUDE.name),
             _ => String::new(),
         };
-        let below = if more == 0 { String::new() } else { format!(" {more} more below") };
+        let below = below(more);
         let line = th.g.round.horizontal_top;
         // two cells of line before the name and at least two after it
         let (_, (_, name)) = self.spot();
@@ -1294,7 +1303,7 @@ impl Screen {
 
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        self.pick.beside = area.width >= BESIDE;
+        self.pick.beside = area.width >= crate::fit::TWO_PARTS_INSIDE;
         let feet = self.feet(th, area).0.len();
         if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
@@ -1619,6 +1628,19 @@ impl Screen {
         self.said.as_ref().map_or_else(Vec::new, |said| answer(th, said, w))
     }
 
+    /// The text of the chosen row. What a change did stands in for it, as both may not fit.
+    fn list_text(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
+        let said = self.said_lines(th, area);
+        if said.is_empty() { self.about(th, self.cols(area)) } else { said }
+    }
+
+    /// Scrolls a text of `n` lines in `room` rows. One that fits stays.
+    fn scroll(&mut self, c: KeyCode, n: usize, room: usize) {
+        if let Some(top) = chrome::scroll(c, self.top, last_top(n, room), room) {
+            self.top = top;
+        }
+    }
+
     /// Opens what a button said when it is cut under the list.
     fn open_answer(&mut self, th: &Theme, area: Rect) -> bool {
         let room = self.text_at(area, self.feet(th, area).0.len()).height;
@@ -1681,8 +1703,17 @@ impl Screen {
             drawn = pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
             let more = self.pick.shown.len().saturating_sub(self.pick.top + usize::from(g.list.height));
-            // beside the list the line is not under its last row
+            // beside the list the line is not under its last row, which has one of its own then
             f.render_widget(self.rule(th, w, if self.pick.beside { 0 } else { more }), g.part);
+            if let Some(at) = g.under.filter(|_| more > 0) {
+                let below = below(more);
+                let line =
+                    th.g.round
+                        .horizontal_top
+                        .repeat(usize::from(at.width).saturating_sub(below.width()));
+                let (faint, meta) = (Style::new().fg(th.faint), Style::new().fg(th.meta));
+                f.render_widget(Line::from(vec![Span::styled(line, faint), Span::styled(below, meta)]), at);
+            }
             body = self.text_at(area, feet.len());
         } else {
             let shell = chrome::Shell {
@@ -1697,11 +1728,11 @@ impl Screen {
             };
         }
         if matches!(self.view, View::List) {
-            // what a change did stands in for the text, as both may not fit
-            let text = if said.is_empty() { self.about(th, w) } else { said };
+            let text = self.list_text(th, area);
             let room = usize::from(body.height);
-            let is_cut = text.len() > room;
-            let mut lines = cut(th, text, 0, room);
+            let top = self.top.min(last_top(text.len(), room));
+            let is_cut = text.len() - top > room;
+            let mut lines = cut(th, text, top, room);
             if let Some(last) = lines.last_mut().filter(|_| is_cut) {
                 last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
             }
@@ -1781,9 +1812,7 @@ impl Screen {
                     self.light = None;
                     return false;
                 }
-                if let Some(top) = chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
-                    self.top = if n > room { top } else { 0 };
-                }
+                self.scroll(c, n, room);
             }
         }
         false
@@ -1834,18 +1863,25 @@ impl Screen {
                 return false;
             }
         }
-        if matches!(self.view, View::List) {
+        let wheel = match m.kind {
+            MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
+            MouseEventKind::ScrollDown => Some(KeyCode::PageDown),
+            _ => None,
+        };
+        // with two halves the wheel scrolls the one it is over
+        let on_text = self.part(area).contains((m.column, m.row).into());
+        let halves = self.pick.beside && self.view.with_list();
+        if let (Some(c), View::List, true) = (wheel, &self.view, halves && on_text) {
+            let room = self.text_at(area, self.feet(th, area).0.len()).height;
+            self.scroll(c, self.list_text(th, area).len(), usize::from(room));
+        } else if matches!(self.view, View::List) {
             self.list_mouse(m, area, on);
         } else if tap {
             let word = |i: usize| i.checked_sub(self.nodes.len());
             if let (View::Words(_, at), Some(Hit::Row(i))) = (&mut self.view, on) {
                 *at = word(i).unwrap_or(*at);
             }
-        } else if let Some(c) = match m.kind {
-            MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
-            MouseEventKind::ScrollDown => Some(KeyCode::PageDown),
-            _ => None,
-        } {
+        } else if let Some(c) = wheel.filter(|_| !halves || on_text) {
             self.key(th, KeyEvent::from(c), area);
         }
         false
@@ -1980,6 +2016,16 @@ fn whole(text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     many(&crate::layout::restore::escaped(text), w, "", st)
 }
 
+/// How many rows of the list are below its last one, in words.
+fn below(more: usize) -> String {
+    if more == 0 { String::new() } else { format!(" {more} more below") }
+}
+
+/// The last line that a text of `n` lines may begin at in `room` rows: with one row less, as [`cut`] takes one.
+fn last_top(n: usize, room: usize) -> usize {
+    if n > room { n - room.saturating_sub(1) } else { 0 }
+}
+
 /// `text` from its line `top` on in `room` rows, the last one saying how much is left.
 fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Line<'static>> {
     let left = text.len().saturating_sub(top);
@@ -2040,7 +2086,7 @@ pub(super) fn main() -> i32 {
             s.said = Some(Ok(format!("{what}{}", th.g.ellipsis)));
         }
         s.fit(&th, area);
-        s.forget_light();
+        s.forget_row();
         let mut drawn = chrome::Drawn::default();
         if term.draw(|f| drawn = s.render(f, &th)).is_err() {
             break 1;
