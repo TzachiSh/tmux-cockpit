@@ -3,13 +3,14 @@
 //! ↵ would do: the restore's plan on the live server, and the last restore's report when it was
 //! of that save. Like the sessions picker it prints one action line and the caller
 //! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
+use crate::chrome::{self, Input, Taps};
 use crate::data::plural;
 use crate::layout::{self, Listed, Report};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -239,18 +240,11 @@ impl View {
         }
     }
 
-    /// A click selects; a click on the row already selected restores it, so a stray tap never
-    /// does.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
-        if pick::too_small(area) || self.pick.help.is_some() {
-            return Step::Continue;
-        }
-        // the header's row decides where the list starts
-        self.pick.header = self.header();
-        let hit = self.pick.click_chooses(m, area);
-        match self.selected() {
-            Some(s) if hit => Self::restore(s),
-            _ => Step::Continue,
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize) -> Step {
+        match self.pick.tap(row) {
+            true => self.selected().map_or(Step::Continue, Self::restore),
+            false => Step::Continue,
         }
     }
 
@@ -355,7 +349,7 @@ impl View {
 }
 
 /// Syncs what depends on the selection, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     v.pick.header = v.header();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
@@ -366,7 +360,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
         row: Some(&row),
         empty: Some("No saves yet. Press s to save the layout now.".into()),
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// Exit 0 with an action written, 1 for a cancel (nothing written), 2 for a bad argument, no
@@ -403,17 +397,10 @@ pub fn main(args: &[String]) -> i32 {
     let (jobs, queued) = mpsc::channel::<Job>();
     let (tx, rx) = mpsc::channel::<Done>();
     std::thread::spawn(move || work(queued, tx, layout::plan_text, || Done::Saved(layout::save_now(), layout::listed())));
+    let mut taps = Taps::default();
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
-        v.pick.clamp(area);
-        if let Some(name) = v.plan_request() {
-            let _ = jobs.send(Job::Plan(name));
-        }
-        if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
-            break Step::Cancel;
-        }
-        dirty = false;
         for done in rx.try_iter() {
             dirty = true;
             match done {
@@ -421,18 +408,29 @@ pub fn main(args: &[String]) -> i32 {
                 Done::Saved(said, listed) => v.saved(said, listed, area),
             }
         }
-        match event::poll(Duration::from_millis(100)) {
-            Ok(false) => continue,
-            Err(_) => break Step::Cancel,
-            Ok(true) => {}
+        v.pick.clamp(area);
+        if let Some(name) = v.plan_request() {
+            let _ = jobs.send(Job::Plan(name));
         }
+        // after what came, so a tap is on the rows that are there
+        if dirty && taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
+            break Step::Cancel;
+        }
+        dirty = false;
+        let came = match taps.next(Some(Duration::from_millis(100))) {
+            Ok(None) => continue,
+            Ok(Some(came)) => came,
+            Err(_) => break Step::Cancel,
+        };
         dirty = true;
-        let s = match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Event::Mouse(m)) => v.mouse(m, area),
-            Ok(_) => Step::Continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
-            Err(_) => Step::Cancel,
+        let s = match came {
+            Input::Key(k) => v.key(k, area),
+            Input::Row(i) => v.tap(i),
+            Input::Mouse(m) => {
+                v.pick.wheel(m, area);
+                Step::Continue
+            }
+            Input::Nothing => Step::Continue,
         };
         match s {
             Step::Continue => {}

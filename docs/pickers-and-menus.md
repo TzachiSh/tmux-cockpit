@@ -294,7 +294,7 @@ command. Ctrl and Alt chords are not letters.
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
 | `↵` | print the selected row's key, exit 0 |
-| click | select the row under the pointer, and `↵` chooses |
+| click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
 | `F1` | the keys, and any key but a scroll key closes it |
 | `esc` `^C` | close |
@@ -308,7 +308,11 @@ written the exit is 2. At the narrowest popup the key line keeps `Enter choose` 
 `esc close`.
 
 Mouse capture is on for the picker, unlike the board: a list you click is the
-point of it.
+point of it. In each list, the settings, the viewer and the info popup a click on a hint of the key line, such as
+`esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that just
+changed take no click for 300 ms, so the second half of a double click never answers the question that the first
+half brought up. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a click is looked up
+only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
@@ -390,7 +394,7 @@ opens it where you tapped. Every row has its letter on screen: the board `w`
 and `t`, the panel `f`, browse folder `o` (the pane's folder
 in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
 `M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
+`x`, full screen `e`, pane info `i`, the skills and MCP servers its session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload
 `R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
 does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
 and kill session ask first.
@@ -452,7 +456,8 @@ get the note after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch
-(or `prefix + e` hid it), and the splits are left out on a touch client.
+(or `prefix + e` hid it), and the splits are left out on a touch client and on one under 26 rows, where
+the menu's last rows would be cut off.
 
 A row for a plugin key replays that key, so a rebound key moves its row and an
 `off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it

@@ -7,12 +7,13 @@
 //! `$COCKPIT_ACTION.expect` the session name the person was shown, for the caller
 //! to check against the live name before it kills or renames. Only `switch`
 //! needs no side file, so only `switch` works with `COCKPIT_ACTION` unset.
+use crate::chrome::{self, Input, Taps};
 use crate::data::sessions::{self, Ends, Sess};
 use crate::data::{State, fmt_dur, plural};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -366,24 +367,27 @@ impl View {
         }
     }
 
-    /// A click selects; a click on the row already selected chooses it, so a
-    /// touch screen needs two taps and a stray one never switches.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
-        if let Mode::Armed { .. } = self.mode
-            && matches!(m.kind, MouseEventKind::Down(_))
-        {
-            self.mode = Mode::Normal;
-            return Step::Continue;
+    /// A tap on a row ([`Pick::tap`]). While the kill's question stands, one beside its hints is a no.
+    pub fn tap(&mut self, row: usize) -> Step {
+        match self.mode {
+            Mode::Armed { .. } => self.mode = Mode::Normal,
+            Mode::Rename { .. } => {}
+            Mode::Normal => {
+                if self.pick.tap(row)
+                    && let Some(s) = self.selected()
+                {
+                    return Self::switch(s);
+                }
+            }
         }
-        if self.mode != Mode::Normal || pick::too_small(area) || self.pick.help.is_some() {
-            return Step::Continue;
-        }
-        // the header's row decides where the list starts
-        self.pick.header = self.header();
-        let hit = self.pick.click_chooses(m, area);
-        match self.selected() {
-            Some(s) if hit => Self::switch(s),
-            _ => Step::Continue,
+        Step::Continue
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
+        match self.mode {
+            Mode::Armed { .. } if matches!(m.kind, MouseEventKind::Down(_)) => self.mode = Mode::Normal,
+            Mode::Normal => self.pick.wheel(m, area),
+            _ => {}
         }
     }
 
@@ -629,7 +633,7 @@ pub fn agent_words(waiting: usize, e: &Ends) -> String {
 
 /// Syncs what depends on the selection and the mode, then draws. Under the floor the card hides
 /// what an armed kill asks, so the kill is called off there, whatever comes next (#2977).
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
@@ -657,7 +661,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
             format!("No session has \"{}\". ^U clears the search.", v.pick.query)
         }),
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// Created fresh and never followed, mode 0600: a planted file or link in
@@ -727,13 +731,10 @@ pub fn main(args: &[String]) -> i32 {
     });
     // a read never holds the key thread either
     let (ends_tx, ends_rx) = mpsc::channel();
+    let mut taps = Taps::default();
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
-        if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
-            break Step::Cancel;
-        }
-        dirty = false;
         if let Some(s) = rx.try_iter().last() {
             v.refresh(s, sessions::now(), area);
             dirty = true;
@@ -741,24 +742,31 @@ pub fn main(args: &[String]) -> i32 {
         if let Ok((n, e)) = ends_rx.try_recv() {
             dirty = true;
             match v.looked(n, e) {
-                Step::Continue => continue,
+                Step::Continue => {}
                 s => break s,
             }
         }
+        // after what came, so a tap is on the rows that are there
+        if dirty && taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
+            break Step::Cancel;
+        }
+        dirty = false;
         // a kill waits on its read, so look for it sooner
         let wait = if v.reading() { 20 } else { 200 };
-        match event::poll(Duration::from_millis(wait)) {
-            Ok(false) => continue,
+        let came = match taps.next(Some(Duration::from_millis(wait))) {
+            Ok(None) => continue,
+            Ok(Some(came)) => came,
             Err(_) => break Step::Cancel,
-            Ok(true) => {}
-        }
+        };
         dirty = true;
-        let s = match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Event::Mouse(m)) => v.mouse(m, area),
-            Ok(_) => Step::Continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
-            Err(_) => Step::Cancel,
+        let s = match came {
+            Input::Key(k) => v.key(k, area),
+            Input::Row(i) => v.tap(i),
+            Input::Mouse(m) => {
+                v.mouse(m, area);
+                Step::Continue
+            }
+            Input::Nothing => Step::Continue,
         };
         match s {
             Step::Continue => {}
@@ -824,7 +832,7 @@ mod tests {
             v.looked(1, ends());
             for (w, h) in sizes {
                 let mut t = Terminal::new(TestBackend::new(*w, *h)).unwrap();
-                t.draw(|f| draw(f, f.area(), &mut v, &th)).unwrap();
+                t.draw(|f| _ = draw(f, f.area(), &mut v, &th)).unwrap();
             }
             matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, ends()), Step::Act(_))
         };
@@ -834,8 +842,9 @@ mod tests {
         let mut v = view(&["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8-a-name-of-some-length"]);
         let area = Rect::new(0, 0, 50, 12);
         let mut t = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        let mut drawn = chrome::Drawn::default();
         let mut rows = |v: &mut View| -> Vec<String> {
-            t.draw(|f| draw(f, area, v, &th)).unwrap();
+            t.draw(|f| drawn = draw(f, area, v, &th)).unwrap();
             let line = |y| (0..area.width).map(|c| t.backend().buffer()[(c, y)].symbol()).collect();
             (0..area.height).map(line).collect()
         };
@@ -852,7 +861,10 @@ mod tests {
             row: at as u16,
             modifiers: KeyModifiers::NONE,
         };
-        v.mouse(tap, area);
+        let Some(chrome::Hit::Row(at)) = drawn.at(&tap) else {
+            panic!("no row there")
+        };
+        v.tap(at);
         assert_eq!(v.selected().unwrap().name, "s4");
     }
 }
