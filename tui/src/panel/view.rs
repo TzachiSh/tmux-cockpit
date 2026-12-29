@@ -2135,16 +2135,17 @@ pub fn run(app: &mut App) -> bool {
     // a key that came before this was meant for the screen before
     let mut from = 0;
     loop {
-        if STOP.load(Ordering::SeqCst) {
-            break;
-        }
-        if !app.quit {
+        let stop = STOP.load(Ordering::SeqCst);
+        if !stop && !app.quit {
             app.launch(&call);
             app.poll();
         }
         if !app.gone.is_empty() {
             let put = crate::data::tmux_keep(&super::action::sanitize(&app.gone.join("\n\n")), &app.pane);
             app.put_by(put.map_err(|e| e.refused_as(|why| why)));
+        }
+        if stop {
+            break;
         }
         if sign != app.sign() {
             sign = app.sign();
