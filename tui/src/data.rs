@@ -4956,8 +4956,7 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
 
 /// [`Pane::full_label`] of one FIELDS row, `pane` the row's [`row_pane`] verdict: an agent's
 /// carries its name, any other pane is named by its window (#2116), or by its program when the window
-/// is named after another pane (Field::Beside), as the plugin's `@cockpit_label`. `read` is [`agents_read`]'s
-/// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
+/// is named after another pane (Field::Beside). `read` is [`agents_read`]'s answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
 /// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
 /// which a start note's mail prints (#2683).
 fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
