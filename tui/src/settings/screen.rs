@@ -26,6 +26,10 @@ use unicode_width::UnicodeWidthStr;
 const LIST_MIN: usize = 3;
 /// From this height on there is a blank line above the list.
 const TALL: u16 = 30;
+/// From this width on the text of a row stands beside the list, not under it.
+const BESIDE: u16 = 130;
+/// The most columns of a text that has the whole screen.
+const PAGE: u16 = 86;
 /// The rows of the text under the list, whatever it says. A change may take more of the list's.
 const TEXT: usize = 5;
 /// The columns of a fact's name before what it says.
@@ -194,8 +198,8 @@ impl View {
         }
     }
 
-    /// Whether it stands under the list, which stays in sight.
-    fn under_list(&self) -> bool {
+    /// Whether it stands under the list or beside it, which stays in sight.
+    fn with_list(&self) -> bool {
         matches!(self, View::List | View::Words(..) | View::Box(..))
     }
 
@@ -1228,7 +1232,7 @@ impl Screen {
             }
             None => out.extend(fact(th, "Now", &format!("{}{was}", e.now), w, value)),
         }
-        let all = !self.view.under_list();
+        let all = !self.view.with_list();
         if let Some(s) = e.setting {
             out.extend(fact(th, "Allowed", &s.allowed.to_string(), w, value));
             if !e.default.is_empty() {
@@ -1248,15 +1252,33 @@ impl Screen {
 
     /// The parts of the frame. An open view names itself in the first row, as the border names the screen.
     fn frame(&self, area: Rect) -> chrome::Areas {
-        if self.view.under_list() {
+        if self.view.with_list() {
             self.pick.frame(area)
         } else {
             chrome::areas(area, true)
         }
     }
 
+    /// The part of the frame that is the view's own.
+    fn part(&self, area: Rect) -> Rect {
+        if self.view.with_list() {
+            pick::geo(area, &self.pick).part
+        } else {
+            let body = self.frame(area).body;
+            Rect {
+                width: body.width.min(PAGE),
+                ..body
+            }
+        }
+    }
+
+    fn cols(&self, area: Rect) -> usize {
+        usize::from(self.part(area).width)
+    }
+
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
+        self.pick.beside = area.width >= BESIDE;
         let feet = self.feet(th, area).0.len();
         if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
@@ -1270,7 +1292,7 @@ impl Screen {
         let room = self.frame(area).rows().saturating_sub(1 + blank + LIST_MIN);
         let text = match self.view {
             View::Words(..) | View::Box(..) => {
-                let (info, main) = self.page(th, self.frame(area).cols());
+                let (info, main) = self.page(th, self.cols(area));
                 TEXT.max(info.len() + main.len() + self.said_lines(th, area).len())
             }
             _ => TEXT,
@@ -1398,16 +1420,16 @@ impl Screen {
 
     /// The buttons and their line over the footer, and where each is.
     fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let at = self.frame(area);
-        let w = at.cols();
+        let at = self.part(area);
+        let (w, rows) = (usize::from(at.width), usize::from(at.height));
         // boxes only in the rows that the text leaves
-        let free = match self.view {
-            _ if self.view.under_list() => usize::from(area.height).saturating_sub(LIST_ROOM),
-            _ => {
-                let (info, main) = self.page(th, w);
-                at.rows()
-                    .saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
-            }
+        let free = if !self.view.with_list() {
+            let (info, main) = self.page(th, w);
+            rows.saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
+        } else if self.pick.beside {
+            rows.saturating_sub(1 + 2 * TEXT)
+        } else {
+            usize::from(area.height).saturating_sub(LIST_ROOM)
         };
         let place = |all: &[Button<Act>], lit, row| buttons::place(th, all, lit, row, buttons::TEXT, buttons::TEXT + free);
         let own = self.buttons();
@@ -1422,18 +1444,18 @@ impl Screen {
             lines.splice(0..0, vec![Line::default(); over]);
             places.iter_mut().for_each(|(r, _)| r.y += over as u16);
         }
-        let y = at.body.bottom().saturating_sub(lines.len() as u16);
-        places.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + at.body.x, r.y + y));
+        let y = at.bottom().saturating_sub(lines.len() as u16);
+        places.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + at.x, r.y + y));
         (lines, places)
     }
 
-    /// The place of the text under the list, over `feet` rows of buttons.
+    /// The place of the text in the part with the list, over `feet` rows of buttons.
     fn text_at(&self, area: Rect, feet: usize) -> Rect {
-        let below = pick::geo(area, &self.pick).below;
+        let part = self.part(area);
         Rect {
-            y: below.y + 1,
-            height: below.height.saturating_sub(1 + feet as u16),
-            ..below
+            y: part.y + 1,
+            height: part.height.saturating_sub(1 + feet as u16),
+            ..part
         }
     }
 
@@ -1560,8 +1582,8 @@ impl Screen {
 
     /// How many of the page's text lines there are, and the rows they have.
     fn page_room(&self, th: &Theme, area: Rect) -> (usize, usize) {
-        let (info, main) = self.page(th, self.frame(area).cols());
-        let gap = usize::from(!main.is_empty() && !self.view.under_list());
+        let (info, main) = self.page(th, self.cols(area));
+        let gap = usize::from(!main.is_empty() && !self.view.with_list());
         let taken = main.len() + gap + self.said_lines(th, area).len();
         let rows = self.rows(area, self.feet(th, area).0.len());
         (info.len(), rows.saturating_sub(taken))
@@ -1569,7 +1591,7 @@ impl Screen {
 
     /// The rows of the view's text, over `feet` rows of buttons.
     fn rows(&self, area: Rect, feet: usize) -> usize {
-        match self.view.under_list() {
+        match self.view.with_list() {
             true => usize::from(self.text_at(area, feet).height),
             // a blank line over the buttons
             false => self.frame(area).rows().saturating_sub(1 + feet),
@@ -1577,7 +1599,7 @@ impl Screen {
     }
 
     fn said_lines(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
-        let w = self.frame(area).cols();
+        let w = self.cols(area);
         self.said.as_ref().map_or_else(Vec::new, |said| answer(th, said, w))
     }
 
@@ -1615,14 +1637,14 @@ impl Screen {
         if pick::too_small(area) || self.pick.help.is_some() {
             return pick::render_with(f, area, &self.pick, th, &look);
         }
-        let w = self.frame(area).cols();
-        let at = self.frame(area);
+        let w = self.cols(area);
+        let at = self.part(area);
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let (feet, _) = self.feet(th, area);
         let feet_at = Rect {
-            y: at.body.bottom().saturating_sub(feet.len() as u16),
+            y: at.bottom().saturating_sub(feet.len() as u16),
             height: feet.len() as u16,
-            ..at.body
+            ..at
         };
         let said = self.said_lines(th, area);
         let (name, fact) = match &self.view {
@@ -1639,11 +1661,12 @@ impl Screen {
         };
         let mut drawn;
         let body;
-        if self.view.under_list() {
+        if self.view.with_list() {
             drawn = pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
             let more = self.pick.shown.len().saturating_sub(self.pick.top + usize::from(g.list.height));
-            f.render_widget(self.rule(th, w, more), g.below);
+            // beside the list the line is not under its last row
+            f.render_widget(self.rule(th, w, if self.pick.beside { 0 } else { more }), g.part);
             body = self.text_at(area, feet.len());
         } else {
             let shell = chrome::Shell {
@@ -1653,8 +1676,8 @@ impl Screen {
             };
             drawn = shell.draw(f, area, th);
             body = Rect {
-                height: at.body.height.saturating_sub(feet.len() as u16),
-                ..at.body
+                height: at.height.saturating_sub(feet.len() as u16),
+                ..at
             };
         }
         if matches!(self.view, View::List) {
@@ -1682,7 +1705,7 @@ impl Screen {
             let skipped = (line + 1).saturating_sub(most);
             main = main.into_iter().skip(skipped).take(most).collect();
             let mut lines = cut(th, info, self.top, room);
-            if !main.is_empty() && !self.view.under_list() {
+            if !main.is_empty() && !self.view.with_list() {
                 lines.push(Line::default());
             }
             let (first, words) = (lines.len(), main.len());
@@ -1789,7 +1812,7 @@ impl Screen {
                 return false;
             }
             let said = self.said.take().is_some();
-            let lines = self.about(th, self.frame(area).cols()).len();
+            let lines = self.about(th, self.cols(area)).len();
             if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
                 self.show(View::Whole);
                 return false;
