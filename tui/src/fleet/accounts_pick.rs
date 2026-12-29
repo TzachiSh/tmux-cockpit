@@ -65,9 +65,6 @@ pub const EMAIL_MIN: usize = 20;
 /// the dash of no email.
 pub const EMAIL_UNKNOWN: &str = "email unknown";
 
-/// The selection mark and the blank after it, before the name.
-const LEAD: usize = 2;
-
 /// The blank between two columns.
 const GAP: &str = "  ";
 
@@ -91,9 +88,9 @@ impl Fit {
         3 + bar + 4 + if self.resets { 6 } else { 0 }
     }
 
-    /// The cells before the windows: the mark, the name `name_w` wide, and the email's column.
+    /// The cells before the windows: the name `name_w` wide, and the email's column.
     fn lead(self, name_w: usize) -> usize {
-        LEAD + name_w + GAP.len() + if self.email > 0 { self.email + GAP.len() } else { 0 }
+        name_w + GAP.len() + if self.email > 0 { self.email + GAP.len() } else { 0 }
     }
 
     /// The cells a row with names `name_w` wide has.
@@ -177,7 +174,7 @@ impl View {
             })
             .collect();
         let opts = pick::Opts {
-            prompt: "start claude as".into(),
+            title: "Start claude as".into(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -303,8 +300,8 @@ impl View {
     }
 
     /// The line under the prompt: each column's name over the columns a row of `w` cells has. When
-    /// the email has no column, the selected account's name and email. pick.rs draws it one cell
-    /// in, where a row has the blank after its mark.
+    /// the email has no column, the selected account's name and email. It starts
+    /// where a row's name does.
     pub fn header(&self, w: usize) -> String {
         let (nw, ew) = (self.name_w(), self.email_w());
         let f = fit(w, nw, ew);
@@ -312,7 +309,7 @@ impl View {
             && ew > 0
             && let Some(a) = self.selected()
         {
-            let name = self.g.trunc(&a.name, NAME_MAX);
+            let name = self.g.trunc_middle(&a.name, NAME_MAX);
             let room = w.saturating_sub(name.width() + 3);
             let email = match &a.email {
                 Ok(Some(e)) => self.g.trunc_middle(e, room),
@@ -333,7 +330,7 @@ impl View {
                 format!("{t:<w$}", w = f.window())
             }
         };
-        let lead = " ".repeat(LEAD - 1 + nw);
+        let lead = " ".repeat(nw);
         format!("{lead}{gap}{email}{}{gap}{}", title("5h left"), title("7d left"), gap = GAP)
             .trim_end()
             .to_string()
@@ -350,14 +347,8 @@ impl View {
         // #1846: faint until its claude says whether the folder is logged in
         let name = if a.login.is_some() { value } else { Style::new().fg(th.faint) };
         let mut spans = vec![
-            if sel {
-                Span::styled(self.g.active, Style::new().fg(th.accent))
-            } else {
-                Span::raw(" ")
-            },
-            Span::raw(" "),
             Span::styled(
-                padded(self.g.trunc(&a.name, nw), nw),
+                padded(self.g.trunc_middle(&a.name, nw), nw),
                 if sel { name.add_modifier(Modifier::BOLD) } else { name },
             ),
             Span::raw(GAP),
@@ -448,19 +439,20 @@ fn padded(s: String, w: usize) -> String {
     s + &" ".repeat(n)
 }
 
-/// The cells a row has: pick.rs draws each in its list's width less two.
+/// The cells a row has.
 fn row_width(area: Rect, p: &Pick) -> usize {
-    usize::from(pick::geo(area, p).list.width).saturating_sub(2)
+    p.frame(area).cols()
 }
 
 fn hints(g: &Glyphs) -> Vec<(String, String)> {
     let h = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
-        h(g.key_enter, "start"),
+        h("Enter", "start"),
         h("1-9", "start"),
         h("a", "add"),
+        h(g.key_updown, "move"),
         h("F1", "keys"),
-        h("esc", "cancel"),
+        h("esc", "close"),
     ]
 }
 
@@ -474,11 +466,11 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("Home End", "the first / the last account"),
         r("click  wheel", "select a row, click it again to start it / scroll"),
         r("", "act"),
-        r(g.key_enter, "start claude as the account, in a new window"),
+        r("Enter", "start claude as the account, in a new window"),
         r("1-9", "start claude as the account on that row"),
         r("a", "add an account: log claude in under a new folder"),
         r("", "leave"),
-        r("esc  q  ^C", "cancel"),
+        r("esc  q  ^C", "close"),
         r("F1", "this help"),
     ]
 }
@@ -487,12 +479,8 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
     v.pick.header = v.header(row_width(area, &v.pick));
     let v: &View = v;
-    let row = |r: &pick::Row, sel: bool, w: usize| match v.accounts.iter().position(|a| a.name.as_bytes() == r.key) {
-        Some(i) => v.line(i, sel, w, th),
-        None => Line::default(),
-    };
+    let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        title: Some("accounts"),
         hints: Some(hints(&v.g)),
         help: Some(help(&v.g)),
         row: Some(&row),

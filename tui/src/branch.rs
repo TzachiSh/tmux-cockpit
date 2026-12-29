@@ -15,21 +15,28 @@ use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use unicode_width::UnicodeWidthStr;
 
+/// The fewest cells a branch name has beside its age.
+const NAME_MIN: usize = 12;
+
 /// A key that is no action: the branch is held by another worktree whose path
 /// cannot ride on one line.
 const BUSY: &str = "busy ";
-const NAME_COL: usize = 20;
 
 pub struct Ui {
     pub pick: Pick,
     branches: Vec<Branch>,
     dir: String,
-    header: String,
-    ascii: bool,
+    /// the repo's folder, for the eye
+    folder: String,
+    /// what the last key said, until the next one
+    note: Option<String>,
+    g: Glyphs,
     cache: HashMap<String, String>,
     asked: HashSet<String>,
     tx: Option<Sender<String>>,
@@ -38,9 +45,13 @@ pub struct Ui {
     failed: bool,
 }
 
-fn pad(s: &str, w: usize) -> String {
-    let n = s.width();
-    format!("{s}{}", " ".repeat(w.saturating_sub(n)))
+/// The cells of two names in `room`: each whole when both fit, else neither under half of it to spare the other.
+fn share(a: usize, b: usize, room: usize) -> (usize, usize) {
+    if a + b <= room {
+        return (a, b);
+    }
+    let b = b.min((room / 2).max(room.saturating_sub(a)));
+    (room - b, b)
 }
 
 /// The directory name of a worktree path, for the eye.
@@ -48,42 +59,70 @@ fn leaf(d: &str) -> &str {
     d.rsplit('/').next().unwrap_or(d)
 }
 
-/// The row's key is the action line itself, exact bytes; its text is for the eye.
-fn row(b: &Branch, g: &Glyphs) -> Row {
-    let (cur, wt) = if g.ascii { ("*", "w") } else { ("●", "⑂") };
+/// The row's key is the action line itself, exact bytes; its text is what the search looks in.
+fn row(b: &Branch) -> Row {
     let key = match (&b.elsewhere, b.remote) {
         (Some(d), _) if d.starts_with('/') && !d.contains('\n') => format!("goto {d}"),
         (Some(_), _) => format!("{BUSY}{}", b.name),
         (None, true) => format!("track {}", b.name),
         (None, false) => format!("switch {}", b.name),
     };
-    let (m1, m2) = (if b.current { cur } else { " " }, if b.elsewhere.is_some() { wt } else { " " });
-    let held = b
-        .elsewhere
-        .as_deref()
-        .map(|d| format!(" {}", pick::clean(leaf(d))))
-        .unwrap_or_default();
-    let text = format!("{m1}{m2} {} ({}){held}", pad(&pick::clean(&b.name), NAME_COL), pick::clean(&b.age));
+    let held = b.elsewhere.as_deref().map_or("", leaf);
     Row {
         key: key.into_bytes(),
-        text,
+        text: pick::clean(&format!("{} {} {held}", b.name, b.age)),
     }
 }
 
+/// A branch in `w` cells: its marks, its name, the worktree that holds it, and its age. The age is whole or
+/// not there, and the worktree is there when the name has the room beside it.
+fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
+    let (cur, wt) = if th.g.ascii { ("*", "w") } else { ("●", "⑂") };
+    let marks = format!(
+        "{}{} ",
+        if b.current { cur } else { " " },
+        if b.elsewhere.is_some() { wt } else { " " }
+    );
+    let (name, mut age) = (pick::clean(&b.name), pick::clean(&b.age));
+    let w = w.saturating_sub(marks.width());
+    if w < NAME_MIN + 2 + age.width() {
+        age.clear();
+    }
+    let room = if age.is_empty() { w } else { w - age.width() - 2 };
+    let held = b.elsewhere.as_deref().map(|d| pick::clean(leaf(d)));
+    let (name, held) = match held.filter(|_| room > 2 * NAME_MIN) {
+        Some(held) => {
+            let (a, b) = share(name.width(), held.width(), room - 1);
+            (th.g.trunc_middle(&name, a), format!(" {}", th.g.trunc_middle(&held, b)))
+        }
+        None => (th.g.trunc_middle(&name, room), String::new()),
+    };
+    let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+    let gap = " ".repeat(w.saturating_sub(name.width() + held.width() + age.width()));
+    Line::from(vec![
+        Span::styled(marks, meta),
+        Span::styled(name, if sel { value.add_modifier(Modifier::BOLD) } else { value }),
+        Span::styled(format!("{held}{gap}{age}"), meta),
+    ])
+}
+
 impl Ui {
-    pub fn new(dir: &str, bs: Vec<Branch>, header: &str, g: &Glyphs, tx: Option<Sender<String>>) -> Self {
+    pub fn new(dir: &str, bs: Vec<Branch>, g: &Glyphs, tx: Option<Sender<String>>) -> Self {
         let o = Opts {
-            prompt: "branch".into(),
-            header: header.into(),
+            title: "Branches".into(),
+            header: String::new(),
             preview: None,
             copy: false,
         };
         let mut u = Self {
-            pick: Pick::new(bs.iter().map(|b| row(b, g)).collect(), &o, None),
+            pick: Pick::new(bs.iter().map(row).collect(), &o, None),
             branches: bs,
             dir: dir.into(),
-            header: pick::clean(header),
-            ascii: g.ascii,
+            folder: std::fs::canonicalize(dir)
+                .map(|p| pick::clean(leaf(&p.to_string_lossy())))
+                .unwrap_or_default(),
+            note: None,
+            g: *g,
             cache: HashMap::new(),
             asked: HashSet::new(),
             tx,
@@ -94,9 +133,23 @@ impl Ui {
         u
     }
 
+    /// The line under the search, then the scroll: a note, else the branch and the folder it is checked out in.
+    pub fn layout(&mut self, area: Rect) {
+        let on = self.branches.iter().find(|b| b.current);
+        let on = on.map_or_else(|| "detached HEAD".into(), |b| pick::clean(&b.name));
+        let room = self.pick.frame(area).cols().saturating_sub("On  in ".len());
+        let (a, b) = share(on.width(), self.folder.width(), room);
+        let g = &self.g;
+        self.pick.header = self
+            .note
+            .clone()
+            .unwrap_or_else(|| format!("On {} in {}", g.trunc_middle(&on, a), g.trunc_middle(&self.folder, b)));
+        self.pick.clamp(area);
+    }
+
     fn note(&mut self, t: &str) {
-        let x = if self.ascii { "x" } else { "✕" };
-        self.pick.header = format!("{x} {}", pick::clean(t));
+        let x = if self.g.ascii { "x" } else { "✕" };
+        self.note = Some(format!("{x} {}", pick::clean(t)));
     }
 
     /// An action that failed: its first non-blank line is the note, and the whole
@@ -126,7 +179,7 @@ impl Ui {
             self.pick.preview = Some(t.clone());
             return;
         }
-        self.pick.preview = Some(format!("{}\n", if self.ascii { "loading..." } else { "loading…" }));
+        self.pick.preview = Some(format!("{}\n", if self.g.ascii { "loading..." } else { "loading…" }));
         if self.asked.insert(name.clone())
             && let Some(tx) = &self.tx
         {
@@ -143,7 +196,7 @@ impl Ui {
 
     /// Nothing is chosen by a key that is no action, and a note is cleared by the next key.
     pub fn key(&mut self, k: KeyEvent, area: Rect) -> Outcome {
-        self.pick.header = self.header.clone();
+        self.note = None;
         self.failed = false;
         let out = if k.code == KeyCode::Enter && k.modifiers.contains(KeyModifiers::ALT) {
             self.create()
@@ -165,7 +218,7 @@ impl Ui {
     fn create(&mut self) -> Outcome {
         let q = self.pick.query.clone();
         if q.is_empty() {
-            self.note("type a name before alt-enter");
+            self.note("type a name before alt-Enter");
             Outcome::Continue
         } else {
             match branches::valid_name(&self.dir, &q) {
@@ -416,57 +469,44 @@ pub fn parse_args(args: &[String]) -> Result<String, String> {
     }
 }
 
-/// The footer: pick's keys plus the one this screen adds. ↵ and esc stay when it narrows.
-pub fn hints(g: &Glyphs, w: usize) -> Vec<(String, String)> {
-    let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-    let alt = if g.ascii { "alt-enter" } else { "alt-↵" };
-    let fitted = chrome::fit(
-        vec![
-            h(g.key_enter, "switch"),
-            h(alt, "new"),
-            h(g.key_updown, "move"),
-            h("F1", "keys"),
-            h("esc", "cancel"),
-        ],
-        w,
-        3,
-    );
-    if fitted.iter().any(|(k, _)| k == g.key_enter) {
-        fitted
-    } else {
-        vec![h(g.key_enter, "switch"), h("esc", "cancel")]
-    }
+fn hints(g: &Glyphs) -> Vec<(String, String)> {
+    chrome::pairs(&[
+        ("Enter", "switch"),
+        ("alt-Enter", "new"),
+        (g.key_updown, "move"),
+        ("F1", "keys"),
+        ("esc", "close"),
+    ])
 }
 
 /// pick's F1 help with the one key this screen adds, under "choose".
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows(g);
-    let alt = if g.ascii { "alt-enter" } else { "alt-↵" };
-    let at = rows.iter().position(|(k, _)| k == g.key_enter).map_or(rows.len(), |i| i + 1);
-    // ↵ acts here (#228); pick's own row says it prints the row's key
-    if at > 0 && rows[at - 1].0 == g.key_enter {
+    let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
+    // Enter acts here (#228); pick's own row says it prints the row's key
+    if at > 0 && rows[at - 1].0 == "Enter" {
         rows[at - 1].1 = "switch to it, or its worktree".to_string();
     }
-    rows.insert(at, (alt.to_string(), "create a branch named by the filter text".to_string()));
+    rows.insert(
+        at,
+        ("alt-Enter".to_string(), "create a branch named by the search text".to_string()),
+    );
     rows
 }
 
 pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) {
+    let row = |i: usize, sel: bool, w: usize| line(&u.branches[i], sel, w, th);
     let look = pick::Look {
-        title: Some("branch"),
-        hints: Some(hints(&th.g, area.width as usize)),
+        hints: Some(hints(&th.g)),
         help: Some(help(&th.g)),
-        ..Default::default()
+        row: Some(&row),
+        empty: Some(if u.pick.query.is_empty() {
+            "No branches yet. Type a name, and alt-Enter creates it.".into()
+        } else {
+            format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
+        }),
     };
     pick::render_with(f, area, &u.pick, th, &look);
-}
-
-pub fn header(dir: &str, bs: &[Branch], g: &Glyphs) -> String {
-    let cur = bs.iter().find(|b| b.current).map_or("detached HEAD", |b| b.name.as_str());
-    let leaf = std::fs::canonicalize(dir)
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-    format!("on {cur} {} {}", g.dot, leaf.unwrap_or_default())
 }
 
 /// Exit 0 with nothing on stdout once an action ran (git's own line goes to stderr), 1
@@ -497,9 +537,8 @@ pub fn main(args: &[String]) -> i32 {
         Err(rc) => return rc,
     };
     let th = Theme::load();
-    let head = header(&dir, &bs, &th.g);
     let (tx, rx) = worker(dir.clone(), bs.clone());
-    let mut ui = Ui::new(&dir, bs, &head, &th.g, Some(tx));
+    let mut ui = Ui::new(&dir, bs, &th.g, Some(tx));
     let from = Origin::from_env();
     let mut dirty = true;
     let mut acted: Option<String> = None;
@@ -509,7 +548,7 @@ pub fn main(args: &[String]) -> i32 {
             dirty = true;
         }
         if dirty {
-            ui.pick.clamp(pick::screen(&term));
+            ui.layout(pick::screen(&term));
             if term.draw(|f| draw(f, f.area(), &ui, &th)).is_err() {
                 break Outcome::Cancel;
             }

@@ -7,6 +7,7 @@ use super::claude::{self, Part, Preview};
 use super::saved::{self, Undo, Values};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::chrome;
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
@@ -310,13 +311,12 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
 impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, saw: saved::Saw, tablet: bool) -> Self {
         let opts = Opts {
-            prompt: "Find".into(),
+            title: "Settings".into(),
             header: String::new(),
             preview: None,
             copy: false,
         };
-        let mut pick = Pick::new(vec![], &opts, None);
-        pick.mark = ":";
+        let pick = Pick::new(vec![], &opts, None);
         let mut s = Self {
             pick,
             nodes: vec![],
@@ -1163,9 +1163,17 @@ impl Screen {
         out
     }
 
+    /// The parts of the frame. An open view names itself in the first row, as the border names the screen.
+    fn frame(&self, area: Rect) -> chrome::Areas {
+        match self.view {
+            View::List => self.pick.frame(area),
+            _ => chrome::areas(area, true),
+        }
+    }
+
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        let w = usize::from(area.width).saturating_sub(2);
+        let w = self.frame(area).cols();
         let feet = self.feet(th, area).0.len();
         if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
@@ -1175,8 +1183,8 @@ impl Screen {
             }
         }
         let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
-        // the search and the footer have a row each
-        let room = usize::from(area.height).saturating_sub(1 + gaps(area) + LIST_MIN);
+        // the search has a row
+        let room = self.frame(area).rows().saturating_sub(gaps(area) + LIST_MIN);
         self.pick.below = need.min(room) as u16;
         self.pick.header = "\n".repeat(gaps(area) - 1);
         self.pick.help_len = help(th).len();
@@ -1184,7 +1192,7 @@ impl Screen {
         let all = self.all.len() + self.parts.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
             (true, _) => format!("{all} in all"),
-            (false, Some(to)) => format!("{}/{} of {all}", settings(to), settings(&self.nodes)),
+            (false, Some(to)) => format!("{} of {}", settings(to), settings(&self.nodes)),
             (false, None) => format!("0 of {all}"),
         });
         self.pick.clamp(area);
@@ -1211,13 +1219,12 @@ impl Screen {
     }
 
     fn row(&self, th: &Theme, node: Node, chosen: bool, w: usize) -> Line<'static> {
-        let light = Span::styled(if chosen { th.g.active } else { " " }, Style::new().fg(th.accent));
         let (mark, name, now, colour) = match node {
             Node::Gap => return Line::default(),
             Node::Found(of, name) => {
                 let name = if of.is_empty() { name.into() } else { format!("{of}: {name}") };
                 let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-                return Line::styled(format!(" {}", th.g.trunc(&name, w)), st);
+                return Line::styled(th.g.trunc(&name, w), st);
             }
             Node::Group(g, depth) => {
                 let holds = self.holds(g);
@@ -1238,10 +1245,9 @@ impl Screen {
                 let count = format!(" {}", holds.len());
                 let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
                 return Line::from(vec![
-                    light,
                     Span::raw(" ".repeat(2 * depth)),
                     mark,
-                    Span::styled(th.g.trunc(&name, w.saturating_sub(2 + 2 * depth + count.width())), st),
+                    Span::styled(th.g.trunc(&name, w.saturating_sub(1 + 2 * depth + count.width())), st),
                     Span::styled(count, Style::new().fg(th.meta)),
                 ]);
             }
@@ -1272,14 +1278,13 @@ impl Screen {
             st = st.add_modifier(Modifier::BOLD);
         }
         let indent = 2 * node.depth();
-        // the light, the mark and a blank cell after it
-        let w = w.saturating_sub(3);
+        // the mark and a blank cell after it
+        let w = w.saturating_sub(2);
         let of_name = (w * 3 / 5).min(NAME);
         let room = of_name.saturating_sub(indent);
         // the last cell stays empty, so two long texts don't run together
         let name = cell(th, &th.g.trunc(&name, room.saturating_sub(1)), room);
         Line::from(vec![
-            light,
             Span::raw(" ".repeat(indent)),
             mark,
             Span::styled(format!(" {name}"), st),
@@ -1289,19 +1294,21 @@ impl Screen {
 
     /// The buttons and their line over the footer, and where each is.
     fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let (w, h) = (usize::from(area.width).saturating_sub(2), usize::from(area.height));
+        let at = self.frame(area);
+        let w = at.cols();
         // boxes only in the rows that the text leaves
         let free = match self.view {
-            View::List => h.saturating_sub(LIST_ROOM),
+            View::List => usize::from(area.height).saturating_sub(LIST_ROOM),
             _ => {
                 let (info, main) = self.page(th, w);
-                h.saturating_sub(4 + info.len() + main.len() + usize::from(!main.is_empty()))
+                at.rows()
+                    .saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
             }
         };
         let place = |all: &[Button<Act>], lit, row| buttons::place(th, all, lit, row, buttons::TEXT, buttons::TEXT + free);
         let own = self.buttons();
         let row = buttons::measure(th, &own, w);
-        let (mut lines, mut at) = place(&own, self.lit(), &row);
+        let (mut lines, mut places) = place(&own, self.lit(), &row);
         if self.view.read_first() {
             // the text has the same rows with each button there and lit, so none hides a row that was read
             let all = self.every_button();
@@ -1309,11 +1316,11 @@ impl Screen {
             let most = (0..all.len()).map(|lit| place(&all, lit, &row).0.len()).max().unwrap_or(0);
             let over = most.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
-            at.iter_mut().for_each(|(r, _)| r.y += over as u16);
+            places.iter_mut().for_each(|(r, _)| r.y += over as u16);
         }
-        let y = area.bottom().saturating_sub(1 + lines.len() as u16);
-        at.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + area.x + 1, r.y + y));
-        (lines, at)
+        let y = at.body.bottom().saturating_sub(lines.len() as u16);
+        places.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + at.body.x, r.y + y));
+        (lines, places)
     }
 
     /// The place of the text under the list, over `feet` rows of buttons.
@@ -1450,14 +1457,14 @@ impl Screen {
 
     /// How many of the page's text lines there are, and the rows they have.
     fn page_room(&self, th: &Theme, area: Rect) -> (usize, usize) {
-        let (info, main) = self.page(th, usize::from(area.width).saturating_sub(2));
-        // the title, a blank line under it, one over the buttons and the footer
-        let taken = 4 + self.feet(th, area).0.len() + main.len() + usize::from(!main.is_empty()) + self.said_lines(th, area).len();
-        (info.len(), usize::from(area.height).saturating_sub(taken))
+        let (info, main) = self.page(th, self.frame(area).cols());
+        // a blank line over the buttons
+        let taken = 1 + self.feet(th, area).0.len() + main.len() + usize::from(!main.is_empty()) + self.said_lines(th, area).len();
+        (info.len(), self.frame(area).rows().saturating_sub(taken))
     }
 
     fn said_lines(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
-        let w = usize::from(area.width).saturating_sub(2);
+        let w = self.frame(area).cols();
         self.said.as_ref().map_or_else(Vec::new, |said| answer(th, said, w))
     }
 
@@ -1473,23 +1480,21 @@ impl Screen {
 
     fn render(&self, f: &mut Frame, th: &Theme) {
         let area = f.area();
-        let owned = |ps: &[(&str, &str)]| ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-        let leave = if matches!(self.view, View::List) { "closes" } else { "goes back" };
-        let mut hints = vec![(th.g.key_tab, "moves on"), (th.g.key_enter, "does what is lit"), ("esc", leave)];
-        if matches!(self.view, View::List) {
-            hints.extend([("type", "search"), ("F1", "keys")]);
+        let lit = self.buttons().get(self.lit()).map(|b| b.name.to_lowercase());
+        let mut hints = vec![];
+        if let Some(does) = &lit {
+            hints.push(("Enter", does.as_str()));
         }
-        let hints = owned(if self.tablet { &[] } else { &hints });
-        let node = |r: &Row| {
-            std::str::from_utf8(&r.key)
-                .ok()
-                .and_then(|k| self.nodes.get(k.parse::<usize>().ok()?))
-        };
-        let row = |r: &Row, chosen: bool, w: usize| node(r).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
+        hints.push((th.g.key_tab, "next button"));
+        hints.extend(match self.view {
+            View::List => [("F1", "keys"), ("esc", "close")].as_slice(),
+            _ => &[("esc", "back")],
+        });
+        let hints = chrome::pairs(if self.tablet { &[] } else { &hints });
+        let row = |i: usize, chosen: bool, w: usize| self.nodes.get(i).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
-            title: Some("settings"),
             hints: Some(hints.clone()),
-            help: Some(owned(&help(th))),
+            help: Some(chrome::pairs(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
@@ -1498,34 +1503,28 @@ impl Screen {
             pick::render_with(f, area, &self.pick, th, &look);
             return;
         }
-        let w = usize::from(area.width).saturating_sub(2);
-        let pad = |r: Rect| Rect {
-            x: r.x + 1,
-            width: r.width.saturating_sub(2),
-            ..r
-        };
+        let w = self.frame(area).cols();
+        let at = self.frame(area);
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let (feet, _) = self.feet(th, area);
-        let over = feet.len() + 1;
         let feet_at = Rect {
-            y: area.bottom().saturating_sub(over as u16),
+            y: at.body.bottom().saturating_sub(feet.len() as u16),
             height: feet.len() as u16,
-            ..area
+            ..at.body
         };
         let said = self.said_lines(th, area);
-        let title = match &self.view {
-            View::List => String::new(),
-            View::All(_) => "Reset all: what would change".into(),
-            View::Answer(_) => "What it did".into(),
-            View::More => "More".into(),
-            View::Export(..) => "Export: what goes into the file".into(),
-            View::Import(..) => "Import: from which file".into(),
-            View::Runs(_) => "Import: a command".into(),
-            View::Changes(_) => "Import: what would change".into(),
-            View::Repair(p) => format!("{}: what would change", p.part.name),
-            _ => self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()),
+        let (name, fact) = match &self.view {
+            View::List => (String::new(), ""),
+            View::All(_) => ("Reset all".into(), "what would change"),
+            View::Answer(_) => ("What it did".into(), ""),
+            View::More => ("More".into(), ""),
+            View::Export(..) => ("Export".into(), "what goes into the file"),
+            View::Import(..) => ("Import".into(), "from which file"),
+            View::Runs(_) => ("Import".into(), "a command"),
+            View::Changes(_) => ("Import".into(), "what would change"),
+            View::Repair(p) => (p.part.name.clone(), "what would change"),
+            _ => (self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()), ""),
         };
-        f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
         if matches!(self.view, View::List) {
             pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
@@ -1540,38 +1539,36 @@ impl Screen {
             if let Some(last) = lines.last_mut().filter(|_| is_cut) {
                 last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
             }
-            f.render_widget(Paragraph::new(lines), pad(g.below));
+            f.render_widget(Paragraph::new(lines), g.below);
         } else {
             let (info, mut main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
             if let Some((text, cur)) = self.view.typed() {
                 // a text longer than its room is shown up to the cursor's line
-                let at = typed(&th.g, text, cur, w, Style::new(), Style::new()).1;
-                let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
-                let first = (at + 1).saturating_sub(most);
+                let line = typed(&th.g, text, cur, w, Style::new(), Style::new()).1;
+                let most = at.rows().saturating_sub(1 + feet.len() + said.len()).max(1);
+                let first = (line + 1).saturating_sub(most);
                 main = main.into_iter().skip(first).take(most).collect();
             }
-            let mut lines = vec![Line::default()];
-            lines.extend(cut(th, info, self.top, room));
+            let mut lines = cut(th, info, self.top, room);
             if !main.is_empty() {
                 lines.push(Line::default());
                 lines.extend(main);
             }
             lines.extend(said);
+            let shell = chrome::Shell {
+                title: Some((&name, fact)),
+                hints,
+                count: String::new(),
+            };
+            shell.draw(f, area, th);
             let body = Rect {
-                y: area.y + 1,
-                height: area.height.saturating_sub(1 + over as u16),
-                ..area
+                height: at.body.height.saturating_sub(feet.len() as u16),
+                ..at.body
             };
-            f.render_widget(Paragraph::new(lines), pad(body));
-            let foot = Rect {
-                y: area.bottom() - 1,
-                height: 1,
-                ..area
-            };
-            f.render_widget(crate::chrome::footer(th, hints, usize::from(area.width), 3), foot);
+            f.render_widget(Paragraph::new(lines), body);
         }
-        f.render_widget(Paragraph::new(feet), pad(feet_at));
+        f.render_widget(Paragraph::new(feet), feet_at);
     }
 
     /// Whether the key closes the screen.
@@ -1616,7 +1613,7 @@ impl Screen {
                     self.light = None;
                     return false;
                 }
-                if let Some(top) = crate::chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
+                if let Some(top) = chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
                     self.top = if n > room { top } else { 0 };
                 }
             }
@@ -1659,7 +1656,7 @@ impl Screen {
                 return false;
             }
             let said = self.said.take().is_some();
-            let lines = self.about(th, usize::from(area.width).saturating_sub(2)).len();
+            let lines = self.about(th, self.frame(area).cols()).len();
             if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
                 self.show(View::Whole);
                 return false;
@@ -1669,9 +1666,9 @@ impl Screen {
             self.list_mouse(m, area);
         } else if tap {
             // the words are the page's last lines over the buttons
-            let (_, main) = self.page(th, usize::from(area.width).saturating_sub(2));
+            let (_, main) = self.page(th, self.frame(area).cols());
             let (n, room) = self.page_room(th, area);
-            let first = area.y + 2 + n.min(room) as u16 + 1;
+            let first = self.frame(area).body.y + n.min(room) as u16 + 1;
             if let View::Words(_, at) = &mut self.view
                 && (first..first + main.len() as u16).contains(&m.row)
             {
@@ -1746,7 +1743,7 @@ fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
         (th.g.key_right, "open a group / go into it / read all on a setting"),
         (th.g.key_left, "close a group / go to the one around it / back"),
         ("tab", "the next button"),
-        ("enter", "does what the lit button says"),
+        ("Enter", "does what the lit button says"),
         ("click, wheel", "choose a row, open or close a group / scroll"),
         ("esc", "back, or close"),
     ]
@@ -1797,7 +1794,7 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
         return text.into_iter().skip(top).take(room).collect();
     }
     let mut out: Vec<Line<'static>> = text.into_iter().skip(top).take(room - 1).collect();
-    out.push(crate::chrome::more(th, left - (room - 1)));
+    out.push(chrome::more(th, left - (room - 1)));
     out
 }
 

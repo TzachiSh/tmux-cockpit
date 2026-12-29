@@ -101,7 +101,7 @@ impl View {
         let mut pick = Pick::new(
             rows(&saves),
             &pick::Opts {
-                prompt: "layout saves".into(),
+                title: "Layout saves".into(),
                 header: String::new(),
                 preview: None,
                 copy: false,
@@ -306,9 +306,9 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut v = Vec::new();
         if !self.saves.is_empty() {
-            v.push(h(self.g.key_enter, "restore"));
+            v.push(h("Enter", "restore"));
         }
-        v.extend([h("s", "save now"), h("F1", "keys"), h("esc", "cancel")]);
+        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("F1", "keys"), h("esc", "close")]);
         v
     }
 
@@ -322,33 +322,29 @@ impl View {
             r("Home End", "the newest / the oldest save"),
             r("click  wheel", "select a row, click it again to restore it / scroll"),
             r("", "act"),
-            r(g.key_enter, "restore the save, then go to its first session"),
+            r("Enter", "restore the save, then go to its first session"),
             r("s", "save the layout now"),
             r("", "leave"),
-            r("esc  q  ^C", "cancel, print nothing"),
+            r("esc  q  ^C", "close, print nothing"),
             r("F1", "this help"),
         ]
     }
 
-    fn line(&self, r: &pick::Row, sel: bool, w: usize, th: &Theme) -> Line<'static> {
-        let Some(i) = self.saves.iter().position(|s| s.name.as_bytes() == r.key) else {
-            return Line::default();
-        };
+    fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
-        let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
+        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let lead = format!(" {age:>3} {:<7}", s.trigger);
+        let lead = format!("{age:>3} {:<7}", s.trigger);
         let (what, ch) = match &s.counts {
             Ok(n) => (plural(n[2], "pane"), change(&s.counts, self.saves.get(i + 1).map(|b| &b.counts))),
             Err(_) => ("cannot be read".to_string(), String::new()),
         };
-        let room = w.saturating_sub(1 + lead.width() + 1);
+        let room = w.saturating_sub(lead.width() + 1);
         let what = th.g.trunc(&what, room.max(1));
         let ch = th.g.trunc(&ch, room.saturating_sub(what.width() + 2));
         let pad = room.saturating_sub(what.width() + ch.width());
         let what_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
-            if sel { Span::styled(th.g.active, accent) } else { Span::raw(" ") },
             Span::styled(lead, meta),
             Span::raw(" "),
             Span::styled(what, what_style),
@@ -363,13 +359,12 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
     v.pick.header = v.header();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
-    let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
+    let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        title: Some("layouts"),
         hints: Some(v.hints()),
         help: Some(v.help()),
         row: Some(&row),
-        empty: Some(format!("no saves yet {} s saves the layout now", th.g.dot)),
+        empty: Some("No saves yet. Press s to save the layout now.".into()),
     };
     pick::render_with(f, area, &v.pick, th, &look);
 }

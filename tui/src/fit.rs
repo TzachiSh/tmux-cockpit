@@ -35,7 +35,7 @@ pub fn cells(v: &str, whole: u32) -> Option<u32> {
 /// the screen draws its "too small" card. 1 by 1 for a program that has no card.
 fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
-    let list = (pick::MIN_W, pick::MIN_H);
+    let list = pick::LEAST;
     Some(match screen {
         "board" => (w.saturating_sub(8), part_h, (board::MIN_BOARD_W, board::MIN_BOARD_H)),
         // a diff, and the viewer that opens in the files' popup, are wider than a list
