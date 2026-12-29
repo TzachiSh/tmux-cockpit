@@ -1,6 +1,6 @@
 //! The history of the prompts the panel wrote (#2920, epic #2919): each one the panel shows is
 //! kept as one 0600 JSON file in [`dir`], its text as written, secrets included, by the owner's
-//! decision. docs/panel.md, "The history of written prompts", holds the format. Nothing here
+//! decision. docs/panel.md, "Earlier prompts", holds the format. Nothing here
 //! prints or logs an entry's text.
 use super::action::sanitize;
 use super::app::{Run, WRITE_NOW};
@@ -111,10 +111,12 @@ fn record(from: (&str, Option<&str>, &str), answers: Vec<Value>, wrote: &Wrote, 
 /// prunes at once pick the same names.
 pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<Option<String>, String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let ms = now.map_err(|_| "not kept in the history: the clock is before 1970")?.as_millis() as u64;
+    let ms = now
+        .map_err(|_| "not kept in the earlier prompts: the clock is before 1970")?
+        .as_millis() as u64;
     e["at_ms"] = ms.into();
     let name = format!("{ms:013}-{}.json", std::process::id());
-    let not_kept = |why: String| format!("not kept in the history: {why}");
+    let not_kept = |why: String| format!("not kept in the earlier prompts: {why}");
     own_leaf(dir, euid()).map_err(not_kept)?;
     match create_file(
         dir,
@@ -130,7 +132,9 @@ pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<Option<Strin
         .ok_or_else(|| format!("tmux cut the read of {KEEP_OPTION}"))
         .and_then(|k| keep_count(KEEP_OPTION, "entries", k, KEEP))
         .and_then(|n| prune(dir, n, &name));
-    Ok(pruned.err().map(|why| format!("no old history entry was removed: {why}")))
+    Ok(pruned
+        .err()
+        .map(|why| format!("no old one of the earlier prompts was removed: {why}")))
 }
 
 /// When the entry named `name`, `<ms>-<pid>.json`, was written, in ms. `None` for any other name.

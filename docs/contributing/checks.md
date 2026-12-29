@@ -239,9 +239,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back. When its pane has closed since, it goes to a tmux buffer | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent, and the words in the box are kept until a text made from them goes to the pane | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
-| lost work | A draft typed and never sent is lost only on a second key, on an answer and on a result that came back, and the next panel has it when another text goes to the pane | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
+| lost work | A draft typed and never sent is lost only after a question, on an answer and on a result that came back, and the next panel has it when another text goes to the pane | `a_draft_never_sent_is_lost_only_after_a_question` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes the newest entries or the one just written | `a_prune_keeps_the_newest_and_its_own` | tui/src/panel/history.rs |
-| lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
+| lost work | A delete in the saved prompts asks with the no lit, and takes only the one it named | `a_delete_in_the_saved_prompts_asks_and_takes_only_what_it_named` | tui/src/panel/saved.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
 | lost work | A changed template comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
 | lost work | A closed panel opens on the screen it was closed on, with all that was typed or paid for, and one that holds nothing keeps nothing. After "Put in pane" only words that were not sent are left, those left in a box with `Esc` too, and a button leads to them. After a step the panel that comes back holds what is kept for the next one, with that step marked | `a_panel_opens_again_on_the_screen_it_was_closed_on` | tui/tests/panel_hide.rs |
@@ -249,7 +249,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A double tap drops no place of a template | `a_double_tap_drops_no_place_of_a_template` | tui/src/panel/template.rs |
 | lost work | A saved template gets places under a second name, and the old file goes only while it is the one asked about | `a_saved_template_is_made_reusable_beside_the_old_one` | tui/tests/panel_request.rs |
 | lost work | An edit or a delete of a saved template never touches a file that changed since it was read, nor the global or project one of the same name, and one with a secret in it is not opened to edit | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
-| lost work | A template is filled in for another project, its answers as text, the history keeps the result once, they come back after the panel ends, and in Compose they are lost only on a second key | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
+| lost work | A template is filled in for another project, its answers as text, the history keeps the result once, they come back after the panel ends, and in Compose they are lost only after a question | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
 | lost work | A template for one project lists in all its worktrees and in no other project, a global one in each, and none is saved under a project that is not known | `a_template_is_for_every_project_or_for_one` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
@@ -277,8 +277,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
-| panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
-| panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
+| panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |
+| panel | `a_prompt_of_another_project_is_listed_and_found_by_its_window` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
