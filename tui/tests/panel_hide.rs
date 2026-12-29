@@ -537,6 +537,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                         front: "vim".into(),
                         risk: None,
                         text: Some("x".into()),
+                        lost: false,
                     },
                     back,
                     scroll: 0,

@@ -1314,7 +1314,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             };
             if let Asked::Refused { lines, .. } = what {
                 for l in lines {
-                    b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
+                    b.lines.extend(many(l, w, "", bold));
                 }
                 b.lines.push(plain(""));
             }

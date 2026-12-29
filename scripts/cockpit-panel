@@ -562,16 +562,21 @@ refused() {                   # <why> [<log words>]
 # (.back) and the pane is there to send to. It reads act's locals. The box names what is in front
 # now, then each reason; its first line is the verb and that program, for the panel's second question.
 box() {
-    local l x
+    local l='' x
     [ -z "$paneless" ] && [ -s "$f.back" ] || return 1
     mv -f -- "$f.back" "$d/back" || return 1
     if [ "$bk" = "$f.basket" ] && [ -s "$f.basket" ]; then
         mv -f -- "$f.basket" "$d/basket.${txt##*.}" && bk="$d/basket.${txt##*.}"
     fi
-    if [ -n "$front" ]; then
-        l="$target ($(label_ask "$target")) has $front in front now."
-    else
-        l="tmux did not answer, so cockpit can not tell what $target runs now."
+    # What to do on a menu. Else each reason, after the program in front where they do not name it.
+    if [ -n "$menu" ]; then
+        l='Claude waits for an answer in the pane, and would take the text as that answer. '
+        l+='Answer it first, then go back and press the button again.'
+        reasons=()
+    elif [ -z "$front" ]; then
+        l="tmux did not answer, so cockpit can not tell what the pane runs now."
+    elif [ -n "$cid" ] && [ "$front" != claude ]; then
+        l="The pane has $front in front now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
     # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok), and a menu, on which
@@ -579,7 +584,7 @@ box() {
     kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")
-    for x in "${reasons[@]}"; do kept_body+=$'\n'"$(esc_line "$x.")"; done
+    for x in ${reasons[@]+"${reasons[@]}"}; do kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"; done
     reopen="refused:$kept_head"$'\n'"$kept_body"
     log "the refused send to $target: the panel reopens on its text"
 }

@@ -328,6 +328,8 @@ pub enum Asked {
         front: String,
         risk: Option<String>,
         text: Option<String>,
+        /// The screen under it could not be read, so what "Go back" goes to may have no text.
+        lost: bool,
     },
     /// The second question of a refused send, over the first.
     Anyway { verb: &'static str, risk: String, text: String },
@@ -934,12 +936,13 @@ impl App {
         let verb = if verb == "send" { "send" } else { "paste" };
         let front: String = sanitize(front).chars().take(20).collect();
         let risk = if head.next() == Some("menu") {
-            Some("Claude is on a menu there, and the text may answer it.".into())
+            Some("Claude may take the text as its answer.".into())
         } else if front.is_empty() {
             Some("The panel can't tell what is in front there.".into())
         } else {
             (is_shell(&front) || line_hazard(n, &front)).then(|| format!("{front} may run each line as a command."))
         };
+        let unread = !lost.is_empty();
         let text = std::fs::read_to_string(back.with_extension("text")).ok().filter(|t| !t.is_empty());
         if text.is_none() {
             lost.push("The text can't be shown, so it is not sent from here. Copy still copies it.".into());
@@ -958,6 +961,7 @@ impl App {
                 front,
                 risk,
                 text,
+                lost: unread,
             },
             under,
         );
@@ -3266,9 +3270,16 @@ impl App {
             Do::Delete => ("Delete", "Deletes the saved template. Asks first.".into()),
             Do::No => match view {
                 View::Ask {
-                    what: Asked::Refused { .. },
+                    what: Asked::Refused { lost, .. },
                     ..
-                } => ("Go back", "Your text is kept. Nothing is sent.".into()),
+                } => {
+                    let to = if *lost {
+                        "Back to the panel."
+                    } else {
+                        "Back to your text, which is kept there."
+                    };
+                    ("Go back", format!("{to} Nothing is sent."))
+                }
                 _ => ("No, go back", "Nothing is sent.".into()),
             },
             Do::Yes => match view {
@@ -3285,7 +3296,7 @@ impl App {
                         _ => ("Put it in anyway", "presses no Enter"),
                     };
                     let asks = if risk.is_some() { "Asks once more. " } else { "" };
-                    let place = if front.is_empty() { "the pane" } else { front };
+                    let place = if front.is_empty() || front == "claude" { "the pane" } else { front };
                     (name, format!("{asks}Puts the text in {place} and {enter}."))
                 }
                 View::Ask {

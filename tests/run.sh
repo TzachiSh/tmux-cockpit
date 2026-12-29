@@ -3951,7 +3951,7 @@ pn_menu_send "$pn_line"
 cat "$PND/question" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
 until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
 pn_enter
-until_cap "$PN" "$PNB" '*is on a menu*Put it in anyway*' >/dev/null
+until_cap "$PN" "$PNB" '*Claude waits for an answer*Put it in anyway*' >/dev/null
 pn_enter Tab Tab
 until_cap "$PN" "$PNB" '*all the same*Yes, put it in*' >/dev/null
 PNC=$(pn_texts)
