@@ -6,7 +6,7 @@
 use crate::buttons::{TAP_GUARD_MS, Wait};
 use crate::chrome::{self, Shell};
 use crate::panel::input::Input;
-use crate::panel::view::{Came, Pace, many, plain, styled};
+use crate::panel::view::{Came, Pace, many, plain};
 use crate::theme::{Glyphs, Theme};
 use crate::{backend, out, pick};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -19,7 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
-pub const LEAST: (u16, u16) = (pick::MIN_W, pick::MIN_H);
+pub const LEAST: (u16, u16) = pick::LEAST;
 
 struct Row {
     key: char,
@@ -176,21 +176,20 @@ impl Screen {
     }
 
     fn row(&self, th: &Theme, r: &Row, lit: bool, wide: usize, w: usize) -> Line<'static> {
-        let head = format!("{} {}  ", if lit { th.g.active } else { " " }, r.key);
+        let head = format!(" {}  ", r.key);
         let text = format!("{}{}", r.text, " ".repeat(wide - r.text.width()));
-        let text = th.g.trunc(&text, w.saturating_sub(head.width()));
-        let left = w.saturating_sub(head.width() + text.width() + 3);
-        if !lit {
-            let dim = Style::new().fg(th.meta);
-            let mut l = styled(format!("{head}{text}"), Style::new().fg(th.value));
-            l.push_span(Span::styled(format!("   {}", th.g.trunc(&r.note, left)), dim));
-            return l;
-        }
-        let bold = Style::new().fg(th.value).add_modifier(Modifier::BOLD);
-        let (bar, rest) = head.split_at(th.g.active.len());
+        let text = th.g.trunc(&text, w.saturating_sub(1 + head.width()));
+        let left = w.saturating_sub(1 + head.width() + text.width() + 3);
+        let name = Style::new().fg(th.value);
+        let (name, note) = if lit {
+            (name.add_modifier(Modifier::BOLD), name.add_modifier(Modifier::BOLD))
+        } else {
+            (name, Style::new().fg(th.meta))
+        };
         Line::from(vec![
-            Span::styled(bar.to_string(), Style::new().fg(th.accent)),
-            Span::styled(format!("{rest}{text}   {}", th.g.trunc(&r.note, left)), bold),
+            chrome::lit(th, lit),
+            Span::styled(format!("{head}{text}"), name),
+            Span::styled(format!("   {}", th.g.trunc(&r.note, left)), note),
         ])
     }
 }
