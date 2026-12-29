@@ -2,7 +2,7 @@
 //! `Call`, so nothing here touches the process environment.
 mod fake;
 
-use cockpit_tui::panel::action::{hide_body, read_hidden, work};
+use cockpit_tui::panel::action::{held, hide_body, read_hidden};
 use cockpit_tui::panel::app::{App, Do, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
@@ -409,7 +409,7 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
         "Take back drops no typed word unasked"
     );
     press(&mut b, &[KeyCode::Char('n'), KeyCode::Tab]);
-    assert!(b.view == View::Change && work(&b).unwrap().text().contains("Place: check command x"));
+    assert!(b.view == View::Change && held(&b).text().contains("Place: check command x"));
     press(&mut b, &[KeyCode::Backspace, KeyCode::Char('2'), KeyCode::Enter]);
     let kept = kept.replace("check command", "check command 2");
     assert_eq!(new(&again(&b)), kept);
@@ -417,7 +417,7 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     write(&mut b, "a page");
     let mut b = again(&b);
     assert!(b.view == View::Name && b.boxes().unwrap().text(0) == "a page");
-    let copy = work(&b).unwrap().text();
+    let copy = held(&b).text();
     assert!(copy.contains("In <<folder>> run <<check_command_2>>, token <<secret>>."), "{copy}");
     press(&mut b, &[KeyCode::Esc]);
     assert_eq!(new(&b), kept, "the name goes back to the changes");

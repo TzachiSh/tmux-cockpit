@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, sanitize, state_body, under, under_box, work};
+use super::action::{Hidden, held, sanitize, state_body, under, under_box};
 use super::again::{About, Again, Press};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
@@ -1081,7 +1081,7 @@ impl App {
         // as in a steps resume: the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
-        (self.view, self.busy_back, self.run, self.before) = (h.view, h.busy_back, h.run, h.before);
+        (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
         self.compose_back = h.compose_back;
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
@@ -1103,11 +1103,9 @@ impl App {
             f.tablet = self.tablet;
             stale = f.stale(self.templates.as_deref());
         }
-        // a draft or a typed line alone is on screen with its keys; the rest says what it is and what drops it
-        if let Some((what, how)) = work(self)
-            .map(|w| w.words())
-            .filter(|(what, _)| what != "words" && what != "typed line")
-        {
+        // one thing alone is on screen with its keys; the rest says what it is and what drops it
+        let (what, how) = held(self).words();
+        if !matches!(what.as_str(), "" | "words" | "typed line" | "text" | "steps") {
             back.push_str(&format!(", with the {what}; {how}"));
         }
         if let Some(why) = &stale {
@@ -1973,7 +1971,7 @@ impl App {
     /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
     /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
     pub fn pane_closed(&mut self) {
-        let empty = matches!(self.view, View::Compose | View::Kinds { .. }) && super::action::work(self).is_none();
+        let empty = matches!(self.view, View::Compose | View::Kinds { .. }) && held(self).nothing();
         if empty && self.req.is_none() {
             return self.exit();
         }
