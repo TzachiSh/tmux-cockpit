@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 8, #278).
+//! hidden panel ([`HIDE_HEAD`], #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -1077,7 +1077,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 8 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file that begins with [`HIDE_HEAD`], for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1085,7 +1085,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 8 state file".into());
+        let version = HIDE_HEAD.trim_start_matches(|c: char| !c.is_ascii_digit());
+        return Err(format!("not a version {version} state file"));
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
