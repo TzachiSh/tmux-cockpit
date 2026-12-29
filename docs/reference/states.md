@@ -213,7 +213,8 @@ share of the time gone, and never in the first 24 hours of the week or the first
 accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
 After the model comes the thinking level, `effort.level`, when it is not `medium`,
 and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). A pane the account mod
-bills to another account (#1817) shows that name and no limit. A limit used up is in `@thm_needs`, and so is a full context.
+bills to another account (#1817) shows that name and no limit. The name needs `@cockpit_session` to be the payload's `session_id`, so
+it is of this claude and not of one before it, and a read that tmux cut gives no name and no limit. A limit used up is in `@thm_needs`, and so is a full context.
 The signs are `@cockpit_icons`', the dot between the parts too. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
 them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
 less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux

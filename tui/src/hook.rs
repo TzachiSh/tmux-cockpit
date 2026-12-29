@@ -36,7 +36,7 @@
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
 use crate::data::accounts::due::{self, Due};
-use crate::data::{Fault, Kind, Launch, acts, options_and_reads};
+use crate::data::{Fault, Kind, Launch, Payer, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -402,7 +402,11 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     if statusline::worker() {
         say(
             out,
-            &seen.line(room, &statusline::Look::shipped(), statusline::mark(payload).as_deref()),
+            &seen.line(
+                room,
+                &statusline::Look::shipped(Payer::Login(None)),
+                statusline::mark(payload).as_deref(),
+            ),
         );
         return Ok(());
     }
@@ -411,7 +415,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
         let (look, rl) = seen.write(pane);
         (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
     });
-    let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped()), Err(why)));
+    let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped(Payer::Unknown)), Err(why)));
     if let Some(look) = look {
         say(out, &seen.line(room, &look, None));
     }
