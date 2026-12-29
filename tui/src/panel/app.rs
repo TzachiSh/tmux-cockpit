@@ -340,6 +340,8 @@ pub enum Asked {
     },
     /// The second question of a refused send, over the first.
     Anyway { verb: &'static str, risk: String, text: String },
+    /// A text would take the place of words in the box that it was not made from (#2900).
+    Words,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1015,6 +1017,13 @@ impl App {
                 let back = unasked(*back);
                 if !self.stays_closed(&back) {
                     self.refused_out("anyway", back);
+                }
+            }
+            Asked::Words => {
+                self.view = *back;
+                match self.view {
+                    View::Answer { scroll } => self.prefill(scroll),
+                    _ => self.edit_here(self.acted(&self.view)),
                 }
             }
         }
@@ -1742,11 +1751,9 @@ impl App {
             Press::Spent => return,
             Press::Free => None,
         };
-        let warned = match yes {
-            Some(About::Draft(_)) => true,
-            Some(about) => return self.go_on(about),
-            None => false,
-        };
+        if let Some(about) = yes {
+            return self.go_on(about);
+        }
         if let Some(top) = self.help.take() {
             self.help = self.scrolled(k.code, top);
             return;
@@ -1781,9 +1788,6 @@ impl App {
         // `?` is text in a box, so F1 opens the overlay everywhere
         if k.code == KeyCode::F(1) || (!boxed && k.code == KeyCode::Char('?')) {
             self.help = Some(0);
-            return;
-        }
-        if self.loses_draft(k.code, warned) {
             return;
         }
         // the views that own text are moved out, never cloned: each handler puts its view back
@@ -1827,10 +1831,9 @@ impl App {
         }
     }
 
-    /// A yes to what was asked, but for a draft's, whose key does what it always does.
+    /// A yes to what was asked.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
                 self.drop_asides();
@@ -2006,6 +2009,7 @@ impl App {
             }
             Asked::Anyway { verb: "send", risk, .. } => format!("{risk} Send it all the same?"),
             Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
+            Asked::Words => "Your words in the box are not in this text. Put it in their place?".into(),
         })
     }
 
@@ -2649,25 +2653,6 @@ impl App {
         }
     }
 
-    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where words that it was
-    /// not made from are, so the first press only says so and the second, `warned`, goes
-    /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
-    fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
-        let (drops, name) = match (&self.view, c) {
-            (_, KeyCode::Enter) => (self.act_lit() == Some(Do::Edit), "Enter"),
-            (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
-            _ => return false,
-        };
-        if !drops || warned || !self.other_words() {
-            return false;
-        }
-        self.ask_first(
-            About::Draft(c),
-            format!("your words in the box would be lost: {name} again goes on"),
-        );
-        true
-    }
-
     /// Opens the picked saved prompt: a template to fill in, an earlier prompt in the view it was first
     /// shown in. A run left by a cancelled call goes: Write it again would ask it, and an insert would
     /// count its refs as sent. Its request is still Compose's draft.
@@ -2738,29 +2723,13 @@ impl App {
     /// lines go in the basket, so the send carries them as a ref. An Explain has
     /// no lines to send. Esc there is back at the answer, the thread kept (D3).
     fn prefill(&mut self, scroll: usize) {
-        let Some(r) = self.run.as_ref() else { return };
-        let (about, ask_ref) = match &r.flow {
-            Flow::Ask(a) => (
-                format!("About {}: ", a.at),
-                crate::refs::Ref::new(a.repo.join(&a.path), Some(a.asked), None).ok(),
-            ),
-            _ => (String::new(), None),
-        };
-        let text = match &r.ready {
-            Some(p) => p.clone(),
-            None => {
-                let q = r.log.iter().find(|(you, _)| *you).map_or("", |l| l.1.trim());
-                let last = r.log.iter().rfind(|(you, _)| !you).map_or("", |l| l.1.as_str());
-                let first = last.trim().split("\n\n").next().unwrap_or("").trim();
-                format!("{about}{q}\n{first}")
-            }
-        };
+        let Some((text, ask_ref)) = self.answers_draft() else { return };
+        let same = self.is_in_box(&text);
         (self.draft, self.cur) = (String::new(), 0);
-        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
-        // sanitize drops every character pick::breaks_line names but a tab and a newline
-        let clean = pasted(&super::action::strip_escapes(&text), true);
-        let n = put(&mut self.draft, &mut self.cur, &cut_prefill(clean.trim_end()));
-        self.filled = self.draft.clone();
+        let n = put(&mut self.draft, &mut self.cur, &text);
+        if !same {
+            self.filled = self.draft.clone();
+        }
         self.cap_note(n);
         if let Some(rf) = ask_ref
             && !self.basket.contains(&rf)
@@ -2781,6 +2750,31 @@ impl App {
         self.out = OutType::Prompt;
         self.compose_back = Some(View::Answer { scroll });
         self.view = View::Compose;
+    }
+
+    /// The draft that an answer gives, and the ref of the lines it was asked about.
+    fn answers_draft(&self) -> Option<(String, Option<crate::refs::Ref>)> {
+        let r = self.run.as_ref()?;
+        let (about, ask_ref) = match &r.flow {
+            Flow::Ask(a) => (
+                format!("About {}: ", a.at),
+                crate::refs::Ref::new(a.repo.join(&a.path), Some(a.asked), None).ok(),
+            ),
+            _ => (String::new(), None),
+        };
+        let text = match &r.ready {
+            Some(p) => p.clone(),
+            None => {
+                let q = r.log.iter().find(|(you, _)| *you).map_or("", |l| l.1.trim());
+                let last = r.log.iter().rfind(|(you, _)| !you).map_or("", |l| l.1.as_str());
+                let first = last.trim().split("\n\n").next().unwrap_or("").trim();
+                format!("{about}{q}\n{first}")
+            }
+        };
+        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
+        // sanitize drops every character pick::breaks_line names but a tab and a newline
+        let clean = pasted(&super::action::strip_escapes(&text), true);
+        Some((cut_prefill(clean.trim_end()), ask_ref))
     }
 
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -3169,6 +3163,7 @@ impl App {
                     };
                     ("Go back", format!("{to} Nothing is sent."))
                 }
+                View::Ask { what: Asked::Words, .. } => ("No, go back", "Your words stay in the box.".into()),
                 _ => ("No, go back", "Nothing is sent.".into()),
             },
             Do::Yes => match view {
@@ -3192,6 +3187,7 @@ impl App {
                     what: Asked::Anyway { verb: "send", .. },
                     ..
                 } => ("Yes, send it", "Puts the text in the pane and presses Enter.".into()),
+                View::Ask { what: Asked::Words, .. } => ("Yes, use this text", "Your words in the box are gone then.".into()),
                 _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
             },
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
@@ -3614,6 +3610,7 @@ impl App {
                 self.busy(self.view.clone());
             }
             Do::Change => self.open_box(InputKind::Change, self.view.clone()),
+            Do::Edit if self.other_words() && !self.is_in_box(&text) => self.asks_now(Asked::Words, self.view.clone()),
             Do::Edit => self.edit_here(text),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
@@ -3655,10 +3652,11 @@ impl App {
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
         let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
+        let same = self.is_in_box(&text);
         (self.entry, self.saved) = (None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
-        if !typed {
+        if !typed && !same {
             self.filled = self.draft.clone();
         }
         self.cap_note(n);
@@ -3792,6 +3790,13 @@ impl App {
             _ => None,
         };
         !self.draft.trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
+    }
+
+    /// The box already holds what `text` would put there, so an edit of it loses nothing.
+    fn is_in_box(&self, text: &str) -> bool {
+        let mut new = String::new();
+        put(&mut new, &mut 0, text);
+        self.draft == new
     }
 
     fn need_draft(&mut self) -> bool {
@@ -4980,7 +4985,13 @@ impl App {
                 self.copy_out(&ready.or(last).unwrap_or_default());
             }
             KeyCode::Char('f') => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
-            KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
+            KeyCode::Char('c') if self.answer_drafts() => {
+                let same = self.answers_draft().is_some_and(|(t, _)| self.is_in_box(&t));
+                if self.other_words() && !same {
+                    return self.asks_now(Asked::Words, View::Answer { scroll });
+                }
+                self.prefill(scroll);
+            }
             KeyCode::Char('i' | 's') => {
                 let Some(text) = ready else {
                     return self.say(Level::Info, "no prompt for the agent in this answer");
