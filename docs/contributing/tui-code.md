@@ -272,7 +272,8 @@ used share is 15 points or more over the share of the week gone since its reset,
 the reading, and never in the first 24 hours after it: claude-swap's rule
 (`src/claude_swap/pace.py`). The border draws a window
 at its line in the error colour and writes `ahead` after an ahead weekly window,
-` 7d 34% 3d ahead `. Nothing projects when an allowance runs out. Only the board's fetch sets
+` 7d 34% 3d ahead `. The board draws no time for it.
+The toolbar under Claude Code's text box says when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
 **`account`:** the name of the account, a config folder, whose dir the pane's

@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
+use crate::data::{Allowance, FIVE, Lines, Payer, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -14,6 +14,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// The least columns a model's name that has no room whole is cut to. With less it is left out.
 const NAME_W: usize = 24;
+/// The same for the account's name.
+const ACCOUNT_W: usize = 8;
 /// A bar's cells, and those of one in a line that has no room for all its parts.
 const BAR: [usize; 2] = [10, 6];
 
@@ -179,21 +181,28 @@ fn next(w: Window, kind: (u64, u64), now: u64) -> Option<String> {
 pub struct Look {
     th: Theme,
     lines: Lines,
+    /// Whose name the line shows, and its limits only when they are surely the login's.
+    payer: Payer,
 }
 
 impl Look {
     /// The roles the line draws in.
     const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
 
+    /// The options [`Look::from_said`] reads first, in its order, before [`Payer::OPTIONS`].
+    const OPTIONS: [&str; 3] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"];
+
     /// The tmux format of what [`Look::from_said`] reads.
     fn ask() -> String {
-        let [icons, five, week] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"].map(clean_option_of);
-        format!("{icons}{US}{five}{US}{week}{US}{}", Theme::ask(&Self::ROLES))
+        let of = Self::OPTIONS.iter().chain(&Payer::OPTIONS);
+        let of: String = of.map(|o| clean_option_of(o) + "\u{1f}").collect();
+        format!("{of}{}", Theme::ask(&Self::ROLES))
     }
 
-    /// The look, and the rest of `said` after its fields.
-    fn from_said(said: &str) -> Option<(Self, &str)> {
-        let [icons, five, week, theme, rest] = said.splitn(5, US).collect::<Vec<_>>()[..] else {
+    /// The look for the claude of session `sid`, and the rest of `said` after its fields. `whole` is
+    /// whether tmux printed all of `said`.
+    fn from_said<'a>(said: &'a str, sid: &str, whole: bool) -> Option<(Self, &'a str)> {
+        let [icons, five, week, session, cfg, unseen, bill, pool, theme, rest] = said.splitn(10, US).collect::<Vec<_>>()[..] else {
             return None;
         };
         let look = Look {
@@ -206,13 +215,14 @@ impl Look {
                 five: warn_line(five, WARN_AT.0).ok(),
                 week: warn_line(week, WARN_AT.1).ok(),
             },
+            payer: Payer::of(sid, whole.then_some([session, cfg, unseen, bill, pool])),
         };
         Some((look, rest))
     }
 
-    /// With no tmux to ask, as a worker has none: the shipped lines, and no colour, since nobody says
-    /// whether the terminal is light.
-    pub fn shipped() -> Self {
+    /// With no answer from tmux: the shipped lines, and no colour, since nobody says whether the
+    /// terminal is light. A pane has [`Payer::Unknown`] then. A worker has no pane, and so no bill.
+    pub fn shipped(payer: Payer) -> Self {
         Look {
             th: Theme {
                 g: Glyphs::from_env(),
@@ -222,6 +232,7 @@ impl Look {
                 five: Some(WARN_AT.0),
                 week: Some(WARN_AT.1),
             },
+            payer,
         }
     }
 }
@@ -300,7 +311,8 @@ impl Seen {
             let low = u32::from(pct) >= CONTEXT_FROM;
             put([0, 0, 7], "context", pct, low.then(|| "/compact soon".into()));
         }
-        let open = Allowance::parse(&self.rl, self.now, look.lines);
+        let theirs = matches!(look.payer, Payer::Login(_));
+        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| theirs);
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
         for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
@@ -309,24 +321,23 @@ impl Seen {
         parts
     }
 
-    /// The line in `w` columns: [`Seen::parts`], then the model and its thinking level. Where not all fits, the bars are short
-    /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
+    /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level and the
+    /// account. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
-    /// one. A worker's marker `mark` stands for the first dot, and leads a line that has none.
-    pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
-        // the marker may lead, with its space
-        let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
-        let model = |name: String| Part {
-            rank: 8,
-            joined: false,
-            text: vec![(name, Color::Reset)],
+    /// one.
+    fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
+        // what comes after the limits has no rank: it comes in only where they all fit
+        let grey = |joined: bool, text: String| Part {
+            rank: u8::MAX,
+            joined,
+            text: vec![(text, Color::Reset)],
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
-        let mut parts = self.parts(BAR[0], look);
+        let mut parts = self.parts(n, look);
+        let account = look.payer.name().unwrap_or_default();
+        // the columns of each with its gap, none for one that is not there
         let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
-        if self.model.width() + level > free(&parts) {
-            parts = self.parts(BAR[1], look);
-        }
+        let named = if account.is_empty() { 0 } else { 3 + account.width() };
         let mut kept = true;
         while parts.len() > 1 && width(&parts) > w {
             let last = parts.iter().map(|p| p.rank).max();
@@ -335,16 +346,32 @@ impl Seen {
         }
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(model(look.th.g.trunc_middle(&self.model, left)));
-            if level > 0 && self.model.width() + level <= left {
-                let text = vec![(self.effort.clone(), Color::Reset)];
-                parts.push(Part {
-                    rank: 9,
-                    joined: true,
-                    text,
-                });
+            parts.push(grey(false, look.th.g.trunc_middle(&self.model, left)));
+            // the account comes before the level, which stands between it and the model
+            let left = left.saturating_sub(self.model.width());
+            if level > 0 && level + named <= left {
+                parts.push(grey(true, self.effort.clone()));
+            }
+            if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
+                let room = w.saturating_sub(width(&parts) + 3);
+                parts.push(grey(false, look.th.g.trunc_middle(account, room)));
             }
         }
+        parts
+    }
+
+    /// The line in `w` columns: what fits ([`Seen::fitted`]), with short bars only where they let more in, a part or more of
+    /// a name. A worker's marker `mark` stands for the first dot, and leads a line that has none.
+    pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
+        // the marker may lead, with its space
+        let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
+        let [long, short] = BAR.map(|n| self.fitted(n, w, look));
+        let says = |p: &[Part]| (p.len(), p.last().map_or(0, Part::width));
+        let parts = if width(&long) <= w && says(&long) >= says(&short) {
+            long
+        } else {
+            short
+        };
         let (mut line, mut mark) = (String::new(), mark);
         for (i, p) in parts.iter().enumerate() {
             match i {
@@ -371,14 +398,15 @@ impl Seen {
     ///
     /// The first call prints what the pane holds before it writes, so a reading that moved is known
     /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
-    /// that differs: the last field is a 1 only a whole read prints (#707).
+    /// that differs: the last field is a 1 only a whole read prints (#707). The payer is known only then too.
     pub fn write(&self, pane: &str) -> (Look, Option<&str>) {
         let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
         if crate::data::replaced() {
-            return (Look::shipped(), None); // the pane's account is the new claude's (#3070)
+            return (Look::shipped(Payer::Unknown), None); // the pane's account is the new claude's (#3070)
         }
-        let (look, said) = Look::from_said(&said).unwrap_or_else(|| (Look::shipped(), ""));
-        let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
+        let (said, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
+        let whole = whole == "1";
+        let (look, held) = Look::from_said(said, &self.sid, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
         let (titled, held) = held.split_once(US).unwrap_or_default();
@@ -386,7 +414,7 @@ impl Seen {
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
         let ours = whose(&self.title, kept(titled, &self.sid)) == Whose::Cockpits;
         let new = if ours || same(&self.title) == same(role) { "" } else { &self.title };
-        if whole == "1" && title != new {
+        if whole && title != new {
             let name = crate::branch::semi_esc(new.to_string());
             match name.is_empty() {
                 true => tmux_write(&["set-option", "-pu", "-t", pane, "@cockpit_title"]),
@@ -442,7 +470,9 @@ mod tests {
     fn the_toolbar_keeps_the_context_at_any_width() {
         let line = |model: &str, says: &str, cols: &str, mark| {
             let p = format!(r#"{{"model":{{"display_name":"{model}"}},{says}}}"#);
-            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(), mark)
+            read(p.as_bytes(), 0)
+                .unwrap()
+                .line(room(Some(cols)), &Look::shipped(Payer::Login(None)), mark)
         };
         let used = |ctx: u8, five: u8| {
             format!(
@@ -483,7 +513,12 @@ mod tests {
             "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
         );
         // the week at 98% is under its line of 3% left
-        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", clock(60, 0).unwrap().1);
+        // with the day where the time zone puts one between
+        let at = |s: u64| match clock(s, 0).unwrap() {
+            (Some(day), time) => format!("{day} {time}"),
+            (None, time) => time,
+        };
+        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", at(60));
         assert_eq!(line("Fable 5.2", &week.replace(":18", ":98"), "106", None), low + " · Fable 5.2\n");
         let full = line("Fable 5.2", r#""context_window":{"used_percentage":80}"#, "106", None);
         assert_eq!(full, "⚠ context ████████░░ /compact soon · Fable 5.2\n");
@@ -493,14 +528,34 @@ mod tests {
             let says = says.replacen(":60", ":10800", 1).replacen(":60}", ":432000}", 1);
             line("Fable 5.2", &(says + r#","effort":{"level":"high"}"#), "209", None)
         };
-        let at = |s: u64| clock(s, 0).unwrap();
-        let (out, day) = (at(7200 * 45 / 55).1, at(172800 * 55 / 45).0.unwrap());
+        let (out, day) = (at(7200 * 45 / 55), clock(172800 * 55 / 45, 0).unwrap().0.unwrap());
         let fast = format!("⚠ 5h ██████░░░░ runs out {out} · ⚠ 7d █████░░░░░ runs out {day}");
         assert_eq!(pace(55, 45), format!("context █████░░░░░ · {fast} · Fable 5.2 high\n"));
         let calm = "context █████░░░░░ · 5h █████░░░░░ · 7d ████░░░░░░ · Fable 5.2 high\n";
         assert_eq!(pace(54, 43), calm);
+        // the bar stays long where a short one lets no more in
+        let says = r#""context_window":{"used_percentage":52},"effort":{"level":"xhigh"}"#;
+        assert_eq!(line("Fable 5.2", says, "35", None), "context █████░░░░░ · Fable 5.2\n");
+        assert_eq!(line("Fable 5.2", says, "36", None), "context ███░░░ · Fable 5.2 xhigh\n");
+        // the account, and no limit where nobody knows whose it is
+        let on = |cols: &str, payer: Payer| {
+            let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
+        };
+        let end = "Fable 5.2 high · work-billing\n";
+        let name = "work-billing".to_string();
+        assert_eq!(
+            on("106", Payer::Login(Some(name.clone()))),
+            format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}")
+        );
+        assert_eq!(on("106", Payer::Billed(name.clone())), format!("context █████░░░░░ · {end}"));
+        assert_eq!(on("106", Payer::Unknown), "context █████░░░░░ · Fable 5.2 high\n");
+        assert_eq!(
+            on("56", Payer::Login(Some(name))),
+            "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n"
+        );
         // the dot of the icons, and a worker's marker in its place
-        let mut ascii = Look::shipped();
+        let mut ascii = Look::shipped(Payer::Login(None));
         ascii.th.g = Glyphs::of("ascii");
         let seen = read(br#"{"context_window":{"used_percentage":0},"effort":{"level":"high"}}"#, 0).unwrap();
         assert!(seen.line(99, &ascii, None).ends_with(" . claude high\n"));
