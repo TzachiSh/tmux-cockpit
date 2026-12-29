@@ -648,6 +648,10 @@ if [ -n "$rlk" ]; then
     } | skey reload "$rlk" || rlk=""
 fi
 
+# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
+# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
+menu_lit='bg=themeblue,fg=themeblack'
+
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).
 # User text stays data: ##{window_name} expands in display-menu, and the typed name
@@ -661,6 +665,7 @@ fi
 # option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
 # reader, so it is set with the key alone.
 if [ -n "$mk" ]; then
+    tmux set-option -g @cockpit_menu_lit "$menu_lit"
     tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
         printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
@@ -668,7 +673,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -730,7 +735,7 @@ rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
 rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-row 'Move window to a session...' M "$mk"
+row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
 # %% let a " end the string (#289). The id is the one the menu was opened on
@@ -772,10 +777,10 @@ rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
-rows+=('Kill session' Q "$kill_sess")
-tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
+rows+=('Kill session…' Q "$kill_sess")
+tmux bind-key -T cockpit m display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
-    ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+    ckey menu "$menuk" display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
 fi
 
 # The save to restore (#1691 task 4). tm offers it only on a server it starts itself, and tm <name>,
