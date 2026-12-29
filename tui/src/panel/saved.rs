@@ -15,6 +15,8 @@ use unicode_width::UnicodeWidthStr;
 /// The most columns of a name, a project's or a template's, and the least for the text after it.
 const NAME_MAX: usize = 24;
 const REST_MIN: usize = 10;
+/// The most characters of an entry's first line that a row keeps, more than a screen is wide.
+const LINE_MAX: usize = 500;
 
 /// What a row stands for.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +132,8 @@ impl Item {
                 match &k.entry {
                     Ok(e) => {
                         let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-                        let first = clean(first.trim());
+                        let first: String = first.trim().chars().take(LINE_MAX).collect();
+                        let first = clean(&first);
                         let kind = e.label.strip_prefix("Your ").unwrap_or(&e.label);
                         let rest = if kind == "prompt" {
                             first
