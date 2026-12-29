@@ -5632,15 +5632,6 @@ is "tmux's mouse, status bar and window names are named when off, the last two o
     sek set -g automatic-rename-format mine \; set -g status 2; names; printf ' '
     sek set -g status off \; set -g @cockpit_statusbar off; names)"
 sek set -gu mouse \; set -gu status \; set -gu @cockpit_statusbar
-# the popup's size is judged in bash and in the table
-is "and a popup size is wrong for the check just when bash refuses it" "" "$(
-    . "$DIR/scripts/lib/fmt.sh"
-    for v in 100 70% 3 2 0 007 3% 2% 100% 101% % 7a 70%% -5 '7 0' 5.5; do
-        sek set -g @cockpit_popup_width "$v"
-        popup_cells se_n "$v" 100 && a=0 || a=1
-        [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
-    done)"
-sek set -gu @cockpit_popup_width
 # tui-fetch judges a pin's version. The tags are far above any floor it will have
 is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
     for v in cockpit-tui-v{99.0.0,99.0.1-rc.4,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do

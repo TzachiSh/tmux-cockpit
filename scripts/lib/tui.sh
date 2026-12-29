@@ -367,6 +367,39 @@ tui_failed() {
     fi
 }
 
+# popup_fit SCREEN CLIENT_WIDTH CLIENT_HEIGHT [SESSIONS]: the columns and rows of SCREEN's popup, its border
+# counted, into w and h, by cockpit-tui fit, the one size rule (#3238). A popup keeps its size from the opening, so
+# each launcher asks here before popup_open. The user's two options are read now, never at the load, so
+# a new size counts at once (#3114). 1, with the reason in REPLY, when the client has no size, the
+# board can't be asked, or an option is no size: then no popup opens, and the caller says REPLY.
+popup_fit() {
+    local pw ph said rc
+    if ! popup_client_size "$2" "$3"; then REPLY="the popup $REPLY"
+    elif ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"
+    else
+        pw=$(tmux show-option -gqv @cockpit_popup_width)
+        ph=$(tmux show-option -gqv @cockpit_popup_height)
+        said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$2" "$3" "$pw" "$ph" ${4:+"$4"} 2>&1)
+        rc=$?
+        case $rc in
+            0) w=${said% *} h=${said#* }; return 0 ;;
+            1) REPLY=$said ;;
+            124) tui_silent fit ;;
+            *) tui_failed "$rc" fit "$said" ;;
+        esac
+    fi
+    REPLY="no popup opened: $REPLY"
+    return 1
+}
+
+# client_fit SCREEN CLIENT PANE: popup_fit for a launcher that no key gave the size of CLIENT, a client of
+# PANE's session.
+client_fit() {
+    local size
+    size=$(tmux display-message -p -c "$2" -t "$3" '#{client_width} #{client_height}' 2>/dev/null)
+    popup_fit "$1" "${size% *}" "${size#* }"
+}
+
 # The file of the saved settings (#3129), in the folder that `store::xdg_dir` of cockpit-tui takes: an
 # XDG_CONFIG_HOME that is no full path does not count, and cockpit-tui says so at the load.
 # shellcheck disable=SC2034 # cockpit.tmux reads cockpit_xdg_wrong

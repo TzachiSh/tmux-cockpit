@@ -54,8 +54,7 @@ name, so a kill never lands on a session renamed or replaced since the screen wa
 drawn. A refusal says why with a `✕`.
 
 **Touch.** A click selects a row and a click on the selected row switches. There
-is no separate touch layout. Below 100 client columns the popup is full width
-(`set -g @cockpit_touch auto|on|off`, default `auto`). `set -g @cockpit_icons
+is no separate touch layout. Below 100 client columns the popup is full width. `set -g @cockpit_icons
 ascii` swaps the glyphs for `! x * + .` where a terminal draws them at the wrong
 width.
 

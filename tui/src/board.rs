@@ -165,9 +165,9 @@ pub fn grid(area: Rect, n: usize) -> Grid {
 
 /// Below this the tiles are narrower than a pane name, so a row would lie about
 /// which agent it names. fleet.rs refuses at the same width.
-const MIN_BOARD_W: u16 = 40;
+pub const MIN_BOARD_W: u16 = 40;
 /// Header, footer and one tile with a border, its header and a preview row.
-const MIN_BOARD_H: u16 = 8;
+pub const MIN_BOARD_H: u16 = 8;
 
 /// Under the floor the card hides the board, so only its way out does anything.
 pub fn too_small(area: Rect) -> bool {
