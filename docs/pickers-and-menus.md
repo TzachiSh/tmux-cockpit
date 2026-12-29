@@ -452,8 +452,8 @@ get the note after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch
-(or `prefix + e` hid it), and the splits are left out on a touch client and on one under 26 rows, which
-the menu would not fit: tmux then opens none.
+(or `prefix + e` hid it), and the splits are left out on a touch client and on one under 26 rows, where
+the menu's last rows would be cut off.
 
 A row for a plugin key replays that key, so a rebound key moves its row and an
 `off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it
