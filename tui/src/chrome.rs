@@ -275,16 +275,12 @@ impl Areas {
 }
 
 impl Shell<'_> {
-    /// The hints and the count that `w` has room for. The keys that always stay come before the count.
+    /// The hints that `w` has room for, and the count where they leave enough: a key that acts comes before it.
     fn line(&self, w: usize) -> (Vec<(String, String)>, &str) {
         // `fit` counts a space at each end, which this line has not
-        let c = if self.count.is_empty() { 0 } else { self.count.width() + GAP };
-        let keep = |ps: &[(String, String)]| ps.iter().filter(|p| kept(&p.0)).count();
-        let ps = fit(self.hints.clone(), (w + 2).saturating_sub(c), GAP);
-        if c > 0 && (keep(&ps) < keep(&self.hints) || width(&ps, GAP) + c > w + 2) {
-            return (fit(self.hints.clone(), w + 2, GAP), "");
-        }
-        (ps, &self.count)
+        let ps = fit(self.hints.clone(), w + 2, GAP);
+        let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
+        (ps, if room { &self.count } else { "" })
     }
 
     /// Clears `area`, and draws the first row and the key line.
