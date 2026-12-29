@@ -41,7 +41,7 @@ file and the answer to a private temp file for the paste.
   `/`, your home folder or a folder whose path looks like it holds a secret;
   up to USD 0.15 and 90 s per call). The box has a
   cursor: `←` `→`, `^←` `^→` by word, `Home` `End` (`^A` `^E`) and `Del`;
-  `⌫`, `^W` and `^U` delete before it.
+  `⌫` and `^W` delete before it, `^U` clears the box and `^Z` brings that back.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
@@ -542,8 +542,11 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 
 - `←` `→` move a character, `^←` `^→` a word, `Home` `End` (`^A` `^E`) to the
   line's start and end, `Del` deletes the character after it. `⌫` and `^W`
-  delete the character and the word before it, and `^U` everything before it,
-  as in readline. Typing and a paste go in at the cursor.
+  delete the character and the word before it. Typing and a paste go in at the cursor.
+- `^U` clears the whole box, wherever the cursor is, and the key line shows it while there is text. `^Z`
+  puts what was cleared last back at the cursor, then what was cleared before that. What you typed since
+  stays. Each box has its own, so a prompt never lands in another box. When there is no room for all of
+  it, nothing is put back and a note says so. A panel or a form that closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
   stray combining mark takes the mark, and the cursor goes past both.
@@ -1208,7 +1211,8 @@ One paid call.
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
-  the help key stay, but with buttons on screen the hints of `Enter` and the arrows
+  the help key stay, but in a box with text or a cleared one `^U` or `^Z` stays before the help key, so at
+  44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^J` and `⇥` included,
@@ -1277,7 +1281,7 @@ In tablet mode:
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
   a fixed height.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: new line, next, keys, close), wrapped to more rows when narrow. Ranges and
+  `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **The button row** of a result stays at the bottom, over those buttons. A tap does
   what a button says. A paid one that is not lit takes two taps: the first lights it,
