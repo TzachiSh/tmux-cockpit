@@ -2231,8 +2231,8 @@ pub fn run(app: &mut App) -> bool {
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
         if std::mem::take(&mut app.reopened) {
-            // before the draw, as the screen can be read before that is done
-            from = ms();
+            // before the draw, as the screen can be read before that is done. One of this very ms came first
+            from = ms() + 1;
         }
         let drawn = term.draw(|f| {
             size = (f.area().width, f.area().height);

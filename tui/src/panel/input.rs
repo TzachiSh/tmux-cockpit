@@ -75,9 +75,6 @@ impl Input {
 
     /// The next event and when it came, or `None` when `wait` changed, or at `tick`.
     pub fn next<S: PartialEq>(&mut self, wait: &mut Wait<S>, tick: Option<u64>) -> io::Result<Option<(u64, Event)>> {
-        if tick.is_none() && wait.looks_for(self.upto).is_none() {
-            self.rest.store(self.took, Ordering::SeqCst);
-        }
         while self.next.is_empty() {
             if wait.looks_for(self.upto) == Some(0) {
                 wait.no_input(self.upto, false);
@@ -85,6 +82,11 @@ impl Input {
             }
             if tick.is_some_and(|at| self.upto >= at) {
                 return Ok(None);
+            }
+            // the one place where the loop can do without word of nothing: all that came is handled and
+            // drawn, and it left no wait and no call out
+            if tick.is_none() && wait.looks_for(self.upto).is_none() {
+                self.rest.store(self.took, Ordering::SeqCst);
             }
             self.hear()?;
         }
@@ -205,5 +207,19 @@ mod tests {
         assert!(!takes(1000, 1700, 1749, true), "too soon");
         assert!(takes(3000, 3700, 3750, true), "in time");
         assert!(!takes(5000, 5010, 6000, false), "found after a stop, so it may have come too soon");
+
+        // two came at once, and the second starts a wait: the thread goes on until that is over
+        word(7000, true, vec![key('a'), enter()]);
+        let mut wait = Wait::<u8>::default();
+        for _ in 0..2 {
+            assert!(input.next(&mut wait, None).unwrap().is_some());
+            assert_ne!(input.rest.load(Ordering::SeqCst), input.took, "it rests with a key not handled yet");
+        }
+        wait.start(7000);
+        word(7750, true, vec![]);
+        assert_eq!((input.next(&mut wait, None).unwrap(), wait.over()), (None, true));
+        word(9000, true, vec![enter()]);
+        input.next(&mut wait, None).unwrap();
+        assert_eq!(input.rest.load(Ordering::SeqCst), input.took - 1, "it rested until this key");
     }
 }
