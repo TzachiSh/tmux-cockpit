@@ -809,13 +809,14 @@ pub struct Note {
     pub desc: Option<String>,
 }
 
-/// What a prompt is told of its pane, whose name it holds for the command: to name and describe it, at each
-/// prompt until the claude or the user has (#3112), or with `moved` once that the branch changed since the
-/// description was written (#3064), by the marks of the two branches ([`branch_mark`](crate::name::branch_mark)).
+/// What a prompt is told of its pane, whose name it holds for the command: once, that the branch changed
+/// since the description was written (#3064), with `moved` the marks of the two branches
+/// ([`branch_mark`](crate::name::branch_mark)). No prompt asks for a name: one a claude did not give is
+/// cockpit's, from the session's title (#3230).
 #[derive(Debug, PartialEq)]
 pub struct Reminder {
     pub named: crate::name::Named,
-    pub moved: Option<(String, String)>,
+    pub moved: (String, String),
 }
 
 impl Reminder {
@@ -826,16 +827,13 @@ impl Reminder {
             &Os,
             launcher.ok_or("COCKPIT_MSG is not set, so the branch reminder cannot name cockpit-msg")?,
         )?;
-        let text = match self.moved {
-            Some(_) => self.named.remind(&cmd),
-            None => self.named.ask(&cmd),
-        };
+        let text = self.named.remind(&cmd);
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
 
     /// Keeps on `pane` that the change was said, while the description is still the one of `was`.
     pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
-        let Some((was, now)) = &self.moved else { return Ok(()) };
+        let (was, now) = &self.moved;
         let opt = crate::name::DESC_BRANCH;
         let when = format!("#{{==:#{{{opt}}},{was}}}");
         let set = crate::data::twice_q(pane, &[(opt, Some(now))]).join(" ");
