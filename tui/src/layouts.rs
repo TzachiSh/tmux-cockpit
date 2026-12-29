@@ -254,7 +254,7 @@ impl View {
         }
     }
 
-    /// The line under the prompt: a note, else the warning, else the count.
+    /// The line over the list: a note, else the warning, else the count.
     pub fn header(&self) -> String {
         self.note
             .clone()
