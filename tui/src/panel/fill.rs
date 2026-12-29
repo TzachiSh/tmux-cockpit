@@ -149,11 +149,6 @@ impl Fill {
         self.named[i] && self.boxes.all[i].text.is_empty()
     }
 
-    /// How many empty boxes it has named, each of which the next press leaves so.
-    pub fn gaps(&self) -> usize {
-        (0..self.named.len()).filter(|&i| self.left_empty(i)).count()
-    }
-
     /// The answers as text a person can read, for a tmux buffer.
     pub fn plain(&self) -> String {
         let one = |(r, l): (&Row, &Line)| format!("{}: {}", r.name, l.text);

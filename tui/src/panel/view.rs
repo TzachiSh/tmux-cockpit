@@ -1006,12 +1006,16 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             }
             for (i, r) in app.basket.iter().enumerate() {
                 let rows = crate::chrome::tile(th, i == *sel, i + 1, "", &basket_row(app, r, i), "", tw);
-                let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
+                let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Select(i));
                 if i == *sel {
                     b.sel = Some(t);
                 }
             }
-            b.footer = pills(&[("d", "remove"), ("D", "all"), help, ("esc", "back")]);
+            b.footer = if app.basket.is_empty() {
+                pills(&[help, ("esc", "back")])
+            } else {
+                row_hints(g.key_sides, &[(g.key_updown, "pick one")])
+            };
         }
         View::Saved => {
             let Some(l) = &app.saved else { return b };
@@ -1274,20 +1278,11 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 }
                 b.lines.push(plain(""));
             }
-            let mut hints = vec![];
             if let Some(p) = &r.ready {
-                b.lines.push(styled("prompt for the agent:", heading));
+                b.lines.push(styled("A prompt you can use", heading));
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
-                hints.extend([("i", "insert"), ("s", "send")]);
             }
-            hints.push(("f", "follow up"));
-            // the answer can go to the agent as a draft (#365 child 5, #1571), after
-            // the prompt's keys and the follow-up, so a narrow footer keeps those longest
-            if app.answer_drafts() {
-                hints.push(("c", "compose"));
-            }
-            hints.extend([(g.key_updown, "scroll"), help, ("esc", "back")]);
-            b.footer = pills(&hints);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
             let armed = asked(&About::Discard);
             if armed && app.tablet {
                 // the esc chip becomes keep it in place, so a second tap on back keeps;
@@ -1307,6 +1302,10 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             let text = match what {
                 Asked::Goes(text) | Asked::Lines { text, .. } => text.clone(),
                 Asked::Words => app.draft.clone(),
+                Asked::NoRefs => {
+                    let rows: Vec<_> = app.basket.iter().enumerate().map(|(i, r)| basket_row(app, r, i)).collect();
+                    rows.join("\n")
+                }
                 Asked::Refused { text, .. } => text.clone().unwrap_or_default(),
                 Asked::Anyway { text, .. } => text.clone(),
             };
@@ -1333,9 +1332,6 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             b.more = true;
             b.footer = row_hints(g.key_sides, &[]);
         }
-    }
-    if matches!(app.view, View::Answer { .. }) {
-        b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
     b
 }
@@ -1429,6 +1425,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
             Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
             Asked::Words => return Some("Your words".into()),
+            Asked::NoRefs => return Some("File references".into()),
         },
         View::Delete { what, .. } => {
             let name = match &what.key {
@@ -1628,14 +1625,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the text"),
             quit,
         ],
-        View::Basket { .. } => vec![
-            move_,
-            s("d Del", "remove the selected ref from the pane's basket"),
-            s("D", "empty the basket"),
-            help,
-            s("esc", "back to the box"),
-            quit,
-        ],
+        View::Basket { .. } => vec![move_, row[0].clone(), row[1].clone(), help, s("esc", "back to the box"), quit],
         View::Saved => vec![
             s("a letter", "find: any text of a template or an earlier prompt"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
@@ -1664,24 +1654,16 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the box"),
             quit,
         ],
-        View::Answer { .. } => {
-            let mut v = vec![
-                s("i", "insert the prompt, no Enter"),
-                s("s", "send the prompt with Enter"),
-                s("f", "ask a follow-up"),
-                s("x", "copy the prompt, else the answer"),
-                s(&ud, "scroll"),
-                scroll,
-                help,
-                s("esc q", "twice: drop it, back to the box"),
-                s("^C", "close the panel"),
-            ];
-            // the answer can go to the agent as a draft (#365 child 5, #1571)
-            if app.answer_drafts() {
-                v.insert(0, s("c", "words for the agent, in the box: its prompt, or the Q and A"));
-            }
-            v
-        }
+        View::Answer { .. } => vec![
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
+            s(&ud, "scroll"),
+            scroll,
+            help,
+            s("esc q", "twice: drop it, back to the box"),
+            s("^C", "close the panel"),
+        ],
         View::Ask { back, .. } => vec![
             row[0].clone(),
             row[1].clone(),

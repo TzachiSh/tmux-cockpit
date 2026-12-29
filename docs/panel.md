@@ -115,6 +115,10 @@ file and the answer to a private temp file for the paste.
   something first, `esc` goes back to the box with your words, and from there to the
   text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
   without a call, "Edit it here" under More puts the text in the box.
+- **An answer** has a row of buttons too. "Ask more" opens a box for one more question. With a prompt
+  for the agent under it, the lit one is "Put in pane", then "Send now" and "Ask more".
+  The first two take that prompt. More has Copy, for the prompt or else the last answer, and "Edit it here", for the
+  prompt or else your question and the start of the answer.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
@@ -132,7 +136,7 @@ file and the answer to a private temp file for the paste.
   first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
-  on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
+  on. It must be the very next thing you do: any other key, which then does nothing else, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
 ### Before a text goes to the pane
@@ -144,14 +148,15 @@ shows the text with the question under it:
 - **Several lines to a program other than Claude.** "Send now" asks in every such pane, also under ssh
   and in an editor. "Put in pane" asks where the program may run each line (python3, sh, psql), as a paste
   is bracketed only when the program asked for that.
-- **Your own words with [file references](#the-prompt-basket), and the prompt from an answer.** You see the whole text, with
+- **Your own words with [file references](#the-prompt-basket).** You see the whole text, with
   "Put in pane" lit and "Send now" beside it.
-- **Another text in place of your words.** "Edit it here", or `c` on an answer, asks when the box holds other words,
+- **Another text in place of your words.** "Edit it here" asks when the box holds other words,
   which the text was not made from.
+- **Every [file reference](#the-prompt-basket) out of the basket.** "Take all out" shows them and asks, as it can't be undone.
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
-The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
-"Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
+The button that changes nothing is lit, and `esc` is the same as it, but for your own words with
+file references, where "Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
 "Send now" when the pane does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
@@ -236,7 +241,7 @@ and `scripts/cockpit-panel` does the paste and says what it did. Options and
 variables are in [docs/reference/options.md](reference/options.md), and the action file in
 [docs/reference/cli.md](reference/cli.md#the-action-file).
 
-Copy on a result or a step, and `x` on an answer, copies it to a tmux buffer and to your
+Copy on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
 A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
@@ -277,7 +282,7 @@ row keeps the first columns that fit, and always the project of an earlier promp
 When you put or send an earlier prompt, the words in the box are
 [kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
 changed nothing. Editing it can lose words in the box, so it [asks first](#before-a-text-goes-to-the-pane).
-It is the same on any result, and for `c` on an answer. A text that this panel wrote from those very words does not ask. A filled [template](#templates) that
+It is the same on any result and on an answer. A text that this panel wrote from those very words does not ask. A filled [template](#templates) that
 "Edit it here" put in the box counts as your words when you typed an answer in it.
 
 A project is a repo with all its worktrees. Where the pane or the entry has none, or git did not
@@ -582,28 +587,25 @@ is.
   folder". The repo then passes `request::read_dir_ok`. USD 0.50 and 300 s cap
   one ask; `esc` on the busy line cancels it and goes back to the question. The model is the panel's routing's, sonnet unless one is chosen.
 - **The answer** is the Explain answer view, its note naming the files the
-  call read, from the repo (as an exploring write's does): `f` asks a follow-up in the same
+  call read, from the repo (as an exploring write's does): "Ask more" goes on in the same
   thread (the code and every turn are sent again. Nothing is kept between
   panels), and a `<prompt>` the answer ends with can be inserted into or sent
   to the pane's agent. A pane keeps the work of one panel, so when it has some already,
   what the ask holds goes to a tmux buffer as it closes.
-- **`c`, a draft for the agent** (#365 child 5, flow A). The answer's `c` opens
+- **"Edit it here", a draft for the agent** (#365 child 5, flow A). It is in the answer's More, and opens
   Compose with the answer's `<prompt>`, or else, per the owner's D8, a template:
   `About <ref>: <question>`, then the answer's first paragraph. It is cleaned
   (escape sequences, control and bidi characters out), then cut to 2000
   characters, the `…` included, on whole graphemes, backing off to a space only
   within the last 40. No model is called for it. The ask's lines go in the
   pane's prompt basket, so "Put my words in as they are" sends them as a ref ([the prompt
-  basket](#the-prompt-basket)). `c` reads the file's path again,
+  basket](#the-prompt-basket)). It reads the file's path again,
   through symlinks: if it now holds a character the text cannot carry, the ref
   stays out of the basket and a warning says why (#1886). Esc there is back at
   the answer with its thread kept (D3); a write or a spelling fix from there is a run of its
   own and ends the thread, so esc after it goes to the board. An Explain's
-  answer has the same
-  `c` (#1571): its template is the question, then the answer's first
-  paragraph, and it puts nothing in the basket. Nothing is pasted or sent. The
-  footer's `c` sits after a prompt's `i` and `s` and after `f`, so a narrow
-  footer drops `c` before those.
+  answer has the same (#1571): its template is the question, then the answer's first
+  paragraph, and it puts nothing in the basket. Nothing is pasted or sent.
 - **The prompt** is `ask-code.txt`, overridden like the others.
 
 ## Code in the panel
@@ -865,7 +867,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   rest of the answer draws as before (see **Code in the panel**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
-  source, and `x` still copies the answer as written.
+  source, and Copy still copies the answer as written.
 - **What it reads.** `participant` and `actor`, with `as` for a display name,
   and participants named only in a step. Mermaid's ten arrows (see **Arrows**).
   `autonumber`, `autonumber <start>`, `autonumber <start> <increment>` and
@@ -1322,7 +1324,7 @@ Nothing is sent.
 ```
 
 **Copy, in both modes.** Copy on a Result copies it, on Steps the selected
-step's command (its note when it has none), and `x` on an Answer the prompt for the
+step's command (its note when it has none), and on an Answer the prompt for the
 agent (the last answer when there is none). The text is cleaned like a paste (control characters out, tabs and
 newlines kept): an ESC copied out would be a keystroke wherever it is pasted.
 The panel runs `tmux load-buffer -w -t <client> -` with the text on stdin
@@ -1381,7 +1383,7 @@ pane brings it back, for a day.
   "Edit it here" put in the box and that you did not change is not kept then.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a question, the basket list, a refused send, the
-  help or a window too small. Behind words that `c` made
+  help or a window too small. Behind words that "Edit it here" made
   from an answer is that answer, where `Esc` goes. A call that was out, failed, timed
   out or was cancelled leaves its words kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and
@@ -1634,7 +1636,7 @@ does nothing, and `?` on an empty file, or one the viewer refused, is a note.
 prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
-folder) to a tmux buffer and the clipboard, as the panel's `x` does. A file
+folder) to a tmux buffer and the clipboard, as the panel's Copy does. A file
 whose whole path, folders included, holds a control, bidi, line separator or
 paragraph separator character, or is not UTF-8, is not copied, as the text
 would name another file or none, and the note says why. `?` refuses the same
@@ -1668,8 +1670,8 @@ basket's contents are never logged.
 
 The panel shows the basket in Compose: the line under "Write prompt" names the refs that go out,
 three at most and a count past them. "File references" in More lists them all, each from the
-pane's folder, drawn clean, a whole file marked `(whole file)`: `d` or Del
-removes the selected one, `D` empties the basket, esc is back to the draft. Each
+pane's folder, drawn clean, a whole file marked `(whole file)`. `↑↓` pick one, "Take it out" removes it, "Take all out" asks and then empties
+the basket, and esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
 
 "Put my words in as they are" with refs in the basket always shows the whole text first, even for a

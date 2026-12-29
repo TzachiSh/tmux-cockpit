@@ -32,11 +32,6 @@ impl About {
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
     }
-
-    /// Whether a no is all that the key does. Else it also does what it does with no question.
-    pub fn spends(&self) -> bool {
-        !matches!(self, About::Discard)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,15 +40,6 @@ pub struct Again {
     pub words: String,
     /// It is a question of this view: in another one it is neither drawn nor answered.
     view: Discriminant<View>,
-}
-
-/// What a key was to the question that was open.
-pub enum Press {
-    Yes(About),
-    /// A no that spent the key.
-    Spent,
-    /// A no, or there was no question: the key goes on.
-    Free,
 }
 
 impl Again {
@@ -66,15 +52,9 @@ impl Again {
         self.view == std::mem::discriminant(view)
     }
 
-    /// What `k` is to it.
-    pub fn answer(self, k: KeyEvent) -> Press {
-        if self.about.yes(k) {
-            Press::Yes(self.about)
-        } else if self.about.spends() {
-            Press::Spent
-        } else {
-            Press::Free
-        }
+    /// What it is about when `k` is its yes. A no is all that any other key does.
+    pub fn answer(self, k: KeyEvent) -> Option<About> {
+        self.about.yes(k).then_some(self.about)
     }
 }
 
