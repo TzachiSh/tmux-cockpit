@@ -15,7 +15,8 @@ use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::reuse::{self, Reuse, spaced};
 use super::route::{Route, for_reuse, route};
-use super::shelf::{self, Shelf};
+use super::saved::{self, Doomed, List};
+use super::shelf;
 use super::stream::Events;
 use super::template::{Act, Form, Id, Owner};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
@@ -270,9 +271,10 @@ pub enum View {
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
     },
-    /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
+    /// Whether to delete the saved template `what` (#3164).
     Delete {
         back: Box<View>,
+        what: Doomed,
     },
     /// More on a result (#3117): [`App::more`] for the view it came from.
     More {
@@ -281,8 +283,8 @@ pub enum View {
     },
     /// The kept prompts (#2921), in [`App::past`].
     History,
-    /// The saved templates (#2922), drawn from [`App::shelf`].
-    Templates,
+    /// The templates (#3193), in [`App::saved`].
+    Saved,
     /// A template being filled in (#2923), drawn from [`App::fill`].
     Fill,
     /// What Claude would change to make a text reusable (#3124), drawn from [`App::reuse`].
@@ -295,7 +297,7 @@ pub enum View {
     Change,
     /// The boxes for the new template's name (#3162), in [`App::reuse`] too.
     Name,
-    /// The selected one, whole, to read.
+    /// The selected kept prompt, whole, to read.
     Entry {
         scroll: usize,
     },
@@ -484,9 +486,13 @@ pub enum Do {
     Settings,
     /// The rows under the box: the saved templates, what the panel wrote before, and the questions about
     /// the screen.
-    Templates,
+    Saved,
     Earlier,
     Ask,
+    /// Opens the picked template to fill in.
+    Use,
+    /// On to its places, to change them.
+    Rework,
 }
 
 /// How many templates and earlier prompts there are, or why that is not known.
@@ -645,8 +651,9 @@ pub struct App {
     /// The History view's list, from when it opens until its way back to the box: an entry
     /// opened from it goes back to it.
     pub past: Option<Past>,
-    /// The Templates list, from when it opens until it goes back to the box.
-    pub shelf: Option<Shelf>,
+    /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
+    /// goes back to it.
+    pub saved: Option<List>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
@@ -733,7 +740,7 @@ impl App {
             compose_back: None,
             filled: String::new(),
             again: None,
-            shelf: None,
+            saved: None,
             fill: None,
             wrapped: RefCell::default(),
             cells: RefCell::default(),
@@ -1109,10 +1116,10 @@ impl App {
                 Some(p) => p.pick.sel = i,
                 None => return,
             },
-            View::Templates => match self.shelf.as_mut() {
-                Some(s) => s.pick.sel = i,
-                None => return,
-            },
+            View::Saved => {
+                let Some(l) = &mut self.saved else { return };
+                (l.sel, self.lit) = (i, 0);
+            }
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
@@ -1210,7 +1217,7 @@ impl App {
     /// The box on screen that takes text, by its view.
     fn types(&self) -> Option<std::mem::Discriminant<View>> {
         let boxed = match self.view {
-            View::Compose | View::Input { .. } => true,
+            View::Compose | View::Input { .. } | View::Saved => true,
             View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         };
@@ -1287,7 +1294,6 @@ impl App {
             View::Question { scroll, .. } => Some(scroll.is_some()),
             _ => None,
         };
-        let picks = [self.past.as_ref().map(|p| &p.pick), self.shelf.as_ref().map(|s| &s.pick)];
         Seen {
             view: std::mem::discriminant(&self.view),
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
@@ -1295,7 +1301,7 @@ impl App {
             asked: (self.again().is_some() || matches!(self.view, View::Taken { .. })).then_some(self.asks),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
             shows: self.shows,
-            help: self.help.is_some() || picks.into_iter().flatten().any(|p| p.help.is_some()),
+            help: self.help.is_some() || self.past.as_ref().is_some_and(|p| p.pick.help.is_some()),
             tiny: self.tiny,
             tablet: self.tablet,
         }
@@ -1329,7 +1335,7 @@ impl App {
         let sorts = self.past.as_ref().filter(|_| self.view == View::History);
         let sorts = sorts.is_some_and(|p| self.cap.repo.try_get().is_none() || p.repo() != self.cap.repo.common());
         let counts = self.view == View::Compose && (self.counts.is_none() || self.counting.is_some());
-        let lists = self.view == View::Templates && self.shelf.as_ref().is_some_and(|s| s.waits);
+        let lists = self.view == View::Saved && self.saved.as_ref().is_some_and(|l| l.waits);
         out || sorts || lists || counts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
@@ -1396,13 +1402,10 @@ impl App {
         }
     }
 
-    /// The list on screen, and its area.
+    /// The history's list while it is on screen, and its area.
     fn list(&mut self) -> Option<(&mut pick::Pick, Rect)> {
-        match self.view {
-            View::History => self.past.as_mut().map(|p| (&mut p.pick, p.area)),
-            View::Templates => self.shelf.as_mut().map(|s| (&mut s.pick, s.area)),
-            _ => None,
-        }
+        let p = self.past.as_mut().filter(|_| self.view == View::History)?;
+        Some((&mut p.pick, p.area))
     }
 
     /// Ends what the wheel did: the window follows what is picked again.
@@ -1435,8 +1438,13 @@ impl App {
     /// Whether `k` acts on the picked row. A key not named here does, so a new one is safe by itself.
     fn on_picked(&self, k: &KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let list = matches!(self.view, View::History | View::Templates);
-        if self.help.is_some() || self.types().is_some() {
+        let list = self.view == View::History;
+        // Enter in one of these boxes, or on a button under it, acts on no row
+        let typed = matches!(
+            self.view,
+            View::Compose | View::Input { .. } | View::Fill | View::Change | View::Name
+        );
+        if self.help.is_some() || typed {
             return false;
         }
         match (&self.view, k.code) {
@@ -1446,8 +1454,9 @@ impl App {
             (_, KeyCode::Tab) => list,
             (_, KeyCode::Char('c')) if ctrl => false,
             (_, KeyCode::Char('n' | 'p' | 'u')) if list => false,
-            // letters filter a list. Elsewhere a digit names its own row
+            // letters are for the search. Elsewhere a digit names its own row
             (_, KeyCode::Char(_) | KeyCode::Backspace) if list && !ctrl => false,
+            (View::Saved, c) => c == KeyCode::Enter,
             (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
             (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
@@ -1556,7 +1565,7 @@ impl App {
         // a key whose effect nobody can see is dropped, q typed into a box too
         let boxed = matches!(
             self.view,
-            View::Compose | View::Input { .. } | View::History | View::Templates | View::Fill | View::Change | View::Name
+            View::Compose | View::Input { .. } | View::History | View::Saved | View::Fill | View::Change | View::Name
         );
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
@@ -1572,7 +1581,7 @@ impl App {
                 | View::Answer { .. }
                 | View::Refused { .. }
                 | View::History
-                | View::Templates
+                | View::Saved
                 | View::Fill
                 | View::Reuse { .. }
                 | View::Change
@@ -1596,7 +1605,7 @@ impl App {
             View::More { .. } => self.more_key(k),
             View::Basket { sel } => self.basket_key(k, *sel),
             View::History => self.history_key(k, ctrl),
-            View::Templates => self.shelf_key(k, ctrl),
+            View::Saved => self.saved_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
@@ -1658,7 +1667,6 @@ impl App {
                 }
             }
             About::Delete(name) => self.delete_entry(&name),
-            About::DeleteTemplate(id, seen) => self.delete_template(&id, &seen),
             About::Leave if self.view == View::Fill => self.leave_fill(),
             About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::Leave if self.view == View::Change => self.back_to_changes(),
@@ -1686,6 +1694,11 @@ impl App {
                 put(&mut self.draft, &mut self.cur, &pasted(s, true))
             }
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
+            View::Saved => {
+                self.lit = 0;
+                let Some(l) = &mut self.saved else { return };
+                l.typed(|text, cur| put(text, cur, &pasted(s, false)))
+            }
             View::Fill | View::Change | View::Name => match self.boxes_mut() {
                 Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
@@ -1711,9 +1724,6 @@ impl App {
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w, room as u16);
-        }
-        if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
-            s.area = Rect::new(0, 0, w, room as u16);
         }
         let wheeled = self.window_at();
         if let Some((p, area)) = self.list() {
@@ -2025,6 +2035,44 @@ impl App {
         }
     }
 
+    /// Reads the templates and lists them. A list that is there keeps its search and its picked row,
+    /// unless `select` names another.
+    fn open_saved(&mut self, select: Option<&Id>) {
+        let (project, waits) = self.project_yet();
+        let templates = match &self.templates {
+            Some(d) => shelf::list(d, project.as_deref().ok()),
+            None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
+        };
+        let unlisted = project.err().filter(|_| !waits);
+        let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
+        let mut l = List::new(templates, unlisted);
+        l.waits = waits;
+        if let Some(was) = &self.saved {
+            l.like(was);
+        }
+        if let Some(id) = select {
+            l.pick(id);
+        }
+        (self.saved, self.view) = (Some(l), View::Saved);
+    }
+
+    fn saved_key(&mut self, k: KeyEvent, ctrl: bool) {
+        let Some(l) = &mut self.saved else {
+            return self.view = View::Compose;
+        };
+        self.note = None;
+        match k.code {
+            KeyCode::Esc => (self.saved, self.view) = (None, View::Compose),
+            KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => self.row_key(k.code, View::Saved),
+            c if l.moved(c, self.room) => self.lit = 0,
+            _ => {
+                self.lit = 0;
+                let left_out = l.typed(|text, cur| edit(text, cur, k, ctrl, false));
+                self.cap_note(left_out);
+            }
+        }
+    }
+
     /// The path of the project this pane is in, or why it is not known. It never guesses, as a
     /// template is saved under it (#3030).
     fn project(&self) -> Result<String, String> {
@@ -2054,106 +2102,6 @@ impl App {
         let project = self.project();
         let waits = project.is_err() && !ended;
         (project, waits)
-    }
-
-    /// The Templates list (#2922), read again, on the one `select` names.
-    fn open_shelf(&mut self, select: Option<&Id>) {
-        let (project, waits) = self.project_yet();
-        let read = match &self.templates {
-            Some(d) => shelf::list(d, project.as_deref().ok()),
-            None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
-        };
-        match read {
-            Ok(saved) => {
-                (self.shelf, self.view) = (Some(Shelf::new(saved, select, waits)), View::Templates);
-                self.say_unlisted(project, waits);
-            }
-            Err(why) => {
-                (self.shelf, self.view) = (None, View::Compose);
-                self.say(Level::Warn, format!("the templates cannot be read: {why}"));
-            }
-        }
-    }
-
-    /// The list read again where it is: the filter stays, and the selection on its row or place.
-    fn reload_shelf(&mut self, dir: &Path) {
-        let (project, waits) = self.project_yet();
-        match (shelf::list(dir, project.as_deref().ok()), &mut self.shelf) {
-            (Ok(saved), Some(s)) => {
-                s.reload(saved, waits);
-                self.say_unlisted(project, waits);
-            }
-            _ => self.open_shelf(None),
-        }
-    }
-
-    /// Says that a project's own templates are not in the list, unless git may still tell it.
-    fn say_unlisted(&mut self, project: Result<String, String>, waits: bool) {
-        if let Err(why) = project
-            && !waits
-        {
-            self.say(Level::Warn, format!("only the global templates are listed: {why}"));
-        }
-    }
-
-    fn shelf_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let Some(s) = &mut self.shelf else {
-            return self.view = View::Compose;
-        };
-        self.note = None;
-        match k.code {
-            KeyCode::Char('x') if ctrl => {
-                let Some(t) = s.selected() else { return };
-                let (id, seen) = match &t.seen {
-                    Ok(seen) => (t.id.clone(), seen.clone()),
-                    Err(why) => {
-                        let why = format!("not deleted: {why}");
-                        return self.say(Level::Warn, why);
-                    }
-                };
-                let how = if self.tablet {
-                    "tap delete again, or ^X, to delete it, anything else keeps it"
-                } else {
-                    "^X again deletes it, any other key keeps it"
-                };
-                let ask = format!("delete the template {}? {how}", id.title());
-                return self.ask_first(About::DeleteTemplate(id, seen), ask);
-            }
-            KeyCode::Char('e') if ctrl => {
-                let Some(t) = s.selected() else { return };
-                let (id, read) = (t.id.clone(), t.seen.clone());
-                let made = read.and_then(|file| Reuse::edit_saved(&id, file, self.here()));
-                match (made, &self.templates) {
-                    (Ok(r), _) => {
-                        self.reuse = Some(r);
-                        (self.view, self.lit) = (View::Reuse { sel: 0, scroll: None }, 0);
-                    }
-                    (Err(why), Some(dir)) => {
-                        let file = crate::store::shown(&id.file(dir));
-                        self.say(Level::Warn, format!("can't be changed here: {why}. You can edit its file, {file}"));
-                    }
-                    (Err(why), None) => self.say(Level::Warn, why),
-                }
-                return;
-            }
-            KeyCode::Tab if s.selected().is_some() => return self.view = View::Entry { scroll: 0 },
-            _ => {}
-        }
-        match s.pick.key(k, s.area) {
-            pick::Outcome::Cancel => (self.shelf, self.view) = (None, View::Compose),
-            pick::Outcome::Choose(_) => self.open_fill(),
-            _ => {}
-        }
-    }
-
-    /// The selected template, to fill in for this pane. A run left by a cancelled or failed
-    /// call goes, as in [`App::open_entry`].
-    fn open_fill(&mut self) {
-        let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
-            return;
-        };
-        let (id, file) = (t.id.clone(), t.seen.clone());
-        self.fill_in(&id, file);
     }
 
     /// The template `id`, whose file holds `file`, to fill in for this pane.
@@ -2219,23 +2167,24 @@ impl App {
 
     fn leave_fill(&mut self) {
         let id = self.fill.take().map(|f| f.id().clone());
-        self.open_shelf(id.as_ref());
+        self.open_saved(id.as_ref());
     }
 
-    /// Back to the text of the saved template, on "Put in pane".
+    /// Back to where Delete was pressed, on its first button.
     fn keep_saved(&mut self) {
-        if let View::Delete { back } = &self.view {
+        if let View::Delete { back, .. } = &self.view {
             (self.view, self.lit) = ((**back).clone(), 0);
         }
     }
 
-    /// Deletes the template `id` while its file still holds `seen`, and reads the list again.
-    fn delete_template(&mut self, id: &Id, seen: &str) {
-        let Some(dir) = self.templates.clone() else { return };
-        let done = shelf::delete(&dir, id, seen);
-        self.reload_shelf(&dir);
+    /// Deletes what was asked about while its file holds what it did, and reads the list again.
+    fn delete_saved(&mut self, d: &Doomed) {
+        let Some(dir) = &self.templates else { return };
+        let done = shelf::delete(dir, &d.id, &d.seen);
+        self.fill = None;
+        self.open_saved(None);
         match done {
-            Ok(()) => self.say(Level::Info, format!("deleted the template {}", id.title())),
+            Ok(()) => self.say(Level::Info, "deleted"),
             Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
         }
     }
@@ -2368,7 +2317,8 @@ impl App {
         let r = self.reuse.take();
         // a panel that came back has not read the list yet
         if let Some((id, _)) = r.as_ref().and_then(|r| r.from.as_ref()) {
-            return self.open_shelf(Some(id));
+            let id = id.clone();
+            return self.open_saved(Some(&id));
         }
         self.view = r.map_or(View::Compose, |r| r.back);
     }
@@ -2610,16 +2560,14 @@ impl App {
         self.leave_reuse();
         if edited || self.fixed().is_some() {
             self.fill = None;
-            self.open_shelf(Some(id));
+            self.open_saved(Some(id));
         }
         self.say(Level::Info, said);
     }
 
     fn entry_key(&mut self, k: KeyEvent, scroll: usize) {
         match k.code {
-            KeyCode::Esc | KeyCode::Tab if self.shelf.is_some() => self.view = View::Templates,
             KeyCode::Esc | KeyCode::Tab => self.view = View::History,
-            KeyCode::Enter if self.shelf.is_some() => {}
             KeyCode::Enter => self.open_entry(),
             c => {
                 self.view = View::Entry {
@@ -2674,6 +2622,36 @@ impl App {
                 };
             }
             Err(why) => self.say(Level::Warn, format!("this entry cannot be read: {why}")),
+        }
+    }
+
+    /// Opens the picked template to fill in for this pane. A run left by a cancelled or failed call goes,
+    /// as in [`App::open_entry`].
+    fn use_saved(&mut self) {
+        let Some(s) = self.saved.as_ref().and_then(List::selected) else {
+            return;
+        };
+        let (id, file) = (s.id.clone(), s.seen.clone());
+        self.fill_in(&id, file);
+    }
+
+    /// The places of the picked template, to change them.
+    fn rework(&mut self) {
+        let Some(s) = self.saved.as_ref().and_then(List::selected) else {
+            return;
+        };
+        let (id, read) = (s.id.clone(), s.seen.clone());
+        let made = read.and_then(|file| Reuse::edit_saved(&id, file, self.here()));
+        match (made, &self.templates) {
+            (Ok(r), _) => {
+                self.reuse = Some(r);
+                (self.view, self.lit) = (View::Reuse { sel: 0, scroll: None }, 0);
+            }
+            (Err(why), Some(dir)) => {
+                let file = crate::store::shown(&id.file(dir));
+                self.say(Level::Warn, format!("can't be changed here: {why}. You can edit its file, {file}"));
+            }
+            (Err(why), None) => self.say(Level::Warn, why),
         }
     }
 
@@ -2933,10 +2911,10 @@ impl App {
                 ("Big buttons for touch", "Until this panel closes.".into())
             }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
-            Do::Templates => {
+            Do::Saved => {
                 now = counted(self.counts.as_ref().map(|c| &c.0), "saved");
                 (
-                    "Templates",
+                    "Saved prompts",
                     "Opens the list, to use, change or delete one. Your words stay in the box.".into(),
                 )
             }
@@ -2947,6 +2925,16 @@ impl App {
                     "Opens the list, to use one again or delete it. Your words stay in the box.".into(),
                 )
             }
+            Do::Use => {
+                let picked = self.saved.as_ref().and_then(List::selected);
+                let n = picked.and_then(|s| s.form.as_ref().ok()).map_or(0, |f| f.rows().len());
+                let title = picked.map(|s| s.id.title()).unwrap_or_default();
+                match n {
+                    0 => ("Open it", format!("Opens the text of {title}.")),
+                    n => ("Fill it in", format!("Opens the {} of {title}.", saved::count(n, "question"))),
+                }
+            }
+            Do::Rework => ("Change", "Opens its places, their questions and its name. Nothing is sent.".into()),
             Do::Ask => {
                 now = "what is happening here, and what to do next".into();
                 ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())
@@ -3066,9 +3054,9 @@ impl App {
                     format!("Saves the new one as {name}. The old one is gone then."),
                 )
             }
-            Do::Delete => ("Delete", "Deletes the saved template. Asks first.".into()),
+            Do::Delete => ("Delete", "Deletes it from the saved prompts. Asks first.".into()),
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
-            Do::Gone => ("Yes, delete it", "The template is gone then, and can't be brought back.".into()),
+            Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
                 let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
                 let what = self.saves_edit().unwrap_or_else(|| "Saves a new template.".into());
@@ -3121,7 +3109,7 @@ impl App {
             paid,
             opens,
             // a finger needs a button's height
-            row: !self.tablet && matches!(act, Do::Templates | Do::Earlier | Do::Ask),
+            row: !self.tablet && matches!(act, Do::Saved | Do::Earlier | Do::Ask),
         }
     }
 
@@ -3176,8 +3164,13 @@ impl App {
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
             // a box over an answer goes back there, so it starts nothing else
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
-            View::Compose if self.history.is_some() => &[Do::Write, Do::More, Do::Templates, Do::Earlier, Do::Ask],
-            View::Compose => &[Do::Write, Do::More, Do::Templates, Do::Ask],
+            View::Compose if self.history.is_some() => &[Do::Write, Do::More, Do::Saved, Do::Earlier, Do::Ask],
+            View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
+            View::Saved => match self.saved.as_ref().and_then(List::selected) {
+                Some(s) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
+                Some(_) => &[Do::Rework, Do::Delete],
+                None => &[],
+            },
             _ => &[],
         };
         row.iter().map(|act| self.button(*act, view)).collect()
@@ -3224,7 +3217,11 @@ impl App {
 
     fn row_key(&mut self, code: KeyCode, here: View) {
         self.view = here;
-        if let Some(lit) = buttons::moved(code, self.lit, self.buttons(&self.view).len()) {
+        let n = self.buttons(&self.view).len();
+        if n == 0 {
+            return;
+        }
+        if let Some(lit) = buttons::moved(code, self.lit, n) {
             self.lit = lit;
         } else if let Some(act) = self.act_lit() {
             self.act_on(act, self.view.clone());
@@ -3282,8 +3279,13 @@ impl App {
             Do::Put => self.insert(text, self.view.clone()),
             Do::Send => self.confirm(text, true, self.view.clone()),
             Do::Copy => self.copy_out(&text),
-            Do::Templates => self.open_shelf(None),
+            Do::Saved => {
+                self.saved = None;
+                self.open_saved(None);
+            }
             Do::Earlier => self.open_history(),
+            Do::Use => self.use_saved(),
+            Do::Rework => self.rework(),
             Do::Ask => {
                 // while the person picks a question (#1000)
                 self.look_ahead();
@@ -3331,14 +3333,27 @@ impl App {
                 self.save_new(f, Some(&yes));
             }
             Do::Delete => {
-                let back = Box::new(self.view.clone());
-                (self.view, self.lit) = (View::Delete { back }, 0);
+                let what = match (&self.fill, self.saved.as_ref().and_then(List::selected)) {
+                    (Some(f), _) => Ok(Doomed {
+                        id: f.id().clone(),
+                        seen: f.file().into(),
+                        text: f.text(),
+                    }),
+                    (None, Some(s)) => s.doomed(),
+                    (None, None) => return,
+                };
+                match what {
+                    Ok(what) => {
+                        let back = Box::new(self.view.clone());
+                        (self.view, self.lit) = (View::Delete { back, what }, 0);
+                    }
+                    Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
+                }
             }
             Do::Stay => self.keep_saved(),
             Do::Gone => {
-                let Some(f) = self.fill.take() else { return };
-                self.view = View::Templates;
-                self.delete_template(f.id(), f.file());
+                let View::Delete { what, .. } = &self.view else { return };
+                self.delete_saved(&what.clone());
             }
             Do::Place => {
                 if !matches!(self.view, View::Reuse { .. }) {
@@ -3412,7 +3427,7 @@ impl App {
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
         let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
-        (self.past, self.shelf) = (None, None);
+        (self.past, self.saved) = (None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
         if !typed {
@@ -3924,13 +3939,12 @@ impl App {
         } else if self.counts.is_none() && self.counting.is_none() {
             self.count_rows();
         }
-        // the project's own templates join the list once git told the project
-        if self.view == View::Templates
-            && self.shelf.as_ref().is_some_and(|s| s.waits)
+        // the project's own join the list once git told the project
+        if self.view == View::Saved
+            && self.saved.as_ref().is_some_and(|l| l.waits)
             && (self.git_ended() || self.cap.repo.common().is_some())
-            && let Some(dir) = self.templates.clone()
         {
-            self.reload_shelf(&dir);
+            self.open_saved(None);
         }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {
@@ -4392,7 +4406,7 @@ impl App {
         }
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
-            None if self.fixed().is_some() => "templates",
+            None if self.fixed().is_some() => "saved prompts",
             None if self.past.is_some() => "history",
             _ => "box",
         }
@@ -4412,7 +4426,7 @@ impl App {
                 self.view = View::Answer { scroll: usize::MAX };
             }
             "history" => self.view = View::History,
-            "templates" => self.leave_fill(),
+            "saved prompts" => self.leave_fill(),
             _ => {
                 self.run = None;
                 self.view = View::Compose;
