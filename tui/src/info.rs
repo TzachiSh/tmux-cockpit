@@ -18,8 +18,8 @@ use unicode_width::UnicodeWidthStr;
 /// The label column: `review dir` is the longest word, and a space after it.
 const LABEL_W: usize = 11;
 /// Narrower than this the label column eats the value.
-const MIN_W: u16 = 40;
-const MIN_H: u16 = 8;
+pub const MIN_W: u16 = 40;
+pub const MIN_H: u16 = 8;
 
 pub struct Screen {
     pub facts: Result<Facts, String>,

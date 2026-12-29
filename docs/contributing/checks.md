@@ -283,6 +283,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
+| popups | `each_popup_fits_its_screen_and_the_users_size_is_its_most` | tui/src/fit.rs |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |

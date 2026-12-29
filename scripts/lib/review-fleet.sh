@@ -69,7 +69,7 @@ review_pane() {
 # reads. A timed-out launcher leaves the popup running; running it again resumes
 # the pinned comments.
 request() {                   # <pane>
-    local pane=$1 dir root sess store pw ph rc t client why='' had=''
+    local pane=$1 dir root sess store w h rc t client why='' had=''
     is_pane "$pane" || { usage; exit 2; }
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
@@ -97,7 +97,6 @@ request() {                   # <pane>
     [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
         printf 'tmux-review: could not create %s\n' "$sess" >&2; exit 1; }
-    popup_size
     # A killed launcher's popup still writes rc when closed: clear it first, so
     # the rc read below is this popup's. The popup's script makes rc before anything else, so
     # an rc left empty is a popup that ended early, and no rc is no popup run (#2768).
@@ -108,7 +107,8 @@ request() {                   # <pane>
     # the popup's client, so its lines are said there (say_to, #2630). popup_open judges the popup
     # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
     t=${root/#"$HOME/"/\~/}
-    popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- /bin/sh -c \
+    client_fit review "$client" "$pane" &&
+        popup_open "$client" "$pane" "$w" "$h" "$(fesc " review · requested · $t ")" -- /bin/sh -c \
         ': > "$5"; REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' \
         sh "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" || why=$REPLY
     # tmux says nothing, with exit 0, when a popup is already up where this one would open: on
