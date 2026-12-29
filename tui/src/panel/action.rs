@@ -13,7 +13,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const HIDE_HEAD: &str = "cockpit-panel-state 10";
+const HIDE_HEAD: &str = "cockpit-panel-state 11";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -62,13 +62,11 @@ pub fn strip_escapes(s: &str) -> String {
     out
 }
 
-/// `<path>.text` first, then the action line, so the wrapper never reads a
-/// line whose text is not there yet. Both are created fresh, never followed.
-/// `<path>.cmd` is the command the pane ran when it was captured, for the
+/// The action line, after `<path>.text`, so the wrapper never reads a line whose text is not there
+/// yet. Both are created fresh, never followed. `<path>.cmd` is the command the pane ran when it was captured, for the
 /// wrapper to check it still runs before the paste lands. `stay` asks it to open the panel again on
 /// `<path>.back` once the text is in the pane.
 pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) -> std::io::Result<()> {
-    fresh(Path::new(&format!("{}.text", path.display())), &sanitize(&a.text))?;
     fresh(
         Path::new(&format!("{}.cmd", path.display())),
         &format!("{}\n", sanitize(cmd).replace('\n', " ")),
@@ -77,15 +75,18 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) 
 }
 
 /// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
-/// not take along ([`left`]). An error leaves none of it, so the panel can go on and try again.
+/// not take along ([`left`]). The text comes before that: there a step is marked, and a panel killed before the
+/// action line leaves the text for a tmux buffer. An error leaves none of it, so the panel can go on and try again.
 pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
     let mut made = vec!["", ".text", ".cmd", ".basket", ".back"];
-    if let Some(h) = left(a) {
+    fresh(Path::new(&format!("{}.text", f.display())), &sanitize(&act.text))?;
+    let kept = left(a).map_or(Ok(()), |h| {
         Keep::new(a, h, f.into()).write()?;
         made.extend([".draft", ".words", ".keep"]);
-    }
-    let done = {
+        Ok(())
+    });
+    let done = kept.and_then(|()| {
         // each of these is only a way back: the action goes without it
         let said = |what: &str, r: std::io::Result<()>| {
             if let Err(e) = r {
@@ -103,7 +104,7 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
             None => crate::out::err_line("cockpit-tui: the panel could not come back"),
         }
         write_action(f, &a.pane, &a.cap.cmd, act, matches!(a.view, View::Steps { .. }))
-    };
+    });
     match done {
         // from here on a hangup writes none of it again
         Ok(()) => keep_set(None),
@@ -195,8 +196,9 @@ pub struct Hidden {
     pub asides: Vec<Aside>,
     /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
     pub gone: Vec<String>,
-    /// The work folder and the repo of the earlier prompt that the text is.
-    pub entry: Option<(String, Option<String>)>,
+    /// The work folder and the repo of the earlier prompt that the text is, and the name of its project when
+    /// that is another one than the pane's.
+    pub entry: Option<(String, Option<String>, Option<String>)>,
 }
 
 /// The screen that a panel left on `v` opens on again: `v`, but for what lies over another screen, and for
@@ -1074,8 +1076,9 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         Value::Null => None,
         _ if run.is_some() || view == View::Compose => return Err("an earlier prompt on another view".into()),
         v => {
-            let [dir, repo] = tuple(v)?;
-            Some((text(dir)?, Some(repo).filter(|r| !r.is_null()).map(text).transpose()?))
+            let [dir, repo, from] = tuple(v)?;
+            let some = |v: Value| Some(v).filter(|v| !v.is_null()).map(text).transpose();
+            Some((text(dir)?, some(repo)?, some(from)?))
         }
     };
     let mut asides = vec![];

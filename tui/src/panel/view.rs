@@ -8,7 +8,7 @@ use super::envelope::{Flow, OutType};
 use super::input::Input;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
-use super::saved::{Key, List};
+use super::saved::{Key, List, NAME_MAX};
 use super::template::Form;
 use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
@@ -1440,7 +1440,12 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
         }
-        View::Result { label, .. } | View::Steps { label, .. } => label.clone(),
+        View::Result { label, .. } | View::Steps { label, .. } => match &app.entry {
+            Some((_, _, Some(from))) if app.run.is_none() => {
+                format!("{label} {rule} from {}", th.g.trunc_middle(from, NAME_MAX))
+            }
+            _ => label.clone(),
+        },
         _ => return None,
     };
     let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));

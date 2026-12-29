@@ -219,9 +219,9 @@ keep_work() {
         read -r what < "$f.words"
         dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
     fi
-    # the panel closed before act() took the text: read where it is
-    if [ -n "${f:-}" ] && [ -s "$f" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
-        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k
+    # the panel closed before act() took the text: read where it is. What went before is another text.
+    if [ -n "${f:-}" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
+        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k sent_ok='' pasted=''
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1)) draft_k=$unsent_k
@@ -328,7 +328,7 @@ act() {
     # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
-    local anyway='' key='' front='' paneless='' menu='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
+    local anyway='' key='' front='' paneless='' menu='' asks='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
@@ -344,7 +344,7 @@ act() {
     [ "$target" = "$PANE" ] || bad=1
     if [ -n "$bad" ]; then
         log "ignored action line [$verb $target $rest]"
-        rm -f -- "$f"          # not the panel's own, so its text is nobody's words
+        rm -f -- "$f" "$f.text"          # not the panel's own, so its text is nobody's words
         return 1
     fi
     if [ "$verb" = copy ]; then
@@ -457,15 +457,19 @@ act() {
             "load-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # -p brackets the paste when the program asked for it; -d drops the buffer after. Not on a menu
-    # (#3198), unless the box said so and the person wants the text there: that one gets no Enter.
+    # -p brackets the paste when the program asked for it; -d drops the buffer after. While Claude asks
+    # something the text goes in too, with no Enter (#3218), but not with no brackets (#3198), unless
+    # the box said so and the person wants the text there.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     # a hangup from here until the text went finds the text kept, though it may have arrived
     unsent "the panel closed as the text was pasted, so it may have arrived"
+    x="paste-buffer -p -d -b $buf -t $target"
     if [ -n "$anyway" ] && [ -n "$kept_menu" ]; then
-        err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1) && rc=0 || rc=3
+        err=$(tmux if-shell -F 1 "$(to_program "$target" "$x")" 2>&1) && rc=0 || rc=3
     else
-        off_menu "$target" "paste-buffer -p -d -b $buf -t $target"; rc=$? err=$REPLY
+        off_menu "$target" "$x" "$x"; rc=$? err=$REPLY
+        # decided here for the Enter too: the text can move Claude off the menu's rows, to its text field
+        [ "$rc" -ne 4 ] || asks=1 rc=0
     fi
     case $rc in
         1) menu=1 reasons=("Claude is on a menu there, and the text may answer the menu") ;;
@@ -487,8 +491,11 @@ act() {
         refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # a send's text went once its Enter did
-    if [ "$verb" = send ]; then
+    # a send's text went once its Enter did. A menu can drop what is pasted, as /model does, so a buffer
+    # keeps it.
+    if [ -n "$asks" ]; then
+        no_enter 'the text is in the pane, Enter not pressed: Claude asks something there'
+    elif [ "$verb" = send ]; then
         pasted=1; unsent "pasted into the pane, Enter not pressed, as the panel closed"
     else
         went
@@ -501,6 +508,7 @@ act() {
     if [ -s "$bk" ] && ! basket_clear "$target" "$bk"; then
         log "the basket of $target changed since the send; kept"
     fi
+    [ -z "$asks" ] || return 0
     if [ "$verb" != send ]; then
         said "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
@@ -514,8 +522,7 @@ act() {
     # A menu may have opened since the paste (#3198), and may have dropped the text: a buffer keeps it.
     unsent "pasted into the pane, Enter may be pressed, as the panel closed at that moment"
     if ! off_menu "$target" "send-keys -t $target Enter"; then
-        why="pasted into the pane, Enter not pressed: Claude is on a menu or tmux did not answer"
-        refused "$why" "$why"
+        no_enter "the text is in the pane, Enter not pressed: Claude is on a menu there or tmux did not answer"
         return 0
     fi
     went
@@ -557,6 +564,13 @@ went() {
     rm -f -- "$txt"
     last="ok:$verb" sent_ok=1 copied_why='' pasted=''
     sent_log "ok${anyway:+, sent anyway}"
+}
+# act's text is in the pane, and nothing presses its Enter: a step counts as done, or it would go in
+# twice (#3218), and the way out keeps a copy
+no_enter() {                  # <why>
+    pasted=1 last="pasted:$1"
+    unsent "$1"
+    sent_log "$1"
 }
 # why the way out has act's text, one that Copy took too
 unsent() {                    # <why>

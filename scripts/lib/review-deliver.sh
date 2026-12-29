@@ -238,7 +238,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # first, as a cut test would read false and keep the older review for the next Stop.
     # The delete fails when nothing is queued, last in the arm, so tmux's answer is dropped.
     local paste_arm="set-option -p -t $pane @cockpit_review sent"
-    paste_arm="$paste_arm ; paste-buffer -p -r -d -b $bufname -t $pane"
+    paste_arm="$paste_arm ; $(to_program "$pane" "paste-buffer -p -r -d -b $bufname -t $pane")"
     [ -z "$qbuf" ] || paste_arm="$paste_arm ; delete-buffer -b $qbuf"
     # The lent arm pastes for another agent in front of the claude (@cockpit_lent, #3009), and leaves
     # what is queued for that claude.

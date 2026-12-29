@@ -269,7 +269,7 @@ row keeps the first columns that fit, and always the project of an earlier promp
 - "Change" opens [the template's places](#changing-a-saved-template).
 - "Open it" shows an earlier prompt as when it was written, so its buttons put, send, copy and edit it.
   `Esc` goes back to the list. An insert or a send goes to the pane the panel was opened on, also for an
-  entry of another project.
+  entry of another project. The title then says which one, as `Your prompt ── from acme/api ── for work`.
 - "What you asked" opens an entry whole: its project and window, the request, each question with your
   answer, and the text.
 - "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
@@ -1435,10 +1435,10 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
+It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
-earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
+earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
 the question it answers, or nothing. Five more
 keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
@@ -1447,7 +1447,7 @@ template that is filled in, its file's text, what the window had for its own pla
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-It is read again after each step that goes to the pane too, by `--last ok:<verb>|failed:<why>`. The read is strict (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
@@ -1466,7 +1466,7 @@ note.
 ## A send the wrapper refuses
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
-another program now or another claude session, or its Claude is on a menu (#3198), the panel opens
+another program now or another claude session, or its Claude asks something and [the text can't go in](#while-claude-asks-something), the panel opens
 again on the view the send came from, with a question over it. It says what the pane has in front
 now and gives each reason, at most five lines, over the text. The text is not lost on any key:
 
@@ -1479,19 +1479,35 @@ now and gives each reason, at most five lines, over the text. The text is not lo
   anew. With a shell in front, a front tmux did not name, or a text of
   several lines for a program that may run each one, a yes asks once more, with "No, go back" lit.
   A send anyway from the steps comes back to the steps.
-- On a menu it also asks once more, as the text may answer the menu. Then it puts the text in the
-  pane and presses no Enter, for Send now too. The question is right
-  about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
-  outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of
-  their own reads as a menu while it is on the screen. Then a yes is the way to put the text in.
+- While Claude asks something it also asks once more, as the text may be taken as the answer. Then it
+  puts the text in the pane and presses no Enter after it, for Send now too. The text has no brackets
+  there, so each line break in it still reaches Claude as an Enter.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
 A menu can also open after the text is in the pane and before its Enter. The Enter is then not
 pressed, the note says so, and a copy of the text is in a tmux buffer.
 
+Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
+end, and what you selected there is no longer selected. A review pasted into a pane does the same.
+
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+
+### While Claude asks something
+
+With a question, a permission prompt or a menu open in Claude (#3218), "Put in pane" and "Send now" put
+the text in the pane, so it reaches the question's own text field. Neither presses Enter, as that would
+answer Claude. The closing note says that the text is in the pane and that Enter was not pressed, and
+names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted. A step that went in
+this way counts as done, and the panel's note says that Enter was not pressed.
+
+The text goes in only when Claude asked tmux for bracketed pastes, as each line break is an Enter without
+that. Else the send is refused as above, and the text is kept.
+
+cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
+can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their
+own reads as a menu while it is on the screen. Then you press Enter in the pane yourself.
 
 ## The markdown viewer
 

@@ -378,13 +378,14 @@ it the wrapper runs the binary again in the same popup, on the view that every a
 `$COCKPIT_ACTION.back`:
 
 ```
-cockpit-tui panel %N --resume <back> --last ok:<verb>|failed:<why>
+cockpit-tui panel %N --resume <back> --last ok:<verb>|pasted:<why>|failed:<why>
 ```
 
 The file is a state file as a closed panel keeps it, with its rules
 ([What a closed panel keeps](../panel.md#what-a-closed-panel-keeps)). `ok` marks that step `✓ inserted` or
 `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the file keeps no verb per step), and selects the
-next one with a command. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
+next one with a command. `pasted:<why>` marks it too, as its text is in the pane, and the note says why
+nothing pressed Enter. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
 binary exits with no action, or with one taken anywhere but Steps. A file the binary refuses opens the
 box with an error note. The command in it is the captured one, so the wrapper's pane guard still compares
 against what the steps were written for. The binary still executes nothing: every paste and Enter is the
@@ -415,8 +416,10 @@ note leads with the buffer, as the status line cuts a long line:
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
 A hangup as the text is pasted gives the reason
 `the panel closed as the text was pasted, so it may have arrived`. Once the text is in the
-pane the note leads with that, so nobody pastes it twice: `cockpit: pasted into the pane, Enter not
-pressed: Claude is on a menu or tmux did not answer; text in tmux buffer <name>`. A hangup before
+pane the note leads with that, so nobody pastes it twice: `cockpit: the text is in the pane, Enter not
+pressed: Claude is on a menu there or tmux did not answer; text in tmux buffer <name>`. While Claude asks
+something it is `cockpit: the text is in the pane, Enter not pressed: Claude asks something there; text in
+tmux buffer <name>`, for an insert too. A hangup before
 the Enter gives `Enter not pressed, as the panel closed`, and one as it is pressed `Enter may be
 pressed`. A draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
@@ -431,7 +434,7 @@ A refused send opens a box over the view it came from (#2875). With every action
 writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
-front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
+front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one and the paste would have no brackets,
 then the box's lines, which say what is in front now and give each reason. Beside that view is
 `<view>.text`, the kept text as it would be pasted, which the panel shows. When the panel can't read it, the
 screen says so and offers no send. A pane that is gone gets no box, as the binary cannot open on
@@ -442,7 +445,8 @@ otherwise a new box replaces the old. For a claude its hooks named that is the s
 session and program in front, and for any other pane the same command and folder. On a menu, with
 a shell in front, a front tmux did not name, or a text of several lines for a program that may
 run each one, a yes asks once more. The paste and the Enter each run in one tmux command
-with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198), and a send refused on a
+with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198). On a menu the paste runs while
+`bracket_paste_flag` is 1, and then no Enter follows, whatever a later test says (#3218). A send refused on a
 menu comes back as the verb `paste`, so its yes presses no Enter. A send anyway from the
 steps comes back to the steps. Copy writes `copy %N`, and the wrapper loads the text into a buffer
 of its own name now and names it in the box, on its first line. A send anyway of a copied text
