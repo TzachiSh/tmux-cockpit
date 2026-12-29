@@ -1289,28 +1289,28 @@ In tablet mode:
     paste and the reopen fit inside a slow double tap, and the reopened Steps
     put "Put in pane" back under the same finger. The state file is unchanged.
 
-At 40x20, a phone in portrait, a send:
+At 40x20, a phone in portrait, a send of two lines:
 
 ```
- panel · t:1 · work ────────────────────
-╭─────────────────╮ ╭──────────────────╮
-│    yes, send    │ │        no        │
-╰─────────────────╯ ╰──────────────────╯
-send this to t:1 · work (bash) and press
-Enter?
+── Send it ── to bash? ─────────────────
 
   rm -rf target
+  make
 
 
 
 
 
 
+Send 2 lines to bash? It runs each line
+at once.
 
+╭───────────────╮   ╭─────────────────╮
+│ ▸ No, go back │   │  Yes, run them  │
+╰───────────────╯   ╰─────────────────╯
 
-
-
-[ keys ]
+Nothing is sent.
+[ keys ] [ back ]
 ────────────────────────────────────────
 ```
 
