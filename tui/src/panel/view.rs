@@ -178,6 +178,8 @@ struct Body {
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
     cells: Vec<Cell>,
+    /// The rows that the longest entry takes in whole words, where one can be longer than the window.
+    longest: usize,
     /// An armed answer's two ways, drawn big above the tap buttons in tablet mode.
     big: Vec<(String, Tap)>,
 }
@@ -699,8 +701,9 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     }
 }
 
-/// `tall` boxes the tappable entries, three rows each, for tablet mode.
-fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> Body {
+/// `tall` boxes the tappable entries, three rows each, for tablet mode. An entry that takes more than `most`
+/// rows says it in few words.
+fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> Body {
     let g = &th.g;
     let meta = Style::new().fg(th.meta);
     let label = Style::new().fg(th.label);
@@ -721,6 +724,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
         gives: 0,
         taps: vec![],
         cells: vec![],
+        longest: 0,
         big: vec![],
     };
     // a tall tile's text sits inside its box
@@ -982,10 +986,11 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 }
             };
             let all = app.more(back);
+            let rows = |x: &Button<Do>| many(&x.line, w.saturating_sub(4), "    ", meta).len() + 3;
+            b.longest = all.iter().map(rows).max().unwrap_or(0);
             // the short words where the whole ones do not fit under their name
-            let long = |x: &Button<Do>| many(&x.line, w.saturating_sub(4), "    ", meta).len() + 3 > high;
             let line = |x: &Button<Do>| {
-                if long(x) && !x.short.is_empty() {
+                if rows(x) > most && !x.short.is_empty() {
                     x.short.clone()
                 } else {
                     x.line.clone()
@@ -1692,6 +1697,65 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
     crate::chrome::help(f, area, th, &keys(app, &th.g), top)
 }
 
+/// A view as it is at a width, before anything is known of the window's rows. [`render`] puts it into the window.
+struct Page {
+    body: Body,
+    /// The tablet's bottom rows.
+    chips: (Vec<Line<'static>>, Vec<Hit>),
+    /// The question over the buttons.
+    asks: Vec<Line<'static>>,
+    buttons: Vec<Button<Do>>,
+    row: buttons::Row,
+}
+
+/// `tall` and `most` are [`body`]'s.
+fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) -> Page {
+    let body = body(app, th, w, most, tick, tall);
+    let buttons = app.buttons(&app.view);
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    Page {
+        chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
+        asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
+        row: buttons::measure(th, &buttons, w),
+        buttons,
+        body,
+    }
+}
+
+impl Page {
+    /// The big pair, 3 rows tall only while the body keeps half of the `all` rows.
+    fn top(&self, th: &Theme, w: usize, all: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
+        bigs(th, &self.body, w, self.chips.0.len() + 3 <= all / 2)
+    }
+
+    /// What stands under the text, in `room` rows for both: the question with its buttons, or what the picked
+    /// answer does.
+    fn under(&self, app: &App, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
+        let text = self.body.head.len() + self.body.lines.len();
+        if let View::Question { sel, .. } = app.view {
+            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
+            return (on.unwrap_or_default(), vec![]);
+        }
+        // the question stays right over its buttons, however long the text is, and leaves the text a row
+        let mut asks = self.asks.clone();
+        let most = room.saturating_sub(3).max(1);
+        if asks.len() > most {
+            asks.truncate(most);
+            let cut = format!("{}{}", asks[most - 1], th.g.ellipsis);
+            let bold = Style::new().add_modifier(Modifier::BOLD);
+            asks[most - 1] = Line::styled(th.g.trunc(&cut, w), bold);
+        }
+        if !asks.is_empty() && asks.len() < most {
+            asks.insert(0, plain(""));
+        }
+        let n = asks.len();
+        let (rows, mut at) = buttons::place(th, &self.buttons, app.lit, &self.row, text, room.saturating_sub(n));
+        asks.extend(rows);
+        at.iter_mut().for_each(|(r, _)| r.y += n as u16);
+        (asks, at)
+    }
+}
+
 /// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
 /// while open), and the frame's hit map, which only tablet mode has.
@@ -1704,56 +1768,33 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
-    let bold = Style::new().add_modifier(Modifier::BOLD);
     // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
     let w = area.width as usize;
     let all = (area.height as usize).saturating_sub(2);
-    // the buttons go first: the big pair 3 rows tall only while the body keeps half the rows
-    let pad = |b: &Body| {
-        if !app.tablet {
-            return ((vec![], vec![]), (vec![], vec![]));
-        }
-        let low = chips(th, b, w);
-        (bigs(th, b, w, low.0.len() + 3 <= all / 2), low)
-    };
-    let mut b = body(app, th, w, all, tick, app.tablet);
-    let (mut up, mut btn) = pad(&b);
-    let row = |text: usize, up: usize, low: usize| {
-        let room = all.saturating_sub(up + low);
-        if let View::Question { sel, .. } = app.view {
-            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
-            return (on.unwrap_or_default(), vec![]);
-        }
-        let btns = app.buttons(&app.view);
-        // the question stays right over its buttons, however long the text is, and leaves the text a row
-        let mut asks = app.question().map_or(vec![], |q| many(&q, w, "", bold));
-        let most = room.saturating_sub(3).max(1);
-        if asks.len() > most {
-            asks.truncate(most);
-            let cut = format!("{}{}", asks[most - 1], th.g.ellipsis);
-            asks[most - 1] = Line::styled(th.g.trunc(&cut, w), bold);
-        }
-        if !asks.is_empty() && asks.len() < most {
-            asks.insert(0, plain(""));
-        }
-        let n = asks.len();
-        let (rows, mut at) = buttons::draw(th, &btns, app.lit, w, text, room.saturating_sub(n));
-        asks.extend(rows);
-        at.iter_mut().for_each(|(r, _)| r.y += n as u16);
-        (asks, at)
-    };
+    let mut page = measure(app, th, w, tick, app.tablet, usize::MAX);
+    let mut most = usize::MAX;
+    if page.body.longest > all {
+        most = all;
+        page = measure(app, th, w, tick, app.tablet, most);
+    }
+    let mut up = page.top(th, w, all);
+    let mut pads = up.0.len() + page.chips.0.len();
     // tall tiles only while every row of the view fits: never a scroll they caused
-    let text = b.head.len() + b.lines.len();
+    let text = page.body.head.len() + page.body.lines.len();
     let line = match app.view {
-        View::Question { .. } => row(text, up.0.len(), btn.0.len()).0.len(),
+        View::Question { .. } => page.under(app, th, w, all.saturating_sub(pads)).0.len(),
         _ => 0,
     };
-    if app.tablet && text + line + up.0.len() + btn.0.len() > all {
-        b = body(app, th, w, all, tick, false);
-        (up, btn) = pad(&b);
+    if app.tablet && text + line + pads > all {
+        page = measure(app, th, w, tick, false, most);
+        up = page.top(th, w, all);
+        pads = up.0.len() + page.chips.0.len();
     }
-    let (mut acts, act_at) = row(b.head.len() + b.lines.len(), up.0.len(), btn.0.len());
-    let rows = all.saturating_sub(btn.0.len() + up.0.len() + acts.len());
+    let (mut acts, act_at) = page.under(app, th, w, all.saturating_sub(pads));
+    let Page {
+        body: mut b, chips: btn, ..
+    } = page;
+    let rows = all.saturating_sub(pads + acts.len());
     // short of a body row: the head's spacer goes, then the head scrolls with the body
     if b.head.len() >= rows && b.head.last().is_some_and(|l| l.width() == 0) {
         b.head.pop();
