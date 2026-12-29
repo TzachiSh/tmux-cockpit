@@ -726,6 +726,10 @@ pub struct App {
     pub closed: bool,
     /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
+    /// The panel's own pane, whose size follows the text ([`App::grows`]); None with no tmux.
+    pub own: Option<String>,
+    /// The rows it asked for last, for which screen and at how many columns.
+    asked_rows: Option<(Seen, u16, usize)>,
     /// Whether the pane's border names the view ([`crate::chrome::named`]), so the first row does not.
     pub named: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
@@ -928,6 +932,8 @@ impl App {
             counts: None,
             counting: None,
             watch: None,
+            own: None,
+            asked_rows: None,
             named: false,
             quit: false,
             last_step: None,
@@ -1611,6 +1617,25 @@ impl App {
             tiny: self.tiny,
             tablet: self.tablet,
         }
+    }
+
+    /// The rows to ask of tmux before the next frame, which needs `needs` of them at `w` columns. A new screen
+    /// gets its own height. The same one only grows, so what is under it stays while you type, and while Claude
+    /// works the panel keeps the height it has.
+    pub fn grows(&mut self, needs: usize, w: u16) -> Option<usize> {
+        let mut now = self.shown();
+        // the help card, a screen too small and a cost line that says more are no other screen
+        (now.help, now.tiny, now.acts, now.shows) = (false, false, 0, 0);
+        now.question = now.question.map(|(n, _)| (n, false));
+        let had = self.asked_rows.as_ref().filter(|(_, at, _)| *at == w);
+        let rows = match had {
+            Some((_, _, rows)) if self.view == View::Busy => *rows,
+            Some((screen, _, rows)) if *screen == now => needs.max(*rows),
+            _ => needs,
+        };
+        let new = had.is_none_or(|(_, _, had)| *had != rows);
+        self.asked_rows = Some((now, w, rows));
+        new.then_some(rows)
     }
 
     /// Called after each frame is drawn: a view that differs from the last

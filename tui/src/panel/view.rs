@@ -1775,10 +1775,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
 /// The `?` overlay over the whole panel. Returns the key count and rows, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
+    let (total, rows, _) = crate::chrome::help(f, area, th, &help_rows(app, th), top);
+    (total, rows)
+}
+
+fn help_rows(app: &App, th: &Theme) -> Vec<(String, String)> {
     let mut all = keys(app, &th.g);
     all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
-    let (total, rows, _) = crate::chrome::help(f, area, th, &all, top);
-    (total, rows)
+    all
 }
 
 /// A view as it is at a width, before anything is known of the window's rows. [`render`] puts it into the window.
@@ -1845,6 +1849,32 @@ impl Page {
     }
 }
 
+/// The rows that hold all of the view on a panel `w` wide, the help card too while it is open.
+fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
+    // more than any window has, so nothing gives way
+    const ALL: usize = 1000;
+    let cols = crate::chrome::areas(Rect::new(0, 0, w, 1), false).cols();
+    let page = measure(app, th, cols, tick, app.tablet, usize::MAX);
+    let mut lines = page.body.lines.len();
+    if app.view == View::Compose {
+        // room for a few rows of words, then for a few more, so a letter seldom moves the window
+        lines = BOX_ROWS.0 + lines.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
+    }
+    let text = page.body.head.len() + lines;
+    let mut under = page.under(app, th, cols, ALL).0.len();
+    if let Some(rows) = page.row.rows().filter(|_| !page.buttons.is_empty()) {
+        // the question over the buttons has an empty row before it
+        let asks = page.asks.len() + usize::from(!page.asks.is_empty());
+        under = under.max(asks + rows);
+    }
+    let rows = page.top(th, cols, ALL).0.len() + text + under + page.chips.0.len();
+    let help = app.help.map_or(0, |_| help_rows(app, th).len());
+    crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, true))
+}
+
+/// The rows for words that the box opens with, and how many it gets when they are full.
+const BOX_ROWS: (usize, usize) = (5, 4);
+
 /// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
 /// while open), and the frame's hit map.
@@ -1859,7 +1889,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let (name, fact) = title(app, th);
     let heading = (!app.named).then_some((name.as_str(), fact.as_str()));
-    let at = crate::chrome::areas(area, heading.is_some());
+    // the empty rows are there where all of the view fits beside them
+    let roomy = usize::from(area.height) >= needs(app, th, area.width, tick) + 2;
+    let frame = crate::chrome::areas_with(area, heading.is_some(), roomy);
+    let at = &frame;
     let (inner, w, all) = (at.body, at.cols(), at.rows());
     let mut page = measure(app, th, w, tick, app.tablet, usize::MAX);
     let mut most = usize::MAX;
@@ -1974,7 +2007,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             String::new()
         },
     };
-    let hints = shell.draw(f, area, th);
+    let hints = shell.draw_at(f, area, &frame, th);
     let (tops, top_hits) = up;
     let high = Rect {
         height: (tops.len() as u16).min(inner.height),
@@ -2009,8 +2042,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
-    // right under the text; for touch at the bottom, far from what an armed answer draws at the top
-    if app.tablet && !acts.is_empty() {
+    // at the lower edge, where they stay while the text grows
+    if !acts.is_empty() {
         lines.resize(rows, plain(""));
     }
     let act_y = inner.y + lines.len() as u16;
@@ -2210,6 +2243,23 @@ impl Pace {
     }
 }
 
+/// Gives the panel the rows its next frame needs, before it is drawn, so no screen shows first at the wrong size.
+fn sizes(app: &mut App, th: &Theme, tick: u64) -> bool {
+    let (Some(own), Ok((w, _))) = (app.own.clone(), crossterm::terminal::size()) else {
+        return false;
+    };
+    let rows = needs(app, th, w, tick);
+    let Some(to) = app.grows(rows, w).and_then(|rows| crate::push::panel_rows(&own, rows)) else {
+        return false;
+    };
+    // tmux tells a pane's terminal at most once in 250 ms
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    while crossterm::terminal::size().is_ok_and(|now| now != to) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    true
+}
+
 /// The panel's event loop. True: it left with an action, which cockpit-panel has.
 pub fn run(app: &mut App) -> bool {
     if app.reopened {
@@ -2296,6 +2346,7 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        let sized = sizes(app, &th, tick);
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
@@ -2317,6 +2368,10 @@ pub fn run(app: &mut App) -> bool {
         app.shrunk(tiny);
         app.size = Some(size);
         app.frame(shown);
+        if sized {
+            // a click aimed at the old place is dropped, but an Enter needs no aim
+            app.wait.guard_taps(shown);
+        }
         // the floor message shows no body: fitting to it would lose the scroll
         if !tiny {
             app.fit(page.0, page.1);

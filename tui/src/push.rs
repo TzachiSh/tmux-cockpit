@@ -260,6 +260,20 @@ fn write_title(own: &str, name: &str, fact: &str) -> bool {
     crate::data::tmux_write_said(&crate::data::twice_q(own, &sets)).is_ok()
 }
 
+/// `rows` as what the panel in the pane `own` needs, and its pane set to that by the one rule for its size
+/// (`@cockpit_panel_put`). Returns the columns and the rows the pane has then, which its terminal gets a moment later.
+pub fn panel_rows(own: &str, rows: usize) -> Option<(u16, u16)> {
+    let rows = rows.to_string();
+    let mut args = crate::data::twice_q(own, &[("@cockpit_panel_rows", Some(rows.as_str()))]);
+    args.extend([";", "run-shell", "-C", "-t", own, "#{E:@cockpit_panel_put}"]);
+    args.extend([";", "display-message", "-p", "-t", own, "#{pane_width} #{pane_height}"]);
+    let said = crate::data::tmux_write_said(&args)
+        .inspect_err(|e| log(&format!("the panel's size was not set: {e}")))
+        .ok()?;
+    let (w, h) = said.trim().split_once(' ')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
 /// `sign` on the panel's own pane and on the pane it is for, whose border and board row show it: true when
 /// tmux took it. As any pane closes, cockpit.tmux writes the second one again from the first of each open
 /// panel, so a panel that was killed leaves none. A write that lands after that sets nothing: tmux itself
