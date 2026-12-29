@@ -77,6 +77,8 @@ pub enum Hit {
     Key(KeyEvent),
     /// a row of a list, counted in those shown
     Row(usize),
+    /// an answer of a question, which may end something
+    Answer(usize),
 }
 
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
@@ -143,14 +145,18 @@ pub enum Input {
     Key(KeyEvent),
     /// a tap on this row: [`crate::pick::Pick::tap`] says whether it chooses it
     Row(usize),
+    /// a tap on this answer: the first one lights it, and the next one gives it
+    Answer(usize),
     /// anything else of the mouse
     Mouse(MouseEvent),
     /// nothing to do but to draw again: the window changed, or a tap came too soon
     Nothing,
 }
 
-/// A screen's draw and its input. A tap is judged by the last frame that was drawn. The second half of a double tap
-/// presses no hint that the first half brought up: hints that just changed take no tap for [`TAP_GUARD_MS`].
+/// A screen's draw and its input. A tap is judged by the last frame that was drawn. A double or a triple tap counts
+/// as one on a hint or an answer, as these may end something: each tap on one starts [`TAP_GUARD_MS`] in which no
+/// hint and no answer takes another, and so do hints that just changed. A row of a list takes both halves of a
+/// double tap, which goes there.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
@@ -178,7 +184,7 @@ impl Taps {
         t.draw(|f| self.drawn = one(f))?;
         let key = |(at, hit): &(Rect, Hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
-            Hit::Row(_) => None,
+            Hit::Row(_) | Hit::Answer(_) => None,
         };
         let hints = self.drawn.0.iter().filter_map(key).collect();
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
@@ -219,12 +225,19 @@ impl Taps {
         Ok(Some(match backend::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => match self.drawn.at(&m) {
-                Some(Hit::Key(k)) if self.wait.takes_tap() => {
-                    self.tapped = true;
-                    Input::Key(k)
-                }
-                Some(Hit::Key(_)) => Input::Nothing,
                 Some(Hit::Row(i)) => Input::Row(i),
+                Some(hit) => {
+                    let first = self.wait.takes_tap();
+                    self.wait.guard_taps(self.ms());
+                    match hit {
+                        Hit::Key(k) if first => {
+                            self.tapped = true;
+                            Input::Key(k)
+                        }
+                        Hit::Answer(i) if first => Input::Answer(i),
+                        _ => Input::Nothing,
+                    }
+                }
                 None => Input::Mouse(m),
             },
             _ => Input::Nothing,

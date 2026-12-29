@@ -766,7 +766,7 @@ pub fn main(args: &[String]) -> i32 {
                 v.mouse(m, area);
                 Step::Continue
             }
-            Input::Nothing => Step::Continue,
+            Input::Nothing | Input::Answer(_) => Step::Continue,
         };
         match s {
             Step::Continue => {}

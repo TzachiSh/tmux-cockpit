@@ -234,11 +234,21 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    let drawn = shell.draw(f, area, v.th);
+    let mut drawn = shell.draw(f, area, v.th);
     let at = chrome::areas(area, true);
     header(f, at.first, v);
     if let Some(n) = note {
-        f.render_widget(note_line(v.th, n, usize::from(at.keys.width)), at.keys);
+        let line = note_line(v.th, n, usize::from(at.keys.width));
+        if n.failed {
+            let wide = DISMISS.len() as u16;
+            let on = Rect {
+                x: at.keys.x + (line.width() as u16).saturating_sub(wide),
+                width: wide,
+                ..at.keys
+            };
+            drawn.add(on.intersection(at.keys), Hit::Key(KeyCode::Esc.into()));
+        }
+        f.render_widget(line, at.keys);
     }
     drawn
 }
@@ -350,7 +360,10 @@ fn keys_on(v: &View, focus: Focus, p: Option<&Pane>) -> Vec<(String, String)> {
     ks
 }
 
-/// A failure note ends with its way out, `esc dismiss`, which the cut never
+/// The way out of a failure note.
+const DISMISS: &str = "esc dismiss";
+
+/// A failure note ends with its way out, [`DISMISS`], which the cut never
 /// takes (D20). It starts with the glyph tier's cross.
 fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
@@ -358,15 +371,12 @@ fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
         return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
     }
     let tail = format!(" {} ", g.dot);
-    let text = g.trunc(
-        &format!("{} {}", g.error, n.text),
-        w.saturating_sub(tail.width() + "esc dismiss".width()),
-    );
+    let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
     Line::from(vec![
         Span::styled(text, Style::new().fg(th.error)),
         Span::styled(tail, Style::new().fg(th.value)),
-        Span::styled("esc", Style::new().fg(th.accent)),
-        Span::styled(" dismiss", Style::new().fg(th.value)),
+        Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
+        Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
     ])
 }
 
@@ -4647,7 +4657,7 @@ fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit:
         let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
         let gap = " ".repeat(margin.len().saturating_sub(1));
         if let Some(at) = rows.rows().nth(lines.len()) {
-            drawn.add(at, Hit::Row(i));
+            drawn.add(at, Hit::Answer(i));
         }
         lines.push(Line::from(vec![
             chrome::lit(th, lit),
@@ -5437,7 +5447,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // a kept filter comes back kept: the list narrowed, the field closed
     nav.filter = saved.filter.unwrap_or_default();
     let push = Push::start();
-    // no text box to paste into: the board keeps the input it always had
+    // no text box to paste into
     let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {
@@ -5566,6 +5576,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sessions = s.sessions;
                 }
                 poll_err = s.poll_err;
+                // the tiles stand by state, so the selected one can move
+                let on = order(&panes).get(sel).map(|&i| panes[i].id.clone());
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
                     None => panes = s.panes,
@@ -5611,6 +5623,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
                 nav.settle(&panes, list_room(here));
+                // by identity, as the list (D5). One that is gone leaves its place to the next
+                if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
+                    sel = tile_of(&panes, &id);
+                }
                 let was = top;
                 (sel, top, _) = fit(here, panes.len(), sel, top);
                 // the restored selection can sit below the first fetch's viewport
@@ -5761,30 +5777,33 @@ pub fn run(o: &Opts) -> Option<Exit> {
         let k = match got {
             Some(Input::Key(k)) => k,
             Some(Input::Row(i)) => {
-                if !wait.takes_tap() {
+                // a question that is not drawn yet has the keys already
+                if !wait.takes_tap() || confirm.is_some() {
                     continue;
                 }
                 dirty = true;
                 note = note.filter(|n| n.ttl.is_some());
-                let lit = match &mut confirm {
-                    Some(c) => {
-                        // no rows on screen: these are the list's, under a question that is not drawn yet
-                        let Some(lit) = c.rows(here, &th.g) else { continue };
-                        c.lit = i == 1;
-                        lit == c.lit
-                    }
-                    None if list => nav.tap(i, &panes, room),
-                    None => std::mem::replace(&mut sel, i) == i,
+                let lit = if list {
+                    nav.tap(i, &panes, room)
+                } else {
+                    std::mem::replace(&mut sel, i) == i
                 };
                 if !lit {
-                    if confirm.is_some() {
-                        // the second half of a double tap answers nothing
-                        wait.guard_taps(ms());
-                    }
                     continue;
                 }
                 if list && nav.field {
                     nav.find_act(FindKey::Keep, &panes, room);
+                }
+                tapped = true;
+                KeyCode::Enter.into()
+            }
+            Some(Input::Answer(i)) => {
+                let Some(c) = &mut confirm else { continue };
+                let Some(lit) = c.rows(here, &th.g) else { continue };
+                dirty = true;
+                c.lit = i == 1;
+                if lit != c.lit {
+                    continue;
                 }
                 tapped = true;
                 KeyCode::Enter.into()
@@ -5834,10 +5853,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(c) = &mut confirm {
             match confirm_key(k, c.rows(here, &th.g)) {
                 // a tap on a hint that is not lit yet only lights the yes, as one on its row does
-                Some(Answer::Yes) if tapped && !c.lit => {
-                    c.lit = true;
-                    wait.guard_taps(ms());
-                }
+                Some(Answer::Yes) if tapped && !c.lit => c.lit = true,
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
                     if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {

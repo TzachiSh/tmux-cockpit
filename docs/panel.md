@@ -521,7 +521,7 @@ rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the 
 
 Under Termux the panel opens in tablet mode: big tiles, a row of tap buttons
 in place of the keys. A tap is a
-press, so it acts once, and a tap in the first 300 ms of a new screen is
+press, so it acts once, and a tap in the first 500 ms of a new screen is
 dropped, so a double tap answers no question. The wheel or a swipe only scrolls,
 it never picks anything. Keys keep working.
 
@@ -1311,7 +1311,7 @@ In tablet mode:
   guard was there for the same reason:
   - Two taps: a yes that is not lit is only lit by a tap. What drops an answer is drawn at the
     top, away from the button that arms it.
-  - Guard: a tap within 300 ms of a frame that shows a new view (another view,
+  - Guard: a tap within 500 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
     closed) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like

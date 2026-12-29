@@ -40,8 +40,8 @@ pub struct Button<A> {
     pub row: bool,
 }
 
-/// Two halves of a double tap come within this long.
-pub const TAP_GUARD_MS: u64 = 300;
+/// Two halves of a double tap come within this long, the double click time that desktops start with.
+pub const TAP_GUARD_MS: u64 = 500;
 
 /// When a loop's screens take an Enter or a tap, all times in the loop's milliseconds. None takes one
 /// that came too soon after the screen was drawn: it was pressed for the screen before. `S` is what a

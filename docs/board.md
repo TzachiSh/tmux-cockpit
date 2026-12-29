@@ -719,7 +719,7 @@ subagent tree is one on its agent. A click on a hint of the key line presses its
 the list by three rows and the tiles by one, and the selection stays on screen.
 
 On the confirm a click on the row that is not lit lights it, and a second one answers. So the yes takes two
-clicks, on its row or on `y`'s hint, and the two halves of a double click are one. While tmux does not
+clicks, on its row or on `y`'s hint, and a double or a triple click counts as one. While tmux does not
 answer, the rows take no click.
 
 The board takes the mouse while it is open, so hold **shift** to mark text with your terminal. See

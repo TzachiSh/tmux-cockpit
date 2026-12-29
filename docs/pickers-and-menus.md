@@ -307,12 +307,12 @@ controls, so a row cannot show one name and print another. If stdout cannot be
 written the exit is 2. At the narrowest popup the key line keeps `Enter choose` and
 `esc close`.
 
-Mouse capture is on for the picker, unlike the board: a list you click is the
-point of it. In each list, the settings, the viewer and the info popup a click on a hint of the key line, such as
-`esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that just
-changed take no click for 300 ms, so the second half of a double click never answers the question that the first
-half brought up. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a click is looked up
-only there.
+Mouse capture is on for the picker: a list you click is the point of it. In each list, the board, the
+settings, the viewer and the info popup a click on a hint of the key line, such as `esc close`, presses
+its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that just changed take
+no click for 500 ms, and neither does any hint or answer after a click on one. So a double or a triple
+click counts as one there, and never answers the question that its first half brought up. The code that
+draws a hint or a row says where it is (`chrome::Drawn`), and a click is looked up only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
