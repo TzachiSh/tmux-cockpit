@@ -1880,7 +1880,7 @@ pub(super) fn main() -> i32 {
                 Err(_) => break 1,
             }
         }
-        let closes = match event::read() {
+        let closes = match crate::backend::read() {
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                 let enter = k.code == KeyCode::Enter;
                 if enter && !s.wait.takes_enter(ms()) || leaving {

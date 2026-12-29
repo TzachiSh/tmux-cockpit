@@ -294,7 +294,7 @@ command. Ctrl and Alt chords are not letters.
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
 | `↵` | print the selected row's key, exit 0 |
-| click | on a row: select it, and `↵` chooses. On a hint of the key line: that key |
+| click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
 | `F1` | the keys, and any key but a scroll key closes it |
 | `esc` `^C` | close |

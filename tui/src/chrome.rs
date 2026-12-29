@@ -114,7 +114,7 @@ impl Drawn {
 
 /// The key that a hint names. None for one that names several, as the arrows or `1-9`.
 pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
-    let one = |s: &str| s.chars().next().filter(|c| c.len_utf8() == s.len());
+    let one = |s: &str| s.chars().next().filter(|c| c.is_ascii_graphic() && s.len() == 1);
     let (held, k) = match (k.strip_prefix("alt-"), k.strip_prefix('^')) {
         (Some(k), _) => (KeyModifiers::ALT, k.to_string()),
         (_, Some(k)) => (KeyModifiers::CONTROL, k.to_lowercase()),
@@ -124,6 +124,7 @@ pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
         "Enter" => KeyCode::Enter,
         "esc" => KeyCode::Esc,
         "space" => KeyCode::Char(' '),
+        k if k == g.key_enter => KeyCode::Enter,
         k if k == g.key_tab => KeyCode::Tab,
         k if k == g.key_bksp => KeyCode::Backspace,
         k if k == g.key_left => KeyCode::Left,
@@ -140,7 +141,7 @@ pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
 pub enum Input {
     /// a key, or a tap on its hint
     Key(KeyEvent),
-    /// a tap on this row, for [`crate::pick::Pick::tap`]
+    /// a tap on this row: [`crate::pick::Pick::tap`] says whether it chooses it
     Row(usize),
     /// anything else of the mouse
     Mouse(MouseEvent),
@@ -207,7 +208,7 @@ impl Taps {
                 return Ok(None);
             }
         }
-        Ok(Some(match event::read()? {
+        Ok(Some(match backend::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => match self.drawn.at(&m) {
                 Some(Hit::Key(k)) if self.wait.takes_tap() => Input::Key(k),
