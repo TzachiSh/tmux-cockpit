@@ -42,7 +42,7 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
         "review" => (part_w.max(WIDTH), part_h, (1, 1)),
         "files" => (part_w.max(WIDTH), 26, list),
         "settings" => (WIDTH, 34, list),
-        "branch" | "layouts" | "paths" => (WIDTH, 26, list),
+        "branch" | "layouts" | "paths" | "used" => (WIDTH, 26, list),
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
         "sessions" => (WIDTH, rows.saturating_add(AROUND), list),
         "accounts" => (WIDTH, 0, list),
