@@ -331,7 +331,9 @@ impl View {
             }
         };
         let lead = " ".repeat(nw);
-        format!("{lead}{gap}{email}{}{gap}{}", title("5h left"), title("7d left"), gap = GAP)
+        // the first `resets` runs a cell past its window, into the blank between the two
+        let between = if f.resets { " " } else { GAP };
+        format!("{lead}{GAP}{email}{}{between}{}", title("5h left"), title("7d left"))
             .trim_end()
             .to_string()
     }
