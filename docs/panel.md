@@ -24,8 +24,9 @@ file and the answer to a private temp file for the paste.
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
   `Tab` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
-  - "Write something else" lists the other kinds by name. The one you pick
-    holds until its text comes back.
+  - "Write something else" lists the kinds: a prompt, a shell command and a message for a person.
+    Where Claude picks the kind, that is the first in the list. The one you pick holds until its
+    text comes back or the box is empty.
   - "Model" takes the next one on each `Enter`.
   - "File references" is there with refs in [the prompt basket](#the-prompt-basket).
   - "Big buttons for touch" is [tablet mode](#on-a-tablet).

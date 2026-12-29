@@ -67,7 +67,7 @@ const fn kind(out: OutType, name: &'static str, note: &'static str, what: &'stat
     }
 }
 
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 4] = [
     kind(
         OutType::Prompt,
         "A prompt for Claude",
@@ -83,32 +83,11 @@ pub const KINDS: [Kind; 7] = [
         "Write command",
     ),
     kind(
-        OutType::Steps,
-        "Commands in steps",
-        "several commands, one at a time",
-        "commands in steps",
-        "Write steps",
-    ),
-    kind(
         OutType::Text,
         "A message",
         "text for a person: a reply, a note, an answer",
         "a message",
         "Write message",
-    ),
-    kind(
-        OutType::Format,
-        "A config or data file",
-        "JSON, YAML, a script and the like",
-        "a file",
-        "Write file",
-    ),
-    kind(
-        OutType::Hint,
-        "A short answer",
-        "a few lines for you to read",
-        "a short answer",
-        "Write answer",
     ),
     kind(
         OutType::Auto,
@@ -1047,8 +1026,7 @@ impl App {
 
     /// The kind that a write makes now.
     fn kind(&self) -> Kind {
-        let all = self.kinds();
-        all.into_iter().find(|x| x.out == self.out).unwrap_or(all[0])
+        KINDS.into_iter().find(|x| x.out == self.out).unwrap_or(KINDS[0])
     }
 
     /// The multi-line hazard of pasting `text` into this pane, if any.
@@ -2799,9 +2777,10 @@ impl App {
         }
     }
 
-    /// The kinds a write can make, this window's usual one first.
-    pub fn kinds(&self) -> [Kind; 7] {
-        let (usual, mut all) = (usual(&self.cap), KINDS);
+    /// The kinds to pick from, this window's usual one first. "Let Claude pick" is there where it is that one.
+    pub fn kinds(&self) -> Vec<Kind> {
+        let (usual, mut all) = (usual(&self.cap), KINDS.to_vec());
+        all.retain(|x| x.out != OutType::Auto || x.out == usual);
         for x in &mut all {
             if x.out == OutType::Command && self.on_claude() {
                 x.note = "you run it yourself, Claude here does not run it";
