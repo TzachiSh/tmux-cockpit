@@ -5939,8 +5939,8 @@ ow_line() { TMUX=$ow_sock TMUX_PANE=%6 HOME="$OWD" XDG_STATE_HOME="$OWD/state" f
     "$TMUX_REAL" -L "$OWN" show-options -pqv -t %6 @cockpit_title; }
 ow_sock=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0')
 ow_fill="$ow_fill|$(ow_line mine)$(ow_line 'Mi ne'),$(ow_line 'Fix it')"
-is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, Claude Code's variant of it still counts as cockpit's, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane" \
-   "- W|Painter -- Drawer|-! -|- mine|- Cutter - Carver|- - -|,Fix it" "$ow_fill"
+is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, Claude Code's variant of it still counts as cockpit's, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name is given to no session, and it is no title of the pane" \
+   "- -|Painter -- Drawer|-! -|- mine|- Cutter - Carver|- - -|,Fix it" "$ow_fill"
 # #3151, the other way: 4 has the name Cutter, by its --name. Title and pane after each /rename
 ow_v=b; ow_r() { printf '%s=%s ' "$(ow_t 4 "${2:-}" "${3:-}$(ow_was "$1")")" "$(ow_is 4 | cut -d= -f1)"; }
 ow_fill="$(ow_r 'login\u0020bug')$(ow_say 4 Painter w)$(ow_r 'login\u0020bug')"

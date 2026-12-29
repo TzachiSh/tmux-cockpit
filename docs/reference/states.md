@@ -1298,7 +1298,7 @@ session gets both at the end of its next turn. A layout save leaves cockpit's ow
 filled in anew.
 
 A name of cockpit's own is for a message to the pane, the window, the border and the board. A tab and the
-agents popup show the session's title in its place, as the name is made from that title
+agents popup leave it out and show the session's title, as the name is made from that title
 (`@cockpit_given_role`, `scripts/lib/statusbar.conf`).
 
 In the default permission mode the command asks you first. An allow rule ends the question
@@ -1374,9 +1374,9 @@ name cockpit gave, or for a title the user gave a sum of it and one of the pane'
   payload of the `/clear` has no title.
 - A payload that was cut before its end, or a title that is no string, does not tell. Nothing is printed.
 
-A name the agent gave and one you typed go at the next prompt. One of cockpit's own waits until
-`@cockpit_title` holds a title, as Claude Code generates none after a name, and the pane's description comes
-from it. That description then stays as it is. A pane with no name gives none, and
+A name the agent gave and one you typed go at the next prompt. One of cockpit's own is given to no session
+(#3230): Claude Code keeps the title it generates, which that name and the pane's description come from. As a
+title it would come back at a resume as a name someone gave, and the tab would show it. A pane with no name gives none, and
 taking a pane's name away leaves the title. A `claude -p` and a claude another agent started get none, and name
 no pane. The option is the pane's, for one session, and a layout save does not carry it. So a session that comes
 back in another pane, or in its own after another session ran there, has a title that counts as the user's, by the
