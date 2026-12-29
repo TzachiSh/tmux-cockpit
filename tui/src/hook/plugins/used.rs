@@ -78,7 +78,7 @@ fn plan(ev: &HookEvent, cx: &Ctx) -> Option<Op> {
     }
     let sid = ev.head.session_id?;
     let held = held(cx.root?, sid);
-    let there = names(&held).any(|n| n == (kind, name));
+    let there = parse(&held).iter().any(|u| (u.kind.as_str(), u.name.as_str()) == (kind, name));
     (!there && (held.len() as u64) < FILE_MAX).then(|| Op::Append {
         dir: Dir::Used,
         name: sid.into(),
@@ -101,18 +101,37 @@ fn held(root: &Path, sid: &str) -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
-/// The kind and the name of each line.
-fn names(held: &str) -> impl Iterator<Item = (&str, &str)> {
-    held.lines().filter_map(|l| {
-        let mut f = l.splitn(4, '\t').skip(1);
-        let (kind, _, name) = (f.next()?, f.next()?, f.next()?);
-        Some((kind, name))
-    })
+/// A skill or an MCP server at its first use: a line of the file.
+pub(crate) struct Use {
+    /// The unix second.
+    pub at: u64,
+    /// `skill` or `mcp`
+    pub kind: String,
+    /// `claude` or `you`
+    pub by: String,
+    pub name: String,
+}
+
+/// The lines in order, each name once.
+fn parse(held: &str) -> Vec<Use> {
+    let mut seen = HashSet::new();
+    let line = |l: &str| {
+        let mut f = l.splitn(4, '\t').map(str::to_string);
+        let (at, kind, by, name) = (f.next()?.parse().ok()?, f.next()?, f.next()?, f.next()?);
+        Some(Use { at, kind, by, name })
+    };
+    let mut all: Vec<Use> = held.lines().filter_map(line).collect();
+    all.retain(|u| seen.insert((u.kind.clone(), u.name.clone())));
+    all
+}
+
+/// What the session `sid` used, in the order of first use.
+pub(crate) fn list(root: &Path, sid: &str) -> Vec<Use> {
+    parse(&held(root, sid))
 }
 
 /// How many skills and how many MCP servers the session `sid` used.
 pub(crate) fn count(root: &Path, sid: &str) -> [usize; 2] {
-    let held = held(root, sid);
-    let all: HashSet<_> = names(&held).collect();
-    ["skill", "mcp"].map(|k| all.iter().filter(|(kind, _)| *kind == k).count())
+    let all = list(root, sid);
+    ["skill", "mcp"].map(|k| all.iter().filter(|u| u.kind == k).count())
 }

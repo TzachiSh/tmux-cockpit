@@ -53,6 +53,8 @@ pub mod msg;
 // the tmux layout's saves (#1691)
 pub mod layout;
 pub mod layouts;
+// the skills and MCP servers a session used (#3238)
+pub mod used_list;
 // the rules of resuming a session in a new pane: running, and the command (#1691)
 pub mod resume;
 // the one pane listing for the scripts, by named fields (#2718)

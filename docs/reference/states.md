@@ -229,6 +229,9 @@ and in a fork, which have a new session id. A file that took no new name for 30 
 A typed skill needs the `UserPromptExpansion` hook. Until `install.sh --hooks` has run again, typed ones are missing from the number,
 and `install.sh --check` names the hook.
 
+The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
+Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
+
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer
 that stalls is a silent no-op within a bounded read, the same contract

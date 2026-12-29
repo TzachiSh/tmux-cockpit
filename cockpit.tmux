@@ -524,6 +524,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
+# The menu's Skills and MCP servers… row (#3238).
+tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
+'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
@@ -770,6 +773,7 @@ rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
+rows+=('Skills and MCP servers…' u 'switch-client -T cockpit ; send-keys -K u')
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
