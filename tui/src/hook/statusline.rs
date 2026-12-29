@@ -252,13 +252,18 @@ impl Look {
 struct Part {
     /// The order in which parts come into a line that has no room for all.
     rank: u8,
-    /// What stands between this part and the one before it.
-    gap: &'static str,
+    /// Whether it belongs to the part before it, with a space between them and no dot.
+    joined: bool,
     /// Its text and each text's colour. Claude Code draws text without one grey.
     text: Vec<(String, Color)>,
 }
 
 impl Part {
+    /// The columns between this part and the one before it.
+    fn gap(&self) -> usize {
+        if self.joined { 1 } else { 3 }
+    }
+
     fn width(&self) -> usize {
         self.text.iter().map(|(s, _)| s.width()).sum()
     }
@@ -269,7 +274,7 @@ fn width(parts: &[Part]) -> usize {
     parts
         .iter()
         .enumerate()
-        .map(|(i, p)| p.width() + if i > 0 { p.gap.width() } else { 0 })
+        .map(|(i, p)| p.width() + if i > 0 { p.gap() } else { 0 })
         .sum()
 }
 
@@ -286,56 +291,57 @@ impl Seen {
     fn parts(&self, n: usize, look: &Look) -> Vec<Part> {
         let (th, g) = (&look.th, &look.th.g);
         let mut parts = vec![];
-        let mut put = |rank: [u8; 3], name: &str, used: u8, low: Option<(Color, String)>| {
+        let mut put = |rank: [u8; 3], name: &str, used: u8, next: Option<String>| {
             let on = cells(used, n);
             let off = if g.ascii { g.bar_track } else { "░" };
             let (full, free) = (g.eighths[8].repeat(on), off.repeat(n - on));
-            let Some((c, next)) = low else {
+            let Some(next) = next else {
                 let text = vec![(format!("{name} "), Color::Reset), (full, th.value), (free, th.faint)];
                 return parts.push(Part {
                     rank: rank[1],
-                    gap: " · ",
+                    joined: false,
                     text,
                 });
             };
+            let c = if used == 100 { th.needs } else { th.error };
             let text = vec![(format!("{} {name} {full}{free}", g.warn), c)];
             parts.push(Part {
                 rank: rank[0],
-                gap: " · ",
+                joined: false,
                 text,
             });
             if !next.is_empty() {
                 parts.push(Part {
                     rank: rank[2],
-                    gap: " ",
+                    joined: true,
                     text: vec![(next, c)],
                 });
             }
         };
         if let Some(pct) = self.pct {
             let low = u32::from(pct) >= CONTEXT_FROM;
-            put([0, 0, 7], "context", pct, low.then(|| (th.error, "/compact soon".into())));
+            put([0, 0, 7], "context", pct, low.then(|| "/compact soon".into()));
         }
         let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| !look.billed);
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
         for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
-            let c = if w.used == 100 { th.needs } else { th.error };
-            put(rank, name, w.used, next(w, kind, self.now).map(|n| (c, n)));
+            put(rank, name, w.used, next(w, kind, self.now));
         }
         parts
     }
 
     /// The line in `w` columns: [`Seen::parts`], then the model, its thinking level and the account. Where not all fits, the bars are short
     /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
-    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The first part stays at any width. A worker's
-    /// marker `mark` is the first `·`, and leads a line that has none.
+    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
+    /// one. A worker's marker `mark` stands for the first dot, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
         // the marker may lead, with its space
         let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
-        let grey = |rank: u8, gap: &'static str, text: String| Part {
-            rank,
-            gap,
+        // what comes after the limits has no rank: it comes in only where they all fit
+        let grey = |joined: bool, text: String| Part {
+            rank: u8::MAX,
+            joined,
             text: vec![(text, Color::Reset)],
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
@@ -355,20 +361,24 @@ impl Seen {
         }
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(grey(8, " · ", look.th.g.trunc_middle(&self.model, left)));
+            parts.push(grey(false, look.th.g.trunc_middle(&self.model, left)));
             // the account comes before the level, which stands between it and the model
             let left = left.saturating_sub(self.model.width());
             if level > 0 && level + named <= left {
-                parts.push(grey(10, " ", self.effort.clone()));
+                parts.push(grey(true, self.effort.clone()));
             }
             if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
                 let room = w.saturating_sub(width(&parts) + 3);
-                parts.push(grey(9, " · ", look.th.g.trunc_middle(account, room)));
+                parts.push(grey(false, look.th.g.trunc_middle(account, room)));
             }
         }
-        let mut line = String::new();
+        let (mut line, mut mark) = (String::new(), mark);
         for (i, p) in parts.iter().enumerate() {
-            line += if i > 0 { p.gap } else { "" };
+            match i {
+                0 => {}
+                _ if p.joined => line += " ",
+                _ => line += &format!(" {} ", mark.take().unwrap_or(look.th.g.dot)),
+            }
             for (text, c) in &p.text {
                 match near(*c) {
                     Some(n) if !text.is_empty() => line += &format!("\x1b[38;5;{n}m{text}\x1b[39m"),
@@ -377,7 +387,6 @@ impl Seen {
             }
         }
         let line = match mark {
-            Some(m) if line.contains(" · ") => line.replacen('·', m, 1),
             Some(m) => [m, &line].join(" ").trim_end().into(),
             None => line,
         };
@@ -531,6 +540,12 @@ mod tests {
         assert_eq!(on("106", false), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
         assert_eq!(on("106", true), format!("context █████░░░░░ · {end}"));
         assert_eq!(on("56", false), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
+        // the dot of the icons, and a worker's marker in its place
+        let mut ascii = Look::shipped();
+        ascii.th.g = Glyphs::of("ascii");
+        let seen = read(br#"{"context_window":{"used_percentage":0},"effort":{"level":"high"}}"#, 0).unwrap();
+        assert!(seen.line(99, &ascii, None).ends_with(" . claude high\n"));
+        assert!(seen.line(99, &ascii, Some("M")).ends_with(" M claude high\n"));
         // the red of a used up limit is the nearest of the 256, not Claude Code's pink
         assert_eq!(near(Theme::fixed().needs), Some(203));
     }

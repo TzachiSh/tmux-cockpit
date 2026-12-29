@@ -200,7 +200,8 @@ Each bar grows with use, and a full one is used up. The board and the accounts p
 the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it, and then parts go from the end. The first stays.
+cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: the thinking level, the account, the model,
+`/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
 The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
 `@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
@@ -210,9 +211,9 @@ share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_o
 share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The board and the
 accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
 After the model comes the thinking level, `effort.level`, when it is not `medium`,
-and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). On a narrow pane the
-level goes first, then the account, then the model. A pane the account mod bills to another account (#1817) shows that name and no limit. A limit used up is in `@thm_needs`. On a narrow pane a low
-limit stays longer than one that is not. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
+and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). A pane the account mod
+bills to another account (#1817) shows that name and no limit. A limit used up is in `@thm_needs`, and so is a full context.
+The signs are `@cockpit_icons`', the dot between the parts too. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
 them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
 less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux
 call. A background worker may ask no tmux, so its line has the shipped warning lines and no colour.
