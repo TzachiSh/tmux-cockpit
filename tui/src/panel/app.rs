@@ -726,7 +726,7 @@ pub struct App {
     /// The `?` overlay's first row while open, measured by [`App::fit`]: arrows
     /// scroll it, any other key only closes it.
     pub help: Option<usize>,
-    /// The last frame was under the panel's floor: only esc, q and ^C act.
+    /// The last frame was under the panel's floor: only esc and ^C act.
     pub tiny: bool,
     /// The last frame's columns and rows, once one is drawn.
     pub size: Option<(u16, u16)>,
@@ -4338,7 +4338,7 @@ impl App {
 
     /// Writes what the run wrote into the history (#2920). The event loop calls it once the frame
     /// with the text is drawn and before it reads a key, so a slow disk never holds the text back
-    /// and a quick `q` never loses the entry. True when it failed: the note that says so needs a
+    /// and a quick `^C` never loses the entry. True when it failed: the note that says so needs a
     /// frame.
     pub fn keep_written(&mut self) -> bool {
         let (Some(dir), Some(e)) = (&self.history, self.written.take()) else {

@@ -1242,7 +1242,7 @@ In tablet mode:
 - **Mouse capture** is `?1002h ?1006h`, as on every screen that takes the mouse:
   presses, releases, the wheel and drags, SGR encoded. Not `?1003h`: a report for
   every pointer move is a wakeup and a redraw each. Every exit path writes
-  `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`, `esc`, `^C`, an action, SIGHUP and
+  `?1006l ?1015l ?1003l ?1002l ?1000l`: `esc`, `^C`, an action, SIGHUP and
   SIGTERM (through the loop's restore), the panic hook (`restore()`), a failed
   `init()`, and the hangup watch before its `_exit`. These are set-mode sequences,
   not queries: the terminal answers nothing, so crossterm #1104 (a wedged parser
@@ -1372,7 +1372,7 @@ pane brings it back, for a day.
   an info note, `back where you left it`. The draft or an answer waits
   for its key, and so does a text the panel wrote or its list of steps. The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
-- **All of the screen is kept (#2900, #3010).** Esc in the box, q, ^C, the panel
+- **All of the screen is kept (#2900, #3010).** Esc in the box, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
