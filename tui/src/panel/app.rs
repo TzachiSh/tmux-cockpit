@@ -238,23 +238,12 @@ pub enum View {
     Answer {
         scroll: usize,
     },
-    Confirm {
-        text: String,
-        send: bool,
-        warn: Vec<String>,
+    /// The one screen that asks before a text goes somewhere (#3197), over the view it came from. Its safe
+    /// button is lit, and Esc is the same as it.
+    Ask {
+        what: Asked,
         back: Box<View>,
         scroll: usize,
-    },
-    /// #2875: a send cockpit-panel refused, drawn over the view it came from (`back`): `lines` say
-    /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway with `verb`,
-    /// c copies it into a named tmux buffer, and Esc or Enter go back to `back`. With a shell in
-    /// front, a front tmux did not name, or a text of several lines that [`line_hazard`] flags, y
-    /// only arms the box, and a second y sends.
-    Refused {
-        lines: Vec<String>,
-        verb: &'static str,
-        shell: bool,
-        back: Box<View>,
     },
     /// The new template's name is another one's (#3164), whose file held `there`. `free` is a name that
     /// was not taken.
@@ -323,6 +312,30 @@ pub enum Cure {
     Words,
     /// Nothing here: no call can be made.
     Elsewhere,
+}
+
+/// What [`View::Ask`] asks about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    /// The whole text, to put in the pane or to send: words with their file references, or the prompt of
+    /// an answer.
+    Goes(String),
+    /// A text of several lines for a pane that may run each one.
+    Lines { text: String, send: bool },
+    /// #2875: a send cockpit-panel refused: `lines` say why, as it wrote them, and `front` is the program
+    /// in front of the pane now, empty when tmux did not say. With `risk` a yes asks once more. `text`
+    /// is what a yes puts in the pane, as cockpit-panel kept it. Without it there is no yes.
+    Refused {
+        lines: Vec<String>,
+        verb: &'static str,
+        front: String,
+        risk: Option<String>,
+        text: Option<String>,
+        /// The screen under it could not be read, so what "Go back" goes to may have no text.
+        lost: bool,
+    },
+    /// The second question of a refused send, over the first.
+    Anyway { verb: &'static str, risk: String, text: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,6 +510,9 @@ pub enum Do {
     Both,
     /// Saves it in the place of that one.
     Over,
+    /// The answers on [`View::Ask`].
+    No,
+    Yes,
     /// Asks whether to delete the saved template on screen.
     Delete,
     /// The answers to that.
@@ -667,7 +683,7 @@ pub struct App {
     pub basket_raw: String,
     /// The pane runs Claude Code (`basket::is_claude`): refs go as `@path#La-b`.
     pub claude: bool,
-    /// The basket as the confirm on screen would send it, until it acts.
+    /// The basket as the question on screen would send it, until it acts.
     basket_body: Option<String>,
     /// The basket as sent with the action, for cockpit-panel to clear once the
     /// paste lands (`<action>.basket`).
@@ -900,9 +916,11 @@ impl App {
     /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
     /// the text's line count, with a tab and `menu` when Claude is on one (#3198), then the box's
     /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
-    /// may run line by line ([`line_hazard`]) makes y ask twice.
+    /// may run line by line ([`line_hazard`]) makes a yes ask once more.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         let pane = self.pane.clone();
+        // on the question itself, as any key clears a note
+        let mut lost = vec![];
         match super::action::read_hidden(back, &pane, now) {
             Ok(h) => {
                 self.unhide_in(h, None);
@@ -911,7 +929,7 @@ impl App {
             Err(e) => {
                 let f = back.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                self.say(Level::Warn, format!("your words could not come back, c still copies them: {e}"));
+                lost.push(format!("The screen you sent from could not come back: {e}"));
                 // the one that was kept beside the send, as text
                 self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
             }
@@ -924,54 +942,100 @@ impl App {
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
         let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
         let verb = if verb == "send" { "send" } else { "paste" };
-        let runs = is_shell(front) || line_hazard(n, front);
-        let shell = front.is_empty() || runs || head.next() == Some("menu");
-        let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
-        if runs {
-            lines.push(format!("{} may run each line as a command.", sanitize(front)));
+        let front: String = sanitize(front).chars().take(20).collect();
+        let risk = if head.next() == Some("menu") {
+            Some("Claude may take the text as its answer.".into())
+        } else if front.is_empty() {
+            Some("The panel can't tell what is in front there.".into())
+        } else {
+            (is_shell(&front) || line_hazard(n, &front)).then(|| format!("{front} may run each line as a command."))
+        };
+        let unread = !lost.is_empty();
+        let text = std::fs::read_to_string(back.with_extension("text")).ok().filter(|t| !t.is_empty());
+        if text.is_none() {
+            lost.push("The text can't be shown, so it is not sent from here. Copy still copies it.".into());
         }
+        let why = why.lines().take(5).map(String::from);
+        let lines = lost
+            .into_iter()
+            .chain(why)
+            .map(|l| sanitize(&l).chars().take(200).collect())
+            .collect();
         let under = std::mem::replace(&mut self.view, View::Busy);
-        self.view = View::Refused {
-            lines,
-            verb,
-            shell,
-            back: Box::new(under),
+        self.asks_now(
+            Asked::Refused {
+                lines,
+                verb,
+                front,
+                risk,
+                text,
+                lost: unread,
+            },
+            under,
+        );
+    }
+
+    fn asks_now(&mut self, what: Asked, back: View) {
+        self.note = None;
+        self.asks += 1;
+        self.lit = 0;
+        self.view = View::Ask {
+            what,
+            back: Box::new(back),
+            scroll: 0,
         };
     }
 
-    /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
-    /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
-    /// view the send came from. Any other key leaves the box as it is. On a menu, or with a shell in front, y
-    /// only asks, and the y that answers comes to [`App::send_anyway`].
-    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, back: Box<View>) {
+    fn ask_key(&mut self, k: KeyEvent) {
         match k.code {
-            KeyCode::Char('y') if !shell => return self.send_anyway(verb, *back),
-            KeyCode::Char('c') => return self.refused_out("copy", *back),
-            KeyCode::Esc | KeyCode::Enter => return self.view = *back,
-            _ => {}
-        }
-        self.view = View::Refused { lines, verb, shell, back };
-        if k.code == KeyCode::Char('y') {
-            let how = match (self.tablet, verb) {
-                (true, "paste") => "tap insert! to insert it all the same, anything else does not",
-                (true, _) => "tap send! to send it all the same, anything else does not",
-                (false, "paste") => "y again inserts it all the same, any other key does not",
-                (false, _) => "y again sends it all the same, any other key does not",
-            };
-            self.ask_first(About::SendToShell, how.into());
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.note = None;
+                self.row_key(k.code, self.view.clone());
+            }
+            KeyCode::Esc => self.ask_no(),
+            c => {
+                let View::Ask { scroll, .. } = &self.view else { return };
+                let to = self.scrolled(c, *scroll);
+                if let (Some(to), View::Ask { scroll, .. }) = (to, &mut self.view) {
+                    *scroll = to;
+                }
+            }
         }
     }
 
-    /// The refused text goes out after all: cockpit-panel reads the pane again first. A send from
-    /// the steps keeps them, as any step's send does.
-    fn send_anyway(&mut self, verb: &'static str, back: View) {
-        if self.stays_closed(&back) {
+    fn ask_no(&mut self) {
+        let View::Ask { what, back, .. } = std::mem::replace(&mut self.view, View::Compose) else {
             return;
+        };
+        if matches!(what, Asked::Goes(_)) {
+            self.basket_body = None;
         }
-        self.keep_steps(&back, verb);
-        self.refused_out("anyway", back);
+        self.view = *back;
+        (self.lit, self.asks) = (self.first_lit(), self.asks + 1);
     }
 
+    fn ask_yes(&mut self) {
+        let View::Ask { what, back, .. } = self.view.clone() else { return };
+        match what {
+            Asked::Goes(_) => {}
+            Asked::Lines { text, send } => self.act(if send { "send" } else { "paste" }, text, *back),
+            Asked::Refused {
+                verb,
+                risk: Some(risk),
+                text: Some(text),
+                ..
+            } => self.asks_now(Asked::Anyway { verb, risk, text }, self.view.clone()),
+            Asked::Refused { verb, .. } | Asked::Anyway { verb, .. } => {
+                let back = unasked(*back);
+                if !self.stays_closed(&back) {
+                    self.keep_steps(&back, verb);
+                    self.refused_out("anyway", back);
+                }
+            }
+        }
+    }
+
+    /// A refused send goes on in cockpit-panel, which kept its text and reads the pane again first.
     fn refused_out(&mut self, act: &'static str, back: View) {
         self.view = back;
         self.action = Some(Action {
@@ -1107,7 +1171,7 @@ impl App {
 
     /// The multi-line hazard of pasting `text` into this pane, if any.
     pub fn line_warning(&self, text: &str) -> Option<String> {
-        let n = text.trim_end_matches('\n').split('\n').count();
+        let n = lines_of(text);
         line_hazard(n, &self.cap.cmd).then(|| format!("⚠ {n} lines – '{}' may run each line", self.cap.cmd))
     }
 
@@ -1229,8 +1293,8 @@ impl App {
         }
     }
 
-    /// Button `i` of `all` is chosen while `lit` is lit, by a tap at `tap` or by its digit. True: a paid
-    /// one is only lit by it, and the line then says its cost. A digit does what it says at once where the
+    /// Button `i` of `all` is chosen while `lit` is lit, by a tap at `tap` or by its digit. True: one
+    /// that takes two is only lit by it, and the line then says what it does. A digit does what it says at once where the
     /// line on the screen has the same cost. The second half of a double tap does not press it.
     fn lights(&mut self, i: usize, lit: usize, all: &[Button<Do>], tap: Option<u64>) -> bool {
         if i == lit {
@@ -1238,7 +1302,7 @@ impl App {
         }
         (self.lit, self.again) = (i, None);
         let told = tap.is_none() && all.get(i).map(|b| &b.short) == all.get(lit).map(|b| &b.short);
-        let only = !told && all.get(i).is_some_and(|b| b.paid);
+        let only = !told && all.get(i).is_some_and(|b| b.twice);
         if let Some(now) = tap.filter(|_| only) {
             self.wait.guard_taps(now);
         }
@@ -1452,7 +1516,7 @@ impl App {
             view: std::mem::discriminant(&self.view),
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
             // a double tap never answers the question its first tap asked, also one asked anew on its screen
-            asked: (self.again().is_some() || matches!(self.view, View::Taken { .. })).then_some(self.asks),
+            asked: (self.again().is_some() || matches!(self.view, View::Taken { .. } | View::Ask { .. })).then_some(self.asks),
             gaps: self.fill.as_ref().map_or(0, Fill::gaps),
             shows: self.shows,
             help: self.help.is_some() || self.past.as_ref().is_some_and(|p| p.pick.help.is_some()),
@@ -1541,7 +1605,7 @@ impl App {
         match &mut self.view {
             View::Result { scroll, .. }
             | View::Answer { scroll, .. }
-            | View::Confirm { scroll, .. }
+            | View::Ask { scroll, .. }
             | View::Delete { scroll, .. }
             | View::Entry { scroll } => *scroll = top,
             View::Question { scroll, .. } | View::Reuse { scroll, .. } => *scroll = Some(top),
@@ -1733,16 +1797,15 @@ impl App {
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
-        // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer.
+        // q does nothing where the panel asks, and on an answer is esc: a reflex q must not lose the answer.
         // Words typed on after Tab reach the list of kinds, so no letter acts there
         let typing = matches!(
             self.view,
             View::Compose
                 | View::Kinds { .. }
                 | View::Input { .. }
-                | View::Confirm { .. }
+                | View::Ask { .. }
                 | View::Answer { .. }
-                | View::Refused { .. }
                 | View::History
                 | View::Saved
                 | View::Fill
@@ -1793,22 +1856,13 @@ impl App {
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
             View::ExplainAsk { sel } => self.explain_ask_key(k, *sel),
             View::Answer { scroll } => self.answer_key(k, *scroll),
-            View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } | View::Refused { .. } => {
-                match std::mem::replace(&mut self.view, View::Busy) {
-                    View::Input { kind, text, cur, back } => self.input_key(k, ctrl, kind, text, cur, *back),
-                    View::Result { text, scroll, label } => self.result_key(k, text, scroll, label),
-                    View::Steps { label, items, sel, done } => self.steps_key(k, label, items, sel, done),
-                    View::Confirm {
-                        text,
-                        send,
-                        back,
-                        scroll,
-                        warn,
-                    } => self.confirm_key(k, text, send, warn, back, scroll),
-                    View::Refused { lines, verb, shell, back } => self.refused_key(k, lines, verb, shell, back),
-                    _ => unreachable!("matched above"),
-                }
-            }
+            View::Ask { .. } => self.ask_key(k),
+            View::Input { .. } | View::Result { .. } | View::Steps { .. } => match std::mem::replace(&mut self.view, View::Busy) {
+                View::Input { kind, text, cur, back } => self.input_key(k, ctrl, kind, text, cur, *back),
+                View::Result { text, scroll, label } => self.result_key(k, text, scroll, label),
+                View::Steps { label, items, sel, done } => self.steps_key(k, label, items, sel, done),
+                _ => unreachable!("matched above"),
+            },
         }
     }
 
@@ -1819,11 +1873,6 @@ impl App {
             About::Discard => {
                 self.run = None;
                 self.view = View::Compose;
-            }
-            About::SendToShell => {
-                if let View::Refused { verb, back, .. } = std::mem::replace(&mut self.view, View::Busy) {
-                    self.send_anyway(verb, *back);
-                }
             }
             About::Delete(name) => self.delete_entry(&name),
             About::Leave if self.view == View::Fill => self.leave_fill(),
@@ -1878,7 +1927,7 @@ impl App {
         }
         if let View::Result { scroll, .. }
         | View::Answer { scroll, .. }
-        | View::Confirm { scroll, .. }
+        | View::Ask { scroll, .. }
         | View::Delete { scroll, .. }
         | View::Entry { scroll } = &mut self.view
         {
@@ -1959,33 +2008,55 @@ impl App {
         self.wait.end();
     }
 
-    /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked
-    /// for it, so a multi-line one into anything else can run line one. An open menu is cockpit-panel's
-    /// to test, as it pastes (#3198): the screen this panel read is from its opening.
-    fn asks_first(&self, text: &str) -> Option<&'static str> {
-        self.line_warning(text).map(|_| "the pane may run each line at once")
+    /// Why putting `text` in the pane asks first, or sending it. A paste is only bracketed when the program
+    /// asked for it, so one of several lines into anything else can run line one. A send of several asks
+    /// in every pane but Claude's. An open menu is cockpit-panel's to test, as it pastes (#3198): the
+    /// screen this panel read is from its opening.
+    fn asks_first(&self, text: &str, send: bool) -> Option<String> {
+        let n = lines_of(text);
+        let asks = line_hazard(n, &self.cap.cmd) || send && n > 1 && !self.on_claude();
+        asks.then(|| self.runs_lines())
     }
 
-    fn insert(&mut self, text: String, back: View) {
-        if self.asks_first(&text).is_some() {
-            self.confirm(text, false, back);
+    /// What the program in front does with a text of several lines, as far as the panel can know.
+    fn runs_lines(&self) -> String {
+        let cmd = &self.cap.cmd;
+        if is_shell(cmd) {
+            format!("{cmd} runs each line at once")
         } else {
-            self.act("paste", text, back);
+            format!("{cmd} may run each line at once")
         }
     }
 
-    fn confirm(&mut self, text: String, send: bool, back: View) {
+    /// `text` goes to the pane, with Enter for a `send`, once a question that it needs is answered.
+    fn goes(&mut self, text: String, send: bool, back: View) {
         if self.stays_closed(&back) {
             return;
         }
-        let warn = self.warnings(&text, send);
-        self.view = View::Confirm {
-            text,
-            send,
-            warn,
-            back: Box::new(back),
-            scroll: 0,
-        };
+        if self.asks_first(&text, send).is_some() {
+            self.asks_now(Asked::Lines { text, send }, back);
+        } else {
+            self.act(if send { "send" } else { "paste" }, text, back);
+        }
+    }
+
+    /// The words of the question on screen. None where the buttons say it all.
+    pub fn question(&self) -> Option<String> {
+        let View::Ask { what, .. } = &self.view else { return None };
+        Some(match what {
+            Asked::Goes(_) if self.basket_body.is_some() => match self.basket.len() {
+                1 => "This is the whole text, with your file reference.".into(),
+                n => format!("This is the whole text, with your {n} file references."),
+            },
+            Asked::Goes(_) | Asked::Refused { .. } => return None,
+            Asked::Lines { text, send } => {
+                let (verb, to) = if *send { ("Send", "to") } else { ("Put", "in") };
+                let runs = self.runs_lines().replacen(&self.cap.cmd, "It", 1);
+                format!("{verb} {} lines {to} {}? {runs}.", lines_of(text), self.cap.cmd)
+            }
+            Asked::Anyway { verb: "send", risk, .. } => format!("{risk} Send it all the same?"),
+            Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
+        })
     }
 
     /// True once the panel's pane is gone: the send's view `back` stays and says why, as a send ends the
@@ -2000,6 +2071,7 @@ impl App {
 
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
+        let back = unasked(back);
         if self.stays_closed(&back) {
             return;
         }
@@ -2030,37 +2102,6 @@ impl App {
         }
     }
 
-    fn confirm_key(&mut self, k: KeyEvent, text: String, send: bool, warn: Vec<String>, back: Box<View>, scroll: usize) {
-        let verb = if send { "send" } else { "paste" };
-        // a send with the basket's refs (#365, D2): `s` sends, `i` inserts
-        if self.basket_body.is_some() {
-            match k.code {
-                KeyCode::Char('s') => return self.act("send", text, *back),
-                KeyCode::Char('i') => return self.act("paste", text, *back),
-                KeyCode::Esc | KeyCode::Char('n' | 'q') => self.basket_body = None,
-                _ => {}
-            }
-        }
-        match k.code {
-            KeyCode::Char('y') => return self.act(verb, text, *back),
-            KeyCode::Enter if !needs_y(&text, send) => return self.act(verb, text, *back),
-            KeyCode::Esc | KeyCode::Char('n' | 'q') => {
-                self.note = None;
-                return self.view = *back;
-            }
-            KeyCode::Enter => self.say(Level::Warn, "press y to send this: Enter does not confirm a multi-line send"),
-            _ => {}
-        }
-        let scroll = self.scrolled(k.code, scroll).unwrap_or(scroll);
-        self.view = View::Confirm {
-            text,
-            send,
-            warn,
-            back,
-            scroll,
-        };
-    }
-
     fn flip_mode(&mut self) {
         // under the tablet floor the flip would strand the user on the card
         if !self.tablet && self.size.is_some_and(|(w, h)| w < TABLET_MIN_W || h < TABLET_MIN_H) {
@@ -2074,22 +2115,16 @@ impl App {
         self.say(Level::Info, format!("{m} mode until the panel closes"));
     }
 
-    /// The confirm on screen is a basket send's, which `s` sends and `i`, `y`
-    /// or Enter insert (#365, owner's D2).
-    pub fn basket_confirm(&self) -> bool {
-        self.basket_body.is_some() && matches!(self.view, View::Confirm { .. })
-    }
-
     /// "Put my words in as they are" with refs in the basket (#365 child 5): the draft and its refs as the
-    /// pane's agent reads them (owner's D4), always through a confirm that shows
-    /// that exact text, even into a program that brackets its paste.
+    /// pane's agent reads them (owner's D4), always on a screen that shows
+    /// that exact text, even for a program that brackets its paste.
     fn send_basket(&mut self) {
         let base = std::path::Path::new(&self.cap.path);
         let text = crate::basket::expand(&self.draft, &self.basket, base, self.claude);
         match (text, self.basket_text()) {
             (Ok(text), Ok(body)) => {
                 self.basket_body = Some(body);
-                self.confirm(text, false, View::Compose);
+                self.asks_now(Asked::Goes(text), View::Compose);
             }
             (Err(e), _) | (_, Err(e)) => self.say(Level::Warn, e),
         }
@@ -3037,11 +3072,11 @@ impl App {
             }
             Do::AsIs => {
                 let place = if self.on_claude() { "Claude's box" } else { "the pane" };
-                let line = match (self.basket.len(), self.asks_first(&self.draft)) {
+                let line = match (self.basket.len(), self.asks_first(&self.draft, false)) {
                     (0, None) => format!("No model. They go into {place} and are not sent."),
                     (0, Some(why)) => format!("No model. Asks first, as {why}."),
-                    (1, _) => "No model. Your file reference goes with them. Shows the text and asks first.".into(),
-                    (n, _) => format!("No model. Your {n} file references go with them. Shows the text and asks first."),
+                    (1, _) => "No model. Your file reference goes with them. Shows the text first.".into(),
+                    (n, _) => format!("No model. Your {n} file references go with them. Shows the text first."),
                 };
                 ("Put my words in as they are", line)
             }
@@ -3114,16 +3149,24 @@ impl App {
                     ("the pane", "Nothing runs until you press Enter there.")
                 };
                 let ends = if steps { "comes back here" } else { "closes this panel" };
-                let line = match self.asks_first(&self.acted(view)) {
+                let line = match self.asks_first(&self.acted(view), false) {
                     Some(why) => format!("Asks first, as {why}."),
                     None => format!("Puts the text in {place} and {ends}. {then}"),
                 };
                 ("Put in pane", line)
             }
-            Do::Send => (
-                "Send now",
-                "Puts the text in the pane and presses Enter. Shows it and asks first.".into(),
-            ),
+            Do::Send => {
+                let line = match self.asks_first(&self.acted(view), true) {
+                    Some(why) => format!("Asks first, as {why}."),
+                    None if self.session == Some(Session::Working) => {
+                        "Puts the text in Claude's box and presses Enter. Claude is still working, so it waits there.".into()
+                    }
+                    None if self.on_claude() => "Puts the text in Claude's box and presses Enter, so Claude starts on it.".into(),
+                    None => format!("Puts the text in {} and presses Enter there.", self.cap.cmd),
+                };
+                ("Send now", line)
+            }
+            Do::Copy if matches!(view, View::Ask { .. }) => ("Copy", "Copies the text into a tmux buffer and comes back here.".into()),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
             Do::Prompt => ("Write it as a prompt", paid(self.costs("your words", &self.write_route().model))),
             Do::Again if matches!(view, View::Reuse { .. }) => (
@@ -3241,6 +3284,43 @@ impl App {
                 };
                 ("Delete", line)
             }
+            Do::No => match view {
+                View::Ask {
+                    what: Asked::Refused { lost, .. },
+                    ..
+                } => {
+                    let to = if *lost {
+                        "Back to the panel."
+                    } else {
+                        "Back to your text, which is kept there."
+                    };
+                    ("Go back", format!("{to} Nothing is sent."))
+                }
+                _ => ("No, go back", "Nothing is sent.".into()),
+            },
+            Do::Yes => match view {
+                View::Ask {
+                    what: Asked::Lines { send: true, .. },
+                    ..
+                } => ("Yes, run them", "Puts the text in the pane and presses Enter.".into()),
+                View::Ask {
+                    what: Asked::Refused { verb, front, risk, .. },
+                    ..
+                } => {
+                    let (name, enter) = match *verb {
+                        "send" => ("Send it anyway", "presses Enter"),
+                        _ => ("Put it in anyway", "presses no Enter"),
+                    };
+                    let asks = if risk.is_some() { "Asks once more. " } else { "" };
+                    let place = if front.is_empty() || front == "claude" { "the pane" } else { front };
+                    (name, format!("{asks}Puts the text in {place} and {enter}."))
+                }
+                View::Ask {
+                    what: Asked::Anyway { verb: "send", .. },
+                    ..
+                } => ("Yes, send it", "Puts the text in the pane and presses Enter.".into()),
+                _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
+            },
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
@@ -3317,7 +3397,9 @@ impl App {
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let paid = match act {
+        let twice = match act {
+            Do::Yes => true,
+            Do::Send => !self.on_claude(),
             Do::Answer(i) => self.answer_pays(i),
             _ => matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry),
         };
@@ -3328,7 +3410,7 @@ impl App {
             now,
             line,
             short: few,
-            paid,
+            twice,
             opens,
             // a finger needs a button's height
             row: !self.tablet && matches!(act, Do::Saved | Do::Earlier | Do::Ask),
@@ -3376,6 +3458,16 @@ impl App {
             View::Words { .. } => &[Do::Pick],
             View::Taken { .. } => &[Do::Both, Do::Over],
             View::Delete { .. } => &[Do::Stay, Do::Gone],
+            View::Ask { what: Asked::Goes(_), .. } => &[Do::Put, Do::Send],
+            View::Ask {
+                what: Asked::Refused { text: None, .. },
+                ..
+            } => &[Do::No, Do::Copy],
+            View::Ask {
+                what: Asked::Refused { .. },
+                ..
+            } => &[Do::No, Do::Copy, Do::Yes],
+            View::Ask { .. } => &[Do::No, Do::Yes],
             View::Reuse { .. } if self.fixed().is_some() => &[Do::Place, Do::Again],
             View::Reuse { .. } => &[Do::Place, Do::Name, Do::Again],
             View::Result { .. } | View::Steps { .. } if self.picked() => &[Do::Prompt, Do::Copy, Do::Put, Do::More],
@@ -3401,8 +3493,7 @@ impl App {
         row.iter().map(|act| self.button(*act, view)).collect()
     }
 
-    /// What More on `view` holds. Send now is after the others: a confirm draws its yes where the first ones
-    /// are, under the second half of a double tap.
+    /// What More on `view` holds.
     pub fn more(&self, view: &View) -> Vec<Button<Do>> {
         if *view == View::Compose {
             let all = [
@@ -3501,8 +3592,11 @@ impl App {
         match act {
             Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill(act) => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
-            Do::Put => self.insert(text, self.view.clone()),
-            Do::Send => self.confirm(text, true, self.view.clone()),
+            Do::Put => self.goes(text, false, self.view.clone()),
+            Do::Send => self.goes(text, true, self.view.clone()),
+            Do::No => self.ask_no(),
+            Do::Yes => self.ask_yes(),
+            Do::Copy if matches!(self.view, View::Ask { .. }) => self.refused_out("copy", unasked(self.view.clone())),
             Do::Copy => self.copy_out(&text),
             Do::Saved => {
                 self.saved = None;
@@ -3624,7 +3718,7 @@ impl App {
             Do::Write => self.write(),
             Do::Fix => self.fix(),
             Do::AsIs if self.draft.trim().is_empty() => self.say(Level::Warn, "type something first"),
-            Do::AsIs if self.basket.is_empty() => self.insert(self.draft.clone(), View::Compose),
+            Do::AsIs if self.basket.is_empty() => self.goes(self.draft.clone(), false, View::Compose),
             Do::AsIs => self.send_basket(),
             Do::Kind => {
                 let sel = self.kinds().iter().position(|x| x.out == self.out).unwrap_or(0);
@@ -4899,16 +4993,6 @@ impl App {
         self.busy(from);
     }
 
-    /// What the confirm says before an insert (`send` false) or a send.
-    pub fn warnings(&self, text: &str, send: bool) -> Vec<String> {
-        let mut w: Vec<String> = match self.session {
-            Some(Session::Working) if send => vec!["Claude Code is still working; the prompt waits in its input".into()],
-            _ => vec![],
-        };
-        w.extend(self.line_warning(text));
-        w
-    }
-
     fn steps_key(&mut self, k: KeyEvent, label: String, items: Vec<Step>, mut sel: usize, done: Vec<bool>) {
         let last = items.len().saturating_sub(1);
         match k.code {
@@ -4981,11 +5065,11 @@ impl App {
                 };
             }
             KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
-            KeyCode::Char(c @ ('i' | 's')) => {
+            KeyCode::Char('i' | 's') => {
                 let Some(text) = ready else {
                     return self.say(Level::Info, "no prompt for the agent in this answer");
                 };
-                self.confirm(text, c == 's', View::Answer { scroll });
+                self.asks_now(Asked::Goes(text), View::Answer { scroll });
             }
             // the transcript is paid-for calls with no way back: one esc or q only asks
             _ if esc => {
@@ -5026,6 +5110,10 @@ fn listed(code: KeyCode, sel: usize, n: usize) -> usize {
 /// The text that `view` holds for its buttons: the result, or the selected step's command, else its note.
 fn acted(view: &View) -> String {
     match view {
+        View::Ask {
+            what: Asked::Goes(text) | Asked::Lines { text, .. },
+            ..
+        } => text.clone(),
         View::Result { text, .. } => text.clone(),
         View::Steps { items, sel, .. } => items
             .get(*sel)
@@ -5034,6 +5122,18 @@ fn acted(view: &View) -> String {
             .unwrap_or_default(),
         _ => String::new(),
     }
+}
+
+/// The view that the questions over it were asked from.
+fn unasked(v: View) -> View {
+    match v {
+        View::Ask { back, .. } => unasked(*back),
+        v => v,
+    }
+}
+
+fn lines_of(text: &str) -> usize {
+    text.trim_end_matches('\n').split('\n').count()
 }
 
 /// The words that ask Claude to change `was`, its own text.
@@ -5196,8 +5296,8 @@ pub fn bracketed_ok(cmd: &str) -> bool {
     BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
 }
 
-/// Whether a paste of `n` lines into `cmd` may run each line: the confirm's rule, and the refusal
-/// box's (#2875).
+/// Whether a paste of `n` lines into `cmd` may run each line: the question's rule, and a
+/// refused send's (#2875).
 fn line_hazard(n: usize, cmd: &str) -> bool {
     n > 1 && !bracketed_ok(cmd)
 }
@@ -5221,12 +5321,6 @@ pub fn hint(f: &Fail) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-/// A send of more than one line wants a `y`: a pasted block runs line by line
-/// as it arrives, and an Enter held over from the last view must not fire it.
-pub fn needs_y(text: &str, send: bool) -> bool {
-    send && text.trim_end_matches('\n').contains('\n')
 }
 
 /// The first of `refs` that `text` does not name ([`names`]), by its place,

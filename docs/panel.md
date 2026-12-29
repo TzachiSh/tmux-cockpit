@@ -86,7 +86,7 @@ file and the answer to a private temp file for the paste.
   line under them, with 8 rows left for a longer text. With less, a button is one filled
   row. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
-  Enter there, and "Send now" does, after a confirm. More holds Copy, "Write it
+  Enter there, and "Send now" does, [at once](#before-a-text-goes-to-the-pane) in most cases. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
@@ -97,10 +97,6 @@ file and the answer to a private temp file for the paste.
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
   `Esc` or `^C` in that time stops the paste and keeps the result on screen. Letters
   typed in it are dropped: they reach neither the panel nor the pane.
-  The paste is bracketed only when the program
-  asked for that, so a multi-line insert into a program that may run each
-  line (python3, sh, psql) asks first too. A multi-line send takes `y`,
-  not Enter. `n`, `q` or `esc` cancels it.
 - "Change it" on a text or steps that Claude wrote opens a box, "What should
   change?". The text is under it, any `Assumed:` lines first. Enter sends your words
   with the text, one paid call, and the new text takes its place. That takes one of
@@ -111,7 +107,7 @@ file and the answer to a private temp file for the paste.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
-- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or confirm. `esc` or `q`
+- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc` or `q`
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
@@ -127,6 +123,23 @@ file and the answer to a private temp file for the paste.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
+
+### Before a text goes to the pane
+
+One line, or any text for Claude, goes at once. When Claude is still working, the line under "Send now"
+says that the text waits in its box. The panel asks first in these cases, on one screen that
+shows the text with the question under it:
+
+- **Several lines to a program other than Claude.** "Send now" asks in every such pane, also under ssh
+  and in an editor. "Put in pane" asks where the program may run each line (python3, sh, psql), as a paste
+  is bracketed only when the program asked for that.
+- **Your own words with [file references](#the-prompt-basket), and the prompt from an answer.** You see the whole text, with
+  "Put in pane" lit and "Send now" beside it.
+- **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
+
+The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
+"Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
+"Send now" when the pane does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
 blanked before anything is sent (#937). The window's command is a program's
@@ -497,12 +510,10 @@ rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the 
 ## On a tablet
 
 Under Termux the panel opens in tablet mode: big tiles, a row of tap buttons
-in place of the keys, and a big yes and no on the
-confirm, drawn at the top, away from the button that opened it. A tap is a
+in place of the keys. A tap is a
 press, so it acts once, and a tap in the first 300 ms of a new screen is
-dropped, so a double tap never confirms. The wheel or a swipe only scrolls,
-it never picks anything. A multi-line send still needs the yes button, which is `y`, never Enter. Keys
-keep working.
+dropped, so a double tap answers no question. The wheel or a swipe only scrolls,
+it never picks anything. Keys keep working.
 
 ```sh
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
@@ -786,8 +797,8 @@ folder, then writing`.
   - A file that is read skips the screen's redaction: the denies cover the key
     files, not a secret inside a source file.
   - Repo text can carry an injection into the written result. The section calls
-    that text context only, and nothing runs unasked: an insert is a paste, and
-    a send needs a confirm. But a command or steps result can be sent by the
+    that text context only, and nothing runs by itself: an insert is a paste, and
+    a send takes your key. But a command or steps result can be sent by the
     user, so an injection can reach a command the user runs.
 
 ## Batched questions
@@ -1154,9 +1165,8 @@ columns the armed Answer's `esc` hint or the title's pane id is cut, and under 7
 rows Explain's heading leaves no body row. Tablet mode has its own floor,
 28x12: its buttons take rows of their own, and it is the smallest size where
 every view keeps its heading, 2 or more body rows, its note and every button
-uncut beside them. A Confirm that carries line warnings, and a view
-with a long note, keep 1 body row there and scroll it. Under 12 rows, Result (heading, line warning, two rows of
-buttons) and Confirm (the big pair) at 28 columns fall short; 40x12, a phone in
+uncut beside them. A view with a long note keeps 1 body row there and scrolls it. Under 12 rows, a result (heading, line warning, two rows of
+buttons) and a question with a long text at 28 columns fall short; 40x12, a phone in
 portrait, is at the floor. "Big buttons for touch" refuses to flip into tablet mode
 under 28x12 (a warn note says so), since the card would leave only `esc`,
 which closes the panel. Back to pc is always allowed. A panel that
@@ -1249,7 +1259,7 @@ In tablet mode:
   not act on it, such as the arrows, `esc` and what is typed. Any other key does, so a new
   screen has this rule without a line of its own.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
-  tiles, the options, the steps, each button, Confirm's yes and no. A tap runs
+  tiles, the options, the steps, each button. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
@@ -1266,18 +1276,13 @@ In tablet mode:
 - **The button row** of a result stays at the bottom, over those buttons. A tap does
   what a button says. A paid one that is not lit takes two taps: the first lights it,
   so you read its line. More's list works the same.
-- **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
-  body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
-  still takes an explicit yes. An armed Answer gets a big `discard it`
+- **An armed Answer** gets a big `discard it`
   (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
   `[ keep it ]` in place. Its note says "tap discard it, or esc again".
-- **A double tap never confirms.** Two defences, as in type-panel, whose tap
+- **A double tap answers nothing.** Two defences, as in type-panel, whose tap
   guard was there for the same reason:
-  - Layout: every button that opens a Confirm or arms a discard is a bottom
-    button, and what confirms is drawn at the top, so the second tap of a
-    double tap lands on no confirming cell. A property test checks every size
-    from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
-    insert, Answer discard).
+  - Two taps: a yes that is not lit is only lit by a tap. What drops an answer is drawn at the
+    top, away from the button that arms it.
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
     closed) is dropped. Keys are never dropped.
@@ -1287,35 +1292,34 @@ In tablet mode:
     paste and the reopen fit inside a slow double tap, and the reopened Steps
     put "Put in pane" back under the same finger. The state file is unchanged.
 
-At 40x20, a phone in portrait, a send:
+At 40x20, a phone in portrait, a send of two lines:
 
 ```
- panel · t:1 · work ────────────────────
-╭─────────────────╮ ╭──────────────────╮
-│    yes, send    │ │        no        │
-╰─────────────────╯ ╰──────────────────╯
-send this to t:1 · work (bash) and press
-Enter?
+── Send it ── to bash? ─────────────────
 
   rm -rf target
+  make
 
 
 
 
 
 
+Send 2 lines to bash? It runs each line
+at once.
 
+╭───────────────╮   ╭─────────────────╮
+│ ▸ No, go back │   │  Yes, run them  │
+╰───────────────╯   ╰─────────────────╯
 
-
-
-[ keys ]
+Nothing is sent.
+[ keys ] [ back ]
 ────────────────────────────────────────
 ```
 
 **Copy, in both modes.** Copy on a Result copies it, on Steps the selected
 step's command (its note when it has none), and `x` on an Answer the prompt for the
-agent (the last answer when there is none). `y` was not free: it is Confirm's
-yes. The text is cleaned like a paste (control characters out, tabs and
+agent (the last answer when there is none). The text is cleaned like a paste (control characters out, tabs and
 newlines kept): an ESC copied out would be a keystroke wherever it is pasted.
 The panel runs `tmux load-buffer -w -t <client> -` with the text on stdin
 (#3012). tmux keeps it in a buffer and sends it on as OSC 52 to the terminal of
@@ -1365,14 +1369,14 @@ pane brings it back, for a day.
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc in the box, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep the words in the box, the text of a one-line box
-  (an ask's question, an other answer, what should change), and a changed template.
+  (an ask's question, an other answer, what should change), and a changed template. A filled template's answers are kept as well.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
   "Edit it here" put in the box and that you did not change is not kept then.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
-  What lies on top does not matter: a confirm, the basket list, a refused send, the
+  What lies on top does not matter: a question, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or your words,
   and else on the answer or the question that came after it. Behind words that `c` made
   from an answer is that answer, where `Esc` goes. A call that failed, timed
@@ -1464,31 +1468,25 @@ note.
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
 another program now or another claude session, or its Claude is on a menu (#3198), the panel opens
-again on the view the send came from, with a box over it. The box says what the pane has in front
-now and gives each reason, at most five lines. A longer one is cut with the view's usual sign. The text is not lost on any key:
+again on the view the send came from, with a question over it. It says what the pane has in front
+now and gives each reason, at most five lines, over the text. The text is not lost on any key:
 
-- `y` sends it anyway. The wrapper reads the pane again first, and sends only when the pane
-  reads as the box said. For a claude its hooks named that is the same claude, session and
-  program in front, and for any other pane the same command and folder. Otherwise a new box
-  replaces the old one. With a shell in front, a front tmux did not name, or a text of
-  several lines for a program the confirm warns about (the same rule as a multi-line insert's
-  confirm), the first `y` only asks and a second `y` right after it sends. Any other key in
-  between calls it off, and the next `y` asks again. A send anyway from the steps comes
-  back to the steps.
-- On a menu, the first `y` only asks, as the text may answer the menu. The second puts it in the
-  pane and presses no Enter, for Send now too. The box is right
+- "Go back" is lit, and it and Esc go back to the view, the draft or the steps as they were.
+- "Copy" copies the text into a tmux buffer of its own name, and the screen names it on its first
+  line, for `prefix =`.
+- "Send it anyway", or "Put it in anyway", has the wrapper read the pane again first. It sends only when the pane
+  reads as the screen said. For a claude its hooks named that is the same claude, session and
+  program in front, and for any other pane the same command and folder. Otherwise the panel asks
+  anew. With a shell in front, a front tmux did not name, or a text of
+  several lines for a program that may run each one, a yes asks once more, with "No, go back" lit.
+  A send anyway from the steps comes back to the steps.
+- On a menu it also asks once more, as the text may answer the menu. Then it puts the text in the
+  pane and presses no Enter, for Send now too. The question is right
   about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
   outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of
-  their own reads as a menu while it is on the screen. Then `y` is the way to put the text in.
-- `c` copies the text into a tmux buffer of its own name, and the box names it on its first
-  line, for `prefix =`.
-- Esc and Enter go back to the view, the draft or the steps as they were.
+  their own reads as a menu while it is on the screen. Then a yes is the way to put the text in.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
-
-For an insert the box says `insert anyway` in place of `send anyway`. In tablet mode the box has
-three big buttons, `send` (or `insert`), `copy` and `back`, short enough to fit in 40 columns. Once armed, `send!` moves to the far end, so a double tap on `send` lands
-on `back`.
 
 A menu can also open after the text is in the pane and before its Enter. The Enter is then not
 pressed, the note says so, and a copy of the text is in a tmux buffer.
@@ -1659,17 +1657,14 @@ pane's folder, drawn clean, a whole file marked `(whole file)`: `d` or Del
 removes the selected one, `D` empties the basket, esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
 
-"Put my words in as they are" with refs in the basket always goes through the confirm, even into a
-program that brackets its paste, and the confirm shows the exact text that goes
-out: the draft, a blank line, then one ref per line (owner's D4). For a pane
+"Put my words in as they are" with refs in the basket always shows the whole text first, even for a
+program that brackets its paste: the draft, a blank line, then one ref per line (owner's D4). For a pane
 that runs Claude Code (an agent's pane, #519's `is_agent`, whose command is
 `claude` or its version title, `2.1.318`) a ref is a mention Claude Code
 inlines: `@path#La-b`, `@path#La` for one line, `@path` for a whole file, and
 `@"path#La-b"` for a path with a space. A path holding `"` or `#` goes bare, so
 a `#` cannot read as the range. Any other agent, and any other pane, gets bare
-`path:a-b`. The confirm says what Enter does: `s` sends it (Enter after), and
-`i`, `y` or Enter insert it (owner's D2), on its footer, in its help and, on a
-tablet, as `send`, `insert` and `no` buttons. Over 16 KiB the send is refused,
+`path:a-b`. "Put in pane" is lit and "Send now" is beside it. Over 16 KiB the send is refused,
 never cut. Two caveats, from the probes: lines a mention inlines reach the model
 without a Read, so no PreToolUse hook fires for them (a Read deny rule still
 blocks them), and a whole-file `@path` can inline up to 25,000 tokens.

@@ -28,8 +28,9 @@ pub struct Button<A> {
     pub line: String,
     /// The same in few words, for a window with no room for all of `line`. Empty: `line` is cut.
     pub short: String,
-    /// A tap on it while it is not lit only lights it, so its line is read first.
-    pub paid: bool,
+    /// It pays, or something may run at once: a tap on it while it is not lit only lights it, so its line
+    /// is read first, and a low window keeps that line.
+    pub twice: bool,
     /// It opens a list, which a mark after its name says.
     pub opens: bool,
     /// A row of the list under the buttons, where there is room for it. These come last.
@@ -223,9 +224,9 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
 
     let mut said = line(on);
     let half = room / 2;
-    let most = if on.paid { half.max(room.saturating_sub(1).min(7)) } else { half };
+    let most = if on.twice { half.max(room.saturating_sub(1).min(7)) } else { half };
     let most = most.max(free).max(2);
-    let words = if on.paid { said.len() } else { 1 };
+    let words = if on.twice { said.len() } else { 1 };
     let shown = if boxed {
         bands
     } else {

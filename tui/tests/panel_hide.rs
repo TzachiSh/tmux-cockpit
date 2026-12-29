@@ -4,7 +4,7 @@ mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, left, read_hidden, work, write_text};
-use cockpit_tui::panel::app::{App, Do, InputKind, View};
+use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
@@ -342,7 +342,7 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
         let mut a = if i < 2 { result() } else { answer() };
         go(&mut a);
         if a.action.is_none() {
-            key(&mut a, KeyCode::Char('y'));
+            act(&mut a, Do::Put);
         }
         assert_eq!(a.action.as_ref().map(|x| x.text.as_str()), Some("theirs"), "{i}");
         draft_left(&a, "my words");
@@ -541,20 +541,27 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         let back = Box::new(a.view.clone());
         match top {
             "confirm" => {
-                a.view = View::Confirm {
-                    text: "x".into(),
-                    send: true,
-                    warn: vec![],
+                a.view = View::Ask {
+                    what: Asked::Lines {
+                        text: "x\ny".into(),
+                        send: true,
+                    },
                     back,
                     scroll: 0,
                 }
             }
             "refused" => {
-                a.view = View::Refused {
-                    lines: vec!["why".into()],
-                    verb: "paste",
-                    shell: false,
+                a.view = View::Ask {
+                    what: Asked::Refused {
+                        lines: vec!["why".into()],
+                        verb: "paste",
+                        front: "vim".into(),
+                        risk: None,
+                        text: Some("x".into()),
+                        lost: false,
+                    },
                     back,
+                    scroll: 0,
                 }
             }
             "basket" => a.view = View::Basket { sel: 0 },
@@ -819,10 +826,18 @@ fn a_template_is_filled_in_for_another_project() {
     let filled = "פרוס <<check>>$(x) גרסה ב /new עם make<<check>>$(x) גרסה";
     assert_eq!((&b.view, b.fill.as_ref().unwrap().text().as_str()), (&View::Fill, filled));
     // under the send's question too, the answers are kept
-    act(&mut b, Do::Send);
+    let lines = Asked::Lines {
+        text: "x\ny".into(),
+        send: true,
+    };
+    b.view = View::Ask {
+        what: lines,
+        back: Box::new(b.view.clone()),
+        scroll: 0,
+    };
     let kept = work(&b).unwrap();
     assert!(
-        matches!(b.view, View::Confirm { .. }) && kept.words().0 == "filled template",
+        matches!(b.view, View::Ask { .. }) && kept.words().0 == "filled template",
         "{:?}",
         b.view
     );
@@ -830,7 +845,7 @@ fn a_template_is_filled_in_for_another_project() {
     over["saved"] = serde_json::json!(NOW);
     let back = read(&over).unwrap();
     assert!(back.view == View::Fill && back.fill.is_some());
-    key(&mut b, KeyCode::Char('n'));
+    key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Fill);
     // an answer longer than a box takes, as a template's own default may be, comes back
     let mut j = body.clone();
