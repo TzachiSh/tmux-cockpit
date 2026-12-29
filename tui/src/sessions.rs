@@ -646,7 +646,6 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
     v.pick.preview = Some(v.preview(th, pw));
     let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
     let look = Look {
-        preview: None,
         title: Some("sessions"),
         hints: Some(v.hints(area)),
         help: Some(v.help()),

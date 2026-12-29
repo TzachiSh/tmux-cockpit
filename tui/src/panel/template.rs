@@ -511,11 +511,8 @@ mod tests {
     use super::*;
     use crate::panel::app::{App, Do, Tap, View};
     use crate::panel::capture::Capture;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-    fn ctrl(c: char) -> KeyEvent {
-        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
-    }
+    use crate::panel::saved::Item;
+    use crossterm::event::{KeyCode, KeyEvent};
 
     /// A folder with the template `t`: "Deploy v3 to the folder now", both of them places.
     fn saved(name: &str) -> (PathBuf, String) {
@@ -532,11 +529,28 @@ mod tests {
         (d, file)
     }
 
+    fn press(a: &mut App, act: Do) {
+        a.lit = a.buttons(&a.view).iter().position(|b| b.act == act).unwrap();
+        a.key(KeyEvent::from(KeyCode::Enter));
+    }
+
     fn open(a: &mut App) {
         a.view = View::Compose;
-        a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Templates).unwrap();
-        a.key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(a.view, View::Templates);
+        press(a, Do::Saved);
+        assert_eq!(a.view, View::Saved);
+    }
+
+    fn picked(a: &App) -> &crate::panel::shelf::Saved {
+        match a.saved.as_ref().unwrap().selected() {
+            Some(Item::Template(s)) => s,
+            _ => panic!("no template is picked"),
+        }
+    }
+
+    fn delete(a: &mut App) {
+        press(a, Do::Delete);
+        press(a, Do::Gone);
+        assert_eq!(a.view, View::Saved);
     }
 
     /// A double tap on "Keep" keeps the place, and does nothing on the screen it leads to (#2922).
@@ -546,7 +560,9 @@ mod tests {
         let mut a = App::new("%0", Capture::default());
         a.templates = Some(d.clone());
         open(&mut a);
-        [ctrl('e'), KeyEvent::from(KeyCode::Tab), KeyEvent::from(KeyCode::Enter)]
+        press(&mut a, Do::Rework);
+        [KeyCode::Tab, KeyCode::Enter]
+            .map(KeyEvent::from)
             .iter()
             .for_each(|k| a.key(*k));
         assert_eq!(a.view, View::Change);
@@ -563,7 +579,7 @@ mod tests {
     }
 
     /// A saved template opens with its places, an edit saves over its own file unasked only while
-    /// nobody else changed it, a place that is taken back becomes its default, and `^X` leaves a file
+    /// nobody else changed it, a place that is taken back becomes its default, and Delete leaves a file
     /// that changed after it was listed (#2922). A project's template of the same name is another one:
     /// each key takes the one that was chosen (#3030). One with a secret is not opened (#3164).
     #[test]
@@ -578,10 +594,12 @@ mod tests {
             [KeyCode::Enter, KeyCode::Tab, KeyCode::Down, KeyCode::Esc, KeyCode::Char(' ')].map(KeyEvent::from);
         // nothing changed: the same file comes out, the folder's mark too
         open(&mut a);
-        keys(&mut a, &[ctrl('e'), enter, enter]);
-        assert_eq!((read(), &a.view), (first.clone(), &View::Templates));
+        press(&mut a, Do::Rework);
+        keys(&mut a, &[enter, enter]);
+        assert_eq!((read(), &a.view), (first.clone(), &View::Saved));
         // rel is v3 in the text again, the folder stays a place, as nothing would stand there
-        keys(&mut a, &[ctrl('e'), space, down, space]);
+        press(&mut a, Do::Rework);
+        keys(&mut a, &[space, down, space]);
         let now = |a: &App| a.reuse.as_ref().unwrap().form().unwrap().marked();
         assert_eq!(now(&a), "Deploy v3 to <<dir>> now");
         std::fs::write(&file, first.replace("Deploy", "Theirs")).unwrap();
@@ -597,7 +615,7 @@ mod tests {
         let secret = first.replace("Deploy", "token=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
         std::fs::write(&file, &secret).unwrap();
         open(&mut a);
-        keys(&mut a, &[ctrl('e')]);
+        press(&mut a, Do::Rework);
         let said = a.note.as_ref().unwrap().text.clone();
         assert!(
             a.reuse.is_none() && said.contains("GitHub token") && !said.contains("ghp_"),
@@ -605,9 +623,9 @@ mod tests {
         );
         // changed after it was listed: it is kept
         std::fs::write(&file, &first).unwrap();
-        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        delete(&mut a);
         assert_eq!(read(), first);
-        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        delete(&mut a);
         assert!(!file.exists());
         // the same name for this project only: both list, its own first
         let here = d.to_str().unwrap().to_string();
@@ -623,16 +641,19 @@ mod tests {
         a.templates = Some(d.clone());
         // an edit of the global one leaves the project's, and the list comes back on it
         open(&mut a);
-        keys(&mut a, &[down, ctrl('e'), space, enter, enter]);
+        keys(&mut a, &[down]);
+        press(&mut a, Do::Rework);
+        keys(&mut a, &[space, enter, enter]);
         let edited = both();
         assert!(
             edited[0] == ours && edited[1] != first && edited[1].contains("Deploy v3 to "),
             "{edited:?}"
         );
-        assert_eq!(a.shelf.as_ref().unwrap().selected().unwrap().id.owner, Owner::Every);
+        assert_eq!(picked(&a).id.owner, Owner::Every);
         // the project's one made global asks about the one there, and esc keeps both
         open(&mut a);
-        keys(&mut a, &[ctrl('e'), enter, tab, tab, space, enter]);
+        press(&mut a, Do::Rework);
+        keys(&mut a, &[enter, tab, tab, space, enter]);
         assert!(matches!(a.view, View::Taken { .. }), "{:?}", a.view);
         keys(&mut a, &[esc]);
         assert_eq!(both(), edited);
@@ -641,9 +662,9 @@ mod tests {
         assert!(a.note.as_ref().unwrap().text.ends_with("is still there"));
         // each delete takes its own row's
         open(&mut a);
-        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        delete(&mut a);
         assert_eq!(both(), [String::new(), ours]);
-        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        delete(&mut a);
         assert_eq!(both(), [String::new(), String::new()]);
         std::fs::remove_dir_all(&d).unwrap();
     }

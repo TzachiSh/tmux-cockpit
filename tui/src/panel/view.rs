@@ -7,6 +7,7 @@ use super::app::{
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
+use super::saved::{Key, List};
 use super::template::Form;
 use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
@@ -1036,45 +1037,40 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             }
             b.footer = pills(&[("d", "remove"), ("D", "all"), help, ("esc", "back")]);
         }
-        // the list itself is drawn by render, in the body's place
-        View::History => {
-            let Some(p) = &app.past else { return b };
-            let scope = if p.all { "this project" } else { "see all" };
+        View::Saved => {
+            let Some(l) = &app.saved else { return b };
+            let find = "Find: ";
+            let (mut rows, at) = typed(g, l.find(), l.find().len(), w.saturating_sub(find.len()), value, cursor_style(th));
+            let mut line = rows.swap_remove(at);
+            line.spans.insert(0, Span::styled(find, label));
+            b.head = [b.head, vec![plain(""), line, plain("")]].concat();
+            for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
+                b.lines.push(line);
+                let Some(row) = row else { continue };
+                let on = row == l.sel;
+                b.taps.push(((i, i + 1), if on { Tap::Pick(row) } else { Tap::Select(row) }));
+                if on {
+                    b.sel = Some((i, i + 1));
+                }
+            }
+            b.count = true;
             b.footer = pills(&[
-                (g.key_enter, "open"),
-                (g.key_tab, "read"),
-                ("^E", scope),
-                ("^X", "delete"),
-                ("F1", "keys"),
-                ("esc", "back"),
-            ]);
-        }
-        View::Templates => {
-            b.footer = pills(&[
-                (g.key_enter, "fill in"),
-                ("^E", "edit"),
-                (g.key_tab, "read"),
-                ("^X", "delete"),
+                ("Enter", "press"),
+                (g.key_tab, "next"),
+                (g.key_updown, "pick a prompt"),
                 ("F1", "keys"),
                 ("esc", "back"),
             ]);
         }
         View::Entry { scroll } => {
-            let shelf = app.shelf.as_ref();
-            let Some((from, text)) = shelf.map_or_else(|| app.past.as_ref()?.reading(g), |s| s.reading()) else {
+            let Some((_, text)) = app.saved.as_ref().and_then(List::reading) else {
                 return b;
             };
-            let (open, list) = if shelf.is_some() {
-                ("", "templates")
-            } else {
-                (g.key_enter, "history")
-            };
-            b.head.push(styled(th.g.trunc(&from, w), heading));
             b.head.push(plain(""));
             b.lines = read(app, &text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
+            b.footer = pills(&[("Enter", "press"), (g.key_updown, "scroll"), help, ("esc", "back")]);
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
@@ -1121,16 +1117,16 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ],
             );
         }
-        View::Delete { back } => {
-            let (View::Result { text, .. }, Some(f)) = (&**back, &app.fill) else {
-                return b;
-            };
+        View::Delete { what, .. } => {
             b.head.push(plain(""));
-            b.lines = coded(th, text, w, value);
+            b.lines = coded(th, &what.text, w, value);
             b.lines.push(plain(""));
             let from = b.lines.len();
-            b.lines
-                .extend(many(&format!("Delete the template {}?", f.id().title()), w, "", heading));
+            let ask = match &what.key {
+                Key::Template(id) => format!("Delete the template {}?", id.title()),
+                Key::Entry(_) => "Delete this earlier prompt?".into(),
+            };
+            b.lines.extend(many(&ask, w, "", heading));
             b.sel = Some((from, b.lines.len()));
             b.footer = row_hints(g.key_sides, &[]);
         }
@@ -1506,7 +1502,15 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
                 if n == 1 { "" } else { "s" }
             ));
         }
-        View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
+        View::Delete { what, .. } => {
+            let name = match &what.key {
+                Key::Template(id) => &id.name,
+                Key::Entry(_) => "Earlier prompt",
+            };
+            return Some(format!("{name} {rule} delete it?"));
+        }
+        View::Saved => "Saved prompts".into(),
+        View::Entry { .. } => return Some(format!("What you asked {rule} {}", app.saved.as_ref()?.reading()?.0)),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
@@ -1516,7 +1520,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
     };
     let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
     let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    Some(format!("{what} {rule} for {} ({runs})", pane.as_deref().unwrap_or("this pane")))
+    let to = if app.view == View::Saved { "use one in" } else { "for" };
+    Some(format!("{what} {rule} {to} {} ({runs})", pane.as_deref().unwrap_or("this pane")))
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
@@ -1533,8 +1538,7 @@ fn named(v: Option<&View>) -> &'static str {
         Some(View::Result { .. }) => "the result",
         Some(View::Steps { .. }) => "the steps",
         Some(View::ExplainAsk { .. }) => "the questions",
-        Some(View::History) => "the history",
-        Some(View::Templates) => "the templates",
+        Some(View::Saved) => "the saved prompts",
         Some(View::Answer { .. }) => "the answer",
         Some(View::Input { .. }) => "your line",
         _ => "the last screen",
@@ -1618,7 +1622,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[1].clone(),
             row[2].clone(),
             help,
-            s("esc", "back to the text, nothing is deleted"),
+            s("esc", "back, nothing is deleted"),
             quit,
         ],
         View::Taken { .. } => vec![
@@ -1698,45 +1702,24 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the box"),
             quit,
         ],
-        View::History => vec![
-            s("a letter", "filter by any text of an entry"),
-            s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
-            s(&format!("{} ^N ^P", g.key_updown), "move"),
-            s("PgUp PgDn", "move a page"),
-            s(ret, "open it, to insert, send, copy or edit"),
-            s(g.key_tab, "read it whole, with the request and answers"),
-            s("^E", "see all projects, or this project alone"),
-            s("^X", "delete it, on a second ^X"),
+        View::Saved => vec![
+            s("a letter", "find: any text of a template or an earlier prompt"),
+            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+            s(g.key_updown, "pick a prompt"),
+            s("PgUp PgDn", "move a page; Home End to the first, the last"),
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
             s("F1", "this help"),
             s("esc", "back to the box"),
             s("^C", "close the panel"),
-        ],
-        View::Templates => vec![
-            s("a letter", "filter by any text of a template"),
-            s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
-            s(&format!("{} ^N ^P", g.key_updown), "move"),
-            s("PgUp PgDn", "move a page"),
-            s(ret, "fill it in for this pane"),
-            s("^E", "edit it: its places, their questions, its name"),
-            s(g.key_tab, "read it whole, with its questions"),
-            s("^X", "delete it, on a second ^X"),
-            s("F1", "this help"),
-            s("esc", "back to the box"),
-            s("^C", "close the panel"),
-        ],
-        View::Entry { .. } if app.shelf.is_some() => vec![
-            s(&ud, "scroll"),
-            scroll,
-            help,
-            s(&format!("esc {}", g.key_tab), "back to the templates"),
-            quit,
         ],
         View::Entry { .. } => vec![
-            s(ret, "open it, to insert, send, copy or edit"),
+            s(ret, "open it, to put in the pane, send, copy or edit"),
             s(&ud, "scroll"),
             scroll,
             help,
-            s(&format!("esc {}", g.key_tab), "back to the history"),
+            s("esc", "back to the saved prompts"),
             quit,
         ],
         View::ExplainAsk { .. } => vec![
@@ -1871,8 +1854,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
-    let mut room = rows.saturating_sub(b.head.len());
-    let mut total = b.lines.len();
+    let room = rows.saturating_sub(b.head.len());
+    let total = b.lines.len();
     let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
         let mut top = scroll.min(total.saturating_sub(room));
         if let Some((s, e)) = sel {
@@ -1985,34 +1968,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
-    let list = match (&app.view, &app.past, &app.shelf) {
-        (View::History, Some(p), _) => Some(&p.pick),
-        (View::Templates, _, Some(s)) => Some(&s.pick),
-        _ => None,
-    };
-    if let Some(pick) = list {
-        let at = Rect {
-            y: inner.y + head as u16,
-            height: inner.height.saturating_sub(low.height + head as u16),
-            ..inner
-        };
-        match (&app.view, &app.past, &app.shelf) {
-            (View::Templates, _, Some(s)) => s.draw(f, at, th),
-            (_, Some(p), _) => p.draw(f, at, th),
-            _ => {}
-        }
-        let rows = crate::pick::geo(at, pick).list;
-        let drawn = pick.top..pick.top + rows.height as usize;
-        app.seen.set(rows.height == 0 || pick.shown.is_empty() || drawn.contains(&pick.sel));
-        // the first tap selects a row, one on the selected row opens it
-        for (y, i) in (pick.top..pick.shown.len()).take(rows.height as usize).enumerate() {
-            hits.push(Hit {
-                at: Rect::new(rows.x, rows.y + y as u16, rows.width, 1),
-                tap: if i == pick.sel { Tap::Pick(i) } else { Tap::Select(i) },
-            });
-        }
-        (total, room) = (0, at.height as usize);
-    }
     for Cell {
         word,
         row,

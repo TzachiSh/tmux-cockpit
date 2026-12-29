@@ -329,13 +329,6 @@ impl Pick {
         }
     }
 
-    /// Puts the window at `top`, or as near as the rows go. The selection stays where it is, and may
-    /// be out of the window until [`Pick::clamp`].
-    pub fn slide(&mut self, top: usize, area: Rect) {
-        self.clamp(area);
-        self.top = top.min(self.shown.len().saturating_sub(self.room(area).max(1)));
-    }
-
     fn requery(&mut self, area: Rect) {
         self.shown = filter(&self.rows, &self.query);
         self.sel = 0;
@@ -524,7 +517,6 @@ fn hints(g: &Glyphs, w: usize, copy: bool) -> Vec<(String, String)> {
 
 /// A row drawn by its caller: the row, whether it is selected, the cells it has.
 pub type RowFn<'a> = &'a dyn Fn(&Row, bool, usize) -> Line<'static>;
-type PreviewFn<'a> = &'a dyn Fn(usize, usize) -> String;
 
 /// What a caller changes about the screen without redrawing it: the floor card's
 /// title, the footer's hints, the `F1` help, each row's line, and the words for
@@ -535,8 +527,6 @@ pub struct Look<'a> {
     pub hints: Option<Vec<(String, String)>>,
     pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
-    /// The preview's text for its width and rows, in place of `Pick::preview`'s.
-    pub preview: Option<PreviewFn<'a>>,
     pub empty: Option<String>,
 }
 
@@ -585,8 +575,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         let inner = b.inner(pv);
         f.render_widget(b, pv);
         let w = (inner.width as usize).saturating_sub(1);
-        let own = look.preview.map(|t| t(w, inner.height as usize));
-        let text = own.as_deref().or(p.preview.as_deref()).unwrap_or_default();
+        let text = p.preview.as_deref().unwrap_or_default();
         let lines = chrome::cut(th, text, w, inner.height as usize, value);
         f.render_widget(Paragraph::new(lines), pad(inner));
     }
