@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 8";
+const HIDE_HEAD: &str = "cockpit-panel-state 9";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -814,7 +814,6 @@ fn run_out(r: &Run) -> Value {
         "log": log,
         "ready": r.ready,
         "model": r.model,
-        "why": r.why,
         "pending_turn": r.pending_turn,
         "guessed_from": r.guessed_from,
     })
@@ -1066,7 +1065,6 @@ fn run_in(v: Value) -> Result<Run, String> {
         log,
         ready: o.opt_text("ready")?,
         model: o.text("model")?,
-        why: o.text("why")?,
         pending_turn: o.flag("pending_turn")?,
         guessed_from: o.opt_num("guessed_from")?,
     };
