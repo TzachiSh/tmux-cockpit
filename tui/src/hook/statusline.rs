@@ -33,10 +33,12 @@ pub struct Seen {
     /// The session's name, on one line of up to 120 characters, empty with none.
     title: String,
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
-    sid: String,
+    pub sid: String,
     model: String,
     /// The thinking level, empty for the usual one, "medium", and for a model without levels.
     effort: String,
+    /// How many skills and MCP servers the session used ([`super::plugins::used::count`]).
+    pub used: [usize; 2],
 }
 
 /// `v`'s field `key`. A null has null fields, and any other value that is no object is bad input.
@@ -69,6 +71,7 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         pct: fill(at(&v, "context_window")?)?,
         rl: allowance(at(&v, "rate_limits")?, now),
         now,
+        used: [0; 2],
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
         effort: v["effort"]["level"]
@@ -321,8 +324,8 @@ impl Seen {
         parts
     }
 
-    /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level and the
-    /// account. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
+    /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level, the
+    /// account and the numbers of what the session used. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
     /// one.
     fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
@@ -355,6 +358,14 @@ impl Seen {
             if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
                 let room = w.saturating_sub(width(&parts) + 3);
                 parts.push(grey(false, look.th.g.trunc_middle(account, room)));
+            }
+            // the numbers come in last, and a 0 is none
+            for (what, n) in ["skills", "mcp"].into_iter().zip(self.used).filter(|(_, n)| *n > 0) {
+                let text = format!("{what} {n}");
+                if level + named > left || text.width() > free(&parts) {
+                    break;
+                }
+                parts.push(grey(false, text));
             }
         }
         parts
@@ -554,6 +565,20 @@ mod tests {
             on("56", Payer::Login(Some(name))),
             "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n"
         );
+        // the numbers go first, the servers' before the skills', and none is a 0
+        let on = |cols: &str, used| {
+            let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
+            let seen = Seen {
+                used,
+                ..read(p.as_bytes(), 0).unwrap()
+            };
+            seen.line(room(Some(cols)), &Look::shipped(Payer::Login(None)), None)
+        };
+        let short = "context ███░░░ · 7d █░░░░░ · Fable 5.2";
+        assert_eq!(on("62", [3, 2]), format!("{short} · skills 3 · mcp 2\n"));
+        assert_eq!(on("54", [3, 2]), format!("{short} · skills 3\n"));
+        assert_eq!(on("44", [3, 2]), format!("{short}\n"));
+        assert_eq!(on("54", [0, 2]), format!("{short} · mcp 2\n"));
         // the dot of the icons, and a worker's marker in its place
         let mut ascii = Look::shipped(Payer::Login(None));
         ascii.th.g = Glyphs::of("ascii");
