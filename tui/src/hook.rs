@@ -73,8 +73,9 @@ pub(crate) use review::queued;
 /// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627). It was
 /// 15 until `launch` printed the test that agent-state's own writes start with (#3070), and 16 until `session` asked
 /// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
-/// until `session` asked no more: its prompt prints a line only after a branch change (#3230).
-pub const ABI: u32 = 18;
+/// until `session` asked no more: its prompt prints a line only after a branch change (#3230). It was 18
+/// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238).
+pub const ABI: u32 = 19;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,13 +141,13 @@ pub enum Verb {
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
     /// folder and transcript as the pane's options (#1624, #2112), and in a pane a SessionStart's
-    /// off and a prompt's running.
+    /// off and a prompt's running. A UserPromptExpansion writes a typed skill's name to the session's `used/` file alone (#3238).
     Session,
     /// PreToolUse: running on the pane, with its own part, and a waiting ask with a key ends only on
     /// a call of the agent that asked (#1403, #2112).
     PreTool,
     /// PostToolUse: running on the pane, with its own part, a file tool's file in the session's list
-    /// (#1658) and a TaskStop's `kill` or `kill-tm` row (#2112).
+    /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
     /// in one call (#1330, #1403, #2112).
@@ -391,9 +392,12 @@ fn say(out: &mut dyn Write, line: &str) {
 /// and bad input is no error.
 fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let time = clock();
-    let Some(seen) = statusline::read(payload, now(time)?.as_secs()) else {
+    let Some(mut seen) = statusline::read(payload, now(time)?.as_secs()) else {
         return Ok(());
     };
+    let env = env::read();
+    let root = env.as_ref().ok().and_then(env::Env::root);
+    seen.used = root.map_or([0; 2], |r| plugins::used::count(&r, &seen.sid));
     let room = statusline::room(std::env::var("COLUMNS").ok().as_deref());
     if statusline::worker() {
         say(
@@ -406,7 +410,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
         );
         return Ok(());
     }
-    let done = env::read().map(|env| {
+    let done = env.map(|env| {
         let Some(pane) = env.pane() else { return (None, Ok(())) };
         let (look, rl) = seen.write(pane);
         (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
