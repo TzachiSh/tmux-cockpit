@@ -787,9 +787,9 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   before the last shows the next question at once, with no call. After the
   last, every answer goes back in one call, as turns in order: question 1,
   answer 1, question 2, answer 2.
-- **The cost.** The last line says what an answer pays: nothing before a batch's last
-  question, one call, or two on the last question a write may ask and after `g`, as the
-  panel asks once more by itself when Claude still asks.
+- **The cost.** A line under the answers, which stays when they scroll, says what one pays:
+  nothing before a batch's last question, one call, or two on the last question a write may
+  ask and after `g`, as the panel asks once more by itself when Claude still asks.
 - **The budget.** A batch takes one question each from `<questions_left>`
   when it arrives: two questions leave 1 of 3. A batch larger than the
   questions left keeps its first ones, so `rounds` never passes `max`. With

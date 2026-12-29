@@ -291,6 +291,15 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     (rows, at)
 }
 
+/// The line alone, for a screen whose answers are rows of its text: it is on the screen when they scroll.
+pub fn under(th: &Theme, line: &str, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
+    let mut said = many(line, w, "", Style::new().fg(th.meta));
+    if text + said.len() < room {
+        said.insert(0, Line::default());
+    }
+    said
+}
+
 /// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its
 /// room in each, so no width changes with the light.
 fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {

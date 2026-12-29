@@ -897,7 +897,6 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 _ => format!("{} of at most {} questions asked", r.rounds, r.max),
             };
             b.lines.extend(many(&left, w, "", meta));
-            b.lines.extend(many(r.cost(), w, "", meta));
             b.count = true;
             let n = digits(r.options.len().min(4));
             b.footer = pills(&[
@@ -1833,8 +1832,11 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut b = body(app, th, w, all, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
-        let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
+        if let (View::Question { .. }, Some(r)) = (&app.view, &app.run) {
+            return (buttons::under(th, r.cost(), w, text, room), vec![]);
+        }
+        let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
