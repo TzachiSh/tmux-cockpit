@@ -181,7 +181,7 @@ pub struct Hidden {
     pub picked: Option<usize>,
     /// Explore first (#416); [`App::unhide_in`] drops it for a pane that is no longer local.
     pub explore: bool,
-    /// The history has the text of the run.
+    /// The earlier prompts have the text of the run.
     pub kept: bool,
     pub run: Option<Run>,
     pub before: Option<Before>,
@@ -195,7 +195,7 @@ pub struct Hidden {
     pub asides: Vec<Aside>,
     /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
     pub gone: Vec<String>,
-    /// The work folder and the repo of the history's entry the text is from.
+    /// The work folder and the repo of the earlier prompt that the text is.
     pub entry: Option<(String, Option<String>)>,
 }
 
@@ -203,7 +203,7 @@ pub struct Hidden {
 /// the lists, which hold nothing and are read again from their folders.
 fn screen(v: &View) -> View {
     match under(v) {
-        View::History | View::Saved | View::Entry { .. } => View::Compose,
+        View::Saved | View::Entry { .. } => View::Compose,
         // a call that is out or failed has no screen of its own: [`held`] takes the one it went out from
         View::Busy | View::Error { .. } => View::Compose,
         // the file of that name is read again by the next Save
@@ -385,7 +385,6 @@ impl Hidden {
             | View::Words { .. }
             | View::Delete { .. }
             | View::More { .. }
-            | View::History
             | View::Saved
             | View::Entry { .. }
             | View::Basket { .. }
@@ -654,7 +653,6 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Kinds { .. }
         | View::Taken { .. }
         | View::Words { .. }
-        | View::History
         | View::Saved
         | View::Entry { .. } => {
             return None;
@@ -1074,7 +1072,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
     };
     let entry = match o.take("entry")? {
         Value::Null => None,
-        _ if run.is_some() || view == View::Compose => return Err("a text of the history on another view".into()),
+        _ if run.is_some() || view == View::Compose => return Err("an earlier prompt on another view".into()),
         v => {
             let [dir, repo] = tuple(v)?;
             Some((text(dir)?, Some(repo).filter(|r| !r.is_null()).map(text).transpose()?))
