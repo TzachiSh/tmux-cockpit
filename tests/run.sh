@@ -3598,13 +3598,17 @@ until_cap "$KBO" o '*Write it*'
 until_cap "$KBO" o '*words to copy*'
 kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'words to copy' | cut -d: -f1)
 kbs=$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')
-"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;20;%sM\033[<32;30;%sM' "$kby" "$kby")"
+kbl=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | sed -n "${kby}p"); kbl=${kbl%%words*}
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l \
+    "$(printf '\033[<0;%s;%sM\033[<32;30;%sM' "$((${#kbl} + 1))" "$kby" "$kby")"
 until_out '*48*' eval '"$TMUX_REAL" -L "$KBO" capture-pane -pe -t o | sed -n "${kby}p"' >/dev/null
 "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<32;30;30M\033[<0;30;30m')"
 until_out 'words to copy' "$TMUX_REAL" -L "$KB" show-buffer
 is "a drag over the panel's text copies it, also when let go on the bar, and the window stays" "words to copy $kbs" \
     "$("$TMUX_REAL" -L "$KB" show-buffer 2>/dev/null) \
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
+"$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
+is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
