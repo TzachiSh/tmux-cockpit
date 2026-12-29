@@ -523,8 +523,15 @@ act() {
     said "cockpit: sent to $(label_ask "$target")"
     return 0
 }
-# Stripped again on the way: the binary already did, but this is what reaches the pane.
-strip() { LC_ALL=C tr -d '\000-\010\013-\037\177' < "$txt"; }
+# Stripped again on the way: the binary already did, but this is what reaches the pane. The line ends
+# after the text go too, with the blanks between them: a program that does not bracket a paste would
+# run its last line (#3215).
+strip() {
+    local s
+    s=$(LC_ALL=C tr -d '\000-\010\013-\037\177' < "$txt")
+    while [[ $s =~ $'\n'[[:blank:]]*$ ]]; do s=${s%$'\n'*}; done
+    printf '%s' "$s"
+}
 txt=''   # the text act() moved aside, unsent.<k>
 # #2875: cockpit-tui panel-claude, bounded as workdir is: the claude the pane runs as the panel
 # opens, or with that line, whether it still runs it at the send, its why on stdout when not.
