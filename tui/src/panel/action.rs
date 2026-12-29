@@ -193,6 +193,8 @@ pub struct Hidden {
     pub compose_back: Option<View>,
     /// The words of the one-line boxes that Esc left.
     pub asides: Vec<Aside>,
+    /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
+    pub gone: Vec<String>,
     /// The work folder and the repo of the history's entry the text is from.
     pub entry: Option<(String, Option<String>)>,
 }
@@ -252,6 +254,7 @@ pub fn held(app: &App) -> Hidden {
         run,
         compose_back,
         asides: app.asides.clone(),
+        gone: app.gone.clone(),
         view,
     }
 }
@@ -318,6 +321,7 @@ impl Hidden {
             reuse: None,
             compose_back: None,
             asides: self.asides,
+            gone: self.gone,
             entry: None,
         }
     }
@@ -347,6 +351,7 @@ impl Hidden {
             // the answer is in the run
             compose_back: _,
             asides,
+            gone,
             // settings and where its text is from, no work
             entry: _,
             cmd: _,
@@ -389,7 +394,8 @@ impl Hidden {
         // a change has the text and the words for it in its turn
         let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
         let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
-        let lines = [typed].into_iter().chain(asides.iter().map(|a| a.text.as_str()));
+        let left = asides.iter().map(|a| &a.text).chain(gone).map(String::as_str);
+        let lines = [typed].into_iter().chain(left);
         let lines: Vec<_> = lines.filter(|t| !t.trim().is_empty()).collect();
         let name = if lines.len() > 1 { "typed lines" } else { "typed line" };
         let all = [
@@ -450,6 +456,7 @@ impl Hidden {
             reuse,
             compose_back,
             asides,
+            gone,
             entry,
         } = self;
         let mut j = json!({
@@ -467,6 +474,9 @@ impl Hidden {
             "entry": entry,
             "asides": asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect::<Vec<_>>(),
         });
+        if !gone.is_empty() {
+            j["gone"] = json!(gone);
+        }
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
         }
@@ -1080,6 +1090,10 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         }
         asides.push(Aside { kind, about, text });
     }
+    let gone = match o.0.remove("gone") {
+        None => vec![],
+        Some(v) => list(v)?.into_iter().map(text).collect::<Result<_, _>>()?,
+    };
     let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
@@ -1145,6 +1159,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         reuse,
         compose_back,
         asides,
+        gone,
         entry,
     })
 }

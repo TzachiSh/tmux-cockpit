@@ -615,8 +615,10 @@ pub struct App {
     pub view: View,
     /// What was typed in a one-line box and not sent, once Esc left it. An open box holds its own.
     pub asides: Vec<Aside>,
-    /// Those that no box leads to any more, for the event loop to put in a tmux buffer.
+    /// Those that no box leads to any more, until a tmux buffer has them.
     pub gone: Vec<String>,
+    /// They are to be put in one now: once as they come, and once by the next panel, never at each key.
+    loads: bool,
     /// The lit button of the view's row.
     pub lit: usize,
     pub draft: String,
@@ -834,6 +836,7 @@ impl App {
             sent_basket: None,
             asides: vec![],
             gone: vec![],
+            loads: false,
             compose_back: None,
             filled: String::new(),
             again: None,
@@ -1087,6 +1090,7 @@ impl App {
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
         (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
+        (self.loads, self.gone) = (!h.gone.is_empty(), h.gone);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -4228,7 +4232,7 @@ impl App {
         self.pending = false;
         if let Some(((system, prompt, model), note, _)) = self.request_with(built) {
             if let Some(n) = note {
-                self.say(Level::Warn, n);
+                self.say_too(Level::Warn, n);
             }
             let p = self.run.as_ref().map_or(Profile::TEXT, |r| self.profile_for(&r.flow));
             self.timeout = p.timeout.unwrap_or(call.timeout);
@@ -4444,7 +4448,7 @@ impl App {
         self.building = None;
         self.pending = false;
         self.no_answer();
-        self.say(Level::Info, "cancelled");
+        self.say_too(Level::Info, "cancelled".into());
         self.reuse_over();
     }
 
@@ -4537,7 +4541,7 @@ impl App {
         };
         let explain = r.flow.is_qa();
         if let Some(t) = cut {
-            self.say(
+            self.say_too(
                 Level::Warn,
                 format!("the reply looks cut off (no </{t}>): check it, or write it again under More"),
             );
@@ -4698,7 +4702,7 @@ impl App {
         self.show(first, 0);
         let Some(r) = &self.run else { return };
         let there = r.ahead.iter().map(|a| &a.text).chain(r.qstack.iter().map(|s| &s.text));
-        let there: Vec<_> = there.chain([&r.question]).cloned().collect();
+        let there: Vec<_> = there.cloned().collect();
         self.let_go(|a| a.kind == InputKind::Other && !there.contains(&a.about));
     }
 
@@ -4977,15 +4981,27 @@ impl App {
 
     /// The words that no box leads to any more leave the panel, and none is dropped without a word (#3010).
     fn let_go(&mut self, gone: impl Fn(&Aside) -> bool) {
+        let had = self.gone.len();
         self.gone.extend(self.asides.extract_if(.., |a| gone(a)).map(|a| a.text));
+        self.loads |= self.gone.len() > had;
     }
 
-    /// Says where the words of [`App::gone`] are: in the tmux buffer, or in the note when tmux took none.
+    /// The words of [`App::gone`] as one text, when they are to be put in a tmux buffer now.
+    pub fn puts_by(&mut self) -> Option<String> {
+        std::mem::take(&mut self.loads).then(|| sanitize(&self.gone.join("\n\n")))
+    }
+
+    /// Says where they are: in the tmux buffer, or still in the panel, which keeps them when it closes.
     pub fn put_by(&mut self, buffer: Result<String, String>) {
-        let words = std::mem::take(&mut self.gone).join("\n\n");
         match buffer {
-            Ok(b) => self.say_too(Level::Info, format!("in tmux buffer {b}: words left in a box that is gone")),
-            Err(why) => self.say_too(Level::Warn, format!("not kept, {why}: {}", sanitize(&words))),
+            Ok(b) => {
+                self.gone.clear();
+                self.say_too(Level::Info, format!("in tmux buffer {b}: words left in a box that is gone"));
+            }
+            Err(why) => self.say_too(
+                Level::Warn,
+                format!("words left in a box that is gone are in no tmux buffer yet, the next panel here tries again: {why}"),
+            ),
         }
     }
 

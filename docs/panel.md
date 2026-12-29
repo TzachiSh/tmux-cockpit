@@ -88,7 +88,8 @@ file and the answer to a private temp file for the paste.
   box has them, and on its own box for a question about the screen. From the first question about code,
   which has nothing to go back to, they go in the panel's own box. When their box is gone, as a new
   conversation starts, the questions are over or Claude asks another one instead, they go to a tmux
-  buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`.
+  buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
+  take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
@@ -1443,8 +1444,8 @@ It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the History has the
 text of the run), `view`, `run`, `entry` (the work folder and the repo of the History's entry the text is from, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
-the question it answers, or nothing. Four more
-keys are there only when they say something: `reuse`, the
+the question it answers, or nothing. Five more
+keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,

@@ -980,8 +980,9 @@ pub(crate) fn tmux_copy(text: &str, client: Option<&str>) -> Result<bool, WriteE
     Ok(client.is_none_or(|c| there.lines().any(|l| l == c)))
 }
 
-/// #3010: `text` of the panel on `pane` into a tmux buffer of its own name, which is given back. It is named
-/// as `unsent_load` in scripts/cockpit-panel names one, and the clipboard is left alone.
+/// #3010: `text` of the panel on `pane` into a tmux buffer of its own name, which is given back. The name has
+/// milliseconds and the pid. `unsent_load` in scripts/cockpit-panel has seconds, the pid and a number, so
+/// neither takes the other's name. The clipboard is left alone.
 pub(crate) fn tmux_keep(text: &str, pane: &str) -> Result<String, WriteError> {
     let at = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis());
     let name = format!("cockpit-unsent-{}-{at}-{}", pane.trim_start_matches('%'), std::process::id());
