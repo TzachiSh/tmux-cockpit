@@ -824,7 +824,19 @@ pids_gone() {
 # <socket> <ctl-pane>  tmux-review -p opens the pane's review loop at once
 review_enter() {
     need_sock "$1" review_enter || return 1
-    until_cap "$1" "$2" '*review · base*'
+    until_cap "$1" "$2" '*What now*'
+}
+# <socket> <pane> <key>  answers the question that review_enter saw. The screen takes no key that
+# comes too soon after it was drawn, so the key goes again until the question is gone.
+review_key() {
+    local i
+    need_sock "$1" review_key || return 1
+    for i in $(seq 1 20); do
+        "$TMUX_REAL" -L "$1" send-keys -t "$2" "$3"
+        sleep 1
+        case "$("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null)" in *'What now'*) ;; *) return 0 ;; esac
+    done
+    return 1
 }
 until_file() {                # <file> <pattern>
     local i
@@ -2301,7 +2313,7 @@ RASESS="$RASTATE/tmux-cockpit/review/${RAAP#%}-$(printf '%s' "$RADIR" | cksum | 
     "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL"
 # Deliver it (the pane is idle: a paste), then re-open and approve.
-"$TMUX_REAL" -L "$RA" send-keys -t "$RACTL" d
+review_key "$RA" "$RACTL" d
 until_cap "$RA" "$RAAP" '*not yet*' && ok "the batch lands in the agent pane" ||
     bad "the batch lands in the agent pane" "not yet" \
     "$("$TMUX_REAL" -L "$RA" capture-pane -p -t "$RAAP")"
@@ -2319,7 +2331,7 @@ review_enter "$RA" "$RACTL2"
 # approve() works on a COPY of the index (scratch_index, shared with tree_diff) --
 # the agent's real index must read back byte-unchanged mtime-wise.
 RAIDXBEFORE=$(stat -c %Y "$RADIR/.git/index" 2>/dev/null)
-"$TMUX_REAL" -L "$RA" send-keys -t "$RACTL2" a
+review_key "$RA" "$RACTL2" a
 for i in $(seq 1 40); do [ -e "$RASESS" ] || break; sleep 0.1; done
 is "approve never writes the real index" "$RAIDXBEFORE" \
     "$(stat -c %Y "$RADIR/.git/index" 2>/dev/null)"
@@ -2440,8 +2452,8 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
         ghs=yes
     gh_key "$ghp" q
-    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
-    gh_key "$ghp" l
+    POLLS=300 review_enter "$GHS" "$ghp"
+    review_key "$GHS" "$ghp" l
     POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
     is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
     is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
@@ -2582,8 +2594,11 @@ RD9SHIM=$(mktmpd)
 printf '#!/bin/sh\n[ "$1" != run-shell ] || { echo >> "%s"; [ -s "%s" ] || { echo > "%s"; exit 0; }; }\nexec "%s" -L "%s" "$@"\n' \
     "$RD9SHIM/starts" "$RD9SHIM/lost" "$RD9SHIM/lost" "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
-feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
-    "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
+RD9C=$("$TMUX_REAL" -L "$RD9" new-window -d -P -F '#{pane_id}' -t t: \
+    "PATH=$(tq "$RD9SHIM:$RD9B:$PATH") FAKE_RD_DIR=$(tq "$RD9W") XDG_STATE_HOME=$(tq "$RD9S") \
+$(tq "$DIR/scripts/tmux-review") -p '$RD9P' -c rd9c; exec sleep 60")
+review_enter "$RD9" "$RD9C"
+review_key "$RD9" "$RD9C" d
 RD9ROOT=$(git -C "$RD9R" rev-parse --show-toplevel)
 if until_cap "$RD9" "$RD9P" '*RD9-MARKER*'; then ok "the review is delivered through run-shell"
 else
@@ -3114,12 +3129,7 @@ for i in $(seq 1 20); do
 done
 
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT -c rkc" Enter
-for i in $(seq 1 20); do
-    case "$("$TMUX_REAL" -L "$RK" capture-pane -p -t "$RKCTL")" in
-        *"1 comment(s) pinned"*) break ;;
-    esac
-    sleep 0.25
-done
+review_enter "$RK" "$RKCTL"
 
 rkstore=""
 # The glob names comments.md itself, so head -1 is just belt-and-suspenders
@@ -3134,7 +3144,7 @@ done
 # d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
 # away first, so the run-shell chain has actually been reached.
-"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" d
+review_key "$RK" "$RKCTL" d
 # Bounded poll, not a fixed wait: unlike a real refusal, a queued delivery
 # still reports success (rc=0), so start_deliver's job still archives the
 # store -- its removal runs in the background of the same job as the
@@ -3599,13 +3609,17 @@ until_cap "$KBO" o '*Write it*'
 until_cap "$KBO" o '*words to copy*'
 kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'words to copy' | cut -d: -f1)
 kbs=$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')
-"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;20;%sM\033[<32;30;%sM' "$kby" "$kby")"
+kbl=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | sed -n "${kby}p"); kbl=${kbl%%words*}
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l \
+    "$(printf '\033[<0;%s;%sM\033[<32;30;%sM' "$((${#kbl} + 1))" "$kby" "$kby")"
 until_out '*48*' eval '"$TMUX_REAL" -L "$KBO" capture-pane -pe -t o | sed -n "${kby}p"' >/dev/null
 "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<32;30;30M\033[<0;30;30m')"
 until_out 'words to copy' "$TMUX_REAL" -L "$KB" show-buffer
 is "a drag over the panel's text copies it, also when let go on the bar, and the window stays" "words to copy $kbs" \
     "$("$TMUX_REAL" -L "$KB" show-buffer 2>/dev/null) \
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
+"$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
+is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
