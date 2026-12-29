@@ -121,6 +121,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | 6 | A claude back in front after another one in its shell gets its loaded mark again, so its switch loses no session | `a loaded mark that was lost is written again at a model request, by the claude the hooks named alone` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
+| 6 | Each session start writes the config folder with the session's id, a fork's too | `each_session_start_writes_the_config_folder` | tui/src/hook/plugins/pane_state.rs (inline) |
 | 6 | R on a billed pane bills it to the same account again, and leaves one whose token file the mod would refuse | `a_restart_bills_the_pane_to_the_account_it_billed_before` | tui/tests/resume.rs |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | A late hook of the claude R ended changes nothing on the pane (#3070) | `a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane` | tui/tests/resume.rs |
@@ -276,6 +277,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
+| panel | `a drag over the panel's text copies it, also when let go on the bar, and the window stays` | tests/run.sh, the block of the board's and the menu's kill |
+| panel | `Backspace deletes what a drag marked in the panel's box` | tests/run.sh, the same block |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |

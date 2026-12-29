@@ -27,11 +27,13 @@ pub enum Dir {
     /// /clear's new session to the old one's, `<new hex>.prev` holding the old id (#2676).
     /// Nothing sweeps it.
     Msg,
+    /// `used/`: the skills and MCP servers each session used ([`super::plugins::used`], #3238).
+    Used,
 }
 
 impl Dir {
     /// Each folder, in the order the board looks for one the store refuses (#1921).
-    pub const ALL: [Dir; 6] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace, Dir::Review, Dir::Msg];
+    pub const ALL: [Dir; 7] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace, Dir::Review, Dir::Msg, Dir::Used];
 
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
@@ -42,6 +44,7 @@ impl Dir {
             Dir::Trace => super::trace::DIR,
             Dir::Review => "review",
             Dir::Msg => "msg",
+            Dir::Used => "used",
         }
     }
 
@@ -51,12 +54,12 @@ impl Dir {
     pub fn cap(self) -> Option<u64> {
         match self {
             Dir::Trace => Some(crate::data::LOG_CAP),
-            Dir::Subs | Dir::Writes | Dir::Accounts | Dir::Review | Dir::Msg => None,
+            Dir::Subs | Dir::Writes | Dir::Accounts | Dir::Review | Dir::Msg | Dir::Used => None,
         }
     }
 
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
-    /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
+    /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` and `used/` every one: a list is named
     /// by its session id alone. In `trace/` a session's file and the one its cap moved,
     /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/`, `review/` and `msg/` none.
     pub fn swept(self, name: &[u8]) -> bool {
@@ -66,7 +69,7 @@ impl Dir {
                     || name.ends_with(b".live")
                     || name.strip_prefix(b".").is_some_and(|r| r.windows(6).any(|w| w == b".live."))
             }
-            Dir::Writes => true,
+            Dir::Writes | Dir::Used => true,
             Dir::Trace => name.ends_with(b".jsonl") || name.ends_with(b".jsonl.1"),
             Dir::Accounts | Dir::Review | Dir::Msg => false,
         }
@@ -101,16 +104,19 @@ impl Op {
     }
 }
 
-/// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
-/// ended (a killed pane), or a temp a killed hook left.
-const SWEEP_AFTER: u64 = 7 * 24 * 3600;
+/// `sub-end` sweeps the hook files of `dir` nobody wrote for this many seconds, 7 days: a session that
+/// never ended (a killed pane), or a temp a killed hook left. 30 days in `used/`, which a session
+/// resumed later goes on in.
+fn sweep_after(dir: Dir) -> u64 {
+    24 * 3600 * if dir == Dir::Used { 30 } else { 7 }
+}
 
 /// The sweep of `dir` at unix second `now`: the files [`Dir::swept`] takes that nobody wrote for
-/// `SWEEP_AFTER`. subagent-log's two sweeps and the trace's are this one (#2119).
+/// [`sweep_after`]. subagent-log's two sweeps, used's and the trace's are this one (#2119).
 pub fn sweep(dir: Dir, now: u64) -> Op {
     Op::Sweep {
         dir,
-        before: now.saturating_sub(SWEEP_AFTER),
+        before: now.saturating_sub(sweep_after(dir)),
     }
 }
 

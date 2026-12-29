@@ -1,7 +1,8 @@
 //! The chrome the board and the panel share (D14): the footer's hints, the
 //! full-popup `?` help, the floor card, and the question view with its option
 //! tiles (#1516). Callers bring their own key tables.
-use crate::panel::view::{many, plain, styled, wrap};
+pub(crate) use crate::panel::view::wrap;
+use crate::panel::view::{many, plain, styled};
 use crate::theme::Theme;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
@@ -14,7 +15,7 @@ use unicode_width::UnicodeWidthStr;
 /// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
 /// anything else can be.
 fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "Enter" | "←→" | "left/right")
+    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "⌫" | "bksp" | "Enter" | "←→" | "left/right")
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
@@ -51,6 +52,11 @@ pub fn footer(th: &Theme, ps: Vec<(String, String)>, w: usize, gap: usize) -> Li
         spans.push(Span::styled(format!(" {v} "), Style::new().fg(th.value)));
     }
     Line::from(spans)
+}
+
+/// Hints and help rows, owned.
+pub fn pairs(ps: &[(&str, &str)]) -> Vec<(String, String)> {
+    ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
 /// Hints of [`Shell`] stand this far apart, a key and its verb by one space.
@@ -159,6 +165,15 @@ impl Shell<'_> {
         f.render_widget(Line::styled(text.join(&" ".repeat(GAP)), dim), at.keys);
         f.render_widget(Line::styled(count, dim).right_aligned(), at.keys);
         at
+    }
+}
+
+/// The mark of the lit row, or a blank. It stands in the column left of the text, and the row's name is bold.
+pub fn lit(th: &Theme, on: bool) -> Span<'static> {
+    if on {
+        Span::styled(th.g.active, Style::new().fg(th.accent))
+    } else {
+        Span::raw(" ")
     }
 }
 

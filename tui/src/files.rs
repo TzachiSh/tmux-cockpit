@@ -121,7 +121,7 @@ impl Files {
     pub fn new(dir: &Path, g: &Glyphs) -> Result<Self, String> {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let o = Opts {
-            prompt: "files".into(),
+            title: "Files".into(),
             header: String::new(),
             preview: None,
             copy: true,
@@ -161,11 +161,6 @@ impl Files {
         p.shown = pick::filter(&p.rows, "");
         p.sel = select.and_then(|k| p.shown.iter().position(|&i| p.rows[i].key == k)).unwrap_or(0);
         p.top = 0;
-        p.prompt = format!(
-            "files{}{}",
-            if self.hidden { " +." } else { "" },
-            if self.show_ignored { " +i" } else { "" }
-        );
         p.clamp(area);
     }
 
@@ -355,8 +350,7 @@ impl Files {
     /// Lays the screen out for a frame of `area`, the way the run loop draws it:
     /// the header first, as the rows' room depends on it, then the scroll.
     pub fn layout(&mut self, area: Rect) {
-        let g = self.g;
-        self.fit(area.width, &g);
+        self.fit(area);
         self.pick.clamp(area);
     }
 
@@ -367,56 +361,50 @@ impl Files {
         t.draw(|fr| draw(fr, fr.area(), self, th)).map(|_| ())
     }
 
-    /// Sets the header for a screen `w` wide: the path cut on the left, so the
-    /// folder's own name stays, or a note until the next key.
-    pub fn fit(&mut self, w: u16, g: &Glyphs) {
-        let room = (w as usize).saturating_sub(2);
-        let more = if self.cut { "  (first rows)" } else { "" };
+    /// Sets the header for a screen of `area`: the path and what of the folder is on the list, or a note until
+    /// the next key.
+    fn fit(&mut self, area: Rect) {
+        let (g, room) = (self.g, self.pick.frame(area).cols());
+        let more = [
+            (self.hidden, "  +dotfiles"),
+            (self.show_ignored, "  +ignored"),
+            (self.cut, "  (first rows)"),
+        ];
+        let more: String = more.iter().filter(|m| m.0).map(|m| m.1).collect();
         self.pick.header = match &self.note {
             Some(n) => g.trunc(n, room),
-            None => format!("{}{more}", g.trunc_left(&self.label, room.saturating_sub(more.chars().count()))),
+            None => format!("{}{more}", g.trunc_middle(&self.label, room.saturating_sub(more.chars().count()))),
         };
     }
 }
 
-pub fn hints(g: &Glyphs, w: usize, hidden: bool, ignored: bool) -> Vec<(String, String)> {
-    let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-    let left = g.key_left;
-    let fitted = chrome::fit(
-        vec![
-            h(g.key_enter, "view"),
-            h(left, "up"),
-            h("alt-e", "edit"),
-            h(".", if hidden { "dotfiles on" } else { "dotfiles off" }),
-            h("alt-i", if ignored { "ignored on" } else { "ignored off" }),
-            h("alt-c", "copy"),
-            h("alt-a", "add"),
-            h("F1", "keys"),
-            h("esc", "close"),
-        ],
-        w,
-        3,
-    );
-    if fitted.iter().any(|(k, _)| k == g.key_enter) {
-        fitted
-    } else {
-        vec![h(g.key_enter, "view"), h("esc", "close")]
-    }
+fn hints(g: &Glyphs, hidden: bool, ignored: bool) -> Vec<(String, String)> {
+    chrome::pairs(&[
+        ("Enter", "view"),
+        (g.key_left, "up"),
+        ("alt-e", "edit"),
+        (".", if hidden { "hide dotfiles" } else { "show dotfiles" }),
+        ("alt-i", if ignored { "hide ignored" } else { "show ignored" }),
+        ("alt-c", "copy"),
+        ("alt-a", "add"),
+        ("F1", "keys"),
+        ("esc", "close"),
+    ])
 }
 
 /// pick's F1 help with this screen's keys.
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows_for(g, true);
     let left = g.key_left;
-    if let Some(r) = rows.iter_mut().find(|(k, _)| k == g.key_enter) {
+    if let Some(r) = rows.iter_mut().find(|(k, _)| k == "Enter") {
         r.1 = "view the file (print its path), or go into the folder".into();
     }
-    let at = rows.iter().position(|(k, _)| k == g.key_enter).map_or(rows.len(), |i| i + 1);
+    let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
     rows.insert(
         at,
-        (format!("{left}  {}", g.key_bksp), "up a folder (⌫ only on an empty filter)".into()),
+        (format!("{left}  {}", g.key_bksp), "up a folder (⌫ only on an empty search)".into()),
     );
-    rows.insert(at + 1, (".".into(), "show or hide dotfiles (on an empty filter)".into()));
+    rows.insert(at + 1, (".".into(), "show or hide dotfiles (on an empty search)".into()));
     rows.insert(at + 2, ("alt-i".into(), "show or hide what .gitignore hides, drawn dim".into()));
     let edit = "open the file in the editor: print its path, exit";
     rows.insert(at + 3, ("alt-e".into(), edit.into()));
@@ -430,28 +418,24 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     rows
 }
 
-/// pick's row, dim when the ignore files would hide it.
-fn dim_row(u: &Files, th: &Theme, r: &Row, selected: bool, w: usize) -> Line<'static> {
-    let text = th.g.trunc(&r.text, w);
-    let mut style = Style::new().fg(if u.ignored.contains(&r.key) { th.faint } else { th.value });
-    if selected {
-        style = style.add_modifier(Modifier::BOLD);
-        return Line::from(vec![
-            Span::styled(th.g.active, Style::new().fg(th.accent)),
-            Span::styled(format!(" {text}"), style),
-        ]);
-    }
-    Line::from(vec![Span::raw(" "), Span::styled(format!(" {text}"), style)])
+/// The row's name, dim when the ignore files would hide it.
+fn line(u: &Files, th: &Theme, r: &Row, sel: bool, w: usize) -> Line<'static> {
+    let style = Style::new().fg(if u.ignored.contains(&r.key) { th.faint } else { th.value });
+    let bold = if sel { style.add_modifier(Modifier::BOLD) } else { style };
+    Line::from(Span::styled(th.g.trunc_middle(&r.text, w), bold))
 }
 
 pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) {
-    let row = |r: &Row, sel: bool, w: usize| dim_row(u, th, r, sel, w);
+    let row = |i: usize, sel: bool, w: usize| line(u, th, &u.pick.rows[i], sel, w);
     let look = pick::Look {
-        title: Some("files"),
         row: Some(&row),
-        hints: Some(hints(&th.g, area.width as usize, u.hidden, u.show_ignored)),
+        hints: Some(hints(&th.g, u.hidden, u.show_ignored)),
         help: Some(help(&th.g)),
-        empty: u.pick.query.is_empty().then(|| "empty folder".to_string()),
+        empty: u
+            .pick
+            .query
+            .is_empty()
+            .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
     };
     pick::render_with(f, area, &u.pick, th, &look);
 }

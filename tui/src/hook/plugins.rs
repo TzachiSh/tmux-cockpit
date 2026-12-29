@@ -9,6 +9,7 @@ mod pane_state;
 pub(crate) mod review_gate;
 mod session;
 mod subagent_log;
+pub(crate) mod used;
 mod wake;
 mod writes;
 
@@ -22,6 +23,7 @@ pub static ALL: &[&dyn super::plugin::Plugin] = &[
     &pane_state::PaneState,
     &review_gate::ReviewGate,
     &writes::Writes,
+    &used::Used,
 ];
 
 /// The plugins a Stop runs when the walk to the claude above the hook faults: review-gate alone,

@@ -6,7 +6,7 @@
 //! the screen is drawn there too: stdout is the answer, and `$(...)` would swallow
 //! a UI drawn on it.
 use crate::backend::{self, WideCellBackend};
-use crate::chrome;
+use crate::chrome::{self, Areas, Shell};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
@@ -18,9 +18,8 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use std::io::{Read, Write};
 use unicode_width::UnicodeWidthStr;
 
-/// Below this the list cannot show a row and the footer's way out together.
-pub const MIN_W: u16 = 28;
-pub const MIN_H: u16 = 12;
+/// Below this, in columns and rows, a list shows the card in its place.
+pub const LEAST: (u16, u16) = (28, 12);
 /// The preview needs a list worth reading beside it.
 const PREVIEW_MIN_W: u16 = 60;
 /// A wheel notch, in rows.
@@ -37,7 +36,7 @@ pub struct Row {
 
 #[derive(Debug)]
 pub struct Opts {
-    pub prompt: String,
+    pub title: String,
     pub header: String,
     /// A path, read once before the screen opens.
     pub preview: Option<String>,
@@ -63,9 +62,9 @@ pub struct Pick {
     pub sel: usize,
     pub top: usize,
     pub help: Option<usize>,
-    pub prompt: String,
-    /// What ends the prompt, before the query.
-    pub mark: &'static str,
+    /// The view's name, drawn when the border around it does not say it.
+    title: String,
+    named: bool,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
     pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
@@ -75,15 +74,14 @@ pub struct Pick {
     /// Rows in the help this picker shows, to bound its scroll. A caller that
     /// brings its own `Look::help` sets it.
     pub help_len: usize,
-    /// Text shown on the prompt line in place of the query, for a caller that
-    /// borrows the line to ask for something else (a new name).
-    pub entry: Option<String>,
+    /// What the search line asks for in place of "Find", and the text typed for it.
+    pub entry: Option<(&'static str, String)>,
     /// The list's share of the width when a preview sits beside it.
     pub list_pct: u16,
-    /// Whether printable keys type a filter. A picker whose letters are commands sets it off: its
-    /// prompt row then draws no cursor, and letters, ⌫ and ^U reach no query.
+    /// Whether printable keys type a filter. A picker whose letters are commands sets it off: it
+    /// then has no search line, and letters, ⌫ and ^U reach no query.
     pub filter: bool,
-    /// Rows between the list and the footer that the caller draws in, [`Geo::below`].
+    /// Rows between the list and the key line that the caller draws in, [`Geo::below`].
     pub below: u16,
 }
 
@@ -205,7 +203,7 @@ pub fn filter(rows: &[Row], q: &str) -> Vec<usize> {
 
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
-        prompt: "pick".into(),
+        title: "Pick".into(),
         header: String::new(),
         preview: None,
         copy: false,
@@ -213,7 +211,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
-            "--prompt" => &mut o.prompt,
+            "--title" => &mut o.title,
             "--header" => &mut o.header,
             "--copy" => {
                 o.copy = true;
@@ -230,48 +228,50 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-/// Under the floor the card hides the list, so only its way out does anything.
+/// Under the limit the card hides the list, so only its way out does anything.
 pub fn too_small(area: Rect) -> bool {
-    area.width < MIN_W || area.height < MIN_H
+    chrome::too_small(area, LEAST)
 }
 
 pub struct Geo {
-    pub prompt: Rect,
-    pub header: Rect,
+    find: Rect,
+    header: Rect,
+    /// the rows, with the column left of them for the lit row's mark
     pub list: Rect,
     pub preview: Option<Rect>,
     pub below: Rect,
-    pub footer: Rect,
 }
 
 pub fn geo(area: Rect, p: &Pick) -> Geo {
-    let hh = p.header.lines().count() as u16;
-    let [prompt, header, body, below, footer] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(hh),
+    let [find, header, body, below] = Layout::vertical([
+        Constraint::Length(u16::from(p.filter)),
+        Constraint::Length(p.header.lines().count() as u16),
         Constraint::Min(0),
         Constraint::Length(p.below),
-        Constraint::Length(1),
     ])
-    .areas(area);
-    if p.preview.is_some() && area.width >= PREVIEW_MIN_W {
+    .areas(p.frame(area).body);
+    let (list, preview) = if p.preview.is_some() && area.width >= PREVIEW_MIN_W {
         let [list, pv] = Layout::horizontal([Constraint::Percentage(p.list_pct), Constraint::Percentage(100 - p.list_pct)]).areas(body);
-        return Geo {
-            prompt,
-            header,
-            list,
-            preview: Some(pv),
-            below,
-            footer,
+        // a blank column between a row and the preview's line
+        let list = Rect {
+            width: list.width.saturating_sub(1),
+            ..list
         };
-    }
+        (list, Some(pv))
+    } else {
+        (body, None)
+    };
+    let list = Rect {
+        x: list.x.saturating_sub(1),
+        width: list.width + 1,
+        ..list
+    };
     Geo {
-        prompt,
+        find,
         header,
-        list: body,
-        preview: None,
+        list,
+        preview,
         below,
-        footer,
     }
 }
 
@@ -285,8 +285,8 @@ impl Pick {
             sel: 0,
             top: 0,
             help: None,
-            prompt: clean(&o.prompt),
-            mark: ">",
+            title: clean(&o.title),
+            named: chrome::named(),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -311,6 +311,21 @@ impl Pick {
             self.sel = at;
         }
         self.clamp(area);
+    }
+
+    /// The parts of the frame around this list.
+    pub fn frame(&self, area: Rect) -> Areas {
+        chrome::areas(area, !self.named)
+    }
+
+    /// The row lit of those shown, as "3 of 12".
+    fn count(&self) -> String {
+        match &self.count {
+            Some(c) => c.clone(),
+            None if self.rows.is_empty() => String::new(),
+            None if self.shown.is_empty() => format!("0 of {}", self.rows.len()),
+            None => format!("{} of {}", self.sel + 1, self.shown.len()),
+        }
     }
 
     fn room(&self, area: Rect) -> usize {
@@ -364,7 +379,7 @@ impl Pick {
         }
         if let Some(t) = self.help {
             // any key but a scroll key closes it, and never acts
-            let rows = area.height.saturating_sub(2) as usize;
+            let rows = chrome::help_room(area);
             self.help = chrome::scroll(k.code, t, self.help_len.saturating_sub(rows), rows);
             return Outcome::Continue;
         }
@@ -474,56 +489,39 @@ pub fn help_rows_for(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
         r(&format!("{}  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "a page"),
         r("Home End", "first / last"),
-        r("click", "select the row, ↵ chooses it"),
+        r("click", "select the row, Enter chooses it"),
         r("wheel", "scroll"),
         r("", "choose"),
-        r(g.key_enter, "print this row's key, exit"),
+        r("Enter", "print this row's key, exit"),
         r("", "leave"),
-        r("esc  ^C", "cancel, print nothing"),
+        r("esc  ^C", "close, print nothing"),
         r("F1", "this help"),
     ];
     if copy {
         // Under the choose key, found by its key so a new row cannot shift it.
-        let at = rows.iter().position(|(k, _)| k == g.key_enter).map_or(rows.len(), |i| i + 1);
+        let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
         rows.insert(at, r("alt-c", "copy: print this row's key, exit 10"));
     }
     rows
 }
 
-/// ↵ and esc come first: at the narrowest popup they are all that fits, and
-/// `chrome::fit` would drop the choose key before the help key.
-fn hints(g: &Glyphs, w: usize, copy: bool) -> Vec<(String, String)> {
-    let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-    let fitted = chrome::fit(
-        vec![
-            h(g.key_enter, "choose"),
-            h(g.key_updown, "move"),
-            h("alt-c", "copy"),
-            h("F1", "keys"),
-            h("esc", "cancel"),
-        ]
-        .into_iter()
-        .filter(|(k, _)| copy || k != "alt-c")
-        .collect(),
-        w,
-        3,
-    );
-    if fitted.iter().any(|(k, _)| k == g.key_enter) {
-        fitted
-    } else {
-        vec![h(g.key_enter, "choose"), h("esc", "cancel")]
+fn hints(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
+    let mut v = vec![("Enter", "choose")];
+    if copy {
+        v.push(("alt-c", "copy"));
     }
+    v.extend([(g.key_updown, "move"), ("F1", "keys"), ("esc", "close")]);
+    chrome::pairs(&v)
 }
 
-/// A row drawn by its caller: the row, whether it is selected, the cells it has.
-pub type RowFn<'a> = &'a dyn Fn(&Row, bool, usize) -> Line<'static>;
+/// A row drawn by its caller: its index in [`Pick::rows`], whether it is lit, the cells it has. The mark of
+/// the lit row is [`list`]'s.
+pub type RowFn<'a> = &'a dyn Fn(usize, bool, usize) -> Line<'static>;
 
-/// What a caller changes about the screen without redrawing it: the floor card's
-/// title, the footer's hints, the `F1` help, each row's line, and the words for
-/// an empty list. A `None` keeps the picker's own.
+/// What a caller changes about the screen without redrawing it: the key line's hints, the `F1` help, each
+/// row's line, and the words for an empty list. A `None` keeps the picker's own.
 #[derive(Default)]
 pub struct Look<'a> {
-    pub title: Option<&'a str>,
     pub hints: Option<Vec<(String, String)>>,
     pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
@@ -535,14 +533,7 @@ pub fn render(f: &mut Frame, area: Rect, p: &Pick, th: &Theme) {
 }
 
 pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look) {
-    let title = look.title.unwrap_or("pick");
-    if area.width < MIN_W {
-        chrome::floor(f, area, th, title, "make the window larger or rotate", "esc closes");
-        return;
-    }
-    if area.height < MIN_H {
-        let msg = format!("too short {} make the window larger or rotate", th.g.dot);
-        chrome::floor(f, area, th, title, &msg, "esc closes");
+    if chrome::small(f, area, th, LEAST) {
         return;
     }
     if let Some(top) = p.help {
@@ -552,20 +543,20 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         };
         return;
     }
+    let shell = Shell {
+        title: (!p.named).then_some((p.title.as_str(), "")),
+        hints: look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy)),
+        count: p.count(),
+    };
+    shell.draw(f, area, th);
     let g = geo(area, p);
     let value = Style::new().fg(th.value);
-    prompt_line(f, g.prompt, p, th);
-    if !p.header.is_empty() {
-        f.render_widget(
-            Paragraph::new(
-                p.header
-                    .lines()
-                    .map(|l| Line::styled(th.g.trunc(l, area.width as usize - 2), value))
-                    .collect::<Vec<_>>(),
-            ),
-            pad(g.header),
-        );
+    if p.filter {
+        find_line(f, g.find, p, th);
     }
+    let w = usize::from(g.header.width);
+    let header = p.header.lines().map(|l| Line::styled(th.g.trunc(l, w), value));
+    f.render_widget(Paragraph::new(header.collect::<Vec<_>>()), g.header);
     list(f, g.list, p, th, look);
     if let Some(pv) = g.preview {
         let b = Block::new()
@@ -574,86 +565,56 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
             .border_style(Style::new().fg(th.faint));
         let inner = b.inner(pv);
         f.render_widget(b, pv);
-        let w = (inner.width as usize).saturating_sub(1);
+        let inner = Rect {
+            x: inner.x + 1,
+            width: inner.width.saturating_sub(1),
+            ..inner
+        };
         let text = p.preview.as_deref().unwrap_or_default();
-        let lines = chrome::cut(th, text, w, inner.height as usize, value);
-        f.render_widget(Paragraph::new(lines), pad(inner));
-    }
-    f.render_widget(
-        Paragraph::new(chrome::footer(
-            th,
-            look.hints.clone().unwrap_or_else(|| hints(&th.g, area.width as usize, p.copy)),
-            area.width as usize,
-            3,
-        )),
-        g.footer,
-    );
-}
-
-/// One column in from the left edge.
-fn pad(r: Rect) -> Rect {
-    Rect {
-        x: r.x + 1,
-        width: r.width.saturating_sub(1),
-        ..r
+        let lines = chrome::cut(th, text, usize::from(inner.width), usize::from(inner.height), value);
+        f.render_widget(Paragraph::new(lines), inner);
     }
 }
 
-fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
-    let (accent, value) = (Style::new().fg(th.accent), Style::new().fg(th.value));
-    let count = if let Some(count) = &p.count {
-        count.clone()
-    } else if p.shown.is_empty() {
-        "0/0".to_string()
-    } else if p.query.is_empty() {
-        format!("{}/{}", p.sel + 1, p.shown.len())
-    } else {
-        format!("{}/{} of {}", p.sel + 1, p.shown.len(), p.rows.len())
-    };
-    let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(count.width() as u16 + 1)]).areas(r);
-    let prompt = th.g.trunc(&p.prompt, (left.width as usize / 2).max(1));
-    let room = (left.width as usize).saturating_sub(prompt.width() + 4);
-    let mut spans = vec![Span::raw(" ")];
-    if p.filter {
-        spans.extend([Span::styled(format!("{prompt}{}", p.mark), accent), Span::raw(" ")]);
-        spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
-        spans.push(Span::styled(th.g.cursor, accent));
-    } else {
-        spans.push(Span::styled(prompt, accent));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), left);
-    f.render_widget(Paragraph::new(Span::styled(count, value)), right);
+fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
+    let accent = Style::new().fg(th.accent);
+    let (asks, text) = p.entry.as_ref().map_or(("Find", &p.query), |(asks, text)| (*asks, text));
+    let room = usize::from(r.width).saturating_sub(asks.width() + 3);
+    let line = vec![
+        Span::styled(format!("{asks}: "), accent),
+        Span::styled(th.g.trunc_left(text, room), Style::new().fg(th.value)),
+        Span::styled(th.g.cursor, accent),
+    ];
+    f.render_widget(Line::from(line), r);
 }
 
 fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look) {
-    let (accent, value) = (Style::new().fg(th.accent), Style::new().fg(th.value));
+    let value = Style::new().fg(th.value);
+    let w = usize::from(r.width).saturating_sub(1);
     if p.shown.is_empty() {
-        let msg = look.empty.clone().unwrap_or_else(|| format!("no match for \"{}\"", p.query));
-        let msg = th.g.trunc(&msg, (r.width as usize).saturating_sub(2));
-        f.render_widget(Paragraph::new(Span::styled(msg, value)), pad(r));
+        let own = || format!("Nothing matches \"{}\". ^U clears the search.", p.query);
+        let said = chrome::wrap(&look.empty.clone().unwrap_or_else(own), w.max(1));
+        let dim = Style::new().fg(th.meta);
+        let lines = said.into_iter().map(|l| Line::styled(format!(" {l}"), dim));
+        f.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), r);
         return;
     }
-    let w = (r.width as usize).saturating_sub(2);
-    let lines: Vec<Line> = (p.top..p.shown.len().min(p.top + r.height as usize))
-        .map(|i| {
-            if let Some(row) = look.row {
-                return row(&p.rows[p.shown[i]], i == p.sel, w);
-            }
-            let text = th.g.trunc(&p.rows[p.shown[i]].text, w);
-            if i == p.sel {
-                Line::from(vec![
-                    Span::styled(th.g.active, accent),
-                    Span::styled(format!(" {text}"), value.add_modifier(Modifier::BOLD)),
-                ])
-            } else {
-                Line::from(vec![Span::raw(" "), Span::styled(format!(" {text}"), value)])
-            }
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), r);
+    let lines = (p.top..p.shown.len().min(p.top + usize::from(r.height))).map(|at| {
+        let (i, sel) = (p.shown[at], at == p.sel);
+        let mut line = look.row.map_or_else(
+            || {
+                let bold = if sel { value.add_modifier(Modifier::BOLD) } else { value };
+                Line::styled(th.g.trunc_middle(&p.rows[i].text, w), bold)
+            },
+            |row| row(i, sel, w),
+        );
+        line.spans.insert(0, chrome::lit(th, sel));
+        line
+    });
+    f.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), r);
 }
 
-const USAGE: &str = "cockpit-tui pick [--prompt <text>] [--header <text>] \
+const USAGE: &str = "cockpit-tui pick [--title <text>] [--header <text>] \
 [--preview <file>] [--copy]  (rows on stdin: <key>TAB<display>)";
 
 /// The screen both pickers draw on: /dev/tty in raw mode on the alternate
