@@ -320,15 +320,17 @@ pub enum Asked {
     /// A text of several lines for a pane that may run each one.
     Lines { text: String, send: bool },
     /// #2875: a send cockpit-panel refused: `lines` say why, as it wrote them, and `front` is the program
-    /// in front of the pane now, empty when tmux did not say. With `risk` a yes asks once more.
+    /// in front of the pane now, empty when tmux did not say. With `risk` a yes asks once more. `text`
+    /// is what a yes puts in the pane, as cockpit-panel kept it. Without it there is no yes.
     Refused {
         lines: Vec<String>,
         verb: &'static str,
         front: String,
         risk: Option<String>,
+        text: Option<String>,
     },
     /// The second question of a refused send, over the first.
-    Anyway { verb: &'static str, risk: String },
+    Anyway { verb: &'static str, risk: String, text: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -652,7 +654,7 @@ pub struct App {
     pub basket_raw: String,
     /// The pane runs Claude Code (`basket::is_claude`): refs go as `@path#La-b`.
     pub claude: bool,
-    /// The basket as the confirm on screen would send it, until it acts.
+    /// The basket as the question on screen would send it, until it acts.
     basket_body: Option<String>,
     /// The basket as sent with the action, for cockpit-panel to clear once the
     /// paste lands (`<action>.basket`).
@@ -886,6 +888,8 @@ impl App {
     /// may run line by line ([`line_hazard`]) makes a yes ask once more.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         let pane = self.pane.clone();
+        // on the question itself, as any key clears a note
+        let mut lost = vec![];
         match super::action::read_hidden(back, &pane, now) {
             Ok(h) => {
                 self.unhide_in(h, None);
@@ -894,7 +898,7 @@ impl App {
             Err(e) => {
                 let f = back.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                self.say(Level::Warn, format!("your words could not come back, Copy still copies them: {e}"));
+                lost.push(format!("The screen you sent from could not come back: {e}"));
                 // the one that was kept beside the send, as text
                 self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
             }
@@ -915,9 +919,27 @@ impl App {
         } else {
             (is_shell(&front) || line_hazard(n, &front)).then(|| format!("{front} may run each line as a command."))
         };
-        let lines = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
+        let text = std::fs::read_to_string(back.with_extension("text")).ok().filter(|t| !t.is_empty());
+        if text.is_none() {
+            lost.push("The text can't be shown, so it is not sent from here. Copy still copies it.".into());
+        }
+        let why = why.lines().take(5).map(String::from);
+        let lines = lost
+            .into_iter()
+            .chain(why)
+            .map(|l| sanitize(&l).chars().take(200).collect())
+            .collect();
         let under = std::mem::replace(&mut self.view, View::Busy);
-        self.asks_now(Asked::Refused { lines, verb, front, risk }, under);
+        self.asks_now(
+            Asked::Refused {
+                lines,
+                verb,
+                front,
+                risk,
+                text,
+            },
+            under,
+        );
     }
 
     fn asks_now(&mut self, what: Asked, back: View) {
@@ -965,8 +987,11 @@ impl App {
             Asked::Goes(_) => {}
             Asked::Lines { text, send } => self.act(if send { "send" } else { "paste" }, text, *back),
             Asked::Refused {
-                verb, risk: Some(risk), ..
-            } => self.asks_now(Asked::Anyway { verb, risk }, self.view.clone()),
+                verb,
+                risk: Some(risk),
+                text: Some(text),
+                ..
+            } => self.asks_now(Asked::Anyway { verb, risk, text }, self.view.clone()),
             Asked::Refused { verb, .. } | Asked::Anyway { verb, .. } => {
                 let back = unasked(*back);
                 if !self.stays_closed(&back) {
@@ -1918,7 +1943,7 @@ impl App {
                 let runs = self.runs_lines().replacen(&self.cap.cmd, "It", 1);
                 format!("{verb} {} lines {to} {}? {runs}.", lines_of(text), self.cap.cmd)
             }
-            Asked::Anyway { verb: "send", risk } => format!("{risk} Send it all the same?"),
+            Asked::Anyway { verb: "send", risk, .. } => format!("{risk} Send it all the same?"),
             Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
         })
     }
@@ -3320,6 +3345,10 @@ impl App {
             View::Delete { .. } => &[Do::Stay, Do::Gone],
             View::Ask { what: Asked::Goes(_), .. } => &[Do::Put, Do::Send],
             View::Ask {
+                what: Asked::Refused { text: None, .. },
+                ..
+            } => &[Do::No, Do::Copy],
+            View::Ask {
                 what: Asked::Refused { .. },
                 ..
             } => &[Do::No, Do::Copy, Do::Yes],
@@ -3421,20 +3450,6 @@ impl App {
         let (at, back) = (*sel, back.clone());
         let sel = listed(k.code, at, self.more(&back).len());
         self.view = View::More { sel, back };
-    }
-
-    /// The text that `view` sends, as a question over it shows it.
-    pub fn held(&self, view: &View) -> String {
-        match view {
-            View::Compose => self.draft.clone(),
-            View::Answer { .. } => self.run.as_ref().and_then(|r| r.ready.clone()).unwrap_or_default(),
-            View::Ask {
-                what: Asked::Refused { .. },
-                back,
-                ..
-            } => self.held(back),
-            v => self.acted(v),
-        }
     }
 
     /// The text a button on `view` acts on.

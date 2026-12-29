@@ -434,7 +434,9 @@ writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created f
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
 front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
-then the box's lines, which say what is in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
+then the box's lines, which say what is in front now and give each reason. Beside that view is
+`<view>.text`, the kept text as it would be pasted, which the panel shows. When the panel can't read it, the
+screen says so and offers no send. A pane that is gone gets no box, as the binary cannot open on
 it, and its text goes to a buffer as above. Esc and "Go back", the lit button, go back to the view. "Send it
 anyway" writes `anyway %N`, and the wrapper runs the checks again on the
 kept text and its kept basket. When the pane reads as the box said, the text is sent, and

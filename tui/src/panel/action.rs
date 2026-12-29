@@ -319,7 +319,7 @@ pub struct Hidden {
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
 /// `None` when it cannot be kept: a call is out or got no answer, or it tops [`HIDE_MAX`].
-/// A Confirm is kept as the view [`under`] it: a resumed panel never
+/// A question is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
     let b = format!(

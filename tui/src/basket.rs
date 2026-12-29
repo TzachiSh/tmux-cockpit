@@ -259,7 +259,7 @@ pub fn ref_line(r: &Ref, base: &Path, claude: bool) -> String {
 
 /// What a send with `refs` puts in the pane: the draft, a blank line, then one
 /// ref per line ([`ref_line`]); with none, the draft as it is. This exact text is
-/// what the confirm shows. Over [`MAX_SEND`] is an error.
+/// what the panel shows first. Over [`MAX_SEND`] is an error.
 pub fn expand(draft: &str, refs: &[Ref], base: &Path, claude: bool) -> Result<String, String> {
     let text = if refs.is_empty() {
         draft.to_string()

@@ -193,7 +193,7 @@ pub struct Hit {
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
-/// The tablet's buttons take rows of their own: under 12, Result and Confirm at
+/// The tablet's buttons take rows of their own: under 12, a result and a question at
 /// 28 columns keep under 2 body rows beside them.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
@@ -1306,10 +1306,11 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             b.scroll = *scroll;
             b.count = true;
         }
-        View::Ask { what, back, scroll } => {
+        View::Ask { what, scroll, .. } => {
             let text = match what {
                 Asked::Goes(text) | Asked::Lines { text, .. } => text.clone(),
-                Asked::Refused { .. } | Asked::Anyway { .. } => app.held(back),
+                Asked::Refused { text, .. } => text.clone().unwrap_or_default(),
+                Asked::Anyway { text, .. } => text.clone(),
             };
             if let Asked::Refused { lines, .. } = what {
                 for l in lines {
@@ -1907,7 +1908,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
-    // right under the text; for touch at the bottom, far from what a confirm draws at the top
+    // right under the text; for touch at the bottom, far from what an armed answer draws at the top
     if app.tablet && !acts.is_empty() {
         lines.resize(rows, plain(""));
     }

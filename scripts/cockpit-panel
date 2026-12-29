@@ -275,7 +275,7 @@ panel_rm() {
         log "the unsent text of $PANE: tmux did not take it, kept in $dest"
         keeps+=("$dest")
     done
-    # c put it in a buffer, and the send after that was refused too
+    # Copy put it in a buffer, and the send after that was refused too
     [ -z "$copied_why" ] || { bufs+=("$kept_buf"); why=$copied_why; }
     case ${#bufs[@]} in
         0) ;;
@@ -321,7 +321,7 @@ buf="cockpit-panel-$$"
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
     # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so. #2875: after
-    # a refusal the panel reopens on the same view, a box over it, and its y and c answer
+    # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
     local anyway='' key='' front='' paneless='' menu='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
@@ -345,18 +345,18 @@ act() {
         [ ! -s "$f.back" ] || mv -f -- "$f.back" "$d/back"
         if name=$(unsent_load "$target" "$kept_txt") && [ -n "$name" ]; then
             log "the unsent text of $target: kept in tmux buffer $name"
-            # in a buffer now, so the way out keeps it no more; y still sends it
+            # in a buffer now, so the way out keeps it no more; a yes still sends it
             x="$d/copied.${kept_txt##*.}"
             mv -f -- "$kept_txt" "$x" && kept_txt=$x kept_buf=$name
             # first, as the box shows at most five lines
             reopen="refused:$kept_head"$'\n'"$(esc_line "copied: prefix = lists it as $name")"$'\n'"$kept_body"
         else
-            log "the unsent text of $target: tmux did not take it for c"
+            log "the unsent text of $target: tmux did not take it for Copy"
             reopen="refused:$kept_head"$'\n'"not copied, as tmux did not take the text."$'\n'"$kept_body"
         fi
         return 0
     fi
-    # a new send, a y included: the way out's word on the last one is not yet known
+    # a new send, a yes included: the way out's word on the last one is not yet known
     sent_ok='' copied_why='' pasted=''
     if [ "$verb" = anyway ]; then
         anyway=1 verb=$kept_verb txt=$kept_txt bk=$kept_basket
@@ -470,8 +470,8 @@ act() {
         tmux delete-buffer -b "$buf" 2>/dev/null
         front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
         refused "${reasons[0]}"
-        # y puts the text of a send there all the same, but no Enter goes to a menu
-        [ -z "$menu" ] || [ "$verb" = paste ] || { verb='paste'; }
+        # a yes puts the text of a send there all the same, but no Enter goes to a menu
+        [ -z "$menu" ] || [ "$verb" = paste ] || verb='paste'
         box || log "the refused send to $target: no box, so the way out keeps its text"
         return 0
     fi
@@ -487,7 +487,7 @@ act() {
     else
         went
     fi
-    rm -f -- "$d/back"
+    rm -f -- "$d/back" "$d/back.text"
     kept_txt='' kept_key='' kept_basket='' kept_menu=''
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since). A send anyway takes
@@ -545,7 +545,7 @@ went() {
     last=ok sent_ok=1 copied_why='' pasted=''
     sent_log "ok${anyway:+, sent anyway}"
 }
-# why the way out has act's text, one that c copied too
+# why the way out has act's text, one that Copy took too
 unsent() {                    # <why>
     unsent_why[${txt##*.}]=$1
     case $txt in "$d"/copied.*) copied_why=$1 ;; esac
@@ -699,6 +699,8 @@ while :; do
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
     act || exit 0
     if [ -n "$reopen" ]; then
+        # what a send anyway puts in the pane, so the question over it shows that and nothing else
+        (txt=$kept_txt; strip) > "$d/back.text"
         # the draft beside the send stays until the binary holds it, and then the binary deletes it
         resume=(--resume "$d/back" --last "$reopen")
         continue

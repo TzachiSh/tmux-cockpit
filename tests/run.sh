@@ -3907,7 +3907,7 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
 pn_enter
-until_cap "$PN" "$PNB" '*Not sent*Put it in anyway*' >/dev/null
+until_cap "$PN" "$PNB" '*Not sent*panel says hi*Put it in anyway*' >/dev/null
 pn_enter Tab Tab
 until_cap "$PN" "$PNB" '*all the same*Yes, put it in*' >/dev/null
 PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
