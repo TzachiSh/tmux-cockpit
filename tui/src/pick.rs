@@ -483,8 +483,8 @@ pub fn help_rows_for(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
     let r = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut rows = vec![
         r("", "type"),
-        r("any key", "adds to the filter, j k q ? included"),
-        r("⌫  ^U", "delete a letter / clear the filter"),
+        r("any key", "adds to the search, j k q ? included"),
+        r("⌫  ^U", "delete a letter / clear the search"),
         r("", "move"),
         r(&format!("{}  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "a page"),
