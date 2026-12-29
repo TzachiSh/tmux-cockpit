@@ -142,13 +142,13 @@ pub enum Verb {
     SubReconcile,
     /// SessionStart, UserPromptSubmit or CwdChanged, as the payload names it: the session's id,
     /// folder and transcript as the pane's options (#1624, #2112), and in a pane a SessionStart's
-    /// off and a prompt's running.
+    /// off and a prompt's running. A UserPromptExpansion writes a typed skill's name to the session's `used/` file alone (#3238).
     Session,
     /// PreToolUse: running on the pane, with its own part, and a waiting ask with a key ends only on
     /// a call of the agent that asked (#1403, #2112).
     PreTool,
     /// PostToolUse: running on the pane, with its own part, a file tool's file in the session's list
-    /// (#1658) and a TaskStop's `kill` or `kill-tm` row (#2112).
+    /// (#1658), a skill's or an MCP server's first use in its `used/` file (#3238), and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
     /// in one call (#1330, #1403, #2112).

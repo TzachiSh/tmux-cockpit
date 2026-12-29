@@ -43,7 +43,9 @@
 #                                          (#1691); cockpit-tui's hook does it (#1624), and
 #                                          its SessionStart or prompt wakes the board's poller,
 #                                          in a pane or not, a SessionStart of startup, resume
-#                                          or clear writes off, and a prompt running (#2112)
+#                                          or clear writes off, and a prompt running (#2112).
+#                                          A UserPromptExpansion's typed skill goes to the
+#                                          session's file in used/ alone (#3238)
 #          agent-state recount [pane-id]   the pane's window, session and fleet summaries, after
 #                                          its review mark changes: cockpit-tui state recount
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
@@ -114,7 +116,8 @@ lib_fault() {
 # it to write running (#2112). So their lost words name the state too. pre-tool and post-tool:
 # PreToolUse and PostToolUse run the pane-state plugin, which writes running with the pane's own part
 # and ends an ask with a key only on its key (#1403), and PostToolUse also the writes plugin, which
-# lists a file tool's file (#1658), and subagent-log on TaskStop, each in cockpit-tui's hook under
+# lists a file tool's file (#1658), the used plugin, which notes a skill's or an MCP server's first
+# use in the session's file in used/ (#3238), and subagent-log on TaskStop, each in cockpit-tui's hook under
 # the dispatcher (#2112). needs-input: PermissionRequest runs the pane-state plugin, which writes
 # the ask's key and text, then needs-input with the pane's own part, in one tmux call (#1330,
 # #1403). error: PostToolUseFailure runs the pane-state plugin for PostToolUse's running, and
@@ -135,7 +138,8 @@ lib_fault() {
 # dispatcher (tui/src/hook/plugins/session.rs, #1624, #2112). UserPromptSubmit also starts the
 # pane's turn: the pane-state plugin writes running, after the held count is unset (#1561), and
 # a SessionStart of startup, resume or clear ends the last session's state with off (#157), so
-# session's lost words name the state too. Stop's sub-reconcile saves
+# session's lost words name the state too. A UserPromptExpansion's typed skill or MCP prompt goes to
+# the session's file in used/ alone, by the used plugin (#3238). Stop's sub-reconcile saves
 # the id alone by the same rule. It shares the sub verbs' path, so an
 # agent-view worker, which has no pane, reaches the dispatcher too: its start and its prompt wake
 # the board's poller through the wake plugin (#2112, #2255). The hook asks the launch gate itself
