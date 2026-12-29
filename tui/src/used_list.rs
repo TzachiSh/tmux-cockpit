@@ -72,7 +72,9 @@ fn hints(g: &Glyphs) -> Vec<(String, String)> {
 fn help(g: &Glyphs) -> Vec<(String, String)> {
     chrome::pairs(&[
         ("", "the list"),
-        ("a row", "who used it first, and when"),
+        ("Claude", "Claude called it first"),
+        ("you", "you typed it first"),
+        ("2h", "since its first use"),
         ("", "search"),
         ("any key", "adds to the search"),
         (g.key_bksp, "delete a letter"),
