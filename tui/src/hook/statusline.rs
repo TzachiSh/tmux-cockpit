@@ -126,8 +126,9 @@ pub fn mark(payload: &[u8]) -> Option<String> {
 
 impl Seen {
     /// The line in `w` columns: the model's name and the context figure. A name that does not fit beside
-    /// the figure is cut in the middle, and left out where under [`NAME_W`] columns are free. None before the payload has a figure. A worker's line has its
-    /// marker `mark` in the place of the `·`, at any width, and alone with no figure yet.
+    /// the figure is cut in the middle, and left out where under [`NAME_W`] columns are free. None
+    /// before the payload has a figure. A worker's line has its marker `mark` in the place of the `·`,
+    /// at any width, and alone with no figure yet.
     pub fn line(&self, w: usize, mark: Option<&str>) -> String {
         let ctx = self.pct.map(|n| format!("ctx {n}%"));
         let name = ctx.as_ref().and_then(|c| {
