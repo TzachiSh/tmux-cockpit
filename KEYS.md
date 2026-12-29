@@ -44,7 +44,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Browse folder | `o` |
 | Switch branch | `b` |
 | New window | `c` |
-| Split right | `\` |
+| Split right (left out on a touch client and under 26 rows, as Split down is) | `\` |
 | Split down | `-` |
 | Move window to a session… | `M` |
 | Rename window | `,` |
@@ -52,6 +52,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Kill pane… (Close window… on a single pane), with a confirm | `x` |
 | Full screen (hide the bar) | `e` |
 | Pane info | `i` |
+| Skills and MCP servers… (what this pane's session used) | `u` |
 | Rename session | `$` |
 | Layouts… (the saves picker: restore a layout save, or save now) | `l` |
 | Accounts… (the `prefix y` picker) | `y` |
@@ -61,9 +62,9 @@ the path or the branch, and the two splits are left out on a touch client.
 | Kill session…, with a confirm | `Q` |
 
 The rows for plugin keys press the key they name, so rebinding a key moves its
-row and `off` drops it. `Accounts…` and `Settings…`
-press `y` and `s` in cockpit's own key table, so they stay whatever `prefix y`
-and `prefix s` are.
+row and `off` drops it. `Skills and MCP servers…`, `Accounts…` and `Settings…`
+press `u`, `y` and `s` in cockpit's own key table, so they stay whatever `prefix u`,
+`prefix y` and `prefix s` are.
 
 ## Mouse and touch
 
@@ -106,6 +107,14 @@ binds nothing to it. A plain click's release on a pane or a border selects
 that pane and is handed on to it: when a popup ate an earlier release, tmux
 turns the next press into a drag end and the click would select nothing (#21,
 #53). A root `MouseUp1Pane` or `MouseUp1Border` of your own is replaced.
+
+A click on an underlined part of the Claude toolbar opens what it is about: a limit
+the accounts, `skills` and `mcp` the list of what the session used. The menu's `y` and `u` open the
+same. For this cockpit takes the root `MouseDown1Pane`, `SecondClick1Pane`, `DoubleClick1Pane` and
+`TripleClick1Pane`, each only while it does what tmux's own does, and hands on every other click as
+tmux would. A binding of your own stays. With your own `MouseDown1Pane`, or with `mouse` off, nothing
+in the toolbar is underlined and no click opens anything. A load of cockpit sees only the bindings
+before it, so with yours after cockpit in `tmux.conf` the underline shows until the next reload.
 
 A drag that selects text in a floating pane and ends outside it still copies
 (#3013). tmux hands a drag's end to what is under the mouse, so the root

@@ -285,10 +285,10 @@ bar_opts | bar_keep "$bar_was"
 # tmux's "unknown key" (stock has none) unbinds. A lookup that fails any other way
 # (no dir, no server, no answer) is not "binds nothing": the key stays as it is,
 # a message says why, and the 1 sends it to the next load's retry (#290).
-give_back() {                 # <key> -> 1 when tmux's own binding could not be read
-    local key=$1 k d out="" err="" r note cmd
-    # tmux reads an argument that ends in ; as a command separator: ;, M-; and C-; (#1151).
-    k=$(cockpit_key_arg "$key")
+# stock_keys asks that server: list-keys' own words in out, or 1 with the reason in err.
+stock_keys() {                # <list-keys argument>...
+    local d
+    out="" err=""
     # /tmp first for its short path; TMPDIR where /tmp is read-only (Termux). Each answer is
     # taken only when it is a fresh dir of the user's own, as the rm -rf below removes it (#947).
     if ! own_tmpdir d /tmp/cockpit-gb.XXXXXX 2>/dev/null &&
@@ -296,18 +296,26 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
         # :-unknown: an empty or cut tmpdir.sh leaves it unset, and set -u would end the load.
         err="no temp dir, own_tmpdir: ${own_tmpdir_why:-unknown}"
     elif out=$(env -u TMUX tmux -S "$d/s" -f /dev/null start-server \; \
-            list-keys -T prefix -F "#{key_repeat}"$'\037'"#{key_note}"$'\037'"#{key_command}" -- "$k" 2>"$d/err") \
-            && [ -n "$out" ]; then
+            list-keys "$@" 2>"$d/err") && [ -n "$out" ]; then
         rm -rf -- "$d"
-        IFS=$'\037' read -r r note cmd <<< "$out"
-        [ "$r" = 1 ] && r=-r || r=""
-        tmux bind-key ${r:+"$r"} -N "$note" -T prefix -- "$k" "$cmd"
         return 0
     else
         read -r err < "$d/err"
         rm -rf -- "$d"
-        case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     fi
+    return 1
+}
+give_back() {                 # <key> -> 1 when tmux's own binding could not be read
+    local key=$1 k out err r note cmd
+    # tmux reads an argument that ends in ; as a command separator: ;, M-; and C-; (#1151).
+    k=$(cockpit_key_arg "$key")
+    if stock_keys -T prefix -F "#{key_repeat}"$'\037'"#{key_note}"$'\037'"#{key_command}" -- "$k"; then
+        IFS=$'\037' read -r r note cmd <<< "$out"
+        [ "$r" = 1 ] && r=-r || r=""
+        tmux bind-key ${r:+"$r"} -N "$note" -T prefix -- "$k" "$cmd"
+        return 0
+    fi
+    case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     err="tmux-cockpit: could not read tmux's own binding for $key (${err:-no answer})"
     dmsg "$err; left it bound, the next load tries again"
     return 1
@@ -323,6 +331,26 @@ owned() {                     # <name> <key> -> 0 ours, 1 the user's
     local f
     f="#{?#{==:#{key_note},$(cockpit_key_note "$1")},noted,}"
     [ "$(tmux -N list-keys -T prefix -F "$f" -- "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
+}
+# A key with no option to move it, such as a click, is cockpit's to take only while it is free: it runs
+# what tmux's own does, or it has the note of cockpit's <name>. read_keys reads a table once for all of
+# its keys, and free_key says of one whether it is free, with the command of tmux's own in REPLY.
+# tmux lists the ; between two commands as \;. Only bind-key reads that so: in an if-shell it is an
+# argument, and the command fails. So both lists get a plain one.
+read_keys() {                 # <name> <table> -> 1 when either could not be read, and why in err
+    local out
+    stock_keys -T "$2" -F "#{key_string}"$'\037'"#{key_command}" || return 1
+    keys_stock=${out// \\; / ; }
+    keys_live=$(tmux -N list-keys -T "$2" -F "#{key_string}"$'\037'"#{?#{==:#{key_note},$(cockpit_key_note "$1")},ours,}"$'\037'"#{key_command}" 2>/dev/null)
+    keys_live=${keys_live// \\; / ; }
+    [ -n "$keys_live" ]
+}
+free_key() {                  # <key, as list-keys writes it> -> 1 when it is the user's
+    local k by cmd whose='' live=''
+    REPLY=''
+    while IFS=$'\037' read -r k cmd; do [ "$k" != "$1" ] || REPLY=$cmd; done <<< "$keys_stock"
+    while IFS=$'\037' read -r k by cmd; do [ "$k" != "$1" ] || whose=$by live=$cmd; done <<< "$keys_live"
+    [ "$whose" = ours ] || [ "$live" = "$REPLY" ]
 }
 
 # Lowercase keys: a Shift-letter chord dies under Caps Lock or a non-Latin layout.
@@ -469,7 +497,9 @@ drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection
 drag_in="if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' \"$drag_on\""
 tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' {
     $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
-tmux bind-key -n MouseDragEnd1Pane "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
+# A press on a link of the Claude toolbar may come here too, as below, and its release then opens the link.
+to_link='#{m/r:^cockpit:(used|accounts)$,#{mouse_hyperlink}}'
+tmux bind-key -n MouseDragEnd1Pane if-shell -F "$to_link" 'set-option -g @cockpit_link_press late' '\;' "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
 drag_out+=("$drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
   tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
@@ -480,8 +510,33 @@ done
 # release is the drag end itself, so a drag that ends over another pane keeps focus. These
 # do what stock's MouseDown1Pane and MouseDown1Border do, and send-keys -M hands the release
 # on, as stock's unbound key did. A root MouseUp1Pane or MouseUp1Border of yours is replaced.
-tmux bind-key -n MouseUp1Pane select-pane -t= '\;' send-keys -M
+# A click on a link of the Claude toolbar (tui/src/hook/statusline.rs) opens what the menu's key does for
+# that pane (#3238). It acts on the press, so a double click opens once, and the program in the pane gets
+# none of it. The address is only compared, as any program can print one. @cockpit_links tells the toolbar
+# that its links work, so it draws none while MouseDown1Pane is the user's.
+# The rest of a click belongs to whoever took its press, which @cockpit_link_press says: taken, by
+# cockpit, or late, for one that tmux made a drag end. That one went to the program, so its release does too.
+pressed="#{?$to_link,#{@cockpit_link_press},}"
+opens="set-option -g @cockpit_link_press taken ; select-pane -t= ; switch-client -T cockpit ;
+    if-shell -F '#{==:#{mouse_hyperlink},cockpit:used}' 'send-keys -K u' 'send-keys -K y'"
+tmux set-option -gu @cockpit_link_press
+tmux bind-key -n MouseUp1Pane if-shell -F "#{==:$pressed,taken}" '' \
+    "select-pane -t= ; send-keys -M ; if-shell -F '#{==:$pressed,late}' { $opens }"
 tmux bind-key -n MouseUp1Border select-pane -t=
+if err='' && read_keys clicks root; then
+    links=off
+    for k in MouseDown1Pane SecondClick1Pane DoubleClick1Pane TripleClick1Pane; do
+        free_key "$k" || continue
+        case "$k" in
+            MouseDown1Pane) links=on; ours=("$to_link" "$opens") ;;
+            *) ours=("#{==:$pressed,taken}" '') ;;
+        esac
+        tmux bind-key -N "$(cockpit_key_note clicks)" -n "$k" if-shell -F "${ours[@]}" "${REPLY:-send-keys -M}"
+    done
+    tmux set-option -g @cockpit_links "$links"
+else
+    dmsg "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
+fi
 # A goto moves the pressing client, not the most recently active one (#360): key-popup passes
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
@@ -524,6 +579,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
+# The menu's Skills and MCP servers… row (#3238).
+tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
+'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
@@ -733,8 +791,11 @@ rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+# With both folder rows and the splits the menu is 26 rows high, and on a shorter client tmux 3.8 cuts its
+# last rows off, as a try at 110 by 24 showed. So a short client has no splits here either.
+no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
+rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
@@ -770,6 +831,7 @@ rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
+rows+=('Skills and MCP servers…' u 'switch-client -T cockpit ; send-keys -K u')
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")

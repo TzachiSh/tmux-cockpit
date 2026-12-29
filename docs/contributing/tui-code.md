@@ -245,7 +245,7 @@ not carry it.
 
 **`allow`:** the 5-hour and weekly allowance `scripts/agent-context` read
 from the status line, `@panestate_rl` (FIELDS' `Field::Allowance`, docs/reference/states.md),
-as the fetch saw it: how old the reading is and, per window, the share used and the
+as the fetch saw it, and `None` on a pane with a bill, as the reading is the login's (#3254): how old the reading is and, per window, the share used and the
 seconds left to its reset. The fetch reads the clock, so the drawing does not. `-_-`
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
 included, is `None`. A window whose reset is past, or more than 7 days and 1 hour away,
@@ -356,6 +356,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `files` | the `cockpit-tui files <dir>` browser on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add. It prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `layouts` | the `cockpit-tui layouts` saves picker on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](../layouts.md#the-saves-picker)) |
+| `used_list` | the `cockpit-tui used %N` list on `pick`'s screen: the skills and MCP servers the pane's session used, from the used plugin's file (#3238). It only shows |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files; `panel::history` the kept copy of each text it writes (#2920), `panel::saved` the one list of them and of the templates (#3193), `panel::project` what counts as one project, for it and the templates (#3030), `panel::shelf` the templates' folder: list, count and delete (#2922), `panel::fill` a template filled in for a pane (#2923), `panel::again` the one question that a second press answers (#2962), `panel::reuse` the changes that make a template of a text or edit a saved one (#3124, #3164), `panel::template` a template and its file (#2922) |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, unwired, nothing calls it. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock`. For files kept by a count, `stamped`, the time at the front of a name, `keep_count`, the option that sets the count, and `remove_names` |

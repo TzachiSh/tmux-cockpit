@@ -218,7 +218,7 @@ It bills the pane to that account, and the mod sends the pane's next model reque
 account's setup-token (see An account's setup-token below), in the same claude and conversation. It
 says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
 account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
-files no reading for any account and shows no limit, as no run has shown whose allowance it reports then.
+files no reading for any account, and neither the tile nor the toolbar shows a limit, as no run has shown whose allowance it reports then.
 Each set of the bill goes twice with `-q` in one tmux call, since tmux's format time limit can cut
 an option's name and lose that set (#2774), and the switch then reads the bill back. When tmux does
 not hold what was written, it says `%N is not billed to <b>: tmux holds bill "…", file "…", said
@@ -467,7 +467,7 @@ claude name. A pane keeps one `loaded` mark, so the mod of the claude in front w
 next model request, with a prompt or in a turn that goes on, and that claude's switch goes through the
 mod. A `/clear`, `/resume` or compact keeps the process, and the bill holds. Once the bill is gone, the
 tile and auto mode go by the pane's login account, and the status line files its reading
-under it again, where a pane with a bill files none.
+under it again from the next answer on (#3254), where a pane with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time

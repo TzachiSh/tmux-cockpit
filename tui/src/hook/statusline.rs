@@ -3,7 +3,9 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, Payer, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
+use crate::data::{
+    Allowance, FIVE, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line,
+};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -28,6 +30,9 @@ pub struct Seen {
     /// `@panestate_rl`: `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, `-_-` for a window the
     /// payload lacks, and empty with neither. It starts with a digit, so tmux reads it as no flag.
     rl: String,
+    /// `cost.total_api_duration_ms`, "Total time spent waiting for API responses in milliseconds", in
+    /// digits, or `-` with none. Another time than before says that an answer came (#3254).
+    api: String,
     /// When the payload was read, in unix seconds.
     now: u64,
     /// The session's name, on one line of up to 120 characters, empty with none.
@@ -70,6 +75,9 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
     Some(Seen {
         pct: fill(at(&v, "context_window")?)?,
         rl: allowance(at(&v, "rate_limits")?, now),
+        api: at(&v, "cost")?["total_api_duration_ms"]
+            .as_f64()
+            .map_or("-".into(), |ms| (ms as u64).to_string()),
         now,
         used: [0; 2],
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
@@ -186,6 +194,8 @@ pub struct Look {
     lines: Lines,
     /// Whose name the line shows, and its limits only when they are surely the login's.
     payer: Payer,
+    /// Whether a click on a link of the line works, so it has some: cockpit has the click, and tmux the mouse.
+    links: bool,
 }
 
 impl Look {
@@ -193,7 +203,7 @@ impl Look {
     const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
 
     /// The options [`Look::from_said`] reads first, in its order, before [`Payer::OPTIONS`].
-    const OPTIONS: [&str; 3] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"];
+    const OPTIONS: [&str; 5] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d", "@cockpit_links", "mouse"];
 
     /// The tmux format of what [`Look::from_said`] reads.
     fn ask() -> String {
@@ -202,10 +212,26 @@ impl Look {
         format!("{of}{}", Theme::ask(&Self::ROLES))
     }
 
-    /// The look for the claude of session `sid`, and the rest of `said` after its fields. `whole` is
+    /// The look for the claude that `seen` is of, and the rest of `said` after its fields. `whole` is
     /// whether tmux printed all of `said`.
-    fn from_said<'a>(said: &'a str, sid: &str, whole: bool) -> Option<(Self, &'a str)> {
-        let [icons, five, week, session, cfg, unseen, bill, pool, theme, rest] = said.splitn(10, US).collect::<Vec<_>>()[..] else {
+    fn from_said<'a>(said: &'a str, seen: &Seen, whole: bool) -> Option<(Self, &'a str)> {
+        let [
+            icons,
+            five,
+            week,
+            links,
+            mouse,
+            claude,
+            session,
+            cfg,
+            unseen,
+            bill,
+            pool,
+            from,
+            theme,
+            rest,
+        ] = said.splitn(14, US).collect::<Vec<_>>()[..]
+        else {
             return None;
         };
         let look = Look {
@@ -218,7 +244,12 @@ impl Look {
                 five: warn_line(five, WARN_AT.0).ok(),
                 week: warn_line(week, WARN_AT.1).ok(),
             },
-            payer: Payer::of(sid, whole.then_some([session, cfg, unseen, bill, pool])),
+            payer: Payer::of(
+                &seen.sid,
+                &seen.api,
+                whole.then_some([claude, session, cfg, unseen, bill, pool, from]),
+            ),
+            links: links == "on" && matches!(mouse, "1" | "on"),
         };
         Some((look, rest))
     }
@@ -236,9 +267,15 @@ impl Look {
                 week: Some(WARN_AT.1),
             },
             payer,
+            links: false,
         }
     }
 }
+
+/// The address of a link in the line, by which `cockpit.tmux` knows what a click on it opens: the list of
+/// the skills and servers, or the accounts.
+const USED: &str = "cockpit:used";
+const ACCOUNTS: &str = "cockpit:accounts";
 
 /// One part of the line, in its place.
 struct Part {
@@ -248,6 +285,8 @@ struct Part {
     joined: bool,
     /// Its text and each text's colour. Claude Code draws text without one grey.
     text: Vec<(String, Color)>,
+    /// The address a click on it opens, and the words that are underlined to say so.
+    link: Option<(&'static str, String)>,
 }
 
 impl Part {
@@ -286,6 +325,7 @@ impl Seen {
         let mut put = |rank: [u8; 3], name: &str, used: u8, next: Option<String>| {
             let on = cells(used, n);
             let off = if g.ascii { g.bar_track } else { "░" };
+            let link = |words: &str| (name != "context").then(|| (ACCOUNTS, words.to_string()));
             let (full, free) = (g.eighths[8].repeat(on), off.repeat(n - on));
             let Some(next) = next else {
                 let text = vec![(format!("{name} "), Color::Reset), (full, th.value), (free, th.faint)];
@@ -293,6 +333,7 @@ impl Seen {
                     rank: rank[1],
                     joined: false,
                     text,
+                    link: link(name),
                 });
             };
             let c = if used == 100 { th.needs } else { th.error };
@@ -301,12 +342,14 @@ impl Seen {
                 rank: rank[0],
                 joined: false,
                 text,
+                link: link(name),
             });
             if !next.is_empty() {
                 parts.push(Part {
                     rank: rank[2],
                     joined: true,
                     text: vec![(next, c)],
+                    link: link(""),
                 });
             }
         };
@@ -314,8 +357,7 @@ impl Seen {
             let low = u32::from(pct) >= CONTEXT_FROM;
             put([0, 0, 7], "context", pct, low.then(|| "/compact soon".into()));
         }
-        let theirs = matches!(look.payer, Payer::Login(_));
-        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| theirs);
+        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| look.payer.limits());
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
         for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
@@ -334,6 +376,7 @@ impl Seen {
             rank: u8::MAX,
             joined,
             text: vec![(text, Color::Reset)],
+            link: None,
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
         let mut parts = self.parts(n, look);
@@ -365,7 +408,10 @@ impl Seen {
                 if level + named > left || text.width() > free(&parts) {
                     break;
                 }
-                parts.push(grey(false, text));
+                parts.push(Part {
+                    link: Some((USED, text.clone())),
+                    ..grey(false, text)
+                });
             }
         }
         parts
@@ -390,11 +436,23 @@ impl Seen {
                 _ if p.joined => line += " ",
                 _ => line += &format!(" {} ", mark.take().unwrap_or(look.th.g.dot)),
             }
+            let (to, words) = p.link.as_ref().filter(|_| look.links).map_or(("", ""), |(to, w)| (*to, w));
+            if !to.is_empty() {
+                line += &format!("\x1b]8;;{to}\x1b\\");
+            }
             for (text, c) in &p.text {
+                // the words are in the first text that has them
+                let text = &match words {
+                    "" => text.clone(),
+                    w => text.replacen(w, &format!("\x1b[4m{w}\x1b[24m"), 1),
+                };
                 match near(*c) {
                     Some(n) if !text.is_empty() => line += &format!("\x1b[38;5;{n}m{text}\x1b[39m"),
                     _ => line += text,
                 }
+            }
+            if !to.is_empty() {
+                line += "\x1b]8;;\x1b\\";
             }
         }
         let line = match mark {
@@ -417,7 +475,7 @@ impl Seen {
         }
         let (said, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         let whole = whole == "1";
-        let (look, held) = Look::from_said(said, &self.sid, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
+        let (look, held) = Look::from_said(said, self, whole).unwrap_or_else(|| (Look::shipped(Payer::Unknown), ""));
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
         let (titled, held) = held.split_once(US).unwrap_or_default();
@@ -432,7 +490,7 @@ impl Seen {
                 false => tmux_write(&["set-option", "-p", "-t", pane, "@cockpit_title", &name]),
             };
         }
-        let moved = self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
+        let moved = look.payer.limits() && self.pct.is_some() && !self.rl.is_empty() && rl != self.rl;
         (look, moved.then_some(self.rl.as_str()))
     }
 
@@ -448,25 +506,53 @@ impl Seen {
             Look::ask()
         );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
-        let Some(pct) = self.pct else { return c };
-        let mut put = |test: &str, set: &str, then: &str| {
-            let body = format!("{set} ; if -F -t {pane} '{test}' {{}} {{ {set} }}{then}");
-            c.extend([";", "if-shell", "-F", "-t", pane, test, "", &body].map(String::from));
+        let mut put = |when: Option<&str>, test: &str, set: &str, then: &str| {
+            let set = format!("{set} ; if -F -t {pane} '{test}' {{}} {{ {set} }}{then}");
+            c.extend([";", "if-shell", "-F", "-t", pane].map(String::from));
+            c.extend(match when {
+                None => [test.into(), String::new(), set],
+                Some(w) => [w.into(), format!("if -F -t {pane} '{test}' {{}} {{ {set} }}"), String::new()],
+            });
         };
-        let cells = crate::panestate::CELLS;
-        let sum = format!("#{{?#{{e|==:{cells},#{{@cockpit_ctx_all}}}},1,0}}");
-        let set = format!("set-option -qF -t {pane} @cockpit_ctx_all '{cells}'");
-        put(
-            &format!("#{{?#{{==:#{{@panestate_ctx}},{pct}}},1,0}}"),
-            &format!("set-option -pq -t {pane} @panestate_ctx {pct}"),
-            &format!(" ; if -F -t {pane} '{sum}' {{}} {{ {set} ; if -F -t {pane} '{sum}' {{}} {{ {set} }} }}"),
-        );
-        let rl = &self.rl;
-        let set = match rl.is_empty() {
-            true => format!("set-option -pqu -t {pane} @panestate_rl"),
-            false => format!("set-option -pq -t {pane} @panestate_rl {rl}"),
+        // #3254: [`Payer::limits`]' rule, asked again in the write's own call, as a switch may have
+        // come since the read. Each 1 is picked last, so a test that tmux cut writes nothing
+        let sid = Some(&self.sid).filter(|s| self.api != "-" && crate::board::is_session_id(s));
+        let own = format!("#{{==:#{{{RL_FROM}}},{RL_OWN}}}");
+        // the mark is of this session, and its time compares so with the payload's
+        let time = |than: &str| match sid {
+            Some(sid) => format!(
+                "#{{&&:#{{m:{sid}_*,#{{{RL_FROM}}}}},#{{e|{than}:{},#{{s/^.*_//:#{{{RL_FROM}}}}}}}}}",
+                self.api
+            ),
+            None => "0".into(),
         };
-        put(&format!("#{{?#{{==:#{{@panestate_rl}},{rl}}},1,0}}"), &set, "");
+        let theirs = format!("#{{?#{{&&:#{{==:#{{@cockpit_bill}},}},#{{||:{own},{}}}}},1,0}}", time(">"));
+        if let Some(pct) = self.pct {
+            let cells = crate::panestate::CELLS;
+            let sum = format!("#{{?#{{e|==:{cells},#{{@cockpit_ctx_all}}}},1,0}}");
+            let set = format!("set-option -qF -t {pane} @cockpit_ctx_all '{cells}'");
+            put(
+                None,
+                &format!("#{{?#{{==:#{{@panestate_ctx}},{pct}}},1,0}}"),
+                &format!("set-option -pq -t {pane} @panestate_ctx {pct}"),
+                &format!(" ; if -F -t {pane} '{sum}' {{}} {{ {set} ; if -F -t {pane} '{sum}' {{}} {{ {set} }} }}"),
+            );
+            let rl = &self.rl;
+            let held = format!("#{{?#{{==:#{{@panestate_rl}},{rl}}},1,0}}");
+            match rl.is_empty() {
+                true => put(None, &held, &format!("set-option -pqu -t {pane} @panestate_rl"), ""),
+                false => put(Some(&theirs), &held, &format!("set-option -pq -t {pane} @panestate_rl {rl}"), ""),
+            }
+        }
+        // last, so the first line since the bill changed, or of another session, counts no limits
+        let set = |mark: &str| format!("set-option -pq -t {pane} {RL_FROM} {mark}");
+        put(Some(&theirs), &format!("#{{?{own},1,0}}"), &set(RL_OWN), "");
+        let (mark, stays) = match sid {
+            Some(sid) => (format!("{sid}_{}", self.api), time(">=")),
+            None => ("-".into(), format!("#{{==:#{{{RL_FROM}}},-}}")),
+        };
+        let stays = format!("#{{||:{own},{stays}}}");
+        put(Some(&format!("#{{?{stays},0,1}}")), &format!("#{{?{stays},1,0}}"), &set(&mark), "");
         c
     }
 }
@@ -477,13 +563,17 @@ const US: char = '\u{1f}';
 mod tests {
     use super::*;
 
+    /// One account, whose limits the payload has.
+    const OURS: Payer = Payer::Login {
+        name: None,
+        answered: true,
+    };
+
     #[test]
     fn the_toolbar_keeps_the_context_at_any_width() {
         let line = |model: &str, says: &str, cols: &str, mark| {
             let p = format!(r#"{{"model":{{"display_name":"{model}"}},{says}}}"#);
-            read(p.as_bytes(), 0)
-                .unwrap()
-                .line(room(Some(cols)), &Look::shipped(Payer::Login(None)), mark)
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(OURS), mark)
         };
         let used = |ctx: u8, five: u8| {
             format!(
@@ -554,17 +644,18 @@ mod tests {
             read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &Look::shipped(payer), None)
         };
         let end = "Fable 5.2 high · work-billing\n";
-        let name = "work-billing".to_string();
+        let login = |answered| Payer::Login {
+            name: Some("work-billing".into()),
+            answered,
+        };
+        assert_eq!(on("106", login(true)), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
+        assert_eq!(on("106", login(false)), format!("context █████░░░░░ · {end}"));
         assert_eq!(
-            on("106", Payer::Login(Some(name.clone()))),
-            format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}")
+            on("106", Payer::Billed("work-billing".into())),
+            format!("context █████░░░░░ · {end}")
         );
-        assert_eq!(on("106", Payer::Billed(name.clone())), format!("context █████░░░░░ · {end}"));
         assert_eq!(on("106", Payer::Unknown), "context █████░░░░░ · Fable 5.2 high\n");
-        assert_eq!(
-            on("56", Payer::Login(Some(name))),
-            "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n"
-        );
+        assert_eq!(on("56", login(true)), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
         // the numbers go first, the servers' before the skills', and none is a 0
         let on = |cols: &str, used| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
@@ -572,15 +663,31 @@ mod tests {
                 used,
                 ..read(p.as_bytes(), 0).unwrap()
             };
-            seen.line(room(Some(cols)), &Look::shipped(Payer::Login(None)), None)
+            seen.line(room(Some(cols)), &Look::shipped(OURS), None)
         };
         let short = "context ███░░░ · 7d █░░░░░ · Fable 5.2";
         assert_eq!(on("62", [3, 2]), format!("{short} · skills 3 · mcp 2\n"));
         assert_eq!(on("54", [3, 2]), format!("{short} · skills 3\n"));
         assert_eq!(on("44", [3, 2]), format!("{short}\n"));
         assert_eq!(on("54", [0, 2]), format!("{short} · mcp 2\n"));
+        // each limit and number is a link where a click on it works
+        let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
+        let seen = Seen {
+            used: [3, 0],
+            ..read(p.as_bytes(), 0).unwrap()
+        };
+        let mut look = Look::shipped(OURS);
+        let plain = seen.line(99, &look, None);
+        look.links = true;
+        let linked = plain
+            .replace(
+                "7d ██░░░░░░░░",
+                "\x1b]8;;cockpit:accounts\x1b\\\x1b[4m7d\x1b[24m ██░░░░░░░░\x1b]8;;\x1b\\",
+            )
+            .replace("skills 3", "\x1b]8;;cockpit:used\x1b\\\x1b[4mskills 3\x1b[24m\x1b]8;;\x1b\\");
+        assert_eq!(seen.line(99, &look, None), linked);
         // the dot of the icons, and a worker's marker in its place
-        let mut ascii = Look::shipped(Payer::Login(None));
+        let mut ascii = Look::shipped(OURS);
         ascii.th.g = Glyphs::of("ascii");
         let seen = read(br#"{"context_window":{"used_percentage":0},"effort":{"level":"high"}}"#, 0).unwrap();
         assert!(seen.line(99, &ascii, None).ends_with(" . claude high\n"));

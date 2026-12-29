@@ -3412,6 +3412,7 @@ is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c
    "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
+sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
     bad "jump ends the loop" "the window closes" \
@@ -3619,6 +3620,27 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
 is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+sleep 0.4   # a new screen takes no click for 300 ms
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
+kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%sM\033[<0;%sm' "$kby" "$kby")"
+until_cap "$KBO" o '*More for what you write*'
+is "a click on a button of the panel presses it, with no touch mode" "More for what you write" \
+    "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -o 'More for what you write')"
+# #3238: a link of the Claude toolbar, drawn by a stand-in that takes the mouse as Claude Code does.
+"$TMUX_REAL" -L "$KB" new-window -t two: "stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033]8;;cockpit:used\\033\\\\skills 3\\033]8;;\\033\\\\ plain'; exec cat > $(tq "$KBD/clicks")"
+until_cap "$KBO" o '*skills 3 plain*'
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'skills 3 plain' | cut -d: -f1)
+kb_click() { "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$kby" "$1" "$kby")"; }
+kb_click 3; until_cap "$KBO" o '*Find: *'; kbs="$? $(wc -c < "$KBD/clicks" | tr -d ' ')"
+"$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'; kb_click 12
+kb_got() { tr -cd 'Mm' < "$KBD/clicks"; }
+until_out Mm kb_got; kbs="$kbs $(kb_got)"
+"$TMUX_REAL" -L "$KB" bind-key -n MouseDown1Pane display-message mine \; run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+is "a click on a link of the toolbar opens its list, and any other is the program's or the user's" \
+    "0 0 Mm display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
+$("$TMUX_REAL" -L "$KB" show -gv @cockpit_links)"
+unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
@@ -4490,15 +4512,27 @@ printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
 chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
 asw_mark '0 own'
-"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_bill main \; set -pu -t "$aswp" @cockpit_rl_from \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-feed '{"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
-    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
-        TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
-        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+asw_line() {                  # <time spent on answers> [<session's last digit>]: a status line whose limit is used up
+    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
+        env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+            TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+            "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+}
+# #3254: limits of answers under a bill to main are not account 3's, nor is the last of them, which
+# the payload repeats once the bill is dropped, also after a /clear, whose new session starts its time
+# at 0. The next answer's are.
+asw_line 1; asw_line 2
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
+asw_line 2; asw_line 0 2
+is "#3254: a billed account's limits are not filed under the login, also once the bill is dropped and after a /clear" "none" \
+    "$([ -e "$aswd/state/tmux-cockpit/accounts/3" ] && echo filed || echo none)$(
+        "$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate_rl 2>/dev/null)"
+asw_line 3 2
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \
@@ -4521,7 +4555,7 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -6633,11 +6667,12 @@ amm_opts() {
 }
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
-    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
+    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$amma" @cockpit_rl_from 5 \; \
+    set -p -t "$ammb" @cockpit_bill 3 \; set -p -t "$ammb" @cockpit_rl_from 5 >/dev/null 2>&1
 ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t t: \
-    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
+    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}/#{@cockpit_rl_from}' 2>/dev/null | paste -sd' ')"
 is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
-    "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
+    "|rc=0 $amma=held/ $ammb=/ $amma=// $ammb=3//5" "$ammo"
 end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 unset AMM ammd amma ammb ammo

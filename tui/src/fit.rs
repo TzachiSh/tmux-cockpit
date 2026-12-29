@@ -46,7 +46,7 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
         "files" => (part_w.max(WIDTH), 26, list),
         "settings" if w >= TWO_PARTS_FROM && most >= TWO_PARTS.0 => (TWO_PARTS.0, TWO_PARTS.1, list),
         "settings" => (WIDTH, 34, list),
-        "branch" | "layouts" | "paths" => (WIDTH, 26, list),
+        "branch" | "layouts" | "paths" | "used" => (WIDTH, 26, list),
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
         "sessions" => (WIDTH, rows.saturating_add(AROUND), list),
         "accounts" => (WIDTH, 0, list),
