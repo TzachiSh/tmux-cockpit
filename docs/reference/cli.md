@@ -292,10 +292,11 @@ stdout instead, and refuses an action that has an expected value (below):
 ```
 jump %N · review %N · panel %N · layouts %N            (the board)
 kill %N · resume %N · switch %N                         (the board's x, o and m)
-paste %N · send %N                                      (the panel)
+paste %N [stay] · send %N [stay]                        (the panel)
 ```
 
-The verb is `[a-z]+`, the argument is a tmux pane id. The binary executes nothing.
+The verb is `[a-z]+`, the argument is a tmux pane id. With `stay` the panel opens again after the action,
+at `$COCKPIT_ACTION.back`. The binary executes nothing.
 `scripts/cockpit-board` also takes `deliver %N`, which the board never writes, and answers it with
 `cockpit: replying from the board is not wired up yet`. Other verbs that write to
 `COCKPIT_ACTION` (`accounts pick`, `sessions`, `layouts`, `layout restore`) give their own lines.
@@ -372,29 +373,26 @@ log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok`
 the text, with control characters written as escapes.
 
 
-**Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
-written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
-view needs to come back: a `cockpit-panel-state 1` head, the pane, the captured command, the
-label, the step the action was for, the verb, a `run` line with the conversation that wrote the
-steps as one line of JSON, or `null` when there is none, then one
-`step <done 0|1>\t<lang>\t<note>\t<cmd>` line per step (`\\`, `\n`, `\r`, `\t` escaped).
-After running the action the wrapper moves it aside and runs the binary again in the same popup:
+**Steps stay open.** An action taken from the Steps view has a third word, `<verb> <pane-id> stay`. After
+it the wrapper runs the binary again in the same popup, on the view that every action leaves in
+`$COCKPIT_ACTION.back`:
 
 ```
-cockpit-tui panel %N --resume <state> --last ok|failed:<why>
+cockpit-tui panel %N --resume <back> --last ok:<verb>|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [What a closed panel keeps](../panel.md#what-a-closed-panel-keeps).)
+The file is a state file as a closed panel keeps it, with its rules
+([What a closed panel keeps](../panel.md#what-a-closed-panel-keeps)). `ok` marks that step `✓ inserted` or
+`✓ sent`, by the verb (earlier rounds' steps `✓ done`: the file keeps no verb per step), and selects the
+next one with a command. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
+binary exits with no action, or with one taken anywhere but Steps. A file the binary refuses opens the
+box with an error note. The command in it is the captured one, so the wrapper's pane guard still compares
+against what the steps were written for. The binary still executes nothing: every paste and Enter is the
+wrapper's.
 
-`ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
-state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
-shows why as an error note and marks nothing. The loop ends when the binary exits with no
-action, or with one taken anywhere but Steps. The binary reads the file back strictly: no
-symlink, a regular file of at most 1 MiB (checked before the open, which is non-blocking, and
-again on the open file), version 1, at most 64 steps, every line in its place, and the pane must
-be the one it was opened on, or it opens on the box with an error note. The command written back is
-the captured one, so the wrapper's pane guard still compares against what the steps were written
-for. The binary still executes nothing: every paste and Enter is the wrapper's.
+What the next panel would open on, the steps with this one marked, is beside the action too, until the binary
+holds the steps again. So a panel that is killed between the two loses no step, and does not offer the one
+that went a second time.
 
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
 key:
