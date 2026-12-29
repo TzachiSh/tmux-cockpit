@@ -5,7 +5,6 @@ use super::envelope::Flow;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub model: String,
-    pub why: String,
     /// `(model, why)` when the rules want a stronger model than the one chosen.
     pub suggest: Option<(String, String)>,
 }
@@ -43,14 +42,12 @@ fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {
     if choice.is_empty() || choice == "auto" {
         return Route {
             model: rm.into(),
-            why: rwhy.into(),
             suggest: None,
         };
     }
     let stronger = strength(rm).unwrap_or(0) > strength(choice).unwrap_or(3);
     Route {
         model: choice.into(),
-        why: "chosen by you".into(),
         suggest: stronger.then(|| (rm.into(), rwhy.into())),
     }
 }

@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 8, #278).
+//! hidden panel ([`HIDE_HEAD`], #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 8";
+const HIDE_HEAD: &str = "cockpit-panel-state 9";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -319,7 +319,7 @@ pub struct Hidden {
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
 /// `None` when it cannot be kept: a call is out or got no answer, or it tops [`HIDE_MAX`].
-/// A Confirm is kept as the view [`under`] it: a resumed panel never
+/// A question is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
     let b = format!(
@@ -385,7 +385,7 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 /// lies over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back } => under(back),
+        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back, .. } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -703,7 +703,7 @@ fn view_out(v: &View) -> Option<Value> {
         // nothing is typed there
         View::Words { .. } => json!({"v": "reuse", "sel": 0}),
         // the lists are read again from their folders
-        View::History | View::Templates | View::Entry { .. } => json!({"v": "compose"}),
+        View::Saved | View::History | View::Entry { .. } => json!({"v": "compose"}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
@@ -814,7 +814,6 @@ fn run_out(r: &Run) -> Value {
         "log": log,
         "ready": r.ready,
         "model": r.model,
-        "why": r.why,
         "pending_turn": r.pending_turn,
         "guessed_from": r.guessed_from,
     })
@@ -1066,7 +1065,6 @@ fn run_in(v: Value) -> Result<Run, String> {
         log,
         ready: o.opt_text("ready")?,
         model: o.text("model")?,
-        why: o.text("why")?,
         pending_turn: o.flag("pending_turn")?,
         guessed_from: o.opt_num("guessed_from")?,
     };
@@ -1078,7 +1076,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 8 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file that begins with [`HIDE_HEAD`], for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1086,7 +1084,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 8 state file".into());
+        let version = HIDE_HEAD.trim_start_matches(|c: char| !c.is_ascii_digit());
+        return Err(format!("not a version {version} state file"));
     };
     if j.contains('\n') {
         return Err("more than one body line".into());

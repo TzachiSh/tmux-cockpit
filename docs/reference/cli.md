@@ -416,7 +416,11 @@ note leads with the buffer, as the status line cuts a long line:
 `; the panel exited N — see <log>`. The log names each buffer too. A buffer with a name of
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
 A hangup as the text is pasted gives the reason
-`the panel closed as the text was pasted, so it may have arrived`. Each tmux call on the way
+`the panel closed as the text was pasted, so it may have arrived`. Once the text is in the
+pane the note leads with that, so nobody pastes it twice: `cockpit: pasted into the pane, Enter not
+pressed: Claude is on a menu or tmux did not answer; text in tmux buffer <name>`. A hangup before
+the Enter gives `Enter not pressed, as the panel closed`, and one as it is pressed `Enter may be
+pressed`. A draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
 tmux for no more loads, and the note goes to the log only. A text tmux does not take goes to the
 hidden panels' folder as
@@ -430,7 +434,9 @@ writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created f
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
 front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
-then the box's lines, which say what is in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
+then the box's lines, which say what is in front now and give each reason. Beside that view is
+`<view>.text`, the kept text as it would be pasted, which the panel shows. When the panel can't read it, the
+screen says so and offers no send. A pane that is gone gets no box, as the binary cannot open on
 it, and its text goes to a buffer as above. Esc and "Go back", the lit button, go back to the view. "Send it
 anyway" writes `anyway %N`, and the wrapper runs the checks again on the
 kept text and its kept basket. When the pane reads as the box said, the text is sent, and

@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 8 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -11,7 +11,7 @@ use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
 use cockpit_tui::panel::template::{Id, Owner};
-use cockpit_tui::panel::view::render;
+use cockpit_tui::panel::view::{Came, render};
 use cockpit_tui::theme::Theme;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -79,6 +79,27 @@ fn global(name: &str) -> Id {
     }
 }
 
+/// The titles of the templates in the Saved prompts list, by its own keys, and the first row picked again.
+fn listed(a: &mut App) -> Vec<String> {
+    let l = a.saved.as_mut().unwrap();
+    let mut all = vec![];
+    l.moved(KeyCode::Home, 1);
+    while let Some(title) = l.selected().map(|s| s.id.title())
+        && all.last() != Some(&title)
+    {
+        all.push(title);
+        l.moved(KeyCode::Down, 1);
+    }
+    l.moved(KeyCode::Home, 1);
+    all
+}
+
+fn screen(a: &App, w: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
+    t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
+    t.backend().to_string()
+}
+
 /// The body a panel that ends at `NOW` keeps, as `act.state` in a fresh directory; the
 /// file lives as long as the guard.
 fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
@@ -120,7 +141,7 @@ fn draft_left(a: &App, draft: &str) {
     let k = left(a).expect("a draft is left").keep("x".into());
     assert_eq!(k.text, draft);
     let d = dir("left");
-    let p = put(&d, &format!("cockpit-panel-state 8\n{}\n", k.body.unwrap()));
+    let p = put(&d, &format!("cockpit-panel-state 9\n{}\n", k.body.unwrap()));
     let mut b = app(&a.cap.cmd);
     b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -176,8 +197,12 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     // a pasted line's end, which comes with the keys beside it, and an Enter held after it write nothing
     a.frame(100);
     a.wait.end();
-    for (at, near, draft) in [(200, true, "find it\n"), (240, false, "find it\n"), (250, true, "find it\n")] {
-        a.key_at(KeyEvent::from(KeyCode::Enter), at, near);
+    for (at, came, draft) in [
+        (200, Came::First, "find it\n"),
+        (240, Came::Alone, "find it\n"),
+        (250, Came::First, "find it\n"),
+    ] {
+        a.key_at(KeyEvent::from(KeyCode::Enter), at, came);
         assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, draft), "at {at}");
     }
     key(&mut a, KeyCode::Backspace);
@@ -190,14 +215,14 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     // the last one was read late: no look before it found the queue empty
     for (look, held) in [(1748, 1749), (2497, 2498), (3247, 9000)] {
         a.wait.no_input(look, false);
-        a.key_at(KeyEvent::from(KeyCode::Enter), held, false);
+        a.key_at(KeyEvent::from(KeyCode::Enter), held, Came::Alone);
         assert!(
             matches!(a.view, View::Steps { .. }),
             "an Enter pressed while waiting, or held, spends nothing"
         );
     }
     a.wait.no_input(9750, false);
-    a.key_at(KeyEvent::from(KeyCode::Enter), 9751, false);
+    a.key_at(KeyEvent::from(KeyCode::Enter), 9751, Came::Alone);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
@@ -209,11 +234,19 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
         let shown = a.view.clone();
         for held in [at + 20, at + 700, at + 1400] {
             a.wait.no_input(held - 1, false);
-            a.key_at(KeyEvent::from(k), held, false);
+            a.key_at(KeyEvent::from(k), held, Came::Alone);
             assert_eq!(a.view, shown, "a held {k:?} starts no call");
         }
-        a.wait.no_input(at + 2200, false);
-        a.key_at(KeyEvent::from(k), at + 2201, false);
+        // nor does a paste that comes with no marks, and a note says why
+        for (pasted, now) in [(KeyCode::Enter, at + 2200), (k, at + 3000)] {
+            a.wait.no_input(now, false);
+            a.key_at(KeyEvent::from(KeyCode::Down), now + 1, Came::Alone);
+            a.key_at(KeyEvent::from(pasted), now + 1, Came::After);
+            assert_eq!(a.view, shown, "a pasted {pasted:?} presses nothing, and what moved goes back");
+            assert!(note(&a).unwrap().contains("they did nothing"));
+        }
+        a.wait.no_input(at + 3800, false);
+        a.key_at(KeyEvent::from(k), at + 3801, Came::Alone);
         assert_eq!(a.view, View::Busy, "a new {k:?} does");
     };
     held_then_new(
@@ -224,6 +257,17 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     held_then_new(Err(Fail::Timeout), KeyCode::Enter, 30_000);
     a.reply(Ok("<prompt>Find it.</prompt>".into()));
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
+    // a pasted Tab moves the light no more than its line's end presses it, and one held down does
+    for (k, came, lit) in [
+        (KeyCode::Tab, Came::Alone, 1),
+        (KeyCode::Enter, Came::After, 0),
+        (KeyCode::Tab, Came::After, 0),
+        (KeyCode::Tab, Came::Alone, 1),
+        (KeyCode::Tab, Came::After, 2),
+    ] {
+        a.key_at(KeyEvent::from(k), 50_000, came);
+        assert_eq!((a.lit, a.quit), (lit, false), "{k:?} {came:?}");
+    }
 }
 
 /// Compose, a draft, then Enter, and the reply the fake claude gave.
@@ -407,7 +451,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -516,6 +560,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                         verb: "paste",
                         front: "vim".into(),
                         risk: None,
+                        text: Some("x".into()),
+                        lost: false,
                     },
                     back,
                     scroll: 0,
@@ -589,7 +635,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 8\n{j}\n");
+                let body = format!("cockpit-panel-state 9\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -682,7 +728,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -763,7 +809,7 @@ fn a_template_is_filled_in_for_another_project() {
     assert_eq!(a.view, View::Busy);
     key(&mut a, KeyCode::Esc);
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
@@ -772,7 +818,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -838,7 +884,7 @@ fn a_template_is_filled_in_for_another_project() {
     act(&mut a, Do::Edit);
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     act(&mut a, Do::Edit);
     assert!(
         matches!(a.view, View::Ask { what: Asked::Words, .. }) && a.draft == filled,
@@ -883,11 +929,8 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let list = |p: &mut App| {
         p.view = View::Compose;
-        act(p, Do::Templates);
-        let rows = &p.shelf.as_ref().unwrap().pick.rows;
-        rows.iter()
-            .map(|r| String::from_utf8_lossy(&r.key).into_owned())
-            .collect::<Vec<_>>()
+        act(p, Do::Saved);
+        listed(p)
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
         // the folder is a place, so the save asks nothing (#3109)
@@ -920,20 +963,21 @@ fn a_template_is_for_every_project_or_for_one() {
     let old = std::fs::read_to_string(t.join("plan.json")).unwrap().replace("plan", "old");
     std::fs::write(t.join("old.json"), old).unwrap();
     let mut q = pane(&b);
-    assert_eq!(list(&mut q), ["global old", "global plan"]);
+    assert_eq!(list(&mut q), ["old for every project", "plan for every project"]);
     typ(&mut q, "pla");
-    assert_eq!(q.shelf.as_ref().unwrap().pick.shown, [1], "the name is searched");
+    assert_eq!(listed(&mut q), ["plan for every project"], "the name is searched");
     ctrl(&mut q, 'u');
-    typ(&mut q, "glob");
-    assert!(q.shelf.as_ref().unwrap().pick.shown.is_empty(), "the mark is not");
+    typ(&mut q, "every");
+    assert!(listed(&mut q).is_empty(), "whom it is for is not");
     ctrl(&mut q, 'u');
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
+    let three = ["plan for only app", "old for every project", "plan for every project"];
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
-        assert_eq!(list(&mut p), ["project plan", "global old", "global plan"], "{at:?}");
+        assert_eq!(list(&mut p), three, "{at:?}");
         key(&mut p, KeyCode::Enter);
         let back = round(&mut p, "owner-fill");
         assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
@@ -941,7 +985,7 @@ fn a_template_is_for_every_project_or_for_one() {
     // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);
     list(&mut p);
-    ctrl(&mut p, 'e');
+    act(&mut p, Do::Rework);
     act(&mut p, Do::Name);
     key(&mut p, KeyCode::Tab);
     typ(&mut p, "edited");
@@ -950,20 +994,20 @@ fn a_template_is_for_every_project_or_for_one() {
     let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
-    assert_eq!(p.shelf.as_ref().unwrap().selected().unwrap().form.as_ref().unwrap().about, "edited");
+    let first = p.saved.as_ref().unwrap().selected().unwrap();
+    assert_eq!(first.form.as_ref().unwrap().about, "edited");
     // a list that opened before git answered takes the project's in once it has
     let mut p = pane(&lane);
     p.cap.repo = Repo::start(lane.to_str().unwrap(), "", Duration::from_secs(20));
     list(&mut p);
     p.cap.repo.get();
     p.poll();
-    let rows = &p.shelf.as_ref().unwrap().pick.rows;
-    assert!(rows.len() == 3 && rows[0].key == b"project plan" && !p.ticks());
+    assert_eq!((listed(&mut p), p.ticks()), (three.map(String::from).to_vec(), false));
     // git gave no repo for a folder that is in one: nothing is saved under a guess
     let mut p = pane(&lane);
     p.cap.repo = Repo::ready("");
-    assert_eq!(list(&mut p), ["global old", "global plan"]);
-    assert!(note(&p).unwrap().contains("only the global templates are listed"));
+    assert_eq!(list(&mut p), three[1..]);
+    assert!(screen(&p, 120).contains("only the ones for every project are here"));
     (p.view, p.reuse) = (View::Name, Some(edit(&template("t", "3"))));
     key(&mut p, KeyCode::Tab);
     key(&mut p, KeyCode::Tab);
@@ -999,11 +1043,6 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
-    let screen = |a: &App, w: u16| {
-        let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
-        t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
-        t.backend().to_string()
-    };
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
     act(&mut b, Do::Earlier);
     let own = screen(&b, 120);

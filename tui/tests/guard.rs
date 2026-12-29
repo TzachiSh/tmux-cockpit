@@ -5,11 +5,10 @@
 //! `COCKPIT_TEST_TMUX_GUARD` lifts.
 mod fake;
 
+use fake::RUNNER;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-const RUNNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/claude-guard/runner");
 
 /// What the row below holds of a run: `switch` is COCKPIT_TEST_CLAUDE_GUARD,
 /// `dir` the folder the runner says it made, `path` the PATH. Unset or 0, the

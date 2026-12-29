@@ -45,11 +45,15 @@ file and the answer to a private temp file for the paste.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
-  writes only once 0.75 s went by without one, so one you hold presses nothing.
+  writes only once 0.75 s went by without one, so one you hold presses nothing. Where no box takes
+  text, a line end or a letter that comes this close to another key presses nothing, a `Tab` or an
+  arrow with it moves nothing, and a note says so. Over a slow link, keys you typed fast can come like
+  that too: wait a second and try again. A paste of only a `Tab` and a line end that arrives in two
+  parts looks like your own `Tab` and `Enter`, and still presses.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
-  - "Templates" lists your [saved prompts with places](#templates) and says how many there are, once they are counted.
+  - "Saved prompts" lists your [templates](#templates), prompts with places, and says how many there are, once they are counted.
   - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
   - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
@@ -60,9 +64,11 @@ file and the answer to a private temp file for the paste.
   no call: `Tab` lights it, and `Esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
   row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
-  else: type it", and "You decide, and say what you assumed". A digit answers at once, and
-  `Enter` answers the lit row. The line under the rows says what the lit one does and
-  costs. In tablet mode the first tap on a row that pays only lights it. A write
+  else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
+  row, and a digit its own row at once. The line under the rows says what the lit one does
+  and costs, so a digit of a row that pays only lights it while that line says another
+  cost, and the second press answers. "You decide" is also for the questions of a batch
+  still to come, and its row says so. In tablet mode the first tap on a row that pays only lights it. A write
   asks rather than guesses what only you know, with 2 options a question, and
   may ask up to 3 independent questions at once: you answer them one by one, and they go
   back together. A
@@ -313,36 +319,39 @@ is still in it.
 
 A template is a prompt with named places, for the values that differ between
 projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
-pick them yourself, with no model. `^E` on a saved one [changes it](#changing-a-saved-template).
+pick them yourself, with no model. "Change" on a saved one [changes it](#changing-a-saved-template).
 
 A project is what it is in the [History](#the-history-of-written-prompts). When it is not known,
 because git has not answered yet, failed or was too slow, or the pane may run on another machine,
 a template can't be saved for it alone, and the panel says why.
 
-**"Templates" under the box** lists the templates of the project the pane is in, then
-those for every project, each part by name. A row starts with its mark, `project` or
-`global`, and has what the template is for and its number of places. Letters filter by
-a template's name and any text of it, not by its mark. When the project is not known, only the global
-ones are listed and the panel says so. When git answers after the list opened, the
-project's join it.
+**"Saved prompts" under the box** lists the templates of the project the pane is in, then
+those for every project, each part by name. A row has the name, how many places it has, whom it is for
+and what it is about. In a narrow window it keeps the first columns that fit. When the project is
+not known, only those for every project are listed and the list says why. When git answers after the
+list opened, the project's join it. The words in the box stay while you look.
 
-A project's template and a global one may have the same name. Both are listed, and each
-key acts on the row you chose, never on the other one.
+A project's template and one for every project may have the same name. Both are listed, and each
+button acts on the row you chose, never on the other one.
 
-- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
-  [opens on its text](#a-template-with-no-places).
-- `Tab` reads it whole: the text, then each place's question and default.
-- `^E` [changes it](#changing-a-saved-template).
-- `^X` asks, and a second `^X` deletes the template. One that changed since it was
-  listed is kept, and the list is read again.
+- Letters go in "Find" and leave the templates that hold them in their name or any text. A pasted line goes
+  in "Find" too and presses nothing.
+- `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for that row.
+  `Tab` lights the next one, and `Enter` does the lit one.
+- "Fill it in" opens [its questions](#filling-in-a-template) for the pane the panel is on. One with no
+  places [opens on its text](#a-template-with-no-places), with "Open it".
+- "Change" opens [its places](#changing-a-saved-template).
+- "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
+  scroll it. One that changed since it was listed is
+  kept, and the list is read again.
 - A file that cannot be read is listed as `cannot be read` and says why: broken
-  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
-  it too, but never a link, a folder, a file over the size limit, one that is not
+  JSON, a field the panel does not know, or more than 100 places. It has "Delete" alone, which shows
+  what the file holds, and the line under the button names the file. "Delete" can delete it, but never a link, a folder, a file over the size limit, one that is not
   UTF-8 text or one you may not read.
 
 ### Changing a saved template
 
-`^E` opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
+"Change" opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
 called. It shows the text and each place, with what the place starts with.
 
 - "Correct it" opens the picked place: its name, its question and what it starts with.
@@ -1157,9 +1166,8 @@ columns the armed Answer's `esc` hint or the title's pane id is cut, and under 7
 rows Explain's heading leaves no body row. Tablet mode has its own floor,
 28x12: its buttons take rows of their own, and it is the smallest size where
 every view keeps its heading, 2 or more body rows, its note and every button
-uncut beside them. A Confirm that carries line warnings, and a view
-with a long note, keep 1 body row there and scroll it. Under 12 rows, Result (heading, line warning, two rows of
-buttons) and Confirm (the big pair) at 28 columns fall short; 40x12, a phone in
+uncut beside them. A view with a long note keeps 1 body row there and scrolls it. Under 12 rows, a result (heading, line warning, two rows of
+buttons) and a question with a long text at 28 columns fall short; 40x12, a phone in
 portrait, is at the floor. "Big buttons for touch" refuses to flip into tablet mode
 under 28x12 (a warn note says so), since the card would leave only `esc`,
 which closes the panel. Back to pc is always allowed. A panel that
@@ -1252,7 +1260,7 @@ In tablet mode:
   not act on it, such as the arrows, `esc` and what is typed. Any other key does, so a new
   screen has this rule without a line of its own.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
-  tiles, the options, the steps, each button, Confirm's yes and no. A tap runs
+  tiles, the options, the steps, each button. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
@@ -1285,28 +1293,28 @@ In tablet mode:
     paste and the reopen fit inside a slow double tap, and the reopened Steps
     put "Put in pane" back under the same finger. The state file is unchanged.
 
-At 40x20, a phone in portrait, a send:
+At 40x20, a phone in portrait, a send of two lines:
 
 ```
- panel · t:1 · work ────────────────────
-╭─────────────────╮ ╭──────────────────╮
-│    yes, send    │ │        no        │
-╰─────────────────╯ ╰──────────────────╯
-send this to t:1 · work (bash) and press
-Enter?
+── Send it ── to bash? ─────────────────
 
   rm -rf target
+  make
 
 
 
 
 
 
+Send 2 lines to bash? It runs each line
+at once.
 
+╭───────────────╮   ╭─────────────────╮
+│ ▸ No, go back │   │  Yes, run them  │
+╰───────────────╯   ╰─────────────────╯
 
-
-
-[ keys ]
+Nothing is sent.
+[ keys ] [ back ]
 ────────────────────────────────────────
 ```
 
@@ -1353,7 +1361,7 @@ pane brings it back, for a day.
 - **Kept with the work:** your words, with the cursor at its end, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
-  agent, and the model the call went to and why. With no model picked, the option as it is now
+  agent, and the model the call went to. With no model picked, the option as it is now
   replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
@@ -1427,7 +1435,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
+It is version 9 of the panel's state file: a `cockpit-panel-state 9` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
