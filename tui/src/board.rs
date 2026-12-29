@@ -5442,17 +5442,15 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
 pub fn run(o: &Opts) -> Option<Exit> {
     // #2876: the board's start, until its first rows are drawn
     let mut unpainted = Some(Instant::now());
-    // crossterm caches a failed event-reader init forever: probe before init, or
-    // a run with no controlling terminal paints a TUI that ignores every key.
-    if let Err(e) = event::poll(Duration::ZERO) {
-        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
-        std::process::exit(1);
-    }
     // the SIGHUP arm usually wins; this covers a hangup that brings no signal
-    crate::backend::exit_on_hangup(|| {
+    let opened = crate::backend::open_input(|| {
         crate::push::cleanup();
         crate::data::agents::kill_lookup();
     });
+    if let Err(e) = opened {
+        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
+        std::process::exit(1);
+    }
     // the lookup runs behind the fetch here; dropped at quit, it kills a call still running
     let _agents = crate::data::agents::Background::start();
     let th = Theme::load();

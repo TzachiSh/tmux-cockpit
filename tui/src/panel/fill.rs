@@ -8,6 +8,7 @@ use crate::board::read_small;
 use serde_json::{Value, json};
 use std::path::Path;
 
+#[derive(Clone)]
 pub struct Fill {
     form: Form,
     /// The template, and its file as it was opened.

@@ -13,14 +13,13 @@ use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -892,14 +891,16 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
                     _ => "your follow-up question".into(),
                 },
-                InputKind::Change => format!("Claude writes the text again. One paid call to {}.", app.asks()),
+                InputKind::Change => String::new(),
             };
-            b.head.extend(many(&title, w, "", label));
+            if !title.is_empty() {
+                b.head.extend(many(&title, w, "", label));
+            }
             b.head.push(plain(""));
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
-            b.footer = pills(&[(g.key_enter, "send"), ("F1", "keys"), ("esc", "back")]);
+            b.footer = pills(&[("Enter", "press"), ("F1", "keys"), ("esc", "back, words are kept")]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1517,13 +1518,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             quit,
         ],
         View::Input { back, .. } => vec![
-            s(ret, "send"),
+            s(ret, "press the button"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
             s("Del", "delete the char after"),
             s("F1", "this help"),
-            s("esc", &format!("back to {}", named(Some(back)))),
+            s("esc", &format!("back to {}, your words stay in the box", named(Some(back)))),
             s("^C", "close the panel"),
         ],
         View::Result { .. } => vec![
@@ -2090,22 +2091,21 @@ impl Pace {
 /// The panel's event loop. True: it left with an action, which cockpit-panel has.
 pub fn run(app: &mut App) -> bool {
     if app.reopened {
-        // before the probe: its first poll already reads the tty into crossterm's queue
+        // before the first look, which already reads the tty into crossterm's queue
         crate::backend::flush_input();
     }
-    // crossterm caches a failed event-reader init forever: probe before init.
-    if let Err(e) = event::poll(Duration::ZERO) {
-        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
-        std::process::exit(1);
-    }
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
-    crate::backend::exit_on_hangup(|| {
+    let opened = crate::backend::open_input(|| {
         let _ = crate::backend::mouse(false);
         // #2900: the draft the loop holds in memory, in one bounded write
         if let Some(Err(e)) = super::action::keep_once() {
             crate::data::log(&format!("the draft could not be kept at the hangup, so it is lost: {e}"));
         }
     });
+    if let Err(e) = opened {
+        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
+        std::process::exit(1);
+    }
     let th = Theme::load();
     // SAFETY: on_stop only stores an atomic and raises a signal.
     unsafe {
@@ -2152,8 +2152,7 @@ pub fn run(app: &mut App) -> bool {
             app.pane_closed();
         }
         // held in memory as it is after each event, written only by a hangup or the exit
-        let work = super::action::work(app);
-        super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
+        super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
         app.unhid_held();
         if app.leaves() {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
