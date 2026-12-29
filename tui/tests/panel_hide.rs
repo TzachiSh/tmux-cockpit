@@ -10,6 +10,7 @@ use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
+use cockpit_tui::panel::saved::{Item, Key};
 use cockpit_tui::panel::template::{Id, Owner};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
@@ -77,6 +78,27 @@ fn global(name: &str) -> Id {
         owner: Owner::Every,
         name: name.into(),
     }
+}
+
+/// The titles of the templates in the Saved prompts list, by its own keys, and the first row picked again.
+fn listed(a: &mut App) -> Vec<String> {
+    let l = a.saved.as_mut().unwrap();
+    let mut all = vec![];
+    l.moved(KeyCode::Home, 1);
+    while let Some(Key::Template(id)) = l.selected().map(Item::key)
+        && all.last() != Some(&id.title())
+    {
+        all.push(id.title());
+        l.moved(KeyCode::Down, 1);
+    }
+    l.moved(KeyCode::Home, 1);
+    all
+}
+
+fn screen(a: &App, w: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
+    t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
+    t.backend().to_string()
 }
 
 /// The body a panel that ends at `NOW` keeps, as `act.state` in a fresh directory; the
@@ -734,7 +756,7 @@ fn a_template_is_filled_in_for_another_project() {
     assert_eq!(a.view, View::Busy);
     key(&mut a, KeyCode::Esc);
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
@@ -801,7 +823,7 @@ fn a_template_is_filled_in_for_another_project() {
     act(&mut a, Do::Edit);
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Do::Templates);
+    open(&mut a, Do::Saved);
     act(&mut a, Do::Edit);
     assert!(
         note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
@@ -846,11 +868,8 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let list = |p: &mut App| {
         p.view = View::Compose;
-        act(p, Do::Templates);
-        let rows = &p.shelf.as_ref().unwrap().pick.rows;
-        rows.iter()
-            .map(|r| String::from_utf8_lossy(&r.key).into_owned())
-            .collect::<Vec<_>>()
+        act(p, Do::Saved);
+        listed(p)
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
         // the folder is a place, so the save asks nothing (#3109)
@@ -883,20 +902,21 @@ fn a_template_is_for_every_project_or_for_one() {
     let old = std::fs::read_to_string(t.join("plan.json")).unwrap().replace("plan", "old");
     std::fs::write(t.join("old.json"), old).unwrap();
     let mut q = pane(&b);
-    assert_eq!(list(&mut q), ["global old", "global plan"]);
+    assert_eq!(list(&mut q), ["old for every project", "plan for every project"]);
     typ(&mut q, "pla");
-    assert_eq!(q.shelf.as_ref().unwrap().pick.shown, [1], "the name is searched");
+    assert_eq!(listed(&mut q), ["plan for every project"], "the name is searched");
     ctrl(&mut q, 'u');
-    typ(&mut q, "glob");
-    assert!(q.shelf.as_ref().unwrap().pick.shown.is_empty(), "the mark is not");
+    typ(&mut q, "every");
+    assert!(listed(&mut q).is_empty(), "whom it is for is not");
     ctrl(&mut q, 'u');
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
+    let three = ["plan for only app", "old for every project", "plan for every project"];
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
-        assert_eq!(list(&mut p), ["project plan", "global old", "global plan"], "{at:?}");
+        assert_eq!(list(&mut p), three, "{at:?}");
         key(&mut p, KeyCode::Enter);
         let back = round(&mut p, "owner-fill");
         assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
@@ -904,7 +924,7 @@ fn a_template_is_for_every_project_or_for_one() {
     // an edit that came back saves over the one it was opened on
     let mut p = pane(&a);
     list(&mut p);
-    ctrl(&mut p, 'e');
+    act(&mut p, Do::Rework);
     act(&mut p, Do::Name);
     key(&mut p, KeyCode::Tab);
     typ(&mut p, "edited");
@@ -913,20 +933,22 @@ fn a_template_is_for_every_project_or_for_one() {
     let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
-    assert_eq!(p.shelf.as_ref().unwrap().selected().unwrap().form.as_ref().unwrap().about, "edited");
+    let Some(Item::Template(first)) = p.saved.as_ref().unwrap().selected() else {
+        panic!("no template is picked")
+    };
+    assert_eq!(first.form.as_ref().unwrap().about, "edited");
     // a list that opened before git answered takes the project's in once it has
     let mut p = pane(&lane);
     p.cap.repo = Repo::start(lane.to_str().unwrap(), "", Duration::from_secs(20));
     list(&mut p);
     p.cap.repo.get();
     p.poll();
-    let rows = &p.shelf.as_ref().unwrap().pick.rows;
-    assert!(rows.len() == 3 && rows[0].key == b"project plan" && !p.ticks());
+    assert_eq!((listed(&mut p), p.ticks()), (three.map(String::from).to_vec(), false));
     // git gave no repo for a folder that is in one: nothing is saved under a guess
     let mut p = pane(&lane);
     p.cap.repo = Repo::ready("");
-    assert_eq!(list(&mut p), ["global old", "global plan"]);
-    assert!(note(&p).unwrap().contains("only the global templates are listed"));
+    assert_eq!(list(&mut p), three[1..]);
+    assert!(screen(&p, 120).contains("only the ones for every project are here"));
     (p.view, p.reuse) = (View::Name, Some(edit(&template("t", "3"))));
     key(&mut p, KeyCode::Tab);
     key(&mut p, KeyCode::Tab);
@@ -941,11 +963,10 @@ fn a_template_is_for_every_project_or_for_one() {
     }
 }
 
-/// #3029: a prompt written in one project shows under see all in another, with its project and its
-/// window, and the filter finds it by the window. An entry from before the window was kept still
-/// lists, with its project alone, and opens.
+/// #3029: a prompt written in one project is in the list in another, with its project, and the search
+/// finds it by its window. An entry from before the window was kept still lists, and opens.
 #[test]
-fn a_prompt_of_another_project_shows_its_window_under_see_all() {
+fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
     let d = dir("window");
     std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut a = app("bash");
@@ -962,28 +983,20 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
-    let screen = |a: &App, w: u16| {
-        let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
-        t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
-        t.backend().to_string()
-    };
+    act(&mut b, Do::Saved);
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
-    act(&mut b, Do::Earlier);
-    let own = screen(&b, 120);
-    assert!(own.contains("see all") && !own.contains("the new one"), "{own}");
-    ctrl(&mut b, 'e');
-    assert!(screen(&b, 120).contains("this project"));
     for w in [120, 44] {
         let all = screen(&b, w);
-        assert!(row(&all, "the new one").contains("proj · work"), "{all}");
-        let old = row(&all, "the old one");
-        assert!(old.contains("proj") && !old.contains("proj ·"), "{all}");
+        assert!(row(&all, "the new one").contains("proj") && row(&all, "the old one").contains("proj"), "{all}");
     }
+    // only the entry that kept its window is found by it, and "What you asked" names both
     typ(&mut b, "work");
-    key(&mut b, KeyCode::Tab);
+    let found = screen(&b, 120);
+    assert!(found.contains("the new one") && !found.contains("the old one"), "{found}");
+    act(&mut b, Do::Asked);
     let whole = screen(&b, 120);
-    assert!(whole.contains("proj · work · ") && whole.contains("the new one"), "{whole}");
-    key(&mut b, KeyCode::Tab);
+    assert!(whole.contains("proj, work, ") && whole.contains("the new one"), "{whole}");
+    key(&mut b, KeyCode::Esc);
     ctrl(&mut b, 'u');
     key(&mut b, KeyCode::Down);
     key(&mut b, KeyCode::Enter);
@@ -992,4 +1005,7 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
         "{:?}",
         b.view
     );
+    // its way back is the list
+    key(&mut b, KeyCode::Esc);
+    assert_eq!(b.view, View::Saved);
 }

@@ -238,7 +238,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A failed call leaves the draft unsent, and the words in the box are kept until a text made from them goes to the pane | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
 | lost work | A draft typed and never sent is lost only on a second key, on an answer and on a result that came back, and the next panel has it when another text goes to the pane | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes the newest entries or the one just written | `a_prune_keeps_the_newest_and_its_own` | tui/src/panel/history.rs |
-| lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
+| lost work | A delete in the saved prompts asks with the no lit, and takes only the one it named | `a_delete_in_the_saved_prompts_asks_and_takes_only_what_it_named` | tui/src/panel/saved.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
 | lost work | A changed template comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
 | lost work | A draft, an answer with its conversation and a changed template are kept whatever view is on top, each way a panel ends, and a line sent from a box is back in it when its call has no answer | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
@@ -272,8 +272,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
-| panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
-| panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
+| panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |
+| panel | `a_prompt_of_another_project_is_listed_and_found_by_its_window` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |

@@ -1,5 +1,5 @@
 //! What the panel takes for one project: a repo with all its worktrees, by the common git folder
-//! they share, else a folder. The History sorts by it (#2921), and a template can be for one
+//! they share, else a folder. The Saved prompts list sorts by it (#2921), and a template can be for one
 //! project only (#3030).
 use crate::pick::clean;
 use std::path::Path;

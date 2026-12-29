@@ -49,8 +49,8 @@ file and the answer to a private temp file for the paste.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
-  - "Templates" lists your [saved prompts with places](#templates) and says how many there are, once they are counted.
-  - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
+  - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
+    before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
@@ -196,44 +196,54 @@ terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
 A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
-## The history of written prompts
+## Saved prompts
+
+"Saved prompts" under the box opens one list. "Templates" has the [prompts with
+places](#templates) you saved, those of this project first, each part by name. "Earlier prompts" has
+[what the panel wrote](#earlier-prompts) here and in your other projects, this project's first, the
+newest on top. The words in the box stay while you look.
+
+A template's row has its name, how many places it has, whom it is for and what it is about. An
+earlier prompt's row has its age, its project and its first line, with the kind before the text
+when it is not a prompt. In a narrow window the row keeps the first columns that fit.
+
+- Letters go in "Find" and leave the rows that hold them: in a template's name or any text of it, in an
+  entry's request, questions, answers and text, or in the name of its project or its window. A pasted line
+  goes in "Find" too and presses nothing.
+- `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for
+  that row. `Tab` lights the next one, and `Enter` does the lit one.
+- "Fill it in" opens the template [with its questions](#filling-in-a-template). One with no places
+  [opens on its text](#a-template-with-no-places), with "Open it".
+- "Change" opens [the template's places](#changing-a-saved-template).
+- "Open it" shows an earlier prompt as when it was written, so its buttons put, send, copy and edit it.
+  `Esc` goes back to the list. An insert or a send goes to the pane the panel was opened on, also for an
+  entry of another project.
+- "What you asked" opens an entry whole: its project and window, the request, each question with your
+  answer, and the text.
+- "Delete" shows the text and asks, with "No, go back" lit. A template that changed since it was
+  listed is kept, and the list is read again. If another panel deleted it in between, the panel says so.
+- One that cannot be read is listed as `cannot be read` and says why. An entry like that is among this
+  project's. It can be deleted, but a template never when it is a link, a folder, a file over the size
+  limit, one that is not UTF-8 text or one you may not read.
+
+When you put or send an earlier prompt, the words in the box are
+[kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
+changed nothing. Editing it can lose words in the box. The first `Enter` then says so, and `Enter`
+again goes on. Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A
+text that this panel wrote from those very words does not ask. A filled [template](#templates) that
+"Edit it here" put in the box counts as your words when you typed an answer in it.
+
+A project is a repo with all its worktrees. Where the pane or the entry has none, or git did not
+answer in time, it is the folder. While this pane's project is not known, the list has only the templates for
+every project and says why. When git answers after the list opened, the project's join it.
+
+### Earlier prompts
 
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
 a message, a corrected text, the prompt an Explain or an ask offers for the
 agent, and a [template you filled in](#filling-in-a-template). It is kept once it
 is on screen, also when you only read it and close the panel. The text of a template is kept when
 a button uses it. An Explain's or an ask's answer itself is not kept.
-
-**"Earlier prompts" under the box** lists them. This project's entries come first, newest first,
-and `^E` switches between `see all`, which adds the other projects', and
-`this project`. A project is a repo with all its worktrees. Where the pane or the
-entry has none, or git did not answer in time, it is the folder.
-
-A row ends with the entry's project. Under `see all` it ends with the project and
-the name the window had when the panel opened on it, as in `shop · api`. Both
-names together take at most two fifths of the row, and longer ones are cut. A panel
-that came back reads the window's name again. An
-entry written before the panel kept the window's name shows its project alone.
-
-- Letters filter: an entry stays when its request, a question, an answer, its
-  text, its project's name or its window's name holds what you typed.
-- `Tab` reads the whole entry under its project and window: the request, each
-  question with your answer, and the text. On a wide screen the list shows its
-  first lines beside it.
-- `Enter` opens it as when it was written, so its buttons put, send,
-  copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
-  pane the panel was opened on, also for an entry of another project.
-- When you put or send it, the words in the box are
-  [kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
-  changed nothing.
-- Editing it can lose words in the box. The first `Enter` then says so, and `Enter` again goes on.
-  Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
-  that this panel wrote from those very words does not ask. A filled [template](#templates) that
-  "Edit it here" put in the box counts as your words when you typed an answer in it.
-- `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
-  deleted it in between, the panel says so.
-- An entry that cannot be read is listed as `cannot be read`, in every project,
-  and says why beside the list and on `Enter`. It can be deleted.
 
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
@@ -242,7 +252,7 @@ to the model, never the file. The screen is not in the file.
 The entries are in `$XDG_STATE_HOME/tmux-cockpit/panel/history`, or
 `~/.local/state/tmux-cockpit/panel/history` when that variable is unset. The
 folder is private to your user (mode 0700, each file 0600). To delete one entry,
-use `^X` in the History or delete its file. To delete them all:
+use "Delete" in the list or delete its file. To delete them all:
 
 ```sh
 rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/tmux-cockpit/panel/history"
@@ -286,36 +296,18 @@ is still in it.
 
 A template is a prompt with named places, for the values that differ between
 projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
-pick them yourself, with no model. `^E` on a saved one [changes it](#changing-a-saved-template).
+pick them yourself, with no model. "Change" on a saved one [changes it](#changing-a-saved-template).
 
-A project is what it is in the [History](#the-history-of-written-prompts). When it is not known,
+A project is what it is in the [list](#saved-prompts). When it is not known,
 because git has not answered yet, failed or was too slow, or the pane may run on another machine,
 a template can't be saved for it alone, and the panel says why.
 
-**"Templates" under the box** lists the templates of the project the pane is in, then
-those for every project, each part by name. A row starts with its mark, `project` or
-`global`, and has what the template is for and its number of places. Letters filter by
-a template's name and any text of it, not by its mark. When the project is not known, only the global
-ones are listed and the panel says so. When git answers after the list opened, the
-project's join it.
-
-A project's template and a global one may have the same name. Both are listed, and each
-key acts on the row you chose, never on the other one.
-
-- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
-  [opens on its text](#a-template-with-no-places).
-- `Tab` reads it whole: the text, then each place's question and default.
-- `^E` [changes it](#changing-a-saved-template).
-- `^X` asks, and a second `^X` deletes the template. One that changed since it was
-  listed is kept, and the list is read again.
-- A file that cannot be read is listed as `cannot be read` and says why: broken
-  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
-  it too, but never a link, a folder, a file over the size limit, one that is not
-  UTF-8 text or one you may not read.
+A project's template and one for every project may have the same name. Both are listed, and each
+button acts on the row you chose, never on the other one.
 
 ### Changing a saved template
 
-`^E` opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
+"Change" opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
 called. It shows the text and each place, with what the place starts with.
 
 - "Correct it" opens the picked place: its name, its question and what it starts with.
@@ -340,7 +332,7 @@ tmux buffer gets it as text you can read: each place's name, question and defaul
 
 ### Reuse it
 
-"Reuse it" on a written text, or on one opened from the History, and "Make reusable" on a
+"Reuse it" on a written text, or on an [earlier one](#earlier-prompts), and "Make reusable" on a
 [template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
 says before that what goes out and to which model: the one you picked in Compose, else
@@ -369,8 +361,8 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - When there is a template of that name already, "Keep both" saves the new one with a number after
   the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
   changed meanwhile, nothing is saved and the panel asks again.
-- The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
-  History. With no places, or when the History does not hold your text, the panel goes back to it.
+- The new template then [opens to fill in](#filling-in-a-template), and your text stays among
+  the earlier prompts. With no places, or when it is not among them, the panel goes back to it.
 - "Add a place" is for words [you pick yourself](#a-place-by-hand).
 - `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
   off, nothing is changed and `Enter` tries again.
@@ -382,7 +374,7 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or un
 
 ### A place by hand
 
-"Add a place" is on the changes, and in More on a written text, one opened from the History and a
+"Add a place" is on the changes, and in More on a written text, an earlier one and a
 template with no places. From More it starts with no changes, and no model is called.
 
 - The arrows move by word, and `Shift` with an arrow takes more words. In tablet mode you tap the
@@ -407,7 +399,7 @@ It gives the same text every time, so it opens on that text. No model is called.
   name, what it is for and whom. Its folder, project and branch are sent only when the text holds
   the ones of this window, as the file does not say where it was written.
 - "Delete" asks under the text, with "No, go back" lit. One that was changed meanwhile is kept.
-- Its text is in its file, so using it adds no entry to the History.
+- Its text is in its file, so using it adds no earlier prompt.
 
 ### Filling in a template
 
@@ -428,7 +420,7 @@ The text changes with each letter, and what you see is what goes out. No model i
   After "Send now" or a row of More, press that one again, as `Enter` in the box puts the text in the pane.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
+- A button that uses the text also keeps it among the [earlier prompts](#earlier-prompts), with
   each question and its answer as typed, a password too. The same answers add no second entry. When
   "Edit it here" puts the text in Compose, a write or a spelling fix sends it to the model as it is.
 - Answers you typed are kept when the panel closes, as a template's changes are. `Esc` asks
@@ -1338,8 +1330,8 @@ pane brings it back, for a day.
   replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
-  for its key. A result the panel wrote and a list of steps are not kept here: they are in the
-  [History](#the-history-of-written-prompts). The first view gets the 800 ms tap guard of a steps resume,
+  for its key. A result the panel wrote and a list of steps are not kept here: they are among the
+  [earlier prompts](#earlier-prompts). The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc in the box, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep the words in the box, the text of a one-line box
@@ -1412,7 +1404,7 @@ It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
-keys are there only when they say something: `kept`, when the History has the text of the run; `reuse`, the
+keys are there only when they say something: `kept`, when the text of the run is among the earlier prompts; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
