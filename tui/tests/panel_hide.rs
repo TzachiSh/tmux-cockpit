@@ -216,7 +216,11 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
         a.key_at(KeyEvent::from(k), at + 2201, false);
         assert_eq!(a.view, View::Busy, "a new {k:?} does");
     };
-    held_then_new(Ok("<question>Where?</question><option>src</option>".into()), KeyCode::Char('1'), 20_000);
+    held_then_new(
+        Ok("<question>Where?</question><option>src</option>".into()),
+        KeyCode::Char('1'),
+        20_000,
+    );
     held_then_new(Err(Fail::Timeout), KeyCode::Enter, 30_000);
     a.reply(Ok("<prompt>Find it.</prompt>".into()));
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
