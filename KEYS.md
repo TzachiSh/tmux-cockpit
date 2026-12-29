@@ -31,9 +31,8 @@ Shift-free path: the `Move window to a session…` and `Reload config` rows of `
 
 ## The menu, `prefix a`
 
-The same menu opens from `≡` at the top left of the border, and from a
-right-click on `‹` or `›`. A row is there only when nothing on screen does its
-job: Browse folder and Switch branch appear when the border has no room for
+The same menu opens from `≡` at the top left of the border. A row is there
+only when nothing on screen does its job: Browse folder and Switch branch appear when the border has no room for
 the path or the branch, and the two splits are left out on a touch client.
 
 | row | letter |
