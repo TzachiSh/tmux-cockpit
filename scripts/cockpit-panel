@@ -344,7 +344,7 @@ act() {
     [ "$target" = "$PANE" ] || bad=1
     if [ -n "$bad" ]; then
         log "ignored action line [$verb $target $rest]"
-        rm -f -- "$f"          # not the panel's own, so its text is nobody's words
+        rm -f -- "$f" "$f.text"          # not the panel's own, so its text is nobody's words
         return 1
     fi
     if [ "$verb" = copy ]; then
