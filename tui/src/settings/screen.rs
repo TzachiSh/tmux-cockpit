@@ -229,6 +229,11 @@ enum Do {
     Repair,
 }
 
+/// The safe answer of a question.
+fn no() -> Button<Act> {
+    button(Act::Back, "No, go back", "Nothing changes.".into())
+}
+
 fn cancel() -> Button<Act> {
     button(Act::Back, "Cancel", "Nothing changes.".into())
 }
@@ -563,14 +568,14 @@ impl Screen {
             (View::Repair(p), ..) => {
                 let (name, line) = p.fix.button();
                 all.push(button(Act::Make(Do::Repair), name, line.into()));
-                all.push(cancel());
+                all.push(no());
             }
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
                 let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
                 all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
-                all.push(button(Act::Back, "No, go back", "Nothing changes.".into()));
+                all.push(no());
             }
             (View::More, ..) => {
                 all.push(button(
@@ -610,7 +615,11 @@ impl Screen {
                     "Leave it out",
                     "The list of the other changes comes next.".into(),
                 ));
-                all.push(cancel());
+                all.push(button(
+                    Act::Back,
+                    "Import nothing",
+                    "The import ends here, and nothing changes.".into(),
+                ));
             }
             (View::Changes(offer), ..) => {
                 let n = offer.changes.len();
@@ -619,7 +628,7 @@ impl Screen {
                     let make = Act::Make(Do::Import(offer.changes.clone()));
                     all.push(button(make, "Import them", format!("Changes {n} setting{s} at once.")));
                 }
-                all.push(cancel());
+                all.push(if n > 0 { no() } else { cancel() });
             }
             _ => all.push(cancel()),
         }
