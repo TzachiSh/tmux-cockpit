@@ -294,7 +294,7 @@ command. Ctrl and Alt chords are not letters.
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
 | `↵` | print the selected row's key, exit 0 |
-| click | select the row under the pointer, and `↵` chooses |
+| click | on a row: select it, and `↵` chooses. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
 | `F1` | the keys, and any key but a scroll key closes it |
 | `esc` `^C` | close |
@@ -308,7 +308,11 @@ written the exit is 2. At the narrowest popup the key line keeps `Enter choose` 
 `esc close`.
 
 Mouse capture is on for the picker, unlike the board: a list you click is the
-point of it.
+point of it. In each list, the settings, the viewer and the info popup a click on a hint of the key line, such as
+`esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that just
+changed take no click for 300 ms, so the second half of a double click never answers the question that the first
+half brought up. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a click is looked up
+only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else

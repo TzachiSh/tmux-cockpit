@@ -7,7 +7,7 @@ use super::claude::{self, Part, Preview};
 use super::saved::{self, Undo, Values};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
-use crate::chrome;
+use crate::chrome::{self, Hit};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
@@ -1478,7 +1478,7 @@ impl Screen {
         is_cut
     }
 
-    fn render(&self, f: &mut Frame, th: &Theme) {
+    fn render(&self, f: &mut Frame, th: &Theme) -> chrome::Drawn {
         let area = f.area();
         let lit = self.buttons().get(self.lit()).map(|b| b.name.to_lowercase());
         let mut hints = vec![];
@@ -1500,8 +1500,7 @@ impl Screen {
         };
         // the card for a small window and the help take the whole area
         if pick::too_small(area) || self.pick.help.is_some() {
-            pick::render_with(f, area, &self.pick, th, &look);
-            return;
+            return pick::render_with(f, area, &self.pick, th, &look);
         }
         let w = self.frame(area).cols();
         let at = self.frame(area);
@@ -1525,8 +1524,9 @@ impl Screen {
             View::Repair(p) => (p.part.name.clone(), "what would change"),
             _ => (self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()), ""),
         };
+        let mut drawn;
         if matches!(self.view, View::List) {
-            pick::render_with(f, area, &self.pick, th, &look);
+            drawn = pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
             let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
             let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
@@ -1553,22 +1553,29 @@ impl Screen {
             let mut lines = cut(th, info, self.top, room);
             if !main.is_empty() {
                 lines.push(Line::default());
-                lines.extend(main);
             }
+            let (first, words) = (lines.len(), main.len());
+            lines.extend(main);
             lines.extend(said);
             let shell = chrome::Shell {
                 title: Some((&name, fact)),
                 hints,
                 count: String::new(),
             };
-            shell.draw(f, area, th);
+            drawn = shell.draw(f, area, th);
             let body = Rect {
                 height: at.body.height.saturating_sub(feet.len() as u16),
                 ..at.body
             };
             f.render_widget(Paragraph::new(lines), body);
+            if matches!(self.view, View::Words(..)) {
+                for (i, row) in body.rows().skip(first).take(words).enumerate() {
+                    drawn.add(row, Hit::Row(i));
+                }
+            }
         }
         f.render_widget(Paragraph::new(feet), feet_at);
+        drawn
     }
 
     /// Whether the key closes the screen.
@@ -1621,8 +1628,12 @@ impl Screen {
         false
     }
 
-    /// Whether the tap closes the screen.
-    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64) -> bool {
+    /// Whether the tap closes the screen. `drawn` is what the last frame showed.
+    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64, drawn: &chrome::Drawn) -> bool {
+        let on = drawn.at(&m);
+        if let Some(Hit::Key(k)) = on {
+            return self.wait.takes_tap() && self.key(th, k, area);
+        }
         let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
         // no key has to be there in tablet mode: the help and the small card close with a tap too
         if pick::too_small(area) {
@@ -1663,16 +1674,10 @@ impl Screen {
             }
         }
         if matches!(self.view, View::List) {
-            self.list_mouse(m, area);
+            self.list_mouse(m, area, on);
         } else if tap {
-            // the words are the page's last lines over the buttons
-            let (_, main) = self.page(th, self.frame(area).cols());
-            let (n, room) = self.page_room(th, area);
-            let first = self.frame(area).body.y + n.min(room) as u16 + 1;
-            if let View::Words(_, at) = &mut self.view
-                && (first..first + main.len() as u16).contains(&m.row)
-            {
-                *at = usize::from(m.row - first);
+            if let (View::Words(_, at), Some(Hit::Row(i))) = (&mut self.view, on) {
+                *at = i;
             }
         } else if let Some(c) = match m.kind {
             MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
@@ -1684,16 +1689,16 @@ impl Screen {
         false
     }
 
-    fn list_mouse(&mut self, m: MouseEvent, area: Rect) {
+    fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
         let was = self.pick.sel;
-        let rows = pick::geo(area, &self.pick).list;
-        self.pick.mouse(m, area);
-        let tapped = matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && rows.contains((m.column, m.row).into());
-        // below the last row there is none to tap
-        let on_row = self.pick.top + usize::from(m.row.saturating_sub(rows.y)) == self.pick.sel;
+        let tapped = on.is_some();
+        match on {
+            Some(Hit::Row(i)) => _ = self.pick.tap(i),
+            _ => self.pick.wheel(m, area),
+        }
         match self.chosen() {
             Some(n) if n.only_read() && tapped => self.pick.sel = was,
-            Some(Node::Group(g, depth)) if tapped && on_row => self.turn(g, depth),
+            Some(Node::Group(g, depth)) if tapped => self.turn(g, depth),
             _ => self.step_off(was),
         }
     }
@@ -1848,7 +1853,8 @@ pub(super) fn main() -> i32 {
         }
         s.fit(&th, area);
         s.forget_light();
-        if term.draw(|f| s.render(f, &th)).is_err() {
+        let mut drawn = chrome::Drawn::default();
+        if term.draw(|f| drawn = s.render(f, &th)).is_err() {
             break 1;
         }
         s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
@@ -1891,7 +1897,7 @@ pub(super) fn main() -> i32 {
                 }
                 closes
             }
-            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
+            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms(), &drawn),
             Ok(Event::Paste(text)) if !leaving => {
                 s.paste(&text);
                 if s.view.typed().is_some() {

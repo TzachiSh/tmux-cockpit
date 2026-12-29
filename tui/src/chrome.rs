@@ -1,15 +1,20 @@
 //! The chrome the board and the panel share (D14): the footer's hints, the
 //! full-popup `?` help, the floor card, and the question view with its option
 //! tiles (#1516). Callers bring their own key tables.
+use crate::backend;
+use crate::buttons::{TAP_GUARD_MS, Wait};
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
-use crate::theme::Theme;
-use crossterm::event::KeyCode;
-use ratatui::Frame;
+use crate::theme::{Glyphs, Theme};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::{Frame, Terminal};
+use std::io;
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
@@ -65,7 +70,157 @@ const GAP: usize = 2;
 /// this width two columns at each side.
 const ROOMY: (u16, u16) = (50, 30);
 
-/// Where the parts of a screen stand. Its drawing, its scrolling and its taps all take them from here.
+/// What a tap on a part of a screen means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// a hint: its key
+    Key(KeyEvent),
+    /// a row of a list, counted in those shown
+    Row(usize),
+}
+
+/// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
+/// says what is under a tap.
+#[derive(Default)]
+pub struct Drawn(Vec<(Rect, Hit)>);
+
+impl Drawn {
+    pub fn add(&mut self, at: Rect, hit: Hit) {
+        self.0.push((at, hit));
+    }
+
+    /// What `m` taps: a left press with no key held, as one with Shift, Ctrl or Alt is meant for the terminal.
+    pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
+        let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
+        let on = |r: &Rect| press && r.contains((m.column, m.row).into());
+        self.0.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
+    }
+
+    /// Draws a hint in `at`, as much as fits, and says how wide it is.
+    fn hint(&mut self, f: &mut Frame, at: Rect, th: &Theme, k: &str, v: &str) -> u16 {
+        let text = format!("{k} {v}");
+        let wide = text.width() as u16;
+        let at = Rect {
+            width: at.width.min(wide),
+            ..at
+        };
+        f.render_widget(Line::styled(text, Style::new().fg(th.meta)), at);
+        if let Some(k) = pressed(&th.g, k) {
+            self.add(at, Hit::Key(k));
+        }
+        wide
+    }
+}
+
+/// The key that a hint names. None for one that names several, as the arrows or `1-9`.
+pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
+    let one = |s: &str| s.chars().next().filter(|c| c.len_utf8() == s.len());
+    let (held, k) = match (k.strip_prefix("alt-"), k.strip_prefix('^')) {
+        (Some(k), _) => (KeyModifiers::ALT, k.to_string()),
+        (_, Some(k)) => (KeyModifiers::CONTROL, k.to_lowercase()),
+        _ => (KeyModifiers::NONE, k.to_string()),
+    };
+    let code = match k.as_str() {
+        "Enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "space" => KeyCode::Char(' '),
+        k if k == g.key_tab => KeyCode::Tab,
+        k if k == g.key_bksp => KeyCode::Backspace,
+        k if k == g.key_left => KeyCode::Left,
+        k if k == g.key_right => KeyCode::Right,
+        k => match k.strip_prefix('F').and_then(|n| n.parse().ok()) {
+            Some(n) => KeyCode::F(n),
+            None => KeyCode::Char(one(k)?),
+        },
+    };
+    Some(KeyEvent::new(code, held))
+}
+
+/// What a person did, as [`Taps::next`] gives it to a screen.
+pub enum Input {
+    /// a key, or a tap on its hint
+    Key(KeyEvent),
+    /// a tap on this row, for [`crate::pick::Pick::tap`]
+    Row(usize),
+    /// anything else of the mouse
+    Mouse(MouseEvent),
+    /// nothing to do but to draw again: the window changed, or a tap came too soon
+    Nothing,
+}
+
+/// A screen's draw and its input. A tap is judged by the last frame that was drawn. The second half of a double tap
+/// presses no hint that the first half brought up: hints that just changed take no tap for [`TAP_GUARD_MS`].
+pub struct Taps {
+    drawn: Drawn,
+    wait: Wait<Vec<(Rect, KeyEvent)>>,
+    born: Instant,
+}
+
+impl Default for Taps {
+    fn default() -> Self {
+        Self {
+            drawn: Drawn::default(),
+            wait: Wait::default(),
+            born: Instant::now(),
+        }
+    }
+}
+
+impl Taps {
+    fn ms(&self) -> u64 {
+        self.born.elapsed().as_millis() as u64
+    }
+
+    pub fn draw<B: Backend>(&mut self, t: &mut Terminal<B>, one: impl FnOnce(&mut Frame) -> Drawn) -> Result<(), B::Error> {
+        t.draw(|f| self.drawn = one(f))?;
+        let key = |(at, hit): &(Rect, Hit)| match hit {
+            Hit::Key(k) => Some((*at, *k)),
+            Hit::Row(_) => None,
+        };
+        let hints = self.drawn.0.iter().filter_map(key).collect();
+        self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
+        // only taps wait here
+        self.wait.end();
+        Ok(())
+    }
+
+    /// What came next, or None when nothing did for `most`.
+    pub fn next(&mut self, most: Option<Duration>) -> io::Result<Option<Input>> {
+        match self.read(most) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(Some(Input::Nothing)),
+            said => said,
+        }
+    }
+
+    fn read(&mut self, most: Option<Duration>) -> io::Result<Option<Input>> {
+        let end = most.map(|m| Instant::now() + m);
+        loop {
+            let left = end.map(|e| e.saturating_duration_since(Instant::now()));
+            let guard = self.wait.looks_for(self.ms()).map(Duration::from_millis);
+            let Some(wait) = left.into_iter().chain(guard).min() else { break };
+            let unread = backend::wake_unread();
+            if event::poll(wait)? {
+                break;
+            }
+            self.wait.no_input(self.ms(), unread);
+            if left == Some(wait) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(match event::read()? {
+            Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
+            Event::Mouse(m) => match self.drawn.at(&m) {
+                Some(Hit::Key(k)) if self.wait.takes_tap() => Input::Key(k),
+                Some(Hit::Key(_)) => Input::Nothing,
+                Some(Hit::Row(i)) => Input::Row(i),
+                None => Input::Mouse(m),
+            },
+            _ => Input::Nothing,
+        }))
+    }
+}
+
+/// Where the parts of a screen stand. Its drawing and its scrolling take them from here.
 #[derive(Clone, Copy)]
 pub struct Areas {
     first: Rect,
@@ -117,19 +272,6 @@ impl Areas {
     pub fn cols(&self) -> usize {
         usize::from(self.body.width)
     }
-
-    /// The key of the hint at `x`, `y` on the key line that [`Shell::draw`] drew.
-    pub fn hint(&self, sh: &Shell, x: u16, y: u16) -> Option<String> {
-        let mut at = usize::from(self.keys.x);
-        for (k, v) in sh.line(usize::from(self.keys.width)).0 {
-            let end = at + k.width() + 1 + v.width();
-            if y == self.keys.y && (at..end).contains(&usize::from(x)) {
-                return Some(k);
-            }
-            at = end + GAP;
-        }
-        None
-    }
 }
 
 impl Shell<'_> {
@@ -145,8 +287,8 @@ impl Shell<'_> {
         (ps, &self.count)
     }
 
-    /// Clears `area`, draws the first row and the key line, and gives the parts back.
-    pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Areas {
+    /// Clears `area`, and draws the first row and the key line.
+    pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
         let at = areas(area, self.title.is_some());
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
@@ -161,10 +303,17 @@ impl Shell<'_> {
             );
         }
         let (ps, count) = self.line(usize::from(at.keys.width));
-        let text: Vec<String> = ps.iter().map(|(k, v)| format!("{k} {v}")).collect();
-        f.render_widget(Line::styled(text.join(&" ".repeat(GAP)), dim), at.keys);
+        let (mut drawn, mut rest) = (Drawn::default(), at.keys);
+        for (k, v) in &ps {
+            let used = (drawn.hint(f, rest, th, k, v) + GAP as u16).min(rest.width);
+            rest = Rect {
+                x: rest.x + used,
+                width: rest.width - used,
+                ..rest
+            };
+        }
         f.render_widget(Line::styled(count, dim).right_aligned(), at.keys);
-        at
+        drawn
     }
 }
 
@@ -177,18 +326,19 @@ pub fn lit(th: &Theme, on: bool) -> Span<'static> {
     }
 }
 
-/// The card of a screen under its own limit, `least`: true when it was drawn, and nothing else is to be.
-pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> bool {
+/// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.
+pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> Option<Drawn> {
     if !too_small(area, least) {
-        return false;
+        return None;
     }
     f.render_widget(Clear, area);
     let [text, back] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let said = wrap("Make the window larger or rotate", usize::from(area.width).max(1));
     let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs))).collect();
     f.render_widget(Paragraph::new(said), text);
-    f.render_widget(Line::styled("esc close", Style::new().fg(th.meta)), back);
-    true
+    let mut drawn = Drawn::default();
+    drawn.hint(f, back, th, "esc", "close");
+    Some(drawn)
 }
 
 pub fn too_small(area: Rect, least: (u16, u16)) -> bool {
@@ -220,8 +370,8 @@ pub fn scroll(code: KeyCode, top: usize, bottom: usize, room: usize) -> Option<u
 
 /// The `?` help over the whole area, one column: a screen too small for a card
 /// would clip the rows it exists to show. A row with an empty key is a heading.
-/// Returns the row count and the rows shown, to clamp the scroll by.
-pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top: usize) -> (usize, usize) {
+/// Returns the row count and the rows shown, to clamp the scroll by, and what takes a tap.
+pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top: usize) -> (usize, usize, Drawn) {
     let (total, rows) = (ks.len(), help_room(area));
     let top = top.min(ks.len().saturating_sub(rows));
     let last = (top + rows).min(ks.len());
@@ -236,10 +386,11 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         hints,
         count,
     };
+    let drawn = shell.draw(f, area, th);
     let inner = Rect {
         y: area.y + 1,
         height: rows as u16,
-        ..shell.draw(f, area, th).body
+        ..areas(area, true).body
     };
     let kw = ks.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
     let room = (inner.width as usize).saturating_sub(kw + 2);
@@ -257,7 +408,7 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         })
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
-    (total, rows)
+    (total, rows, drawn)
 }
 
 /// The rows of [`help`]: all but the first and the key line, however high the window is.

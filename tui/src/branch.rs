@@ -7,13 +7,13 @@
 //! through git, and goto through tmux, to the pane working in that tree or a new window
 //! there. A refusal is a note on this screen and the picker stays; nothing is printed.
 //! A name is validated with git's own rule before anything runs.
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::data;
 use crate::data::branches::{self, Branch};
 use crate::data::gitsafe;
 use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -236,8 +236,13 @@ impl Ui {
         }
     }
 
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        self.pick.mouse(m, area);
+    pub fn tap(&mut self, row: usize) {
+        self.pick.tap(row);
+        self.sync();
+    }
+
+    pub fn wheel(&mut self, m: MouseEvent, area: Rect) {
+        self.pick.wheel(m, area);
         self.sync();
     }
 }
@@ -495,7 +500,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     rows
 }
 
-pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) {
+pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, sel: bool, w: usize| line(&u.branches[i], sel, w, th);
     let look = pick::Look {
         hints: Some(hints(&th.g)),
@@ -507,7 +512,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) {
             format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
         }),
     };
-    pick::render_with(f, area, &u.pick, th, &look);
+    pick::render_with(f, area, &u.pick, th, &look)
 }
 
 /// Exit 0 with nothing on stdout once an action ran (git's own line goes to stderr), 1
@@ -541,6 +546,7 @@ pub fn main(args: &[String]) -> i32 {
     let (tx, rx) = worker(dir.clone(), bs.clone());
     let mut ui = Ui::new(&dir, bs, &th.g, Some(tx));
     let from = Origin::from_env();
+    let mut taps = Taps::default();
     let mut dirty = true;
     let mut acted: Option<String> = None;
     let out = loop {
@@ -550,20 +556,20 @@ pub fn main(args: &[String]) -> i32 {
         }
         if dirty {
             ui.layout(pick::screen(&term));
-            if term.draw(|f| draw(f, f.area(), &ui, &th)).is_err() {
+            if taps.draw(&mut term, |f| draw(f, f.area(), &ui, &th)).is_err() {
                 break Outcome::Cancel;
             }
             dirty = false;
         }
         // short, so a graph that arrives while no key is pressed still shows
-        match event::poll(std::time::Duration::from_millis(50)) {
-            Ok(false) => continue,
-            Ok(true) => {}
+        let came = match taps.next(Some(std::time::Duration::from_millis(50))) {
+            Ok(None) => continue,
+            Ok(Some(came)) => came,
             Err(_) => break Outcome::Cancel,
-        }
+        };
         dirty = true;
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match ui.key(k, pick::screen(&term)) {
+        match came {
+            Input::Key(k) => match ui.key(k, pick::screen(&term)) {
                 Outcome::Continue => {}
                 Outcome::Choose(line) => match choose(&dir, &line, &from) {
                     Ok(said) => {
@@ -574,10 +580,9 @@ pub fn main(args: &[String]) -> i32 {
                 },
                 o => break o,
             },
-            Ok(Event::Mouse(m)) => ui.mouse(m, pick::screen(&term)),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break Outcome::Cancel,
+            Input::Row(i) => ui.tap(i),
+            Input::Mouse(m) => ui.wheel(m, pick::screen(&term)),
+            Input::Nothing => {}
         }
     };
     drop(term);

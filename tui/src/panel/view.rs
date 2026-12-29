@@ -1728,7 +1728,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
 /// The `?` overlay over the whole panel. Returns the key count and rows, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
-    crate::chrome::help(f, area, th, &keys(app, &th.g), top)
+    let (total, rows, _) = crate::chrome::help(f, area, th, &keys(app, &th.g), top);
+    (total, rows)
 }
 
 /// A view as it is at a width, before anything is known of the window's rows. [`render`] puts it into the window.

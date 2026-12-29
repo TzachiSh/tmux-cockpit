@@ -13,10 +13,10 @@
 //! drops: control, bidi, line separator and paragraph separator characters. A name with a
 //! newline cannot ride one line, so it prints
 //! nothing and says why.
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ignore::WalkBuilder;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
@@ -343,10 +343,6 @@ impl Files {
         out
     }
 
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        self.pick.mouse(m, area);
-    }
-
     /// Lays the screen out for a frame of `area`, the way the run loop draws it:
     /// the header first, as the rows' room depends on it, then the scroll.
     pub fn layout(&mut self, area: Rect) {
@@ -355,10 +351,10 @@ impl Files {
     }
 
     /// One frame of the run loop: laid out for the terminal's size, then drawn.
-    pub fn frame<B: Backend>(&mut self, t: &mut Terminal<B>, th: &Theme) -> Result<(), B::Error> {
+    pub fn frame<B: Backend>(&mut self, t: &mut Terminal<B>, th: &Theme, taps: &mut Taps) -> Result<(), B::Error> {
         let s = t.size().unwrap_or_default();
         self.layout(Rect::new(0, 0, s.width, s.height));
-        t.draw(|fr| draw(fr, fr.area(), self, th)).map(|_| ())
+        taps.draw(t, |fr| draw(fr, fr.area(), self, th))
     }
 
     /// Sets the header for a screen of `area`: the path and what of the folder is on the list, or a note until
@@ -425,7 +421,7 @@ fn line(u: &Files, th: &Theme, r: &Row, sel: bool, w: usize) -> Line<'static> {
     Line::from(Span::styled(th.g.trunc_middle(&r.text, w), bold))
 }
 
-pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) {
+pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, sel: bool, w: usize| line(u, th, &u.pick.rows[i], sel, w);
     let look = pick::Look {
         row: Some(&row),
@@ -437,7 +433,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) {
             .is_empty()
             .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
     };
-    pick::render_with(f, area, &u.pick, th, &look);
+    pick::render_with(f, area, &u.pick, th, &look)
 }
 
 const USAGE: &str = "cockpit-tui files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>]";
@@ -523,18 +519,19 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let mut taps = Taps::default();
     let out = loop {
-        if f.frame(&mut term, &th).is_err() {
+        if f.frame(&mut term, &th, &mut taps).is_err() {
             break Outcome::Cancel;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match f.key(k, pick::screen(&term)) {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => match f.key(k, pick::screen(&term)) {
                 Outcome::Continue => {}
                 o => break o,
             },
-            Ok(Event::Mouse(m)) => f.mouse(m, pick::screen(&term)),
+            Ok(Some(Input::Row(i))) => _ = f.pick.tap(i),
+            Ok(Some(Input::Mouse(m))) => f.pick.wheel(m, pick::screen(&term)),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Outcome::Cancel,
         }
     };

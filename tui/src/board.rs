@@ -1841,7 +1841,7 @@ enum Overlay {
 }
 
 impl Overlay {
-    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
+    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> crate::chrome::Drawn {
         match self {
             Overlay::Info(s) => crate::info::render(f, area, th, s),
             Overlay::Ask { popup, .. } => popup.render(f, area, th),
