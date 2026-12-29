@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use unicode_width::UnicodeWidthStr;
 
 /// The most columns of a name, a project's or a template's, and the least for the text after it.
-const NAME_MAX: usize = 24;
+pub const NAME_MAX: usize = 24;
 const REST_MIN: usize = 10;
 /// The most characters of an entry's first line that a row keeps, more than a screen is wide.
 const LINE_MAX: usize = 500;
@@ -292,6 +292,11 @@ impl List {
             Item::Entry(k) => k.entry.as_ref().ok(),
             Item::Template(_) => None,
         }
+    }
+
+    /// The name on the picked entry's row of the project it is from.
+    pub fn project(&self) -> Option<String> {
+        self.entry().map(|_| self.rows[self.shown[self.sel]].cells[1].clone())
     }
 
     /// The picked entry whole, to read: where it is from, then its text.

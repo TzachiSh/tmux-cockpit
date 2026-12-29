@@ -510,7 +510,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 10\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -928,7 +928,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     key(&mut a, KeyCode::Esc);
                     assert_eq!((&a.view, &a.entry), (&View::Saved, &None), "{at}");
                     key(&mut a, KeyCode::Enter);
-                    assert!(a.entry.is_some(), "{at}: {:?}", a.view);
+                    assert!(matches!(a.entry, Some((_, _, None))), "{at}: {:?}", a.entry);
                 }
                 "an answer" => asked(&mut a),
                 _ => {
@@ -1039,11 +1039,11 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
         sel: 0,
         done: vec![false; 2],
     };
-    a.entry = Some(("/other".into(), None));
+    a.entry = Some(("/other".into(), None, Some("other".into())));
     act(&mut a, Do::Put);
     let h = comes_back(&a, "steps of an earlier prompt");
     assert!(h.text().contains("older words") && h.text().contains("git diff"), "{}", h.text());
-    assert!(h.entry.is_some());
+    assert_eq!(h.entry, a.entry);
 
     // four screens with and without older words, two texts and three lists of steps
     assert_eq!(sent, 13, "each screen with \"Put in pane\" was sent from");
@@ -1189,7 +1189,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 10\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -1439,6 +1439,7 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
         "{:?}",
         b.view
     );
+    assert!(screen(&b, 120).contains(" from proj ── for "), "{}", screen(&b, 120));
     // its way back is the list
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Saved);

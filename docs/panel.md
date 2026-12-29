@@ -259,7 +259,7 @@ row keeps the first columns that fit, and always the project of an earlier promp
 - "Change" opens [the template's places](#changing-a-saved-template).
 - "Open it" shows an earlier prompt as when it was written, so its buttons put, send, copy and edit it.
   `Esc` goes back to the list. An insert or a send goes to the pane the panel was opened on, also for an
-  entry of another project.
+  entry of another project. The title then says which one, as `Your prompt ── from acme/api ── for work`.
 - "What you asked" opens an entry whole: its project and window, the request, each question with your
   answer, and the text.
 - "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
@@ -1429,10 +1429,10 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
+It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
-earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
+earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
 the question it answers, or nothing. Four more
 keys are there only when they say something: `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for

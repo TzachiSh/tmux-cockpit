@@ -735,7 +735,8 @@ pub struct App {
     pub history: Option<Result<PathBuf, String>>,
     /// The work folder and the repo of the earlier prompt that is open, which its text was written in.
     /// While it is set, Esc on a text with no run goes back to the Saved prompts list, which clears it.
-    pub entry: Option<(String, Option<String>)>,
+    /// Then its project's name as that list had it, when it is not this pane's.
+    pub entry: Option<(String, Option<String>, Option<String>)>,
     /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
     /// goes back to it.
     pub saved: Option<List>,
@@ -2092,6 +2093,13 @@ impl App {
         }
     }
 
+    fn pane_project(&self) -> Project<'_> {
+        Project {
+            dir: self.work_dir(),
+            repo: self.cap.repo.common(),
+        }
+    }
+
     /// Reads the templates and the earlier prompts and lists them. A list that is there keeps its search
     /// and its picked row, unless `select` names another.
     fn open_saved(&mut self, select: Option<&Key>) {
@@ -2107,11 +2115,7 @@ impl App {
         };
         let unlisted = project.err().filter(|_| !waits);
         let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
-        let here = Project {
-            dir: self.work_dir(),
-            repo: self.cap.repo.common(),
-        };
-        let mut l = List::new(templates, kept, here, unlisted, crate::data::sessions::now());
+        let mut l = List::new(templates, kept, self.pane_project(), unlisted, crate::data::sessions::now());
         l.waits = waits;
         if let Some(was) = &self.saved {
             l.like(was);
@@ -2290,7 +2294,7 @@ impl App {
                 branch: held(here.branch),
             };
         }
-        let Some((dir, repo)) = self.entry.as_ref().filter(|_| self.run.is_none()) else {
+        let Some((dir, repo, _)) = self.entry.as_ref().filter(|_| self.run.is_none()) else {
             return self.here();
         };
         let repo = repo.as_deref();
@@ -2681,7 +2685,10 @@ impl App {
         let Some(e) = e else { return };
         (self.run, self.last_step) = (None, None);
         self.drop_asides();
-        self.entry = Some((e.dir, e.repo));
+        let (dir, repo) = (e.dir.as_str(), e.repo.as_deref());
+        let other = !Project { dir, repo }.same(self.pane_project());
+        let from = self.saved.as_ref().and_then(List::project).filter(|_| other);
+        self.entry = Some((e.dir, e.repo, from));
         self.view = if e.steps.is_empty() {
             View::Result {
                 label: e.label,
