@@ -181,7 +181,9 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
 ///
 /// With `lit` past the last one none is lit, and the line is the first one's.
 pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-    let Some(on) = all.get(lit).or(all.first()) else { return (vec![], vec![]) };
+    let Some(on) = all.get(lit).or(all.first()) else {
+        return (vec![], vec![]);
+    };
     let name = |b: &Button<A>| {
         if b.opens {
             format!("{} {}", b.name, th.g.opens)
@@ -259,9 +261,11 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     if said.len() > room && !on.short.is_empty() {
         said = many(&on.short, w, "", Style::new().fg(th.meta));
     }
-    if on.line.ends_with(COST) && said.len() > room {
-        said.truncate(room.saturating_sub(1));
-        said.push(Line::styled(format!("{} {COST}", th.g.ellipsis), Style::new().fg(th.meta)));
+    let cost = [COST, COST_TWO].into_iter().find(|c| on.line.ends_with(c));
+    if let Some(cost) = cost.filter(|_| said.len() > room) {
+        let cost = many(&format!("{} {cost}", th.g.ellipsis), w, "", Style::new().fg(th.meta));
+        said.truncate(room.saturating_sub(cost.len()));
+        said.extend(cost);
     } else if said.len() > room {
         said.truncate(room);
         if let Some(l) = said.last_mut() {
@@ -293,6 +297,19 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
         }
     }
     (rows, at)
+}
+
+/// What `on` does, for a screen whose buttons are rows of its text: it is on the screen when they
+/// scroll, and in few words where the whole would take more than a third of a small window.
+pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
+    let line = |t: &str| many(t, w, "", Style::new().fg(th.meta));
+    let mut said = line(&on.line);
+    if text + said.len() < room {
+        said.insert(0, Line::default());
+    } else if said.len() > room / 3 {
+        said = line(&on.short);
+    }
+    said
 }
 
 /// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its

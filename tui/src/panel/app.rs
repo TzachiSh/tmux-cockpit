@@ -540,6 +540,8 @@ pub enum Do {
     Templates,
     Earlier,
     Ask,
+    /// Row `i` of the question on screen.
+    Answer(usize),
     /// Ends the call that is out.
     Cancel,
     /// Makes the call that got no answer once more.
@@ -1159,20 +1161,14 @@ impl App {
         }
         let was = match &self.view {
             View::More { sel, back } => Some((*sel, self.more(back))),
+            View::Question { sel, .. } => Some((*sel, self.answers())),
             _ => None,
         };
         let reads = was.is_some_and(|(sel, all)| self.lights(i, sel, &all, now));
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
-            View::Question { sel, .. } => {
-                let run = self.run.as_ref();
-                let pays = run.is_some_and(|r| i == r.options.len() + 1 || i < r.options.len() && r.ahead.is_empty());
-                // the first tap on a row that pays only selects it, so its line is read
-                if std::mem::replace(sel, i) != i && pays {
-                    return self.wait.guard_taps(now);
-                }
-            }
+            View::Question { sel, .. } => *sel = i,
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
                 None => return,
@@ -2368,6 +2364,7 @@ impl App {
         r.asking = true;
         self.busy_back = Some(std::mem::replace(&mut self.view, View::Busy));
         (self.pending, self.building, self.list_wait, self.note) = (true, None, false, None);
+        self.lit = self.first_lit();
     }
 
     /// The call is over. One that left no changes leaves nothing of it.
@@ -2894,7 +2891,12 @@ impl App {
     /// What the run's next call sends and costs, as [`App::costs_of`] says it.
     fn costs(&self, own: &str, model: &str) -> (String, String) {
         let run = self.run.as_ref();
-        run.map(|r| self.costs_of(&r.flow, &r.turns, own, model)).unwrap_or_default()
+        run.map(|r| {
+            let (line, few) = self.costs_of(&r.flow, &r.turns, own, model);
+            let cost = |s: String| s.replace(buttons::COST, r.cost(false));
+            (cost(line), cost(few))
+        })
+        .unwrap_or_default()
     }
 
     /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
@@ -3184,25 +3186,33 @@ impl App {
                 };
                 ("Make it a place", format!("{how} {then}"))
             }
+            Do::Answer(i) => ("", paid(self.answer_line(i))),
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
                 "Tab and then Enter cancels, and so does Esc. The call may be paid already.".into(),
             ),
             Do::Retry => {
-                let (qa, cost) = self.run.as_ref().map_or((false, ""), |r| (r.flow.is_qa(), r.cost(false)));
-                let what = if qa { "question" } else { "words" };
+                let qa = self.run.as_ref().is_some_and(|r| r.flow.is_qa());
                 (
                     "Try again",
-                    paid((format!("Sends the same {what} to {} again. {cost}", self.asks()), cost.into())),
+                    paid(self.costs(if qa { "your question" } else { "your words" }, self.asks())),
                 )
             }
             Do::Return => {
                 let back = self.busy_back.as_ref();
                 let name = match back {
                     _ if matches!(view, View::Error { cure: Cure::Elsewhere, .. }) => "Go back",
-                    None | Some(View::Compose | View::Input { kind: InputKind::Change, .. }) => "Change my words",
-                    Some(View::Input { kind: InputKind::Other, .. }) => "Change my answer",
+                    None
+                    | Some(
+                        View::Compose
+                        | View::Input {
+                            kind: InputKind::Change, ..
+                        },
+                    ) => "Change my words",
+                    Some(View::Input {
+                        kind: InputKind::Other, ..
+                    }) => "Change my answer",
                     Some(View::Input { .. }) => "Change my question",
                     Some(View::Question { .. }) => "Back to the question",
                     _ => "Go back",
@@ -3214,7 +3224,10 @@ impl App {
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let paid = matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry);
+        let paid = match act {
+            Do::Answer(i) => self.answer_pays(i),
+            _ => matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry),
+        };
         let opens = act == Do::More;
         Button {
             act,
@@ -3485,6 +3498,7 @@ impl App {
                 }
             }
             Do::Edit => self.edit_here(text),
+            Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
             Do::Return => self.no_answer(),
@@ -4575,15 +4589,16 @@ impl App {
                 let scroll = scroll.map(|s| s + page).filter(|&s| s < self.bottom);
                 self.view = View::Question { sel, scroll }
             }
-            KeyCode::Char(c @ '1'..='9') => self.answer_row(c as usize - '1' as usize, n),
-            KeyCode::Enter => self.answer_row(sel, n),
+            KeyCode::Char(c @ '1'..='9') => self.answer_row(c as usize - '1' as usize),
+            KeyCode::Enter => self.answer_row(sel),
             KeyCode::Esc => self.back(),
             _ => {}
         }
     }
 
-    /// Row `i` of a question with `n` options: an option, the person's own answer, or a guess.
-    fn answer_row(&mut self, i: usize, n: usize) {
+    /// Row `i` of the question on screen: an option, the person's own answer, or a guess.
+    fn answer_row(&mut self, i: usize) {
+        let n = self.run.as_ref().map_or(0, |r| r.options.len());
         match i {
             _ if i < n => self.pick_option(i),
             _ if i == n => {
@@ -4616,23 +4631,36 @@ impl App {
         }
     }
 
+    /// The rows of the question on screen as buttons, their names in its text: the options, the
+    /// person's own answer, and a guess.
+    pub fn answers(&self) -> Vec<Button<Do>> {
+        let n = self.run.as_ref().map_or(0, |r| r.options.len() + 2);
+        (0..n).map(|i| self.button(Do::Answer(i), &self.view)).collect()
+    }
+
+    /// Whether row `i` of the question on screen starts a call.
+    fn answer_pays(&self, i: usize) -> bool {
+        let of = |r: &Run| i > r.options.len() || i < r.options.len() && r.ahead.is_empty();
+        self.run.as_ref().is_some_and(of)
+    }
+
     /// What row `i` of the question on screen does and costs, whole and in few words.
-    pub fn answers(&self, i: usize) -> (String, &'static str) {
-        let Some(r) = &self.run else { return (String::new(), "") };
-        let more = match r.ahead.len() {
-            1 => "1 more question".into(),
-            n => format!("{n} more questions"),
-        };
-        let n = r.options.len();
-        match (r.ahead.is_empty(), i) {
-            (_, i) if i == n => ("Opens a box for your answer. Nothing is sent yet.".into(), "Nothing is sent yet."),
-            (true, i) if i < n => (format!("Answers and sends it to {}. {}", r.model, r.cost(false)), r.cost(false)),
-            (false, i) if i < n => (format!("Answers this one. Nothing is sent yet, {more}."), "Nothing is sent yet."),
-            (true, _) => (format!("Sends that to {}. {}", r.model, r.cost(true)), r.cost(true)),
-            (false, _) => (
-                format!("Claude decides this and {more}. Sends that to {}. {}", r.model, r.cost(true)),
-                r.cost(true),
+    fn answer_line(&self, i: usize) -> (String, String) {
+        let Some(r) = &self.run else { return Default::default() };
+        let guess = i > r.options.len();
+        let own = match r.ahead.len() {
+            0 if guess => "Claude decides. Sends that".into(),
+            0 => "Answers Claude and sends it".into(),
+            k => format!(
+                "Claude decides this and {k} more question{}. Sends that",
+                if k == 1 { "" } else { "s" }
             ),
+        };
+        let free = "Nothing is sent yet.";
+        match i {
+            _ if self.answer_pays(i) => (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into()),
+            _ if i == r.options.len() => (format!("Opens a box for your answer. {free}"), free.into()),
+            _ => (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into()),
         }
     }
 

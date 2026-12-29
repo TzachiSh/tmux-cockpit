@@ -240,17 +240,6 @@ fn own(app: &App, g: &Glyphs, text: &str, w: usize, st: Style) -> Vec<Line<'stat
     lines
 }
 
-/// The line under a question: what its selected row does and costs.
-fn answers(app: &App, th: &Theme, sel: usize, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
-    let (whole, few) = app.answers(sel);
-    let line = |t: &str| many(t, w, "", Style::new().fg(th.meta));
-    let said = line(&whole);
-    if text + 1 + said.len() <= room {
-        return [vec![plain("")], said].concat();
-    }
-    if said.len() <= room / 3 { said } else { line(few) }
-}
-
 /// [`many`] for text that may hold fenced code (#282): the rows are the same,
 /// only a fenced block's tokens take a colour, so no width moves.
 fn coded(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
@@ -709,7 +698,6 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
 
 /// `tall` boxes the tappable entries, three rows each, for tablet mode.
 fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> Body {
-    let star = th.g.star;
     let g = &th.g;
     let meta = Style::new().fg(th.meta);
     let label = Style::new().fg(th.label);
@@ -1474,7 +1462,10 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             let r = app.run.as_ref()?;
             return Some(match r.max {
                 1 => "Claude asks".into(),
-                n => format!("Claude asks {rule} {} of at most {n} questions", r.rounds - r.ahead.len().min(r.rounds)),
+                n => format!(
+                    "Claude asks {rule} {} of at most {n} questions",
+                    r.rounds - r.ahead.len().min(r.rounds)
+                ),
             });
         }
         View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
@@ -1831,7 +1822,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let row = |text: usize, up: usize, low: usize| {
         let room = all.saturating_sub(up + low);
         if let View::Question { sel, .. } = app.view {
-            return (answers(app, th, sel, w, text, room), vec![]);
+            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
+            return (on.unwrap_or_default(), vec![]);
         }
         let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
