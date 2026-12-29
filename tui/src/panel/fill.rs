@@ -19,8 +19,6 @@ pub struct Fill {
     pub boxes: Boxes,
     /// Which of them were named as empty, so the next press leaves them so.
     named: Vec<bool>,
-    /// The words of a question name the button to tap.
-    pub tablet: bool,
     /// The text the history has from these answers: using the same ones again adds no second entry.
     pub kept: Option<String>,
 }
@@ -61,7 +59,6 @@ impl Fill {
             from: (id.clone(), file),
             here: here.clone(),
             form,
-            tablet: false,
             kept: None,
         })
     }
@@ -138,8 +135,7 @@ impl Fill {
         self.boxes.pick(i);
         let how = match name {
             Some(n) => format!("\"{n}\" again"),
-            None if self.tablet => "tap that button again, or Enter,".into(),
-            None => "Enter again".into(),
+            None => "press or click the button again".into(),
         };
         Some(format!("{} is empty: type it, or {how} to leave it so", self.rows()[i].name))
     }
