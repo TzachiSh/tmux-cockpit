@@ -4504,15 +4504,27 @@ printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
 chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
 asw_mark '0 own'
-"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_bill main \; set -pu -t "$aswp" @cockpit_rl_from \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-feed '{"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
-    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
-        TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
-        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+asw_line() {                  # <time spent on answers> [<session's last digit>]: a status line whose limit is used up
+    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
+        env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+            TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+            "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+}
+# #3254: limits of answers under a bill to main are not account 3's, nor is the last of them, which
+# the payload repeats once the bill is dropped, also after a /clear, whose new session starts its time
+# at 0. The next answer's are.
+asw_line 1; asw_line 2
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
+asw_line 2; asw_line 0 2
+is "#3254: a billed account's limits are not filed under the login, also once the bill is dropped and after a /clear" "none" \
+    "$([ -e "$aswd/state/tmux-cockpit/accounts/3" ] && echo filed || echo none)$(
+        "$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate_rl 2>/dev/null)"
+asw_line 3 2
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \
@@ -4535,7 +4547,7 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -6647,11 +6659,12 @@ amm_opts() {
 }
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
-    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
+    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$amma" @cockpit_rl_from 5 \; \
+    set -p -t "$ammb" @cockpit_bill 3 \; set -p -t "$ammb" @cockpit_rl_from 5 >/dev/null 2>&1
 ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t t: \
-    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
+    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}/#{@cockpit_rl_from}' 2>/dev/null | paste -sd' ')"
 is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
-    "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
+    "|rc=0 $amma=held/ $ammb=/ $amma=// $ammb=3//5" "$ammo"
 end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 unset AMM ammd amma ammb ammo

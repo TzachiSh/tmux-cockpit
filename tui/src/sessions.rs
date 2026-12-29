@@ -28,7 +28,7 @@ const NEW_NAME: &str = "New name";
 
 const USAGE: &str = "cockpit-tui sessions [--needs] [--current $N]";
 const REFRESH: Duration = Duration::from_secs(2);
-/// Columns before the name: marker, digit, state glyph and their spaces.
+/// Columns before the name: digit, state glyph and their spaces.
 const LEAD: usize = 4;
 /// Before a waiting session's age in the widest rows (#225).
 const WAITING: &str = "waiting ";
@@ -352,7 +352,7 @@ impl View {
             KeyCode::Char('x') if ctrl => return self.arm(),
             KeyCode::F(2) => return self.rename(),
             KeyCode::Char(c @ '1'..='9') if self.pick.query.is_empty() && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
-                // the digit shown is the frozen position, and the list is whole while the filter is empty
+                // the digit shown is the frozen position, and the list is whole while the search is empty
                 return match self.sess.get(c as usize - '1' as usize) {
                     Some(s) => Self::switch(s),
                     None => Step::Continue,
@@ -402,7 +402,7 @@ impl View {
         out
     }
 
-    /// The line under the prompt: a note, else the armed kill, else the tally.
+    /// The line under the search: a note, else the armed kill, else the tally.
     pub fn header(&self) -> String {
         if let Some(n) = &self.note {
             return n.clone();
@@ -638,6 +638,8 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
         Mode::Armed { .. } => "make the window larger to read it; ^X is off".into(),
         _ => v.header(),
     };
+    // the question's keys come before the count in a narrow window
+    v.pick.count = matches!(v.mode, Mode::Armed { .. }).then(String::new);
     // after the header, whose rows the list gives up: a tap counts from the rows drawn here
     v.pick.clamp(area);
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);

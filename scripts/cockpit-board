@@ -329,9 +329,10 @@ while :; do
         # restore has switched this client to the save's session, which ends the board. A
         # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until esc.
         # With no client tm's refusals would reach no one, so need_client's note instead.
+        # The popup's border names the board, so the picker names itself (COCKPIT_NAMED=0).
         layouts)
             need_client "saves picker" &&
-                TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
+                COCKPIT_NAMED=0 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet"

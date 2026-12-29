@@ -74,8 +74,9 @@ pub(crate) use review::queued;
 /// 15 until `launch` printed the test that agent-state's own writes start with (#3070), and 16 until `session` asked
 /// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
 /// until `session` asked no more: its prompt prints a line only after a branch change (#3230). It was 18
-/// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238).
-pub const ABI: u32 = 19;
+/// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238). It was 19
+/// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254).
+pub const ABI: u32 = 20;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,7 +405,10 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
             out,
             &seen.line(
                 room,
-                &statusline::Look::shipped(Payer::Login(None)),
+                &statusline::Look::shipped(Payer::Login {
+                    name: None,
+                    answered: true,
+                }),
                 statusline::mark(payload).as_deref(),
             ),
         );
