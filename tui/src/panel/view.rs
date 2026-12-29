@@ -1437,7 +1437,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             Asked::Lines { send: true, .. } => return Some(format!("Send it {rule} to {}?", app.cap.cmd)),
             Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
             Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
-            Asked::Words => return Some(format!("Your words {rule} not used yet")),
+            Asked::Words => return Some("Your words".into()),
         },
         View::Delete { what, .. } => return Some(format!("{} {rule} delete it?", what.id.name)),
         View::Saved => "Saved prompts".into(),
