@@ -262,9 +262,10 @@ popup_client_size() {         # <client width> <client height>
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
+# COCKPIT_NAMED=1 tells the program in it that the border names its view, so it draws no title of its own (#3238).
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5")
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e COCKPIT_NAMED=1)
   local said
   shift 5
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done

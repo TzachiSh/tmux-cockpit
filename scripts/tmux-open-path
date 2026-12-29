@@ -194,7 +194,7 @@ md_view() {
             note "cockpit: $REPLY"
         return 0
     fi
-    # the viewer's ? (#365): the panel opens over the pane, and the viewer ends (#3062)
+    # the viewer's c (#365): the panel opens over the pane, and the viewer ends (#3062)
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
     local n='([123456789][0123456789]{0,8})'
     # the basket's pane (#365 child 5): this script's own, and only one is_pane takes (#2530)
@@ -203,9 +203,10 @@ md_view() {
     tui_err
     # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
     # adds to the basket of the pane the file came from (#365 child 5);
-    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
+    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close;
+    # COCKPIT_NAMED=1 only in a popup of its own, whose border has the file's name
     out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
-        COCKPIT_CLIENT="$client" \
+        COCKPIT_NAMED=$VIEW COCKPIT_CLIENT="$client" \
         "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
     [ ! -s "$err" ] || cat "$err" >&2
     if tui_stale "$rc" "$err"; then rc=stale; fi

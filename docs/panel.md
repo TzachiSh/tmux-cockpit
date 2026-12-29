@@ -1534,10 +1534,10 @@ or `ask <a> <b>` (#365), goes to stdout.
 | `n` `N` | the next and the previous match, round the end |
 | `v` | select lines from the top row's line. The move keys, `g` `G` and `n` `N` then move its end, and `v` again ends it |
 | a tap, a second tap | the first drops a selection's anchor, the second ends it there. A drag selects, a shift-click extends |
-| `?` | ask about the selection, or the top line: close with `ask <a> <b>` (#365) |
+| `c` | ask Claude about the selection, or the top line: close with `ask <a> <b>` (#365) |
 | `e` | close, and open the file in the editor at the selection's end, else the top row's source line |
 | `u` | show or hide link addresses (markdown) |
-| `h` `F1` | the keys |
+| `?` `F1` | the keys |
 | `q` `esc` `^C` | close; `esc` first clears the selection, then the matches, and `^C` closes from the find field too |
 
 - **What it draws.** Headings with their `#`s, paragraphs, emphasis, strong,
@@ -1564,10 +1564,12 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
+- **The name** is in the popup's border. A name too long for it, and one in a popup that names another
+  view, stands in the first row, cut in the middle.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
-  the frame. `e` still opens it in the editor. Control and bidi characters, and
+  the window. `e` still opens it in the editor. Control and bidi characters, and
   U+2028 and U+2029, are dropped from everything drawn, the title included, as
   `pick` drops them.
 - **NO_COLOR and ascii.** Without colour, inline code keeps its backticks and
@@ -1582,7 +1584,7 @@ file is shown whole as code, with no markdown read into it, so a `# comment`
 or a `*ptr` is drawn as written:
 
 ```
-╭ view-sample.rs ──────────────────────────────────────────────────────────────╮
+┌─ view-sample.rs ─────────────────────────────────────────────────────────────┐
 │  5 /// Counts each word, ignoring case. "# not a heading", *not emphasis*.   │
 │  6 pub fn count(text: &str) -> HashMap<String, usize> {                      │
 │  7     let mut out = HashMap::new();                                         │
@@ -1614,12 +1616,12 @@ or a `*ptr` is drawn as written:
 
 `v`, or a tap on a line, starts a line selection. The move keys (or a second
 tap, or a drag) set its other end. The selected rows carry `▎` in the frame's
-padding column, and the footer says which lines an ask would take
-(`6-12 · 7 lines`). The hints there are taps too. `?` closes the viewer with
+padding column, and the key line says which lines an ask would take
+(`6-12 · 7 lines`). The hints there are taps too. `c` closes the viewer with
 `ask <a> <b>`, the selection's lines (or the top line's), widened to the end of
 the last markdown block it touches with blank lines off the end. Only a launcher
-that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `? ask`
-offered: without it `?` leaves a note and the viewer stays, so a launcher that
+that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `c ask`
+offered: without it `c` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
@@ -1628,10 +1630,10 @@ with the file, the pane and the client its own, never the
 viewer's. The viewer ends and the panel opens over the pane. With a panel open there already, it
 goes to that one and says so. See
 [Asking about code](#asking-about-code).
-`esc` clears the selection before the matches, and the help moved from `?` to
-`h` and `F1`. A tap and a release, then a press, a drag and a release, select
+`esc` clears the selection before the matches. A tap and a release, then a press,
+a drag and a release, select
 from the first line to the drag's end. Under the floor card or the help a tap
-does nothing, and `?` on an empty file, or one the viewer refused, is a note.
+does nothing, and `c` on an empty file, or one the viewer refused, is a note.
 
 ### The prompt basket
 
@@ -1642,7 +1644,7 @@ already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to a tmux buffer and the clipboard, as the panel's Copy does. A file
 whose whole path, folders included, holds a control, bidi, line separator or
 paragraph separator character, or is not UTF-8, is not copied, as the text
-would name another file or none, and the note says why. `?` refuses the same
+would name another file or none, and the note says why. `c` refuses the same
 paths. `tmux-open-path` names the pane as `COCKPIT_BASKET_PANE=<pane>` on the
 viewer's command alone; without it `a` is a note and `a add` is not on the
 footer.

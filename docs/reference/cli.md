@@ -233,8 +233,12 @@ folder: the dotfiles on when it is a dotfile, the ignored entries on when the
 ignore files hide it, the first row when the folder does not hold it. The name is
 one entry, never a path: an empty name, a `/` or a control character is exit 2.
 The script passes it when the viewer it opened closes with nothing printed, and
-runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `q` hint and help
+runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `esc` hint and help
 say `back` instead of `close`.
+
+A program that `popup_open` starts in a popup gets `COCKPIT_NAMED=1`: the border names its view, so `info` and
+`view` draw no first row with the name (#3238). The viewer in the files popup or the path picker gets `0`, as that
+border names another view.
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the

@@ -4226,7 +4226,7 @@ impl App {
         }
     }
 
-    /// The viewer's `?` (#365): a Q&A about `a`, opened on the question's box.
+    /// The viewer's `c` (#365): a Q&A about `a`, opened on the question's box.
     /// Nothing is sent until the question is.
     pub fn ask_open(&mut self, a: super::ask::AskCode) {
         let back = View::Compose;
