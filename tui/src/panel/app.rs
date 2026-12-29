@@ -1,7 +1,7 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, held, sanitize, sent, under, under_box};
-use super::again::{About, Again, Press};
+use super::again::{About, Again};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
@@ -106,7 +106,7 @@ fn usual(cap: &Capture) -> OutType {
     }
 }
 pub const MAX_DRAFT: usize = 8000;
-/// An ask's `c` prefills at most this many characters, the `…` included, cut
+/// "Edit it here" on an answer prefills at most this many characters, the `…` included, cut
 /// on whole graphemes (#365 child 5): a quarter of the draft, so the user has
 /// room to make it an instruction.
 pub const PREFILL_MAX: usize = 2000;
@@ -554,6 +554,11 @@ pub enum Do {
     Answer(usize),
     /// Sends the line typed in a one-line box.
     Say,
+    /// Opens the box for one more question about the answer.
+    Follow,
+    /// Takes the picked file reference out of the basket, or all of them.
+    TakeOut,
+    TakeAll,
     /// Ends the call that is out.
     Cancel,
     /// Makes the call that got no answer once more.
@@ -695,7 +700,7 @@ pub struct App {
     /// The basket as sent with the action, for cockpit-panel to clear once the
     /// paste lands (`<action>.basket`).
     pub sent_basket: Option<String>,
-    /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
+    /// Where esc in Compose goes when an answer's "Edit it here" opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     pub compose_back: Option<View>,
     /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
@@ -1025,10 +1030,7 @@ impl App {
             }
             Asked::Words => {
                 self.view = *back;
-                match self.view {
-                    View::Answer { scroll } => self.prefill(scroll),
-                    _ => self.edit_here(self.acted(&self.view)),
-                }
+                self.edit();
             }
         }
     }
@@ -1222,7 +1224,7 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        if self.again.take().is_some_and(|q| q.about.spends()) {
+        if self.again.take().is_some() {
             return;
         }
         // what is tapped stays where it is, for a second tap on it, unless some of it is cut off
@@ -1656,7 +1658,7 @@ impl App {
             (View::Saved, c) => c == KeyCode::Enter,
             (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
-            (View::Basket { .. }, KeyCode::Char('D')) => false,
+            (View::Basket { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::TakeOut),
             (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
             _ => true,
         }
@@ -1750,14 +1752,11 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
         }
-        let asked = self.again.take().filter(|q| q.here(&self.view));
-        let yes = match asked.map_or(Press::Free, |q| q.answer(k)) {
-            Press::Yes(about) => Some(about),
-            Press::Spent => return,
-            Press::Free => None,
-        };
-        if let Some(about) = yes {
-            return self.go_on(about);
+        if let Some(q) = self.again.take().filter(|q| q.here(&self.view)) {
+            if let Some(about) = q.answer(k) {
+                self.go_on(about);
+            }
+            return;
         }
         if let Some(top) = self.help.take() {
             self.help = self.scrolled(k.code, top);
@@ -2068,36 +2067,34 @@ impl App {
         }
     }
 
-    /// The list of refs: ↑↓ move, d or Del removes the ref, D empties the basket, esc
-    /// is back to Compose. Each change is written to the pane's basket first.
+    /// The list of refs: ↑↓ move, the buttons take one or all out, and Esc is back to Compose.
     fn basket_key(&mut self, k: KeyEvent, sel: usize) {
-        let n = self.basket.len();
-        let keep = match k.code {
-            KeyCode::Esc | KeyCode::Char('q') => return self.view = View::Compose,
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.view = View::Compose,
             KeyCode::Up | KeyCode::Char('k') => {
-                return self.view = View::Basket {
+                self.view = View::Basket {
                     sel: sel.saturating_sub(1),
-                };
+                }
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                return self.view = View::Basket {
-                    sel: (sel + 1).min(n.saturating_sub(1)),
-                };
+                let last = self.basket.len().saturating_sub(1);
+                self.view = View::Basket { sel: (sel + 1).min(last) };
             }
-            KeyCode::Char('d') | KeyCode::Delete if sel < n => {
-                let mut keep = self.basket.clone();
-                keep.remove(sel);
-                keep
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Basket { sel });
             }
-            KeyCode::Char('D') if n > 0 => vec![],
-            _ => return,
-        };
+            _ => {}
+        }
+    }
+
+    /// Writes `keep` to the pane's basket, and then lists it, with `sel` or the last one picked.
+    fn keep_refs(&mut self, keep: Vec<crate::refs::Ref>, sel: usize) {
         match crate::basket::write(&self.pane, &keep) {
             Ok(()) => {
                 self.basket_raw = crate::basket::body(&keep).unwrap_or_default();
                 self.basket = keep;
                 let sel = sel.min(self.basket.len().saturating_sub(1));
-                self.view = View::Basket { sel };
+                (self.view, self.lit) = (View::Basket { sel }, 0);
             }
             Err(e) => self.say(Level::Warn, format!("the basket is unchanged: {e}")),
         }
@@ -2715,14 +2712,7 @@ impl App {
         self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you))
     }
 
-    /// The run's answer can become a draft for the agent: an ask's (#365) or an
-    /// Explain's (#1571), the runs that are a question and its answers. The `c`
-    /// key, its footer chip and its help row all ask this.
-    pub fn answer_drafts(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| r.flow.is_qa())
-    }
-
-    /// `c` on an answer that [`App::answer_drafts`] allows (#365 child 5, flow A;
+    /// "Edit it here" on an answer (#365 child 5, flow A;
     /// #1571): Compose with the answer's `<prompt>`, or the owner's D8 template,
     /// cut to [`PREFILL_MAX`]. An ask's template opens `About <lines>:` and its
     /// lines go in the basket, so the send carries them as a ref. An Explain has
@@ -3060,6 +3050,10 @@ impl App {
                 let asks = "Asks what should change, then Claude writes the text again.";
                 ("Change it", format!("{asks} {}", self.change_costs().0))
             }
+            Do::Edit if matches!(view, View::Answer { .. }) && self.run.as_ref().is_some_and(|r| r.ready.is_none()) => (
+                "Edit it here",
+                "Puts your question and the start of the answer in the writing box. No paid call.".into(),
+            ),
             Do::Edit => (
                 "Edit it here",
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
@@ -3260,6 +3254,15 @@ impl App {
                     }
                 }
             }
+            Do::Follow => {
+                let free = buttons::FREE;
+                ("Ask more", paid((format!("Opens a box for your question. {free}"), free.into())))
+            }
+            Do::TakeOut => (
+                "Take it out",
+                "Takes the picked one out of the basket. The file itself stays.".into(),
+            ),
+            Do::TakeAll => ("Take all out", "Empties the basket. The files themselves stay.".into()),
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
@@ -3398,6 +3401,10 @@ impl App {
             View::Entry { .. } => &[Do::Use],
             View::Busy => &[Do::Cancel],
             View::Input { .. } => &[Do::Say],
+            View::Answer { .. } if self.run.as_ref().is_some_and(|r| r.ready.is_some()) => &[Do::Put, Do::Send, Do::Follow, Do::More],
+            View::Answer { .. } => &[Do::Follow, Do::More],
+            View::Basket { .. } if self.basket.len() > 1 => &[Do::TakeOut, Do::TakeAll],
+            View::Basket { .. } if self.basket.len() == 1 => &[Do::TakeOut],
             View::Error { cure: Cure::Elsewhere, .. } => &[Do::Return],
             View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
@@ -3420,6 +3427,9 @@ impl App {
             ];
             let there = all.into_iter().filter(|a| *a != Do::Refs || !self.basket.is_empty());
             return there.map(|act| self.button(act, view)).collect();
+        }
+        if let View::Answer { .. } = view {
+            return [Do::Copy, Do::Edit, Do::Settings].map(|act| self.button(act, view)).into();
         }
         let picked = self.picked();
         let all = [
@@ -3492,6 +3502,12 @@ impl App {
     fn acted(&self, view: &View) -> String {
         match (view, &self.fill) {
             (View::Fill, Some(f)) => f.text(),
+            // the prompt is what goes elsewhere; without one, the last answer
+            (View::Answer { .. }, _) => {
+                let last = |r: &Run| r.log.iter().rfind(|(you, _)| !you).map(|l| l.1.clone());
+                let text = self.run.as_ref().and_then(|r| r.ready.clone().or_else(|| last(r)));
+                text.unwrap_or_default()
+            }
             _ => acted(view),
         }
     }
@@ -3615,8 +3631,16 @@ impl App {
                 self.busy(self.view.clone());
             }
             Do::Change => self.open_box(InputKind::Change, self.view.clone()),
-            Do::Edit if self.other_words() && !self.is_in_box(&text) => self.asks_now(Asked::Words, self.view.clone()),
-            Do::Edit => self.edit_here(text),
+            Do::Edit if self.other_words() && !self.is_in_box(&self.for_box()) => self.asks_now(Asked::Words, self.view.clone()),
+            Do::Edit => self.edit(),
+            Do::Follow => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
+            Do::TakeOut => {
+                let View::Basket { sel } = self.view else { return };
+                let mut keep = self.basket.clone();
+                keep.remove(sel);
+                self.keep_refs(keep, sel);
+            }
+            Do::TakeAll => self.keep_refs(vec![], 0),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
@@ -3641,6 +3665,21 @@ impl App {
                     back: Box::new(self.view.clone()),
                 }
             }
+        }
+    }
+
+    /// What "Edit it here" puts in the box.
+    fn for_box(&self) -> String {
+        match self.view {
+            View::Answer { .. } => self.answers_draft().map_or_else(String::new, |d| d.0),
+            _ => self.acted(&self.view),
+        }
+    }
+
+    fn edit(&mut self) {
+        match self.view {
+            View::Answer { scroll } => self.prefill(scroll),
+            _ => self.edit_here(self.for_box()),
         }
     }
 
@@ -5004,34 +5043,13 @@ impl App {
     }
 
     fn answer_key(&mut self, k: KeyEvent, scroll: usize) {
-        let ready = self.run.as_ref().and_then(|r| r.ready.clone());
         let esc = matches!(k.code, KeyCode::Esc | KeyCode::Char('q'));
         if let Some(scroll) = self.scrolled(k.code, scroll) {
             return self.view = View::Answer { scroll };
         }
         match k.code {
-            KeyCode::Char('x') => {
-                // the prompt is what gets pasted elsewhere; without one, the last answer
-                let last = self
-                    .run
-                    .as_ref()
-                    .and_then(|r| r.log.iter().rfind(|(you, _)| !you))
-                    .map(|l| l.1.clone());
-                self.copy_out(&ready.or(last).unwrap_or_default());
-            }
-            KeyCode::Char('f') => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
-            KeyCode::Char('c') if self.answer_drafts() => {
-                let same = self.answers_draft().is_some_and(|(t, _)| self.is_in_box(&t));
-                if self.other_words() && !same {
-                    return self.asks_now(Asked::Words, View::Answer { scroll });
-                }
-                self.prefill(scroll);
-            }
-            KeyCode::Char('i' | 's') => {
-                let Some(text) = ready else {
-                    return self.say(Level::Info, "no prompt for the agent in this answer");
-                };
-                self.asks_now(Asked::Goes(text), View::Answer { scroll });
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Answer { scroll });
             }
             // the transcript is paid-for calls with no way back: one esc or q only asks
             _ if esc => {

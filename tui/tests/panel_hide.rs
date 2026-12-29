@@ -168,7 +168,7 @@ fn asked(a: &mut App) {
 fn open_box(a: &mut App, kind: InputKind) {
     match kind {
         InputKind::Change => act(a, Do::Change),
-        InputKind::FollowUp => typ(a, "f"),
+        InputKind::FollowUp => act(a, Do::Follow),
         InputKind::Explain => {
             if a.view == View::Compose {
                 act(a, Do::Ask);
@@ -395,13 +395,8 @@ fn a_draft_never_sent_is_lost_only_after_a_question() {
     };
     // another text goes to the pane at once, and the next panel has the draft
     type Goes = fn(&mut App);
-    let goes: [Goes; 4] = [
-        |a| act(a, Do::Put),
-        |a| act(a, Do::Send),
-        |a| key(a, KeyCode::Char('i')),
-        |a| key(a, KeyCode::Char('s')),
-    ];
-    for (i, go) in goes.into_iter().enumerate() {
+    let goes: [Goes; 2] = [|a| act(a, Do::Put), |a| act(a, Do::Send)];
+    for (i, go) in goes.into_iter().cycle().take(4).enumerate() {
         let mut a = if i < 2 { result() } else { answer() };
         go(&mut a);
         if a.action.is_none() {
@@ -422,7 +417,7 @@ fn a_draft_never_sent_is_lost_only_after_a_question() {
         }
         press(a);
     };
-    asks(&mut e, &mut |a| key(a, KeyCode::Char('c')));
+    asks(&mut e, &mut |a| act(a, Do::Edit));
     asks(&mut b, &mut |a| act(a, Do::Edit));
     for a in [&mut b, &mut e] {
         act(a, Do::Yes);
@@ -435,7 +430,7 @@ fn a_draft_never_sent_is_lost_only_after_a_question() {
     let (mut b, mut e) = (result(), answer());
     (b.draft, e.draft) = ("theirs".into(), "theirs".into());
     act(&mut b, Do::Edit);
-    key(&mut e, KeyCode::Char('c'));
+    act(&mut e, Do::Edit);
     assert_eq!((&b.view, &e.view), (&View::Compose, &View::Compose));
     // words that a text was written from are still theirs beside an answer to something else
     let mut w = replied("my words", "<text>theirs</text>");
@@ -443,7 +438,7 @@ fn a_draft_never_sent_is_lost_only_after_a_question() {
     act(&mut w, Do::Ask);
     key(&mut w, KeyCode::Char('1'));
     w.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
-    asks(&mut w, &mut |a| key(a, KeyCode::Char('c')));
+    asks(&mut w, &mut |a| act(a, Do::Edit));
 }
 
 #[test]
@@ -637,8 +632,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             "kinds" => act(a, Do::Kind),
             "help" => key(a, KeyCode::F(1)),
             "small" => a.shrunk(true),
-            "typed" => typ(a, "fwhy"),
-            "empty" => typ(a, "f"),
+            "typed" => {
+                act(a, Do::Follow);
+                typ(a, "why");
+            }
+            "empty" => act(a, Do::Follow),
             _ => {}
         }
     };
@@ -664,7 +662,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut a, KeyCode::Char('1'));
                     a.reply(Ok(said.into()));
                     if under == "draft" {
-                        key(&mut a, KeyCode::Char('c'));
+                        act(&mut a, Do::Edit);
                         typ(&mut a, " and שלום");
                     }
                 }
@@ -760,7 +758,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     if from == "follow-up" {
                         key(&mut a, KeyCode::Char('1'));
                         a.reply(Ok(said.into()));
-                        typ(&mut a, "f");
+                        act(&mut a, Do::Follow);
                     } else {
                         key(&mut a, KeyCode::Char('5'));
                     }
@@ -972,10 +970,6 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 }
             }
             if put_in {
-                // an answer has the key, and the question over it the button
-                if name == "an answer" {
-                    key(&mut a, KeyCode::Char('i'));
-                }
                 if a.action.is_none() {
                     if !a.buttons(&a.view).iter().any(|b| b.act == Do::Put) {
                         continue;
@@ -1103,7 +1097,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 go(&mut a);
             }
             if name.starts_with("a draft") {
-                key(&mut a, KeyCode::Char('c'));
+                act(&mut a, Do::Edit);
             }
             let mut on = a.view.clone();
             if let (true, View::Steps { done, .. }) = (put_in, &mut on) {
@@ -1115,10 +1109,6 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     "the box" => {
                         typ(&mut a, "as it is");
                         act(&mut a, Do::AsIs);
-                    }
-                    "an answer" => {
-                        key(&mut a, KeyCode::Char('i'));
-                        act(&mut a, Do::Put);
                     }
                     "a draft made from an answer" => act(&mut a, Do::AsIs),
                     _ => act(&mut a, Do::Put),
@@ -1183,7 +1173,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             open_box(a, InputKind::FollowUp);
             typ(a, "left in FollowUp");
             key(a, KeyCode::Esc);
-            key(a, KeyCode::Char('c'));
+            act(a, Do::Edit);
             key(a, KeyCode::Enter);
         }),
         (InputKind::Other, "another question", |a| {
