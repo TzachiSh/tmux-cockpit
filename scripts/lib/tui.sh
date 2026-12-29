@@ -90,7 +90,8 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 17 since session asks for a pane's name and description
+# number, refuses every hook verb the scripts move to it. 18 since session asks no claude for a name or a
+# description at a prompt (#3230), 17 before it since session asks for a pane's name and description
 # and sub-reconcile gives those left out (#3112), 16 before it since launch prints the test that agent-state's own
 # writes start with (#3070), 15 before it since statusline draws agent-context's
 # line and makes its writes, in place of acct-note, gone (#1627), 14 before it since the session verb keeps or
@@ -103,7 +104,7 @@ tui_state() {
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=17
+HOOK_ABI=18
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.

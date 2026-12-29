@@ -820,7 +820,11 @@ impl Named {
     /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as
     /// a branch's name is not cockpit's text.
     pub(crate) fn remind(&self, cmd: &str) -> String {
-        let keep = if matches!(self, Named::Agent(_) | Named::User(_)) { " Keep the name." } else { "" };
+        let keep = if matches!(self, Named::Agent(_) | Named::User(_)) {
+            " Keep the name."
+        } else {
+            ""
+        };
         format!(
             "Cockpit: the branch has changed since this pane's description was written. If your task changed too, {}.{keep}",
             self.how(cmd)

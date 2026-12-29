@@ -434,7 +434,8 @@ A pane you did not name has a name and a description from cockpit, from the sess
 by the end of its Claude's first turn (#3112). No Claude is asked for them (#3230). Its tab still shows the
 session's title, as the name is made from it, and the border shows both. A Claude can name its own pane with
 `<plugin>/scripts/cockpit-msg name <Name> "<description>"` (#3064), and its own
-replaces cockpit's. Only a Claude whose pane has such a name is told the command, so give it to any other one yourself. Such a name goes when that Claude ends. A name you typed is never replaced by one,
+replaces cockpit's. Such a name goes when that Claude ends. A Claude is told the command when its pane has
+its own name or yours, so give it to any other one yourself. A name you typed is never replaced by one,
 and an empty name typed here lets the agent name the pane again. The description says what it does
 now, and the border and the board show it after the name, in place of the session's name. The
 agent can describe a pane you named too. In Claude Code's default
