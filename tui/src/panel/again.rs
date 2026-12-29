@@ -2,7 +2,6 @@
 //! which key is its yes. `App::handle` gives it to the next key before anything else, so any key
 //! but the yes, a paste, or a tap on a row ends it.
 use super::app::View;
-use super::template::Id;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::mem::Discriminant;
 
@@ -17,8 +16,6 @@ pub enum About {
     SendToShell,
     /// `^X` deletes the history's entry whose file has this name (#2921).
     Delete(String),
-    /// `^X` deletes this template, whose file held this (#2922).
-    DeleteTemplate(Id, String),
     /// Esc leaves what was typed or changed for a template (#2922).
     Leave,
     /// The button takes back a change with something typed in it (#3164).
@@ -39,7 +36,7 @@ impl About {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
-            About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
+            About::Delete(_) => is('x') && ctrl,
             About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
