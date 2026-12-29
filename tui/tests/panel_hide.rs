@@ -1143,6 +1143,45 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             }
         }
     }
+
+    // the ways a box goes with words in it: they leave the panel for a tmux buffer, once
+    let next = |a: &mut App| {
+        // the second round's question, left for another answer to the first
+        a.reply(Ok("<question>Which port?</question><option>a</option>".into()));
+        open_box(a, InputKind::Other);
+        typ(a, &words(InputKind::Other));
+        (0..2).for_each(|_| key(a, KeyCode::Esc));
+        assert!(a.gone.is_empty(), "Claude may ask it again");
+        key(a, KeyCode::Char('1'));
+    };
+    type Go = (InputKind, &'static str, fn(&mut App));
+    let goes: [Go; 3] = [
+        (InputKind::FollowUp, "a new text from an answer", |a| {
+            asked(a);
+            open_box(a, InputKind::FollowUp);
+            typ(a, "left in FollowUp");
+            key(a, KeyCode::Esc);
+            key(a, KeyCode::Char('c'));
+            key(a, KeyCode::Enter);
+        }),
+        (InputKind::Other, "another question", |a| {
+            a.reply(Ok("<question>Which user?</question><option>a</option>".into()))
+        }),
+        (InputKind::Other, "the text", |a| a.reply(Ok("<prompt>Fix it.</prompt>".into()))),
+    ];
+    for (kind, name, go) in goes {
+        let mut a = app("bash");
+        if kind == InputKind::Other {
+            wrote(&mut a, "<question>Which host?</question><option>a</option>");
+            key(&mut a, KeyCode::Char('1'));
+            next(&mut a);
+        }
+        go(&mut a);
+        assert_eq!(a.gone, [words(kind)], "{name}");
+        assert!(a.asides.is_empty() && !held(&a).text().contains(&words(kind)), "{name}");
+        a.put_by(Ok("its-buffer".into()));
+        assert!(a.gone.is_empty() && note(&a).is_some_and(|n| n.contains("its-buffer")), "{name}");
+    }
 }
 
 /// #2923: a template made in one project is filled in for the pane of another: its folder, the

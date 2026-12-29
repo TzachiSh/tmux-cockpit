@@ -83,10 +83,12 @@ file and the answer to a private temp file for the paste.
 - **A box of one line** takes your own answer to Claude, a question about the screen or the code, a
   follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
   it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
-  `Esc` goes back and leaves your words in the box, until you send or delete them or leave the
-  conversation they belong to. A panel that closes keeps them too. After "Put in pane" or "Send now" the next
-  panel opens on the answer or the text whose box has them, and on its own box for a question about the screen.
-  From the first question about code, which has nothing to go back to, they go in the panel's own box.
+  `Esc` goes back and leaves your words in the box, until you send or delete them. A panel that closes
+  keeps them too. After "Put in pane" or "Send now" the next panel opens on the answer or the text whose
+  box has them, and on its own box for a question about the screen. From the first question about code,
+  which has nothing to go back to, they go in the panel's own box. When their box is gone, as a new
+  conversation starts, the questions are over or Claude asks another one instead, they go to a tmux
+  buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest

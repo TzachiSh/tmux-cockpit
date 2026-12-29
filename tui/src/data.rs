@@ -949,12 +949,8 @@ pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
     tmux_said(args)
 }
 
-/// #3012: `text` into a tmux buffer, and to the clipboard of `client`'s terminal, whatever
-/// `set-clipboard` is. With no client named, tmux picks the one this process runs in. `Ok(false)`:
-/// `client` is gone, so only the buffer has the text. tmux says nothing of it (load-buffer is
-/// CMD_CLIENT_CANFAIL), so the same call lists the clients. The text goes in by a file in memory,
-/// as an argument shows in `ps`.
-pub(crate) fn tmux_copy(text: &str, client: Option<&str>) -> Result<bool, WriteError> {
+/// `text` in a file in memory, for a tmux call to read: as an argument it shows in `ps`.
+fn in_memory(text: &str) -> Result<std::fs::File, WriteError> {
     use std::io::{Seek, Write};
     let file = || -> std::io::Result<std::fs::File> {
         // SAFETY: a plain call with a C string; the fd is checked, and owned by the File alone.
@@ -969,12 +965,28 @@ pub(crate) fn tmux_copy(text: &str, client: Option<&str>) -> Result<bool, WriteE
         f.rewind()?;
         Ok(f)
     };
-    let input = file().map_err(|e| WriteError::Refused(e.to_string()))?;
+    file().map_err(|e| WriteError::Refused(e.to_string()))
+}
+
+/// #3012: `text` into a tmux buffer, and to the clipboard of `client`'s terminal, whatever
+/// `set-clipboard` is. With no client named, tmux picks the one this process runs in. `Ok(false)`:
+/// `client` is gone, so only the buffer has the text. tmux says nothing of it (load-buffer is
+/// CMD_CLIENT_CANFAIL), so the same call lists the clients.
+pub(crate) fn tmux_copy(text: &str, client: Option<&str>) -> Result<bool, WriteError> {
     let mut args = vec!["load-buffer", "-w"];
     args.extend(client.into_iter().flat_map(|c| ["-t", c]));
     args.extend(["-", ";", "list-clients", "-F", "#{client_name}"]);
-    let there = tmux_write_in(&args, input.into())?;
+    let there = tmux_write_in(&args, in_memory(text)?.into())?;
     Ok(client.is_none_or(|c| there.lines().any(|l| l == c)))
+}
+
+/// #3010: `text` of the panel on `pane` into a tmux buffer of its own name, which is given back. It is named
+/// as `unsent_load` in scripts/cockpit-panel names one, and the clipboard is left alone.
+pub(crate) fn tmux_keep(text: &str, pane: &str) -> Result<String, WriteError> {
+    let at = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis());
+    let name = format!("cockpit-unsent-{}-{at}-{}", pane.trim_start_matches('%'), std::process::id());
+    tmux_write_in(&["load-buffer", "-b", &name, "-"], in_memory(text)?.into())?;
+    Ok(name)
 }
 
 /// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it

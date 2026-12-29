@@ -2142,6 +2142,10 @@ pub fn run(app: &mut App) -> bool {
             app.launch(&call);
             app.poll();
         }
+        if !app.gone.is_empty() {
+            let put = crate::data::tmux_keep(&super::action::sanitize(&app.gone.join("\n\n")), &app.pane);
+            app.put_by(put.map_err(|e| e.refused_as(|why| why)));
+        }
         if sign != app.sign() {
             sign = app.sign();
             if let Some(w) = &app.watch {

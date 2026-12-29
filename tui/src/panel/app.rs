@@ -615,6 +615,8 @@ pub struct App {
     pub view: View,
     /// What was typed in a one-line box and not sent, once Esc left it. An open box holds its own.
     pub asides: Vec<Aside>,
+    /// Those that no box leads to any more, for the event loop to put in a tmux buffer.
+    pub gone: Vec<String>,
     /// The lit button of the view's row.
     pub lit: usize,
     pub draft: String,
@@ -831,6 +833,7 @@ impl App {
             basket_body: None,
             sent_basket: None,
             asides: vec![],
+            gone: vec![],
             compose_back: None,
             filled: String::new(),
             again: None,
@@ -4693,6 +4696,10 @@ impl App {
         let first = qs.remove(0);
         r.ahead = qs;
         self.show(first, 0);
+        let Some(r) = &self.run else { return };
+        let there = r.ahead.iter().map(|a| &a.text).chain(r.qstack.iter().map(|s| &s.text));
+        let there: Vec<_> = there.chain([&r.question]).cloned().collect();
+        self.let_go(|a| a.kind == InputKind::Other && !there.contains(&a.about));
     }
 
     /// Puts `q` on screen as question `at` of its batch, with its turn.
@@ -4960,12 +4967,26 @@ impl App {
 
     /// The conversation is gone, and with it what its boxes were about.
     fn drop_asides(&mut self) {
-        self.asides.retain(|a| a.kind == InputKind::Explain);
+        self.let_go(|a| a.kind != InputKind::Explain);
     }
 
     /// No question is open, and none leads back to one.
     fn asked_all(&mut self) {
-        self.asides.retain(|a| a.kind != InputKind::Other);
+        self.let_go(|a| a.kind == InputKind::Other);
+    }
+
+    /// The words that no box leads to any more leave the panel, and none is dropped without a word (#3010).
+    fn let_go(&mut self, gone: impl Fn(&Aside) -> bool) {
+        self.gone.extend(self.asides.extract_if(.., |a| gone(a)).map(|a| a.text));
+    }
+
+    /// Says where the words of [`App::gone`] are: in the tmux buffer, or in the note when tmux took none.
+    pub fn put_by(&mut self, buffer: Result<String, String>) {
+        let words = std::mem::take(&mut self.gone).join("\n\n");
+        match buffer {
+            Ok(b) => self.say_too(Level::Info, format!("in tmux buffer {b}: words left in a box that is gone")),
+            Err(why) => self.say_too(Level::Warn, format!("not kept, {why}: {}", sanitize(&words))),
+        }
     }
 
     fn input_key(&mut self, k: KeyEvent, ctrl: bool, kind: InputKind, mut text: String, mut cur: usize, back: View) {
