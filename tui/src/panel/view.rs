@@ -94,13 +94,13 @@ type Stops = Vec<(usize, usize)>;
 /// The rows of a text box `w` columns wide, each with its stops, then the cursor's own row and column.
 /// Rows are visual: the box word-wraps with the cursor glyph in it (`typed`), so this lays the text out
 /// the same way and reads each grapheme's column back off the rows [`wrap`] made.
-fn laid(text: &str, cur: usize, w: usize) -> (Vec<Stops>, (usize, usize)) {
+fn laid(text: &str, cur: Option<usize>, w: usize) -> (Vec<Stops>, (usize, usize)) {
     // one unit per drawn grapheme: (text, the offset a cursor there takes)
-    let c = boundary(text, cur);
+    let c = cur.map(|c| boundary(text, c));
     let mut units: Vec<(&str, Option<usize>)> = Vec::new();
-    let mut glyph = 0;
+    let mut glyph = usize::MAX;
     for (o, g) in text.grapheme_indices(true).chain([(text.len(), "")]) {
-        if o == c {
+        if Some(o) == c {
             glyph = units.len();
             units.push(("|", None));
         }
@@ -161,15 +161,15 @@ fn stop(stops: &[(usize, usize)], col: usize) -> Option<usize> {
 /// The cursor after Up or Down in a text box `w` columns wide: the same column
 /// on the row above or below, as drawn. The first or last row keeps the cursor where it is.
 pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
-    let (rows, (row, col)) = laid(text, cur, w);
+    let (rows, (row, col)) = laid(text, Some(cur), w);
     let to = if up { row.checked_sub(1) } else { Some(row + 1) };
     to.and_then(|t| stop(rows.get(t)?, col)).unwrap_or_else(|| boundary(text, cur))
 }
 
 /// The offset drawn at `row` and `col` of a text box `w` columns wide. Past the last row it is in the last one.
-pub fn under(text: &str, cur: usize, w: usize, (row, col): (usize, usize)) -> usize {
+pub fn under(text: &str, cur: Option<usize>, w: usize, (row, col): (usize, usize)) -> usize {
     let (rows, here) = laid(text, cur, w);
-    if (row, col) == here {
+    if let Some(cur) = cur.filter(|_| (row, col) == here) {
         return boundary(text, cur);
     }
     rows.get(row).or(rows.last()).and_then(|r| stop(r, col)).unwrap_or(0)
@@ -2078,7 +2078,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         },
     );
     if let (Some(BoxAt { on: at, first, .. }), Some((text, cur, m))) = (app.box_at(), app.marked_text()) {
-        let rows = laid(text, cur, at.width.into()).0;
+        let rows = laid(text, Some(cur), at.width.into()).0;
         for (y, stops) in (at.y..at.bottom()).zip(rows.iter().skip(first)) {
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
                 let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));

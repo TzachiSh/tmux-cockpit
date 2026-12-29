@@ -1768,7 +1768,8 @@ impl App {
     }
 
     /// The offset in the box at `at`. Above or under its rows on screen it is in the next one there.
-    fn letter_at(&self, at: (u16, u16)) -> Option<usize> {
+    /// `bare`, the last frame drew that box with no cursor.
+    fn letter_at(&self, at: (u16, u16), bare: bool) -> Option<usize> {
         let (b, (text, cur)) = (self.box_at()?, self.typing()?);
         let row = match at.1 {
             y if y < b.on.y => b.first - usize::from(b.above),
@@ -1776,7 +1777,7 @@ impl App {
             y => b.first + usize::from(y - b.on.y),
         };
         let col = usize::from(at.0.saturating_sub(b.on.x));
-        Some(super::view::under(text, cur, b.on.width.into(), (row, col)))
+        Some(super::view::under(text, (!bare).then_some(cur), b.on.width.into(), (row, col)))
     }
 
     /// The left button went down at `at`: in the box a drag from there marks, and the release puts the cursor.
@@ -1785,16 +1786,20 @@ impl App {
         let Some(b) = self.boxes_at.borrow().iter().find(there).copied() else {
             return false;
         };
+        let mut bare = false;
         if let Some(all) = self.boxes_mut().filter(|all| all.on() != Some(b.i)) {
             all.pick(b.i);
-            // it was drawn with no cursor in it, and one at the end moves no letter
+            // one at the end moves no letter, but a last word that has no room for it goes to the next row
             all.with(|l| {
                 l.cur = l.text.len();
                 0
             });
             self.lit = 0;
+            bare = true;
+            // the box stays under the mouse
+            self.window(self.top.get());
         }
-        let Some(i) = self.letter_at(at) else { return false };
+        let Some(i) = self.letter_at(at, bare) else { return false };
         (self.again, self.mark, self.undo) = (None, None, None);
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
@@ -1831,7 +1836,7 @@ impl App {
         let Some(d) = &self.drag else { return };
         let far = at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1;
         let moved = match d.letter {
-            Some(from) => self.letter_at(at).is_some_and(|i| i != from),
+            Some(from) => self.letter_at(at, false).is_some_and(|i| i != from),
             None => far,
         };
         if let Some(d) = self.drag.as_mut().filter(|d| moved || d.to.is_some()) {
@@ -1846,7 +1851,7 @@ impl App {
     /// Marks the box from the letter at `from` to the one at `at`, both in it. Past an edge of what is on
     /// screen the window moves by a row.
     fn mark_to(&mut self, from: usize, at: (u16, u16)) {
-        let Some((i, b)) = self.letter_at(at).zip(self.box_at()) else {
+        let Some((i, b)) = self.letter_at(at, false).zip(self.box_at()) else {
             return;
         };
         let Some((text, _)) = self.typing() else { return };
