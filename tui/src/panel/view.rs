@@ -5,6 +5,7 @@ use super::app::{
     App, Asked, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
 };
 use super::envelope::{Flow, OutType};
+use super::input::Input;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::Form;
@@ -1023,32 +1024,41 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ("esc", "back"),
             ]);
         }
-        View::Templates => {
+        View::Saved => {
+            let Some(l) = &app.saved else { return b };
+            let find = "Find: ";
+            let (mut rows, at) = typed(g, l.find(), l.find().len(), w.saturating_sub(find.len()), value, cursor_style(th));
+            let mut line = rows.swap_remove(at);
+            line.spans.insert(0, Span::styled(find, label));
+            b.head = [b.head, vec![plain(""), line, plain("")]].concat();
+            for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
+                b.lines.push(line);
+                let Some(row) = row else { continue };
+                let on = row == l.sel;
+                b.taps.push(((i, i + 1), if on { Tap::Pick(row) } else { Tap::Select(row) }));
+                if on {
+                    b.sel = Some((i, i + 1));
+                }
+            }
+            b.count = true;
             b.footer = pills(&[
-                (g.key_enter, "fill in"),
-                ("^E", "edit"),
-                (g.key_tab, "read"),
-                ("^X", "delete"),
+                ("Enter", "press"),
+                (g.key_tab, "next"),
+                (g.key_updown, "pick a prompt"),
                 ("F1", "keys"),
                 ("esc", "back"),
             ]);
         }
         View::Entry { scroll } => {
-            let shelf = app.shelf.as_ref();
-            let Some((from, text)) = shelf.map_or_else(|| app.past.as_ref()?.reading(g), |s| s.reading()) else {
+            let Some((from, text)) = app.past.as_ref().and_then(|p| p.reading(g)) else {
                 return b;
-            };
-            let (open, list) = if shelf.is_some() {
-                ("", "templates")
-            } else {
-                (g.key_enter, "history")
             };
             b.head.push(styled(th.g.trunc(&from, w), heading));
             b.head.push(plain(""));
             b.lines = read(app, &text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
+            b.footer = pills(&[(g.key_enter, "open"), (g.key_updown, "scroll"), help, ("esc", "history")]);
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
@@ -1095,18 +1105,14 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ],
             );
         }
-        View::Delete { back } => {
-            let (View::Result { text, .. }, Some(f)) = (&**back, &app.fill) else {
-                return b;
-            };
+        View::Delete { what, scroll, .. } => {
             b.head.push(plain(""));
-            b.lines = coded(th, text, w, value);
-            b.lines.push(plain(""));
-            let from = b.lines.len();
-            b.lines
-                .extend(many(&format!("Delete the template {}?", f.id().title()), w, "", heading));
-            b.sel = Some((from, b.lines.len()));
-            b.footer = row_hints(g.key_sides, &[]);
+            let ask = format!("Delete the template {}?", what.id.title());
+            b.head.extend(many(&ask, w, "", heading));
+            b.head.push(plain(""));
+            b.lines = read(app, &what.text, w, value);
+            (b.scroll, b.count) = (*scroll, true);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1237,7 +1243,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
-                ("esc", "templates"),
+                ("esc", "saved prompts"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1431,7 +1437,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
             Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
         },
-        View::Delete { .. } => return Some(format!("{} {rule} delete it?", app.fill.as_ref()?.id().name)),
+        View::Delete { what, .. } => return Some(format!("{} {rule} delete it?", what.id.name)),
+        View::Saved => "Saved prompts".into(),
         View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
@@ -1441,7 +1448,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
     };
     let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
     let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    Some(format!("{what} {rule} for {} ({runs})", pane.as_deref().unwrap_or("this pane")))
+    let to = if app.view == View::Saved { "use one in" } else { "for" };
+    Some(format!("{what} {rule} {to} {} ({runs})", pane.as_deref().unwrap_or("this pane")))
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
@@ -1459,7 +1467,7 @@ pub(super) fn named(v: Option<&View>) -> &'static str {
         Some(View::Steps { .. }) => "the steps",
         Some(View::ExplainAsk { .. }) => "the questions",
         Some(View::History) => "the history",
-        Some(View::Templates) => "the templates",
+        Some(View::Saved) => "the saved prompts",
         Some(View::Answer { .. }) => "the answer",
         Some(View::Input { .. }) => "your line",
         _ => "the last screen",
@@ -1541,8 +1549,10 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[0].clone(),
             row[1].clone(),
             row[2].clone(),
+            s(&ud, "scroll"),
+            scroll,
             help,
-            s("esc", "back to the text, nothing is deleted"),
+            s("esc", "back, nothing is deleted"),
             quit,
         ],
         View::Taken { .. } => vec![
@@ -1574,7 +1584,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the templates, asks when you changed something"
+                    "back to the saved prompts, asks when you changed something"
                 } else {
                     "back to the text, asks when there are changes"
                 },
@@ -1595,7 +1605,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the templates, asks when you typed"
+                        "back to the saved prompts, asks when you typed"
                     } else {
                         "back to the changes"
                     },
@@ -1635,25 +1645,17 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the box"),
             s("^C", "close the panel"),
         ],
-        View::Templates => vec![
-            s("a letter", "filter by any text of a template"),
-            s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
-            s(&format!("{} ^N ^P", g.key_updown), "move"),
-            s("PgUp PgDn", "move a page"),
-            s(ret, "fill it in for this pane"),
-            s("^E", "edit it: its places, their questions, its name"),
-            s(g.key_tab, "read it whole, with its questions"),
-            s("^X", "delete it, on a second ^X"),
+        View::Saved => vec![
+            s("a letter", "find: any text of a template"),
+            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+            s(g.key_updown, "pick a prompt"),
+            s("PgUp PgDn", "move a page; Home End to the first, the last"),
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
             s("F1", "this help"),
             s("esc", "back to the box"),
             s("^C", "close the panel"),
-        ],
-        View::Entry { .. } if app.shelf.is_some() => vec![
-            s(&ud, "scroll"),
-            scroll,
-            help,
-            s(&format!("esc {}", g.key_tab), "back to the templates"),
-            quit,
         ],
         View::Entry { .. } => vec![
             s(ret, "open it, to insert, send, copy or edit"),
@@ -1933,22 +1935,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
-    let list = match (&app.view, &app.past, &app.shelf) {
-        (View::History, Some(p), _) => Some(&p.pick),
-        (View::Templates, _, Some(s)) => Some(&s.pick),
-        _ => None,
-    };
-    if let Some(pick) = list {
+    if let (View::History, Some(p)) = (&app.view, &app.past) {
+        let pick = &p.pick;
         let at = Rect {
             y: inner.y + head as u16,
             height: inner.height.saturating_sub(low.height + head as u16),
             ..inner
         };
-        match (&app.view, &app.past, &app.shelf) {
-            (View::Templates, _, Some(s)) => s.draw(f, at, th),
-            (_, Some(p), _) => p.draw(f, at, th),
-            _ => {}
-        }
+        p.draw(f, at, th);
         let rows = crate::pick::geo(at, pick).list;
         let drawn = pick.top..pick.top + rows.height as usize;
         app.seen.set(rows.height == 0 || pick.shown.is_empty() || drawn.contains(&pick.sel));
@@ -2048,14 +2042,10 @@ extern "C" fn on_stop(_: libc::c_int) {
     unsafe { libc::raise(libc::SIGWINCH) };
 }
 
-fn transient(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock)
-}
-
-/// Two keys closer than this are not typed by a person. In a paste that comes with no marks, each Enter
-/// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
-const NEAR_MS: u64 = 10;
-/// The last line end of such a paste may be read alone, when the paste is split on its way. An Enter so
+/// Two keys that came closer than this are not typed by a person. In a paste that comes with no marks, each
+/// Enter comes with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
+pub(super) const NEAR_MS: u64 = 10;
+/// The last line end of such a paste may come alone, when the paste is split on its way. An Enter so
 /// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
 
@@ -2069,27 +2059,26 @@ pub enum Came {
     After,
 }
 
-/// When the last keys were read, to tell a paste that comes with no marks from typing.
+/// When the last keys came, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
-    key: u64,
-    /// The last letter that came with another key. 0 after an Enter: one held down comes alone.
-    burst: u64,
+    key: Option<u64>,
+    /// The last letter that came with another key. None after an Enter: one held down comes alone.
+    burst: Option<u64>,
 }
 
 impl Pace {
-    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
-    /// one waits right after it.
-    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
-        let after = waited || now < self.key + NEAR_MS;
+    /// How the key `k` came, at `now`. `more`: another one came right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, more: bool) -> Came {
+        let after = self.key.is_some_and(|at| now < at + NEAR_MS);
         let near = after || more;
-        let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
+        let late = k == KeyCode::Enter && self.burst.is_some_and(|at| now < at + SPLIT_MS);
         match k {
-            KeyCode::Enter => self.burst = 0,
-            KeyCode::Char(_) if near => self.burst = now,
+            KeyCode::Enter => self.burst = None,
+            KeyCode::Char(_) if near => self.burst = Some(now),
             _ => {}
         }
-        self.key = now;
+        self.key = Some(now);
         match (after || late, more) {
             (true, _) => Came::After,
             (_, true) => Came::First,
@@ -2135,13 +2124,16 @@ pub fn run(app: &mut App) -> bool {
         ..Call::from_env()
     };
     let born = std::time::Instant::now();
-    let ms = || born.elapsed().as_millis() as u64;
+    let ms = move || born.elapsed().as_millis() as u64;
     // #2900: where a hangup keeps the draft
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    let (mut pace, mut keyed) = (Pace::default(), false);
+    let mut pace = Pace::default();
+    let (mut input, reader) = Input::start(ms);
+    // a key that came before this was meant for the screen before
+    let mut from = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2171,6 +2163,10 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        if std::mem::take(&mut app.reopened) {
+            // before the draw, as the screen can be read before that is done. One of this very ms came first
+            from = ms() + 1;
+        }
         let drawn = term.draw(|f| {
             size = (f.area().width, f.area().height);
             tiny = too_small(f.area(), app.tablet);
@@ -2192,44 +2188,20 @@ pub fn run(app: &mut App) -> bool {
         if unkept {
             continue;
         }
-        if std::mem::take(&mut app.reopened) {
-            // a key typed before this first frame was shown is dropped, crossterm's queue too
-            crate::backend::flush_input();
-            while matches!(event::poll(Duration::ZERO), Ok(true)) {
-                let _ = event::read();
-            }
-        }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
-        let tick = app.ticks().then_some(100);
-        let unread = crate::backend::wake_unread();
-        // it came while the last key was handled and drawn, however long that took. A frame that no key
-        // asked for, such as a tick's, says nothing of the one that came during it
-        let waited = std::mem::take(&mut keyed) && matches!(event::poll(Duration::ZERO), Ok(true));
-        let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
-        let ev = if let Some(wait) = wait {
-            match event::poll(Duration::from_millis(wait)) {
-                Ok(true) => event::read().map(Some),
-                Ok(false) => {
-                    app.wait.no_input(ms(), unread);
-                    Ok(None)
-                }
-                Err(e) => Err(e),
+        let tick = app.ticks().then(|| ms() + 100);
+        match input.next(&mut app.wait, tick) {
+            Ok(Some((at, _))) if at < from => {}
+            Ok(Some((at, Event::Key(k)))) => {
+                let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
+                    break;
+                };
+                app.key_at(k, at, pace.came(k.code, at, more));
             }
-        } else {
-            event::read().map(Some)
-        };
-        match ev {
-            Ok(Some(Event::Key(k))) => {
-                let now = ms();
-                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.came(k.code, now, waited, more));
-                keyed = true;
-            }
-            Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
+            Ok(Some((_, Event::Paste(s)))) => app.paste(&s),
+            Ok(Some((at, Event::Mouse(m)))) if app.tablet => mouse(app, &page.2, m, at),
             Ok(_) => {}
-            Err(e) if transient(&e) => {}
             Err(_) => break,
         }
         if let Some(t) = app.copy.take() {
@@ -2244,6 +2216,11 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
+    // the reader ends first, and what is typed from here on is the next program's
+    drop(input);
+    // SAFETY: crossterm handles this signal, and wakes the reader by it
+    unsafe { libc::raise(libc::SIGWINCH) };
+    let _ = reader.join();
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     handed

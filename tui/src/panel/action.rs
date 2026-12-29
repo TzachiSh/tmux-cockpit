@@ -385,7 +385,7 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 /// lies over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back } => under(back),
+        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back, .. } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -703,7 +703,7 @@ fn view_out(v: &View) -> Option<Value> {
         // nothing is typed there
         View::Words { .. } => json!({"v": "reuse", "sel": 0}),
         // the lists are read again from their folders
-        View::History | View::Templates | View::Entry { .. } => json!({"v": "compose"}),
+        View::Saved | View::History | View::Entry { .. } => json!({"v": "compose"}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
