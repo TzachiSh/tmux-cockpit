@@ -4574,7 +4574,7 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// (`hook::session::calls`). The one list of them.
 pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
 
-/// #3254: the payload's time spent on answers ([`crate::hook::statusline`]) at the first status line
+/// #3254: the payload's time spent on answers (hook/statusline.rs) at the first status line
 /// since the pane's bill last changed. The payload repeats the limits of the last answer, so they
 /// are the login's only once that time is another. Each write that changes the bill unsets it.
 pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
