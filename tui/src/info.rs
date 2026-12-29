@@ -13,7 +13,6 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 /// The label column: `review dir` is the longest word, and a space after it.
@@ -277,14 +276,12 @@ pub fn main(args: &[String]) -> i32 {
             }
         };
     }
-    // a popup whose window is killed leaves a tty that reads EOF forever
-    crate::backend::exit_on_hangup(|| crate::backend::restore(crate::backend::Screen::Stdout, false));
-    let th = Theme::load();
-    let mut s = Screen::open(pane);
-    if event::poll(Duration::ZERO).is_err() {
+    if crate::backend::open_input(|| crate::backend::restore(crate::backend::Screen::Stdout, false)).is_err() {
         crate::out::err_line("cockpit-tui: info: no usable terminal");
         return 1;
     }
+    let th = Theme::load();
+    let mut s = Screen::open(pane);
     let mut term = match crate::backend::init(false, false) {
         Ok(t) => t,
         Err(e) => {

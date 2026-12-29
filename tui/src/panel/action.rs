@@ -325,7 +325,7 @@ pub struct Hidden {
 /// the lists, which hold nothing and are read again from their folders.
 fn screen(v: &View) -> View {
     match under(v) {
-        View::History | View::Templates | View::Entry { .. } => View::Compose,
+        View::History | View::Saved | View::Entry { .. } => View::Compose,
         // a call that is out or failed has no screen of its own: [`held`] takes the one it went out from
         View::Busy | View::Error { .. } => View::Compose,
         // the file of that name is read again by the next Save
@@ -480,7 +480,7 @@ impl Hidden {
             | View::Delete { .. }
             | View::More { .. }
             | View::History
-            | View::Templates
+            | View::Saved
             | View::Entry { .. }
             | View::Basket { .. }
             | View::Error { .. } => None,
@@ -589,7 +589,7 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 /// lies over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back } => under(back),
+        View::Ask { back, .. } | View::More { back, .. } | View::Delete { back, .. } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -750,7 +750,7 @@ fn view_out(v: &View) -> Option<Value> {
         | View::Taken { .. }
         | View::Words { .. }
         | View::History
-        | View::Templates
+        | View::Saved
         | View::Entry { .. } => {
             return None;
         }
