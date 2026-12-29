@@ -716,6 +716,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 key(&mut b, KeyCode::Esc);
                 key(&mut b, KeyCode::Esc);
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
+                // as the event loop does: the typed line is held until a buffer has it
+                assert_eq!(b.puts_by().is_some(), *top == "typed", "{at}");
+                b.put_by(Ok("its-buffer".into()));
                 assert_eq!(held(&b).names().is_empty(), !under.ends_with("draft"), "{at}");
             }
         }
@@ -1165,6 +1168,59 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 );
             }
         }
+    }
+
+    // the ways a box goes with words in it: they leave the panel for a tmux buffer, once
+    let next = |a: &mut App| {
+        // the second round's question, left for another answer to the first
+        a.reply(Ok("<question>Which port?</question><option>a</option>".into()));
+        open_box(a, InputKind::Other);
+        typ(a, &words(InputKind::Other));
+        (0..2).for_each(|_| key(a, KeyCode::Esc));
+        assert!(a.gone.is_empty(), "Claude may ask it again");
+        key(a, KeyCode::Char('1'));
+    };
+    type Go = (InputKind, &'static str, fn(&mut App));
+    let goes: [Go; 3] = [
+        (InputKind::FollowUp, "a new text from an answer", |a| {
+            asked(a);
+            open_box(a, InputKind::FollowUp);
+            typ(a, "left in FollowUp");
+            key(a, KeyCode::Esc);
+            key(a, KeyCode::Char('c'));
+            key(a, KeyCode::Enter);
+        }),
+        (InputKind::Other, "another question", |a| {
+            a.reply(Ok("<question>Which user?</question><option>a</option>".into()))
+        }),
+        (InputKind::Other, "the text", |a| a.reply(Ok("<prompt>Fix it.</prompt>".into()))),
+    ];
+    for (kind, name, go) in goes {
+        let mut a = app("bash");
+        if kind == InputKind::Other {
+            wrote(&mut a, "<question>Which host?</question><option>a</option>");
+            key(&mut a, KeyCode::Char('1'));
+            next(&mut a);
+        }
+        go(&mut a);
+        assert_eq!(a.puts_by(), Some(words(kind)), "{name}");
+        // tmux did not take them: the panel holds them, and only the next one tries again
+        a.put_by(Err("no answer".into()));
+        assert!(a.asides.is_empty() && a.puts_by().is_none(), "{name}");
+        let (d, mut b) = (dir("gone"), app("bash"));
+        let p = put(&d, &hide_body(&a, NOW).unwrap());
+        b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
+        assert_eq!(b.puts_by(), Some(words(kind)), "{name}");
+        b.put_by(Ok("its-buffer".into()));
+        assert!(!held(&b).text().contains(&words(kind)), "{name}");
+        // and no later note takes the place of the one that names the buffer
+        if b.view == View::Compose && kind == InputKind::FollowUp {
+            typ(&mut b, "x");
+            key(&mut b, KeyCode::Enter);
+            b.put_by(Ok("its-buffer".into()));
+            key(&mut b, KeyCode::Esc);
+        }
+        assert!(note(&b).is_some_and(|n| n.contains("its-buffer")), "{name}: {:?}", note(&b));
     }
 }
 
