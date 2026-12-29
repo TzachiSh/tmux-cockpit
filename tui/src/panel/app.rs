@@ -3564,12 +3564,8 @@ impl App {
     pub fn other_words(&self) -> bool {
         let from = match self.run.as_ref().map(|r| &r.flow) {
             Some(Flow::Write { draft, .. } | Flow::Fix { draft }) => Some(draft),
-            Some(_) => None,
-            // an earlier prompt has no run
-            None => {
-                let kept = self.past.as_ref().and_then(Past::selected);
-                kept.and_then(|k| k.entry.as_ref().ok()).map(|e| &e.request)
-            }
+            // an earlier prompt has no run: its words stay
+            _ => None,
         };
         !self.draft.trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
