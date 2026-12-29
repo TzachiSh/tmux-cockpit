@@ -1,7 +1,7 @@
 //! One-line boxes above a row of buttons (#3162). Tab goes through the boxes and then the buttons.
 //! The first button is lit while a box has the cursor, so Enter there does the screen's main thing.
 use super::action::{Obj, sanitize, text};
-use super::app::edit;
+use super::app::{Cleared, edit};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 
@@ -14,6 +14,7 @@ pub struct Line {
     pub cur: usize,
     /// The text it opened with.
     was: String,
+    pub cleared: Cleared,
 }
 
 #[derive(Clone, Debug)]
@@ -32,6 +33,7 @@ impl Boxes {
             text: text.into(),
             cur: text.len(),
             was: text.into(),
+            cleared: vec![],
         };
         Self {
             all: all.iter().map(one).collect(),
@@ -72,13 +74,13 @@ impl Boxes {
         true
     }
 
-    /// Runs `f` on the text and the cursor of the box that has one. Gives how many characters it had no room for.
-    pub fn typed(&mut self, f: impl FnOnce(&mut String, &mut usize) -> usize) -> usize {
-        self.all.get_mut(self.at).map_or(0, |l| f(&mut l.text, &mut l.cur))
+    /// Runs `f` on the box with the cursor. Gives how many characters it had no room for.
+    pub fn with(&mut self, f: impl FnOnce(&mut Line) -> usize) -> usize {
+        self.all.get_mut(self.at).map_or(0, f)
     }
 
     pub fn key(&mut self, k: KeyEvent, ctrl: bool) -> usize {
-        self.typed(|text, cur| edit(text, cur, k, ctrl, false))
+        self.with(|l| edit(&mut l.text, &mut l.cur, k, ctrl, false))
     }
 
     /// Something was typed.
