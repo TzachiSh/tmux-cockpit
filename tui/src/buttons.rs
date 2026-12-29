@@ -172,8 +172,64 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
     (vec![w], 0)
 }
 
-/// The buttons, then what the lit one does, for a screen of `w` by `room` whose text has `text` rows.
-/// Returns the rows and where each button is.
+/// The first buttons of a row as boxes, with no limit on their rows.
+struct Boxes {
+    wide: Vec<usize>,
+    gap: usize,
+    /// With the line under them, an empty row before each, and the list if there is one.
+    rows: usize,
+}
+
+/// A row of buttons as it is at a width, before anything is known of the window's rows.
+pub struct Row {
+    w: usize,
+    names: Vec<String>,
+    /// The longest line's rows, so that no button moves or changes its form with the light.
+    long: usize,
+    /// How many are buttons in every window. The others are a list where there is room for one.
+    own: usize,
+    listed: Option<Boxes>,
+    boxes: Option<Boxes>,
+}
+
+/// The rows of a list of `n` buttons: an empty one and its heading are over it.
+fn list_rows(n: usize) -> usize {
+    if n > 0 { n + 2 } else { 0 }
+}
+
+fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
+    many(&b.line, w, "", Style::new().fg(th.meta))
+}
+
+/// What the buttons `all` take at the width `w`. [`place`] puts them into a window.
+pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize) -> Row {
+    let name = |b: &Button<A>| {
+        if b.opens {
+            format!("{} {}", b.name, th.g.opens)
+        } else {
+            b.name.to_string()
+        }
+    };
+    let names: Vec<String> = all.iter().map(name).collect();
+    let long = all.iter().map(|b| said(th, b, w).len()).max().unwrap_or(0);
+    let own = all.iter().take_while(|b| !b.row).count();
+    let boxes = |n: usize| {
+        let (wide, gap) = columns(&names[..n], 6, 3, w);
+        let rows = 3 * n.div_ceil(wide.len()) + long + 2 + list_rows(all.len() - n);
+        names[..n].iter().all(|n| n.width() + 6 <= w).then_some(Boxes { wide, gap, rows })
+    };
+    Row {
+        w,
+        long,
+        own,
+        listed: if own < all.len() { boxes(own) } else { None },
+        boxes: boxes(all.len()),
+        names,
+    }
+}
+
+/// The buttons `all`, measured as `m`, then what the lit one does, in a window with `room` rows for them and
+/// for a text of `text` rows. Returns the rows and where each button is.
 ///
 /// Buttons are boxes when all of it fits under the text, of which [`TEXT`] rows are enough. With less
 /// room they are filled and one row high. Then the empty rows go first, then the line is cut, then
@@ -184,40 +240,22 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
 /// when it does not, so the lit one is on the screen at every size.
 ///
 /// With `lit` past the last one none is lit, and the line is the first one's.
-pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
+pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
     let Some(on) = all.get(lit).or(all.first()) else {
         return (vec![], vec![]);
     };
-    let name = |b: &Button<A>| {
-        if b.opens {
-            format!("{} {}", b.name, th.g.opens)
-        } else {
-            b.name.to_string()
-        }
-    };
-    let names: Vec<String> = all.iter().map(name).collect();
-    let line = |b: &Button<A>| many(&b.line, w, "", Style::new().fg(th.meta));
-    // the longest line, so that no button moves or changes its form with the light
-    let long = all.iter().map(|b| line(b).len()).max().unwrap_or(0);
-    let fits = |n: usize, free: usize| {
-        let (wide, gap) = columns(&names[..n], 6, 3, w);
-        let boxed = names[..n].iter().all(|n| n.width() + 6 <= w) && 3 * n.div_ceil(wide.len()) + long + 2 <= free;
-        boxed.then_some((wide, gap))
-    };
+    let Row {
+        w, ref names, long, own, ..
+    } = *m;
     let free = room.saturating_sub(text.min(TEXT));
-    let own = all.iter().take_while(|b| !b.row).count();
-    // the list has an empty row and its heading over it
-    let under = if own < all.len() { all.len() - own + 2 } else { 0 };
-    let listed = (under > 0).then(|| fits(own, free.saturating_sub(under))).flatten();
+    let fits = |b: &&Boxes| b.rows <= free;
+    let listed = m.listed.as_ref().filter(fits);
     let list = listed.is_some();
-    let (n, room, free) = if list {
-        (own, room - under, free - under)
-    } else {
-        (all.len(), room, free)
-    };
-    let boxes = listed.or_else(|| fits(n, free));
+    let (n, under) = if list { (own, list_rows(all.len() - own)) } else { (all.len(), 0) };
+    let boxes = listed.or(m.boxes.as_ref().filter(fits));
+    let (room, free) = (room - under, free - under);
     let boxed = boxes.is_some();
-    let (wide, gap) = boxes.unwrap_or_else(|| columns(&names, 4, 2, w));
+    let (wide, gap) = boxes.map_or_else(|| columns(names, 4, 2, w), |b| (b.wide.clone(), b.gap));
     let cols = wide.len();
     let bands = n.div_ceil(cols);
     let high = if boxed { 3 } else { 1 };
@@ -225,7 +263,7 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     let spare = free.saturating_sub(bands * high + long);
     let apart = usize::from(!boxed && spare > bands);
 
-    let mut said = line(on);
+    let mut said = said(th, on, w);
     let half = room / 2;
     let most = if on.twice { half.max(room.saturating_sub(1).min(7)) } else { half };
     let most = most.max(free).max(2);

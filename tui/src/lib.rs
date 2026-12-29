@@ -22,6 +22,7 @@ pub mod board;
 pub mod buttons;
 pub mod chrome;
 pub mod data;
+pub mod fit;
 pub mod fleet;
 pub mod highlight;
 pub mod hook;

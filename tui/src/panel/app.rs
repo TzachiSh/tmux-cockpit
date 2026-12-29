@@ -1,7 +1,7 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, held, sanitize, state_body, under, under_box};
-use super::again::{About, Again, Press};
+use super::action::{Hidden, held, sanitize, sent, under, under_box};
+use super::again::{About, Again};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
@@ -9,13 +9,12 @@ use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
-use super::past::Past;
 use super::project::{self, Project};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::reuse::{self, Reuse, spaced};
 use super::route::{Route, for_reuse, route};
-use super::saved::{self, Doomed, List};
+use super::saved::{self, Doomed, Item, Key, List};
 use super::shelf;
 use super::stream::Events;
 use super::template::{Act, Form, Id, Owner};
@@ -23,10 +22,9 @@ use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
-use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::Rect;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -108,7 +106,7 @@ fn usual(cap: &Capture) -> OutType {
     }
 }
 pub const MAX_DRAFT: usize = 8000;
-/// An ask's `c` prefills at most this many characters, the `…` included, cut
+/// "Edit it here" on an answer prefills at most this many characters, the `…` included, cut
 /// on whole graphemes (#365 child 5): a quarter of the draft, so the user has
 /// room to make it an instruction.
 pub const PREFILL_MAX: usize = 2000;
@@ -174,9 +172,9 @@ fn shown_dir(d: &str) -> String {
     if d.is_empty() { "?".into() } else { d }
 }
 
-/// Programs that take a bracketed paste as one block, with [`SSH_LIKE`]: the
+/// Programs that take a bracketed paste as one block, with [`claude_cmd`]'s and [`SSH_LIKE`]: the
 /// remote shell gets it. Anywhere else each line of a paste may run alone.
-const BRACKETED_OK: [&str; 8] = ["bash", "zsh", "fish", "claude", "node", "tmux", "vim", "nvim"];
+const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "nvim"];
 
 /// What a tap on a recorded hit rect does: the key the element stands for, or
 /// an entry chosen by its index (`Pick` also presses Enter on it).
@@ -268,7 +266,7 @@ pub enum View {
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
     },
-    /// Whether to delete the saved template `what` (#3164).
+    /// Whether to delete `what`, a saved prompt (#3164).
     Delete {
         back: Box<View>,
         what: Doomed,
@@ -279,9 +277,7 @@ pub enum View {
         sel: usize,
         back: Box<View>,
     },
-    /// The kept prompts (#2921), in [`App::past`].
-    History,
-    /// The templates (#3193), in [`App::saved`].
+    /// The templates and the earlier prompts (#3193), in [`App::saved`].
     Saved,
     /// A template being filled in (#2923), drawn from [`App::fill`].
     Fill,
@@ -295,7 +291,7 @@ pub enum View {
     Change,
     /// The boxes for the new template's name (#3162), in [`App::reuse`] too.
     Name,
-    /// The selected kept prompt, whole, to read.
+    /// What was asked for the picked earlier prompt, and the prompt.
     Entry {
         scroll: usize,
     },
@@ -344,6 +340,10 @@ pub enum Asked {
     },
     /// The second question of a refused send, over the first.
     Anyway { verb: &'static str, risk: String, text: String },
+    /// A text would take the place of words in the box that it was not made from (#2900).
+    Words,
+    /// Every file reference would go out of the basket.
+    NoRefs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,20 +365,6 @@ pub struct Action {
     /// `paste` inserts; `send` inserts and presses Enter.
     pub verb: &'static str,
     pub text: String,
-}
-
-/// The Steps view across a paste: the wrapper runs the action and opens the
-/// panel again on this, in the same popup.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Resume {
-    pub label: String,
-    pub items: Vec<Step>,
-    /// The step the action was taken on.
-    pub sel: usize,
-    pub done: Vec<bool>,
-    pub verb: &'static str,
-    /// What wrote them, so "Change it" and "Write it again" go on after the action.
-    pub run: Option<Run>,
 }
 
 /// What a call carried when its reply came: the turn in flight, and the rounds
@@ -557,19 +543,24 @@ pub enum Do {
     Touch,
     /// The settings, over the panel.
     Settings,
-    /// The rows under the box: the saved templates, what the panel wrote before, and the questions about
-    /// the screen.
+    /// The rows under the box: the saved prompts, and the questions about the screen.
     Saved,
-    Earlier,
     Ask,
-    /// Opens the picked template to fill in.
+    /// Opens the picked saved prompt: a template to fill in, any other as its text.
     Use,
-    /// On to its places, to change them.
+    /// On to the places of the picked template, to change them.
     Rework,
+    /// On to what was asked for the picked earlier prompt.
+    Asked,
     /// Row `i` of the question on screen.
     Answer(usize),
     /// Sends the line typed in a one-line box.
     Say,
+    /// Opens the box for one more question about the answer.
+    Follow,
+    /// Takes the picked file reference out of the basket, or all of them.
+    TakeOut,
+    TakeAll,
     /// Ends the call that is out.
     Cancel,
     /// Makes the call that got no answer once more.
@@ -592,8 +583,8 @@ pub struct Seen {
     question: Option<(usize, bool)>,
     /// The panel's own question, by its number.
     asked: Option<usize>,
-    /// The empty answers of a template it was told of.
-    gaps: usize,
+    /// How often a button did something: what is there after it is new, also on the same screen.
+    acts: usize,
     /// A row that a press only showed is to be read first.
     shows: usize,
     help: bool,
@@ -628,6 +619,10 @@ pub struct App {
     pub view: View,
     /// What was typed in a one-line box and not sent, once Esc left it. An open box holds its own.
     pub asides: Vec<Aside>,
+    /// Those that no box leads to any more, until a tmux buffer has them.
+    pub gone: Vec<String>,
+    /// They are to be put in one now: once as they come, and once by the next panel, never at each key.
+    loads: bool,
     /// The lit button of the view's row.
     pub lit: usize,
     pub draft: String,
@@ -691,8 +686,6 @@ pub struct App {
     counts: Option<Counts>,
     /// Counting them, on a thread of its own: a folder may be slow.
     counting: Option<std::sync::mpsc::Receiver<Counts>>,
-    /// Set with an action taken from Steps: what `<action>.state` carries.
-    pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
@@ -709,7 +702,7 @@ pub struct App {
     /// The basket as sent with the action, for cockpit-panel to clear once the
     /// paste lands (`<action>.basket`).
     pub sent_basket: Option<String>,
-    /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
+    /// Where esc in Compose goes when an answer's "Edit it here" opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     pub compose_back: Option<View>,
     /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
@@ -719,6 +712,8 @@ pub struct App {
     again: Option<Again>,
     /// How many were asked.
     asks: usize,
+    /// How often [`App::act_on`] was called.
+    acts: usize,
     /// The templates' folder (#2922), `None` when nothing names one. [`App::new`] names none, so no test
     /// reaches the person's own: `panel` in main.rs sets it.
     pub templates: Option<PathBuf>,
@@ -731,7 +726,7 @@ pub struct App {
     /// The `?` overlay's first row while open, measured by [`App::fit`]: arrows
     /// scroll it, any other key only closes it.
     pub help: Option<usize>,
-    /// The last frame was under the panel's floor: only esc, q and ^C act.
+    /// The last frame was under the panel's floor: only esc and ^C act.
     pub tiny: bool,
     /// The last frame's columns and rows, once one is drawn.
     pub size: Option<(u16, u16)>,
@@ -753,9 +748,10 @@ pub struct App {
     /// The folder each written prompt is kept in (#2920), or why there is none. `None` keeps
     /// nothing: [`App::new`] sets none, the panel's `main` does.
     pub history: Option<Result<PathBuf, String>>,
-    /// The History view's list, from when it opens until its way back to the box: an entry
-    /// opened from it goes back to it.
-    pub past: Option<Past>,
+    /// The work folder and the repo of the earlier prompt that is open, which its text was written in.
+    /// While it is set, Esc on a text with no run goes back to the Saved prompts list, which clears it.
+    /// Then its project's name as that list had it, when it is not this pane's.
+    pub entry: Option<(String, Option<String>, Option<String>)>,
     /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
     /// goes back to it.
     pub saved: Option<List>,
@@ -836,7 +832,6 @@ impl App {
             note: None,
             said: 0,
             action: None,
-            resume: None,
             hide_taken: false,
             basket: vec![],
             basket_raw: String::new(),
@@ -844,6 +839,8 @@ impl App {
             basket_body: None,
             sent_basket: None,
             asides: vec![],
+            gone: vec![],
+            loads: false,
             compose_back: None,
             filled: String::new(),
             again: None,
@@ -856,6 +853,7 @@ impl App {
             seen: Cell::new(true),
             shows: 0,
             asks: 0,
+            acts: 0,
             templates: None,
             reopened: false,
             closed: false,
@@ -879,7 +877,7 @@ impl App {
             first_guard: TAP_GUARD_MS,
             changes: None,
             history: None,
-            past: None,
+            entry: None,
             reuse: None,
             written: None,
             kept: false,
@@ -889,47 +887,46 @@ impl App {
         }
     }
 
-    /// Back on the Steps a resume file carried, after the wrapper ran its
-    /// action. `last` is `ok`, or `failed:<why>` from the wrapper.
-    pub fn resumed(&mut self, cmd: String, r: Resume, last: &str) {
-        // the steps were written for this command: the wrapper's guard checks it
-        self.cap.cmd = cmd;
-        self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
-        let Resume {
-            label,
-            items,
-            mut sel,
-            mut done,
-            verb,
-            run,
-        } = r;
-        // Esc goes back to the words they were written from, until a step of them is in the pane
-        if let Some(Flow::Write { draft, .. }) = run.as_ref().map(|r| &r.flow)
-            && last != "ok"
-            && !done.contains(&true)
-        {
-            (self.draft, self.cur) = (draft.clone(), draft.len());
+    /// The panel that sent something, back where it was: `back` is its [`hide_body`](super::action::hide_body).
+    /// When that can't be read, the words that were kept beside the send at `action` are in the box, as text.
+    fn comes_back(&mut self, back: &Path, now: u64, action: &Path) -> Result<(), String> {
+        let read = super::action::read_hidden(back, &self.pane, now).map(|h| self.unhide_in(h, None));
+        self.note = None;
+        if let Err(e) = &read {
+            let f = back.display();
+            crate::out::err_line(format_args!("cockpit-tui: cannot bring the panel back from {f}: {e}"));
+            self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
         }
-        self.run = run;
+        // both are held here now
+        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
+        read
+    }
+
+    /// Back on the steps after the wrapper ran the action of one. `last` is `ok:<verb>`,
+    /// `pasted:<why>` when the text is in the pane and nothing pressed its Enter, or `failed:<why>`.
+    pub fn resumed(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
+        if let Err(e) = self.comes_back(back, now, action) {
+            return self.say(Level::Error, format!("could not reopen the steps: {e}"));
+        }
+        let View::Steps { sel, .. } = self.view else { return };
         let n = sel + 1;
-        self.first_guard = RESUME_GUARD_MS;
-        match last.strip_prefix("failed:") {
-            None if last == "ok" => {
-                done[sel] = true;
+        let clean = |why: &str| -> String { sanitize(why).replace('\n', " ").chars().take(200).collect() };
+        match last.split_once(':') {
+            Some((how @ ("ok" | "pasted"), said)) => {
+                let h = sent(self);
+                (self.view, self.draft, self.cur) = (h.view, h.draft, h.cur);
+                let (verb, level, note) = match (how, said) {
+                    ("pasted", why) => ("paste", Level::Warn, format!("step {n}: {}", clean(why))),
+                    (_, "send") => ("send", Level::Info, format!("step {n} sent")),
+                    _ => ("paste", Level::Info, format!("step {n} inserted")),
+                };
                 self.last_step = Some((sel, verb));
-                let what = if verb == "send" { "sent" } else { "inserted" };
-                self.say(Level::Info, format!("step {n} {what}"));
-                if let Some(next) = (sel + 1..items.len()).find(|&i| !done[i] && !items[i].cmd.is_empty()) {
-                    sel = next;
-                }
+                self.say(level, note);
             }
-            Some(why) => {
-                let why: String = sanitize(why).replace('\n', " ").chars().take(200).collect();
-                self.say(Level::Error, format!("step {n} was not sent: {why}"));
-            }
-            None => self.say(Level::Error, format!("step {n}: no word on how it went")),
+            Some(("failed", why)) => self.say(Level::Error, format!("step {n} was not sent: {}", clean(why))),
+            _ => self.say(Level::Error, format!("step {n}: no word on how it went")),
         }
-        self.view = View::Steps { label, items, sel, done };
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
@@ -940,25 +937,11 @@ impl App {
     /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
     /// may run line by line ([`line_hazard`]) makes a yes ask once more.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
-        let pane = self.pane.clone();
         // on the question itself, as any key clears a note
         let mut lost = vec![];
-        match super::action::read_hidden(back, &pane, now) {
-            Ok(h) => {
-                self.unhide_in(h, None);
-                self.note = None;
-            }
-            Err(e) => {
-                let f = back.display();
-                crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                lost.push(format!("The screen you sent from could not come back: {e}"));
-                // the one that was kept beside the send, as text
-                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
-            }
+        if let Err(e) = self.comes_back(back, now, action) {
+            lost.push(format!("The screen you sent from could not come back: {e}"));
         }
-        // both are held here now
-        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
-        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
         let mut head = head.split('\t');
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
@@ -1047,12 +1030,19 @@ impl App {
                 text: Some(text),
                 ..
             } => self.asks_now(Asked::Anyway { verb, risk, text }, self.view.clone()),
-            Asked::Refused { verb, .. } | Asked::Anyway { verb, .. } => {
+            Asked::Refused { .. } | Asked::Anyway { .. } => {
                 let back = unasked(*back);
                 if !self.stays_closed(&back) {
-                    self.keep_steps(&back, verb);
                     self.refused_out("anyway", back);
                 }
+            }
+            Asked::Words => {
+                self.view = *back;
+                self.edit();
+            }
+            Asked::NoRefs => {
+                self.view = *back;
+                self.keep_refs(vec![], 0);
             }
         }
     }
@@ -1108,12 +1098,13 @@ impl App {
     /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
     /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
-        // as in a steps resume: the wrapper's guard checks what it was written for
+        // the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
-        (self.compose_back, self.asides) = (h.compose_back, h.asides);
+        (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
+        (self.loads, self.gone) = (!h.gone.is_empty(), h.gone);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -1245,13 +1236,13 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        if self.again.take().is_some_and(|q| q.about.spends()) {
+        if self.again.take().is_some() {
             return;
         }
         // what is tapped stays where it is, for a second tap on it, unless some of it is cut off
         if !whole {
             self.follow();
-        } else if self.list().is_none() {
+        } else {
             self.window(self.top.get());
         }
         let was = match &self.view {
@@ -1264,10 +1255,6 @@ impl App {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
             View::Question { sel, .. } => *sel = i,
-            View::History => match self.past.as_mut() {
-                Some(p) => p.pick.sel = i,
-                None => return,
-            },
             View::Saved => {
                 let Some(l) = &mut self.saved else { return };
                 (l.sel, self.lit) = (i, 0);
@@ -1419,18 +1406,13 @@ impl App {
 
     /// Whether `k` does what a button or a row says: Enter, and a letter where none is typed.
     pub fn presses(&self, k: KeyEvent) -> bool {
-        k.code == KeyCode::Enter || self.text_key(k) && !self.letters()
-    }
-
-    /// Whether letters go in a box or a search.
-    fn letters(&self) -> bool {
-        self.boxed() || self.view == View::History
+        k.code == KeyCode::Enter || self.text_key(k) && !self.boxed()
     }
 
     /// Whether `k` is part of a text. `j` and `k` held down move, where no letters go.
     fn text_key(&self, k: KeyEvent) -> bool {
         let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        matches!(k.code, KeyCode::Char(_)) && !ctrl && (self.letters() || !moves(k))
+        matches!(k.code, KeyCode::Char(_)) && !ctrl && (self.boxed() || !moves(k))
     }
 
     /// The burst has text or a line's end in it, so what its first keys moved goes back.
@@ -1495,7 +1477,7 @@ impl App {
 
     /// The action is not done, and the view it came from stays.
     fn stays(&mut self, now: u64) {
-        (self.quit, self.action, self.resume, self.sent_basket) = (false, None, None, None);
+        (self.quit, self.action, self.sent_basket) = (false, None, None);
         // the Enter that sent the text may still be held
         self.wait.start(now);
     }
@@ -1548,9 +1530,9 @@ impl App {
             question: scrolled.zip(self.run.as_ref()).map(|(s, r)| (r.qstack.len(), s)),
             // a double tap never answers the question its first tap asked, also one asked anew on its screen
             asked: (self.again().is_some() || matches!(self.view, View::Taken { .. } | View::Ask { .. })).then_some(self.asks),
-            gaps: self.fill.as_ref().map_or(0, Fill::gaps),
+            acts: self.acts,
             shows: self.shows,
-            help: self.help.is_some() || self.past.as_ref().is_some_and(|p| p.pick.help.is_some()),
+            help: self.help.is_some(),
             tiny: self.tiny,
             tablet: self.tablet,
         }
@@ -1580,12 +1562,9 @@ impl App {
     pub fn ticks(&self) -> bool {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         let out = self.req.is_some() || self.building.is_some() || (self.pending && self.list_wait);
-        // the history's list sorts by the repo, which git may still be reading
-        let sorts = self.past.as_ref().filter(|_| self.view == View::History);
-        let sorts = sorts.is_some_and(|p| self.cap.repo.try_get().is_none() || p.repo() != self.cap.repo.common());
         let counts = self.view == View::Compose && (self.counts.is_none() || self.counting.is_some());
         let lists = self.view == View::Saved && self.saved.as_ref().is_some_and(|l| l.waits);
-        out || sorts || lists || counts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
+        out || lists || counts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -1613,12 +1592,6 @@ impl App {
         }
         if let Some(top) = self.help {
             return self.help = self.scrolled(code, top);
-        }
-        if let Some((p, area)) = self.list() {
-            let top = if up { p.top.saturating_sub(1) } else { p.top + 1 };
-            p.slide(top, area);
-            let top = p.top;
-            return self.wheeled = Some((std::mem::discriminant(&self.view), top));
         }
         self.slide(code);
     }
@@ -1653,18 +1626,9 @@ impl App {
         }
     }
 
-    /// The history's list while it is on screen, and its area.
-    fn list(&mut self) -> Option<(&mut pick::Pick, Rect)> {
-        let p = self.past.as_mut().filter(|_| self.view == View::History)?;
-        Some((&mut p.pick, p.area))
-    }
-
     /// Ends what the wheel did: the window follows what is picked again.
     fn unwheel(&mut self) {
         self.wheeled = None;
-        if let Some((p, area)) = self.list() {
-            p.clamp(area);
-        }
     }
 
     /// The one rule for what acts on the picked row (#3176): it does so only when the last frame had all of
@@ -1689,7 +1653,6 @@ impl App {
     /// Whether `k` acts on the picked row. A key not named here does, so a new one is safe by itself.
     fn on_picked(&self, k: &KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let list = self.view == View::History;
         // Enter in one of these boxes, or on a button under it, acts on no row
         let typed = matches!(
             self.view,
@@ -1700,17 +1663,14 @@ impl App {
         }
         match (&self.view, k.code) {
             // these move, go back or read
-            (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::BackTab) => false,
+            (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab) => false,
             (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
-            (_, KeyCode::Tab) => list,
             (_, KeyCode::Char('c')) if ctrl => false,
-            (_, KeyCode::Char('n' | 'p' | 'u')) if list => false,
-            // letters are for the search. Elsewhere a digit names its own row
-            (_, KeyCode::Char(_) | KeyCode::Backspace) if list && !ctrl => false,
+            // all else is for the search. Elsewhere a digit names its own row
             (View::Saved, c) => c == KeyCode::Enter,
-            (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
+            (_, KeyCode::Char('j' | 'k' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
-            (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
+            (View::Basket { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::TakeOut),
             (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
             _ => true,
         }
@@ -1726,7 +1686,7 @@ impl App {
         self.copy = Some(text);
     }
 
-    /// What became of the text `x` queued.
+    /// What became of the text [`App::copy_out`] queued.
     pub fn copied(&mut self, text: &str, how: Result<String, String>) {
         match how {
             Err(why) => self.say(Level::Warn, why),
@@ -1804,55 +1764,28 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
         }
-        let asked = self.again.take().filter(|q| q.here(&self.view));
-        let yes = match asked.map_or(Press::Free, |q| q.answer(k)) {
-            Press::Yes(about) => Some(about),
-            Press::Spent => return,
-            Press::Free => None,
-        };
-        let warned = match yes {
-            Some(About::Draft(_)) => true,
-            Some(about) => return self.go_on(about),
-            None => false,
-        };
+        if let Some(q) = self.again.take().filter(|q| q.here(&self.view)) {
+            if let Some(about) = q.answer(k) {
+                self.go_on(about);
+            }
+            return;
+        }
         if let Some(top) = self.help.take() {
             self.help = self.scrolled(k.code, top);
             return;
         }
-        // esc and q act as on the view under the card, so nothing is lost unasked;
-        // a key whose effect nobody can see is dropped, q typed into a box too
-        let boxed = matches!(
-            self.view,
-            View::Compose | View::Input { .. } | View::History | View::Saved | View::Fill | View::Change | View::Name
-        );
-        if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
+        // esc acts as on the view under the card, so nothing is lost unasked;
+        // a key whose effect nobody can see is dropped
+        if self.tiny && k.code != KeyCode::Esc {
             return;
         }
-        // q does nothing where the panel asks, and on an answer is esc: a reflex q must not lose the answer.
-        // Words typed on after Tab reach the list of kinds, so no letter acts there
-        let typing = matches!(
+        let boxed = matches!(
             self.view,
-            View::Compose
-                | View::Kinds { .. }
-                | View::Input { .. }
-                | View::Ask { .. }
-                | View::Answer { .. }
-                | View::History
-                | View::Saved
-                | View::Fill
-                | View::Reuse { .. }
-                | View::Change
-                | View::Name
+            View::Compose | View::Input { .. } | View::Saved | View::Fill | View::Change | View::Name
         );
-        if !typing && k.code == KeyCode::Char('q') {
-            return self.exit();
-        }
         // `?` is text in a box, so F1 opens the overlay everywhere
         if k.code == KeyCode::F(1) || (!boxed && k.code == KeyCode::Char('?')) {
             self.help = Some(0);
-            return;
-        }
-        if self.loses_draft(k.code, warned) {
             return;
         }
         // the views that own text are moved out, never cloned: each handler puts its view back
@@ -1861,7 +1794,6 @@ impl App {
             View::Kinds { sel } => self.kinds_key(k, *sel),
             View::More { .. } => self.more_key(k),
             View::Basket { sel } => self.basket_key(k, *sel),
-            View::History => self.history_key(k, ctrl),
             View::Saved => self.saved_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
@@ -1897,16 +1829,14 @@ impl App {
         }
     }
 
-    /// A yes to what was asked, but for a draft's, whose key does what it always does.
+    /// A yes to what was asked.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
                 self.drop_asides();
                 self.view = View::Compose;
             }
-            About::Delete(name) => self.delete_entry(&name),
             About::Leave if self.view == View::Fill => self.leave_fill(),
             About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::Leave if self.view == View::Change => self.back_to_changes(),
@@ -1965,16 +1895,6 @@ impl App {
         {
             *scroll = (*scroll).min(self.bottom);
         }
-        if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
-            p.area = Rect::new(0, 0, w, room as u16);
-        }
-        let wheeled = self.window_at();
-        if let Some((p, area)) = self.list() {
-            match wheeled {
-                Some(top) => p.slide(top, area),
-                None => p.clamp(area),
-            }
-        }
         // a resize that fits it all unpins: nothing is left to read from the start
         if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
@@ -2000,7 +1920,6 @@ impl App {
     /// Out with no action, the call killed: a hangup, or a loop that broke.
     pub fn stop(&mut self) {
         self.action = None;
-        self.resume = None;
         self.exit();
     }
 
@@ -2076,11 +1995,11 @@ impl App {
     pub fn question(&self) -> Option<String> {
         let View::Ask { what, .. } = &self.view else { return None };
         Some(match what {
-            Asked::Goes(_) if self.basket_body.is_some() => match self.basket.len() {
+            Asked::Goes(_) => match self.basket.len() {
                 1 => "This is the whole text, with your file reference.".into(),
                 n => format!("This is the whole text, with your {n} file references."),
             },
-            Asked::Goes(_) | Asked::Refused { .. } => return None,
+            Asked::Refused { .. } => return None,
             Asked::Lines { text, send } => {
                 let (verb, to) = if *send { ("Send", "to") } else { ("Put", "in") };
                 let runs = self.runs_lines().replacen(&self.cap.cmd, "It", 1);
@@ -2088,6 +2007,8 @@ impl App {
             }
             Asked::Anyway { verb: "send", risk, .. } => format!("{risk} Send it all the same?"),
             Asked::Anyway { risk, .. } => format!("{risk} Put it in all the same?"),
+            Asked::Words => "Your words in the box are not in this text. Put it in their place?".into(),
+            Asked::NoRefs => format!("Take all {} file references out? This can't be undone.", self.basket.len()),
         })
     }
 
@@ -2107,31 +2028,10 @@ impl App {
         if self.stays_closed(&back) {
             return;
         }
-        self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
         self.action = Some(Action { verb, text });
         self.exit();
-    }
-
-    /// A send from `back`, when it is the Steps view, keeps them for the wrapper to reopen on, the
-    /// step marked by `verb` once it lands.
-    fn keep_steps(&mut self, back: &View, verb: &'static str) {
-        if let View::Steps { label, items, sel, done } = back {
-            let r = Resume {
-                label: label.clone(),
-                items: items.clone(),
-                sel: *sel,
-                done: done.clone(),
-                verb,
-                run: self.run.clone(),
-            };
-            if state_body(&self.pane, &self.cap.cmd, &r).is_some() {
-                self.resume = Some(r);
-            } else {
-                crate::out::err_line("cockpit-tui: the steps are too long to keep open");
-            }
-        }
     }
 
     fn flip_mode(&mut self) {
@@ -2162,127 +2062,70 @@ impl App {
         }
     }
 
-    /// The list of refs: ↑↓ move, d or Del removes the ref, D empties the basket, esc
-    /// is back to Compose. Each change is written to the pane's basket first.
+    /// The list of refs: ↑↓ move, the buttons take one or all out, and Esc is back to Compose.
     fn basket_key(&mut self, k: KeyEvent, sel: usize) {
-        let n = self.basket.len();
-        let keep = match k.code {
-            KeyCode::Esc | KeyCode::Char('q') => return self.view = View::Compose,
+        match k.code {
+            KeyCode::Esc => self.view = View::Compose,
             KeyCode::Up | KeyCode::Char('k') => {
-                return self.view = View::Basket {
+                self.view = View::Basket {
                     sel: sel.saturating_sub(1),
-                };
+                }
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                return self.view = View::Basket {
-                    sel: (sel + 1).min(n.saturating_sub(1)),
-                };
+                let last = self.basket.len().saturating_sub(1);
+                self.view = View::Basket { sel: (sel + 1).min(last) };
             }
-            KeyCode::Char('d') | KeyCode::Delete if sel < n => {
-                let mut keep = self.basket.clone();
-                keep.remove(sel);
-                keep
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Basket { sel });
             }
-            KeyCode::Char('D') if n > 0 => vec![],
-            _ => return,
-        };
+            _ => {}
+        }
+    }
+
+    /// Writes `keep` to the pane's basket, and then lists it, with `sel` or the last one picked.
+    fn keep_refs(&mut self, keep: Vec<crate::refs::Ref>, sel: usize) {
         match crate::basket::write(&self.pane, &keep) {
             Ok(()) => {
                 self.basket_raw = crate::basket::body(&keep).unwrap_or_default();
                 self.basket = keep;
                 let sel = sel.min(self.basket.len().saturating_sub(1));
-                self.view = View::Basket { sel };
+                (self.view, self.lit) = (View::Basket { sel }, 0);
             }
             Err(e) => self.say(Level::Warn, format!("the basket is unchanged: {e}")),
         }
     }
 
-    /// Reads the history's folder and lists it. A folder that cannot be read is said on the box.
-    fn open_history(&mut self) {
-        let read = match &self.history {
-            Some(Ok(d)) => history::list(d),
-            Some(Err(why)) => Err(why.clone()),
-            None => return,
-        };
-        match read {
-            Ok(kept) => {
-                self.past = Some(Past::new(
-                    kept,
-                    self.work_dir(),
-                    self.cap.repo.common(),
-                    crate::data::sessions::now(),
-                ));
-                self.view = View::History;
-            }
-            Err(why) => self.say(Level::Warn, format!("the history cannot be read: {why}")),
+    fn pane_project(&self) -> Project<'_> {
+        Project {
+            dir: self.work_dir(),
+            repo: self.cap.repo.common(),
         }
     }
 
-    fn history_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let Some(p) = &mut self.past else {
-            return self.view = View::Compose;
-        };
-        self.note = None;
-        match k.code {
-            KeyCode::Char('x') if ctrl => {
-                let Some(e) = p.selected() else { return };
-                let name = e.name.clone();
-                let how = if self.tablet {
-                    "tap delete again, or ^X, to delete it, anything else keeps it"
-                } else {
-                    "^X again deletes it, any other key keeps it"
-                };
-                let ask = format!("delete \"{}\"? {how}", Past::title(e));
-                return self.ask_first(About::Delete(name), ask);
-            }
-            KeyCode::Char('e') if ctrl => return p.widen(),
-            KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
-            _ => {}
-        }
-        match p.pick.key(k, p.area) {
-            pick::Outcome::Cancel => {
-                self.past = None;
-                self.view = View::Compose;
-            }
-            pick::Outcome::Choose(_) => self.open_entry(),
-            _ => {}
-        }
-    }
-
-    /// Deletes the entry named `name`, reads the folder again, and says what was done or why not.
-    fn delete_entry(&mut self, name: &str) {
-        let Some(Ok(d)) = &self.history else { return };
-        let done = history::delete(d, name);
-        let read = history::list(d);
-        if let (Ok(kept), Some(p)) = (&read, &mut self.past) {
-            p.reload(kept.clone());
-        }
-        match (done, read) {
-            (Err(why), _) => self.say(Level::Warn, format!("not done: {why}")),
-            (Ok(()), Ok(_)) => self.say(Level::Info, "deleted"),
-            (Ok(()), Err(why)) => self.say(Level::Warn, format!("deleted, but the history cannot be read again: {why}")),
-        }
-    }
-
-    /// Reads the templates and lists them. A list that is there keeps its search and its picked row,
-    /// unless `select` names another.
-    fn open_saved(&mut self, select: Option<&Id>) {
+    /// Reads the templates and the earlier prompts and lists them. A list that is there keeps its search
+    /// and its picked row, unless `select` names another.
+    fn open_saved(&mut self, select: Option<&Key>) {
         let (project, waits) = self.project_yet();
         let templates = match &self.templates {
             Some(d) => shelf::list(d, project.as_deref().ok()),
             None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
         };
+        let kept = match &self.history {
+            Some(Ok(d)) => history::list(d),
+            Some(Err(why)) => Err(why.clone()),
+            None => Ok(vec![]),
+        };
         let unlisted = project.err().filter(|_| !waits);
         let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
-        let mut l = List::new(templates, unlisted);
+        let mut l = List::new(templates, kept, self.pane_project(), unlisted, crate::data::sessions::now());
         l.waits = waits;
         if let Some(was) = &self.saved {
             l.like(was);
         }
-        if let Some(id) = select {
-            l.pick(id);
+        if let Some(key) = select {
+            l.pick(key);
         }
-        (self.saved, self.view) = (Some(l), View::Saved);
+        (self.saved, self.view, self.entry) = (Some(l), View::Saved, None);
     }
 
     fn saved_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -2396,7 +2239,7 @@ impl App {
     }
 
     fn leave_fill(&mut self) {
-        let id = self.fill.take().map(|f| f.id().clone());
+        let id = self.fill.take().map(|f| Key::Template(f.id().clone()));
         self.open_saved(id.as_ref());
     }
 
@@ -2407,10 +2250,14 @@ impl App {
         }
     }
 
-    /// Deletes what was asked about while its file holds what it did, and reads the list again.
+    /// Deletes what was asked about, a template only while its file holds what it did, and reads the list
+    /// again.
     fn delete_saved(&mut self, d: &Doomed) {
-        let Some(dir) = &self.templates else { return };
-        let done = shelf::delete(dir, &d.id, &d.seen);
+        let done = match (&d.key, &self.templates, &self.history) {
+            (Key::Template(id), Some(dir), _) => shelf::delete(dir, id, &d.seen),
+            (Key::Entry(name), _, Some(Ok(dir))) => history::delete(dir, name),
+            _ => return,
+        };
         self.fill = None;
         self.open_saved(None);
         match done {
@@ -2437,7 +2284,7 @@ impl App {
         for_reuse(self.chosen()).model
     }
 
-    /// Where the text on screen was written: an entry of the history says it, any other is this window's.
+    /// Where the text on screen was written: an earlier prompt says it, any other is this window's.
     /// A saved template does not say it, so only what its text holds of this window's counts.
     fn written_in(&self) -> Here {
         if self.fixed().is_some() {
@@ -2449,14 +2296,13 @@ impl App {
                 branch: held(here.branch),
             };
         }
-        let kept = self.past.as_ref().filter(|_| self.run.is_none()).and_then(Past::selected);
-        let Some(e) = kept.and_then(|k| k.entry.as_ref().ok()) else {
+        let Some((dir, repo, _)) = self.entry.as_ref().filter(|_| self.run.is_none()) else {
             return self.here();
         };
-        let repo = e.repo.as_deref();
+        let repo = repo.as_deref();
         Here {
-            project: project::name(Project { dir: &e.dir, repo }.path()),
-            folder: e.dir.clone(),
+            project: project::name(Project { dir, repo }.path()),
+            folder: dir.clone(),
             branch: String::new(),
         }
     }
@@ -2547,8 +2393,8 @@ impl App {
         let r = self.reuse.take();
         // a panel that came back has not read the list yet
         if let Some((id, _)) = r.as_ref().and_then(|r| r.from.as_ref()) {
-            let id = id.clone();
-            return self.open_saved(Some(&id));
+            let key = Key::Template(id.clone());
+            return self.open_saved(Some(&key));
         }
         self.view = r.map_or(View::Compose, |r| r.back);
     }
@@ -2790,15 +2636,15 @@ impl App {
         self.leave_reuse();
         if edited || self.fixed().is_some() {
             self.fill = None;
-            self.open_saved(Some(id));
+            self.open_saved(Some(&Key::Template(id.clone())));
         }
         self.say(Level::Info, said);
     }
 
     fn entry_key(&mut self, k: KeyEvent, scroll: usize) {
         match k.code {
-            KeyCode::Esc | KeyCode::Tab => self.view = View::History,
-            KeyCode::Enter => self.open_entry(),
+            KeyCode::Esc => self.view = View::Saved,
+            KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab => self.row_key(k.code, View::Entry { scroll }),
             c => {
                 self.view = View::Entry {
                     scroll: self.scrolled(c, scroll).unwrap_or(scroll),
@@ -2807,68 +2653,44 @@ impl App {
         }
     }
 
-    /// #2900: an edit of the text on screen, or a `c` on an answer, puts another text where words that it was
-    /// not made from are, so the first press only says so and the second, `warned`, goes
-    /// on. A text that goes to the pane loses no draft: [`super::action::left`] keeps it.
-    fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
-        let (drops, name) = match (&self.view, c) {
-            (_, KeyCode::Enter) => (self.act_lit() == Some(Do::Edit), "Enter"),
-            (View::Answer { .. }, KeyCode::Char('c')) => (self.answer_drafts(), "c"),
-            _ => return false,
-        };
-        if !drops || warned || !self.other_words() {
-            return false;
-        }
-        self.ask_first(
-            About::Draft(c),
-            format!("your words in the box would be lost: {name} again goes on"),
-        );
-        true
-    }
-
-    /// The selected entry in the view it was first shown in. A run left by a cancelled
-    /// call goes: Write it again would ask it, and an insert would count its refs as sent. Its request
-    /// is still Compose's draft.
-    fn open_entry(&mut self) {
-        let Some(k) = self.past.as_ref().and_then(Past::selected) else {
-            return;
-        };
-        match k.entry.clone() {
-            Ok(e) => {
-                (self.run, self.last_step) = (None, None);
-                self.drop_asides();
-                self.view = if e.steps.is_empty() {
-                    View::Result {
-                        label: e.label,
-                        text: e.text,
-                        scroll: 0,
-                    }
-                } else {
-                    View::Steps {
-                        label: e.label,
-                        done: vec![false; e.steps.len()],
-                        items: e.steps,
-                        sel: 0,
-                    }
-                };
-            }
-            Err(why) => self.say(Level::Warn, format!("this entry cannot be read: {why}")),
-        }
-    }
-
-    /// Opens the picked template to fill in for this pane. A run left by a cancelled or failed call goes,
-    /// as in [`App::open_entry`].
+    /// Opens the picked saved prompt: a template to fill in, an earlier prompt in the view it was first
+    /// shown in. A run left by a cancelled call goes: Write it again would ask it, and an insert would
+    /// count its refs as sent. Its request is still Compose's draft.
     fn use_saved(&mut self) {
-        let Some(s) = self.saved.as_ref().and_then(List::selected) else {
-            return;
+        let e = match self.saved.as_ref().and_then(List::selected) {
+            Some(Item::Template(s)) => {
+                let (id, file) = (s.id.clone(), s.seen.clone());
+                return self.fill_in(&id, file);
+            }
+            Some(Item::Entry(k)) => k.entry.clone().ok(),
+            None => None,
         };
-        let (id, file) = (s.id.clone(), s.seen.clone());
-        self.fill_in(&id, file);
+        let Some(e) = e else { return };
+        (self.run, self.last_step) = (None, None);
+        self.drop_asides();
+        let (dir, repo) = (e.dir.as_str(), e.repo.as_deref());
+        let other = !Project { dir, repo }.same(self.pane_project());
+        let from = self.saved.as_ref().and_then(List::project).filter(|_| other);
+        self.entry = Some((e.dir, e.repo, from));
+        self.view = if e.steps.is_empty() {
+            View::Result {
+                label: e.label,
+                text: e.text,
+                scroll: 0,
+            }
+        } else {
+            View::Steps {
+                label: e.label,
+                done: vec![false; e.steps.len()],
+                items: e.steps,
+                sel: 0,
+            }
+        };
     }
 
     /// The places of the picked template, to change them.
     fn rework(&mut self) {
-        let Some(s) = self.saved.as_ref().and_then(List::selected) else {
+        let Some(Item::Template(s)) = self.saved.as_ref().and_then(List::selected) else {
             return;
         };
         let (id, read) = (s.id.clone(), s.seen.clone());
@@ -2891,42 +2713,19 @@ impl App {
         self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you))
     }
 
-    /// The run's answer can become a draft for the agent: an ask's (#365) or an
-    /// Explain's (#1571), the runs that are a question and its answers. The `c`
-    /// key, its footer chip and its help row all ask this.
-    pub fn answer_drafts(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| r.flow.is_qa())
-    }
-
-    /// `c` on an answer that [`App::answer_drafts`] allows (#365 child 5, flow A;
+    /// "Edit it here" on an answer (#365 child 5, flow A;
     /// #1571): Compose with the answer's `<prompt>`, or the owner's D8 template,
     /// cut to [`PREFILL_MAX`]. An ask's template opens `About <lines>:` and its
     /// lines go in the basket, so the send carries them as a ref. An Explain has
     /// no lines to send. Esc there is back at the answer, the thread kept (D3).
     fn prefill(&mut self, scroll: usize) {
-        let Some(r) = self.run.as_ref() else { return };
-        let (about, ask_ref) = match &r.flow {
-            Flow::Ask(a) => (
-                format!("About {}: ", a.at),
-                crate::refs::Ref::new(a.repo.join(&a.path), Some(a.asked), None).ok(),
-            ),
-            _ => (String::new(), None),
-        };
-        let text = match &r.ready {
-            Some(p) => p.clone(),
-            None => {
-                let q = r.log.iter().find(|(you, _)| *you).map_or("", |l| l.1.trim());
-                let last = r.log.iter().rfind(|(you, _)| !you).map_or("", |l| l.1.as_str());
-                let first = last.trim().split("\n\n").next().unwrap_or("").trim();
-                format!("{about}{q}\n{first}")
-            }
-        };
+        let Some((text, ask_ref)) = self.answers_draft() else { return };
+        let same = self.is_in_box(&text);
         (self.draft, self.cur) = (String::new(), 0);
-        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
-        // sanitize drops every character pick::breaks_line names but a tab and a newline
-        let clean = pasted(&super::action::strip_escapes(&text), true);
-        let n = put(&mut self.draft, &mut self.cur, &cut_prefill(clean.trim_end()));
-        self.filled = self.draft.clone();
+        let n = put(&mut self.draft, &mut self.cur, &text);
+        if !same {
+            self.filled = self.draft.clone();
+        }
         self.cap_note(n);
         if let Some(rf) = ask_ref
             && !self.basket.contains(&rf)
@@ -2947,6 +2746,31 @@ impl App {
         self.out = OutType::Prompt;
         self.compose_back = Some(View::Answer { scroll });
         self.view = View::Compose;
+    }
+
+    /// The draft that an answer gives, and the ref of the lines it was asked about.
+    fn answers_draft(&self) -> Option<(String, Option<crate::refs::Ref>)> {
+        let r = self.run.as_ref()?;
+        let (about, ask_ref) = match &r.flow {
+            Flow::Ask(a) => (
+                format!("About {}: ", a.at),
+                crate::refs::Ref::new(a.repo.join(&a.path), Some(a.asked), None).ok(),
+            ),
+            _ => (String::new(), None),
+        };
+        let text = match &r.ready {
+            Some(p) => p.clone(),
+            None => {
+                let q = r.log.iter().find(|(you, _)| *you).map_or("", |l| l.1.trim());
+                let last = r.log.iter().rfind(|(you, _)| !you).map_or("", |l| l.1.as_str());
+                let first = last.trim().split("\n\n").next().unwrap_or("").trim();
+                format!("{about}{q}\n{first}")
+            }
+        };
+        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
+        // sanitize drops every character pick::breaks_line names but a tab and a newline
+        let clean = pasted(&super::action::strip_escapes(&text), true);
+        Some((cut_prefill(clean.trim_end()), ask_ref))
     }
 
     fn compose_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -3163,30 +2987,27 @@ impl App {
             }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => {
-                let n = self.counts.as_ref().map(|c| &c.0);
-                now = counted(n, if n == Some(&Ok(1)) { "template" } else { "templates" });
+                now = self.counts.as_ref().map(counted).unwrap_or_default();
                 (
                     "Saved prompts",
                     "Opens the list, to use, change or delete one. Your words stay in the box.".into(),
                 )
             }
-            Do::Earlier => {
-                now = counted(self.counts.as_ref().map(|c| &c.1), "the panel wrote");
-                (
-                    "Earlier prompts",
-                    "Opens the list, to use one again or delete it. Your words stay in the box.".into(),
-                )
-            }
-            Do::Use => {
-                let picked = self.saved.as_ref().and_then(List::selected);
-                let n = picked.and_then(|s| s.form.as_ref().ok()).map_or(0, |f| f.rows().len());
-                let title = picked.map(|s| s.id.title()).unwrap_or_default();
-                match n {
-                    0 => ("Open it", format!("Opens the text of {title}.")),
-                    n => ("Fill it in", format!("Opens the {} of {title}.", saved::count(n, "question"))),
+            Do::Use => match self.saved.as_ref().and_then(List::selected) {
+                Some(Item::Template(s)) => {
+                    let (n, title) = (s.form.as_ref().map_or(0, |f| f.rows().len()), s.id.title());
+                    match n {
+                        0 => ("Open it", format!("Opens the text of {title}.")),
+                        n => ("Fill it in", format!("Opens the {} of {title}.", saved::count(n, "question"))),
+                    }
                 }
-            }
+                _ => ("Open it", "Opens the text, to put in this pane, send, copy or edit.".into()),
+            },
             Do::Rework => ("Change", "Opens its places, their questions and its name. Nothing is sent.".into()),
+            Do::Asked => (
+                "What you asked",
+                "Opens your words, each question with your answer, and the text.".into(),
+            ),
             Do::Ask => {
                 now = "what is happening here, and what to do next".into();
                 ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())
@@ -3230,6 +3051,10 @@ impl App {
                 let asks = "Asks what should change, then Claude writes the text again.";
                 ("Change it", format!("{asks} {}", self.change_costs().0))
             }
+            Do::Edit if matches!(view, View::Answer { .. }) && self.run.as_ref().is_some_and(|r| r.ready.is_none()) => (
+                "Edit it here",
+                "Puts your question and the start of the answer in the writing box. No paid call.".into(),
+            ),
             Do::Edit => (
                 "Edit it here",
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
@@ -3312,13 +3137,9 @@ impl App {
                 )
             }
             Do::Delete => {
-                let odd = self
-                    .saved
-                    .as_ref()
-                    .and_then(List::selected)
-                    .filter(|s| *view == View::Saved && s.form.is_err());
-                let line = match (odd, &self.templates) {
-                    (Some(s), Some(dir)) => {
+                let picked = self.saved.as_ref().filter(|_| *view == View::Saved).and_then(List::selected);
+                let line = match (picked, &self.templates) {
+                    (Some(Item::Template(s)), Some(dir)) if s.form.is_err() => {
                         let what = if s.seen.is_ok() {
                             "Shows what it holds and asks first"
                         } else {
@@ -3342,6 +3163,8 @@ impl App {
                     };
                     ("Go back", format!("{to} Nothing is sent."))
                 }
+                View::Ask { what: Asked::Words, .. } => ("No, go back", "Your words stay in the box.".into()),
+                View::Ask { what: Asked::NoRefs, .. } => ("No, go back", "They all stay.".into()),
                 _ => ("No, go back", "Nothing is sent.".into()),
             },
             Do::Yes => match view {
@@ -3358,13 +3181,15 @@ impl App {
                         _ => ("Put it in anyway", "presses no Enter"),
                     };
                     let asks = if risk.is_some() { "Asks once more. " } else { "" };
-                    let place = if front.is_empty() || front == "claude" { "the pane" } else { front };
+                    let place = if front.is_empty() || claude_cmd(front) { "the pane" } else { front };
                     (name, format!("{asks}Puts the text in {place} and {enter}."))
                 }
                 View::Ask {
                     what: Asked::Anyway { verb: "send", .. },
                     ..
                 } => ("Yes, send it", "Puts the text in the pane and presses Enter.".into()),
+                View::Ask { what: Asked::Words, .. } => ("Yes, use this text", "Your words in the box are gone then.".into()),
+                View::Ask { what: Asked::NoRefs, .. } => ("Yes, take them out", "The files themselves stay.".into()),
                 _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
             },
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
@@ -3380,7 +3205,7 @@ impl App {
                 "Saves a new template and opens it to fill in. Asks first when the name is taken.".into(),
             ),
             Do::Save if self.fills_next() => {
-                let line = "Saves a new template and opens it to fill in. Your text stays in the History.";
+                let line = "Saves a new template and opens it to fill in. Your text stays in the earlier prompts.";
                 ("Save", line.into())
             }
             Do::Save => ("Save", "Saves a new template and goes back to your text.".into()),
@@ -3432,6 +3257,18 @@ impl App {
                     }
                 }
             }
+            Do::Follow => {
+                let free = buttons::FREE;
+                ("Ask more", paid((format!("Opens a box for your question. {free}"), free.into())))
+            }
+            Do::TakeOut => (
+                "Take it out",
+                "Takes the picked one out of the basket. The file itself stays.".into(),
+            ),
+            Do::TakeAll => (
+                "Take all out",
+                "Asks first, then empties the basket. The files themselves stay.".into(),
+            ),
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
@@ -3494,7 +3331,7 @@ impl App {
             twice,
             opens,
             // a finger needs a button's height
-            row: !self.tablet && matches!(act, Do::Saved | Do::Earlier | Do::Ask),
+            row: !self.tablet && matches!(act, Do::Saved | Do::Ask),
         }
     }
 
@@ -3559,15 +3396,21 @@ impl App {
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
             // a box over an answer goes back there, so it starts nothing else
             View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
-            View::Compose if self.history.is_some() => &[Do::Write, Do::More, Do::Saved, Do::Earlier, Do::Ask],
             View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
-                Some(s) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
-                Some(_) => &[Do::Delete],
+                Some(Item::Template(s)) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
+                Some(Item::Template(_)) => &[Do::Delete],
+                Some(Item::Entry(k)) if k.entry.is_ok() => &[Do::Use, Do::Asked, Do::Delete],
+                Some(Item::Entry(_)) => &[Do::Delete],
                 None => &[],
             },
+            View::Entry { .. } => &[Do::Use],
             View::Busy => &[Do::Cancel],
             View::Input { .. } => &[Do::Say],
+            View::Answer { .. } if self.run.as_ref().is_some_and(|r| r.ready.is_some()) => &[Do::Put, Do::Send, Do::Follow, Do::More],
+            View::Answer { .. } => &[Do::Follow, Do::More],
+            View::Basket { .. } if self.basket.len() > 1 => &[Do::TakeOut, Do::TakeAll],
+            View::Basket { .. } if self.basket.len() == 1 => &[Do::TakeOut],
             View::Error { cure: Cure::Elsewhere, .. } => &[Do::Return],
             View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
@@ -3590,6 +3433,9 @@ impl App {
             ];
             let there = all.into_iter().filter(|a| *a != Do::Refs || !self.basket.is_empty());
             return there.map(|act| self.button(act, view)).collect();
+        }
+        if let View::Answer { .. } = view {
+            return [Do::Copy, Do::Edit, Do::Settings].map(|act| self.button(act, view)).into();
         }
         let picked = self.picked();
         let all = [
@@ -3662,6 +3508,12 @@ impl App {
     fn acted(&self, view: &View) -> String {
         match (view, &self.fill) {
             (View::Fill, Some(f)) => f.text(),
+            // the prompt is what goes elsewhere; without one, the last answer
+            (View::Answer { .. }, _) => {
+                let last = |r: &Run| r.log.iter().rfind(|(you, _)| !you).map(|l| l.1.clone());
+                let text = self.run.as_ref().and_then(|r| r.ready.clone().or_else(|| last(r)));
+                text.unwrap_or_default()
+            }
             _ => acted(view),
         }
     }
@@ -3671,6 +3523,7 @@ impl App {
         let text = self.acted(&here);
         let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
         self.view = here;
+        self.acts += 1;
         match act {
             Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill(act) => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
@@ -3684,9 +3537,9 @@ impl App {
                 self.saved = None;
                 self.open_saved(None);
             }
-            Do::Earlier => self.open_history(),
             Do::Use => self.use_saved(),
             Do::Rework => self.rework(),
+            Do::Asked => self.view = View::Entry { scroll: 0 },
             Do::Ask => {
                 // while the person picks a question (#1000)
                 self.look_ahead();
@@ -3736,11 +3589,11 @@ impl App {
             Do::Delete => {
                 let what = match (&self.fill, self.saved.as_ref().and_then(List::selected)) {
                     (Some(f), _) => Ok(Doomed {
-                        id: f.id().clone(),
+                        key: Key::Template(f.id().clone()),
                         seen: f.file().into(),
                         text: f.text(),
                     }),
-                    (None, Some(s)) => s.doomed(),
+                    (None, Some(item)) => item.doomed(),
                     (None, None) => return,
                 };
                 match what {
@@ -3785,7 +3638,16 @@ impl App {
                 self.busy(self.view.clone());
             }
             Do::Change => self.open_box(InputKind::Change, self.view.clone()),
-            Do::Edit => self.edit_here(text),
+            Do::Edit if self.other_words() && !self.is_in_box(&self.for_box()) => self.asks_now(Asked::Words, self.view.clone()),
+            Do::Edit => self.edit(),
+            Do::Follow => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
+            Do::TakeOut => {
+                let View::Basket { sel } = self.view else { return };
+                let mut keep = self.basket.clone();
+                keep.remove(sel);
+                self.keep_refs(keep, sel);
+            }
+            Do::TakeAll => self.asks_now(Asked::NoRefs, self.view.clone()),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
@@ -3813,6 +3675,21 @@ impl App {
         }
     }
 
+    /// What "Edit it here" puts in the box.
+    fn for_box(&self) -> String {
+        match self.view {
+            View::Answer { .. } => self.answers_draft().map_or_else(String::new, |d| d.0),
+            _ => self.acted(&self.view),
+        }
+    }
+
+    fn edit(&mut self) {
+        match self.view {
+            View::Answer { scroll } => self.prefill(scroll),
+            _ => self.edit_here(self.for_box()),
+        }
+    }
+
     /// The text on screen as a draft in Compose.
     fn edit_here(&mut self, text: String) {
         // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
@@ -3826,10 +3703,11 @@ impl App {
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
         let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
-        (self.past, self.saved) = (None, None);
+        let same = self.is_in_box(&text);
+        (self.entry, self.saved) = (None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
-        if !typed {
+        if !typed && !same {
             self.filled = self.draft.clone();
         }
         self.cap_note(n);
@@ -3965,6 +3843,13 @@ impl App {
         !self.draft.trim().is_empty() && self.draft != self.filled && from != Some(&self.draft)
     }
 
+    /// The box already holds what `text` would put there, so an edit of it loses nothing.
+    fn is_in_box(&self, text: &str) -> bool {
+        let mut new = String::new();
+        put(&mut new, &mut 0, text);
+        self.draft == new
+    }
+
     fn need_draft(&mut self) -> bool {
         let empty = self.draft.trim().is_empty();
         if empty {
@@ -3975,7 +3860,7 @@ impl App {
 
     fn write(&mut self) {
         if self.need_draft() {
-            // a write is a run of its own: the thread an ask's `c` kept ends here
+            // a write is a run of its own: the thread behind a draft made from an answer ends here
             self.compose_back = None;
             let flow = self.write_flow();
             self.start(flow, vec![], vec![], ROUNDS_WRITE, View::Compose);
@@ -4277,7 +4162,7 @@ impl App {
         self.pending = false;
         if let Some(((system, prompt, model), note, _)) = self.request_with(built) {
             if let Some(n) = note {
-                self.say(Level::Warn, n);
+                self.say_too(Level::Warn, n);
             }
             let p = self.run.as_ref().map_or(Profile::TEXT, |r| self.profile_for(&r.flow));
             self.timeout = p.timeout.unwrap_or(call.timeout);
@@ -4323,18 +4208,12 @@ impl App {
 
     /// Takes a finished call's answer, if one has arrived.
     pub fn poll(&mut self) -> bool {
-        if self.view == View::History {
-            let (dir, repo) = (self.work_dir().to_string(), self.cap.repo.common().map(String::from));
-            if let Some(p) = &mut self.past {
-                p.here(&dir, repo.as_deref());
-            }
-        }
         if let Some(n) = self.counting.as_ref().and_then(|rx| rx.try_recv().ok()) {
             (self.counts, self.counting) = (Some(n), None);
         } else if self.counts.is_none() && self.counting.is_none() {
             self.count_rows();
         }
-        // the project's own join the list once git told the project
+        // the project's own come first once git told the project
         if self.view == View::Saved
             && self.saved.as_ref().is_some_and(|l| l.waits)
             && (self.git_ended() || self.cap.repo.common().is_some())
@@ -4459,7 +4338,7 @@ impl App {
 
     /// Writes what the run wrote into the history (#2920). The event loop calls it once the frame
     /// with the text is drawn and before it reads a key, so a slow disk never holds the text back
-    /// and a quick `q` never loses the entry. True when it failed: the note that says so needs a
+    /// and a quick `^C` never loses the entry. True when it failed: the note that says so needs a
     /// frame.
     pub fn keep_written(&mut self) -> bool {
         let (Some(dir), Some(e)) = (&self.history, self.written.take()) else {
@@ -4467,7 +4346,7 @@ impl App {
         };
         let kept = match dir {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
-            Err(why) => Err(format!("not kept in the history: {why}")),
+            Err(why) => Err(format!("not kept in the earlier prompts: {why}")),
         };
         self.kept = kept.is_ok();
         let why = match kept {
@@ -4493,7 +4372,7 @@ impl App {
         self.building = None;
         self.pending = false;
         self.no_answer();
-        self.say(Level::Info, "cancelled");
+        self.say_too(Level::Info, "cancelled".into());
         self.reuse_over();
     }
 
@@ -4586,7 +4465,7 @@ impl App {
         };
         let explain = r.flow.is_qa();
         if let Some(t) = cut {
-            self.say(
+            self.say_too(
                 Level::Warn,
                 format!("the reply looks cut off (no </{t}>): check it, or write it again under More"),
             );
@@ -4634,23 +4513,11 @@ impl App {
                 } else {
                     format!("Your commands in steps ({lang})")
                 };
-                let r = Resume {
+                self.view = View::Steps {
                     label,
                     done: vec![false; steps.len()],
                     items: steps,
                     sel: 0,
-                    verb: "paste",
-                    run: self.run.clone(),
-                };
-                // said here, while it can be read: the panel closes on the action
-                if state_body(&self.pane, &self.cap.cmd, &r).is_none() {
-                    self.say(Level::Warn, "steps too long to keep open: the panel closes after one");
-                }
-                self.view = View::Steps {
-                    label: r.label,
-                    items: r.items,
-                    sel: 0,
-                    done: r.done,
                 };
             }
             Reply::Untagged(t) => self.result("Your text", t),
@@ -4757,6 +4624,10 @@ impl App {
         let first = qs.remove(0);
         r.ahead = qs;
         self.show(first, 0);
+        let Some(r) = &self.run else { return };
+        let there = r.ahead.iter().map(|a| &a.text).chain(r.qstack.iter().map(|s| &s.text));
+        let there: Vec<_> = there.cloned().collect();
+        self.let_go(|a| a.kind == InputKind::Other && !there.contains(&a.about));
     }
 
     /// Puts `q` on screen as question `at` of its batch, with its turn.
@@ -4818,8 +4689,7 @@ impl App {
         }
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
-            None if self.fixed().is_some() => "saved prompts",
-            None if self.past.is_some() => "history",
+            None if self.fixed().is_some() || self.entry.is_some() => "saved prompts",
             _ => "box",
         }
     }
@@ -4838,7 +4708,6 @@ impl App {
                 }
                 self.view = View::Answer { scroll: usize::MAX };
             }
-            "history" => self.view = View::History,
             "saved prompts" => self.leave_fill(),
             _ => {
                 self.run = None;
@@ -5019,12 +4888,38 @@ impl App {
 
     /// The conversation is gone, and with it what its boxes were about.
     fn drop_asides(&mut self) {
-        self.asides.retain(|a| a.kind == InputKind::Explain);
+        self.let_go(|a| a.kind != InputKind::Explain);
     }
 
     /// No question is open, and none leads back to one.
     fn asked_all(&mut self) {
-        self.asides.retain(|a| a.kind != InputKind::Other);
+        self.let_go(|a| a.kind == InputKind::Other);
+    }
+
+    /// The words that no box leads to any more leave the panel, and none is dropped without a word (#3010).
+    fn let_go(&mut self, gone: impl Fn(&Aside) -> bool) {
+        let had = self.gone.len();
+        self.gone.extend(self.asides.extract_if(.., |a| gone(a)).map(|a| a.text));
+        self.loads |= self.gone.len() > had;
+    }
+
+    /// The words of [`App::gone`] as one text, when they are to be put in a tmux buffer now.
+    pub fn puts_by(&mut self) -> Option<String> {
+        std::mem::take(&mut self.loads).then(|| sanitize(&self.gone.join("\n\n")))
+    }
+
+    /// Says where they are: in the tmux buffer, or still in the panel, which keeps them when it closes.
+    pub fn put_by(&mut self, buffer: Result<String, String>) {
+        match buffer {
+            Ok(b) => {
+                self.gone.clear();
+                self.say_too(Level::Info, format!("in tmux buffer {b}: words left in a box that is gone"));
+            }
+            Err(why) => self.say_too(
+                Level::Warn,
+                format!("words left in a box that is gone are in no tmux buffer yet, the next panel here tries again: {why}"),
+            ),
+        }
     }
 
     fn input_key(&mut self, k: KeyEvent, ctrl: bool, kind: InputKind, mut text: String, mut cur: usize, back: View) {
@@ -5155,35 +5050,19 @@ impl App {
     }
 
     fn answer_key(&mut self, k: KeyEvent, scroll: usize) {
-        let ready = self.run.as_ref().and_then(|r| r.ready.clone());
-        let esc = matches!(k.code, KeyCode::Esc | KeyCode::Char('q'));
         if let Some(scroll) = self.scrolled(k.code, scroll) {
             return self.view = View::Answer { scroll };
         }
         match k.code {
-            KeyCode::Char('x') => {
-                // the prompt is what gets pasted elsewhere; without one, the last answer
-                let last = self
-                    .run
-                    .as_ref()
-                    .and_then(|r| r.log.iter().rfind(|(you, _)| !you))
-                    .map(|l| l.1.clone());
-                self.copy_out(&ready.or(last).unwrap_or_default());
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Answer { scroll });
             }
-            KeyCode::Char('f') => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
-            KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
-            KeyCode::Char('i' | 's') => {
-                let Some(text) = ready else {
-                    return self.say(Level::Info, "no prompt for the agent in this answer");
-                };
-                self.asks_now(Asked::Goes(text), View::Answer { scroll });
-            }
-            // the transcript is paid-for calls with no way back: one esc or q only asks
-            _ if esc => {
+            // the transcript is paid-for calls with no way back: one esc only asks
+            KeyCode::Esc => {
                 let again = if self.tablet {
                     "tap discard it, or esc again, to drop this conversation"
                 } else {
-                    "esc or q again to discard this conversation"
+                    "esc again to discard this conversation"
                 };
                 // the question takes a body row: a view on the last line stays on it
                 let scroll = if scroll >= self.bottom { usize::MAX } else { scroll };
@@ -5195,13 +5074,15 @@ impl App {
     }
 }
 
-/// What a row under the box says it has: nothing until it was counted.
-fn counted(n: Option<&Result<usize, String>>, what: &str) -> String {
-    match n {
-        None => String::new(),
-        Some(Ok(0)) => "none yet".into(),
-        Some(Ok(n)) => format!("{n} {what}"),
-        Some(Err(_)) => "cannot be read".into(),
+/// What the row of the saved prompts says it has.
+fn counted((templates, earlier): &Counts) -> String {
+    let one = |n: &Result<usize, String>, what: &str| match n {
+        Ok(n) => saved::count(*n, what),
+        Err(_) => format!("{what}s that cannot be read"),
+    };
+    match (templates, earlier) {
+        (Ok(0), Ok(0)) => "none yet".into(),
+        (t, e) => format!("{}, {}", one(t, "template"), one(e, "earlier prompt")),
     }
 }
 
@@ -5400,7 +5281,7 @@ fn asked(q: &Query) -> String {
 }
 
 pub fn bracketed_ok(cmd: &str) -> bool {
-    BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
+    claude_cmd(cmd) || BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
 }
 
 /// Whether a paste of `n` lines into `cmd` may run each line: the question's rule, and a

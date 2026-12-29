@@ -228,15 +228,6 @@ popup_cmd() {                 # <word>... -> the command
   printf '%s%s' "$COCKPIT_POPUP_MARK" "$(shq_words "$@")"
 }
 
-# Whether tmux opens a popup W by H (#2565). tmux 3.8 opens none under 3 cells, and says nothing
-# and exits 0 (popup.c:585-586, then cmd-display-menu.c:696-697), so the caller says it before it
-# asks. 1, with the reason in REPLY, for a size under 3 either way.
-popup_fits() {                # <width> <height>
-  { [ "$1" -ge 3 ] && [ "$2" -ge 3 ]; } && return 0
-  REPLY="tmux opens no popup under 3 cells, and this one would be $1 by $2"
-  return 1
-}
-
 # Whether a key's '#{client_width}' and '#{client_height}' are a size (#2627). 1, with the clause
 # in REPLY, when not. tmux 3.8 prints #{client_height} only for a client whose tty started
 # (format.c:1616-1621), and a control-mode client never starts one (server-client.c:3028-3030),
@@ -247,29 +238,6 @@ popup_client_size() {         # <client width> <client height>
   if [ -z "$2" ]; then REPLY="has no client height: a control-mode client gets no popup"
   else REPLY="needs the client's width and height"; fi
   return 1
-}
-
-# The size the user gives cockpit's popups, into pw and ph. Asked when a popup opens, never at the
-# load, so a new size counts at once (#3114). tm reads the two as ceilings, with none by default.
-popup_size() {
-  pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
-  ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
-}
-
-# The cells a popup's -w or -h of VALUE gives on WHOLE cells, read as tmux reads it (#2627):
-# N% is WHOLE * N / 100, rounded down, and N is N (tmux 3.8 arguments.c:997-1040,
-# args_string_percentage, which cmd-display-menu.c:602 and :612 call with the client's size).
-# 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551). 1 for a
-# value that is not one or more digits with at most one trailing %, which tmux refuses too, and for
-# one that opens no popup on any client: under 3, or over 100% (#3119).
-popup_cells() {               # <var> <value> <whole>
-  local n=${2%\%}
-  [[ $n =~ ^[0123456789]+$ ]] && [ "$((10#$n))" -ge 3 ] || return 1
-  case $2 in
-    *%) [ "$((10#$n))" -le 100 ] || return 1
-         printf -v "$1" '%d' "$((10#$n * $3 / 100))" ;;
-    *)  printf -v "$1" '%d' "$((10#$n))" ;;
-  esac
 }
 
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup

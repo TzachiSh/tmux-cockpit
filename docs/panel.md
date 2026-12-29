@@ -53,8 +53,8 @@ file and the answer to a private temp file for the paste.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
-  - "Saved prompts" lists your [templates](#templates), prompts with places, and says how many there are, once they are counted.
-  - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
+  - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
+    before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
@@ -83,10 +83,13 @@ file and the answer to a private temp file for the paste.
 - **A box of one line** takes your own answer to Claude, a question about the screen or the code, a
   follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
   it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
-  `Esc` goes back and leaves your words in the box, until you send or delete them or leave the
-  conversation they belong to. A panel that closes keeps them too. After "Put in pane" or "Send now" the next
-  panel opens on the answer or the text whose box has them, and on its own box for a question about the screen.
-  From the first question about code, which has nothing to go back to, they go in the panel's own box.
+  `Esc` goes back and leaves your words in the box, until you send or delete them. A panel that closes
+  keeps them too. After "Put in pane" or "Send now" the next panel opens on the answer or the text whose
+  box has them, and on its own box for a question about the screen. From the first question about code,
+  which has nothing to go back to, they go in the panel's own box. When their box is gone, as a new
+  conversation starts, the questions are over or Claude asks another one instead, they go to a tmux
+  buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
+  take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
@@ -112,10 +115,14 @@ file and the answer to a private temp file for the paste.
   something first, `esc` goes back to the box with your words, and from there to the
   text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
   without a call, "Edit it here" under More puts the text in the box.
+- **An answer** has a row of buttons too. "Ask more" opens a box for one more question. With a prompt
+  for the agent under it, the lit one is "Put in pane", then "Send now" and "Ask more".
+  The first two take that prompt. More has Copy, for the prompt or else the last answer, and "Edit it here", for the
+  prompt or else your question and the start of the answer.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
-- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc` or `q`
+- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
@@ -124,12 +131,12 @@ file and the answer to a private temp file for the paste.
   call goes on. To close it, `^C` or `Esc` in the box. The words in the
   box, also when Claude has written from them, and the text, the answer or the question on screen [come back](#what-a-closed-panel-keeps)
   at the next `prefix + f` on that pane.
-- Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
+- Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` still acts as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
-  on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
+  on. It must be the very next thing you do: any other key, which then does nothing else, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
 ### Before a text goes to the pane
@@ -141,12 +148,15 @@ shows the text with the question under it:
 - **Several lines to a program other than Claude.** "Send now" asks in every such pane, also under ssh
   and in an editor. "Put in pane" asks where the program may run each line (python3, sh, psql), as a paste
   is bracketed only when the program asked for that.
-- **Your own words with [file references](#the-prompt-basket), and the prompt from an answer.** You see the whole text, with
+- **Your own words with [file references](#the-prompt-basket).** You see the whole text, with
   "Put in pane" lit and "Send now" beside it.
+- **Another text in place of your words.** "Edit it here" asks when the box holds other words,
+  which the text was not made from.
+- **Every [file reference](#the-prompt-basket) out of the basket.** "Take all out" shows them and asks, as it can't be undone.
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
-The button that changes nothing is lit, and `esc` is the same as it, but for the file references, where
-"Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
+The button that changes nothing is lit, and `esc` is the same as it, but for your own words with
+file references, where "Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
 "Send now" when the pane does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
@@ -231,49 +241,61 @@ and `scripts/cockpit-panel` does the paste and says what it did. Options and
 variables are in [docs/reference/options.md](reference/options.md), and the action file in
 [docs/reference/cli.md](reference/cli.md#the-action-file).
 
-Copy on a result or a step, and `x` on an answer, copies it to a tmux buffer and to your
+Copy on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
 A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
-## The history of written prompts
+## Saved prompts
+
+"Saved prompts" under the box opens one list. "Templates" has the [prompts with
+places](#templates) you saved, those of this project first, each part by name. "Earlier prompts" has
+[what the panel wrote](#earlier-prompts) here and in your other projects, this project's first, the
+newest on top. The words in the box stay while you look.
+
+A template's row has its name, how many places it has, whom it is for and what it is about. An
+earlier prompt's row has its age, its project and its first line, with the kind before the text
+when it is not a prompt. When two projects have folders of the same name, the ones that are not this
+pane's have the folder above in the name too, as `acme/api` and `beta/api`. In a narrow window the
+row keeps the first columns that fit, and always the project of an earlier prompt.
+
+- Letters go in "Find" and leave the rows that hold them: in a template's name or any text of it, in an
+  entry's request, questions, answers and text, or in the name of its project or its window. A pasted line
+  goes in "Find" too and presses nothing.
+- `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for
+  that row. `Tab` lights the next one, and `Enter` does the lit one.
+- "Fill it in" opens the template [with its questions](#filling-in-a-template). One with no places
+  [opens on its text](#a-template-with-no-places), with "Open it".
+- "Change" opens [the template's places](#changing-a-saved-template).
+- "Open it" shows an earlier prompt as when it was written, so its buttons put, send, copy and edit it.
+  `Esc` goes back to the list. An insert or a send goes to the pane the panel was opened on, also for an
+  entry of another project. The title then says which one, as `Your prompt ── from acme/api ── for work`.
+- "What you asked" opens an entry whole: its project and window, the request, each question with your
+  answer, and the text.
+- "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
+  scroll it. A template that changed since it was listed is kept, and the list is read again. If another panel deleted it in between, the panel says so.
+- One that cannot be read is listed as `cannot be read`, says why and has "Delete" alone. For a template,
+  the line under the button names the file and the question shows what it holds. An entry like that is
+  among this project's. It can be deleted, but a template never when it is a link, a folder, a file over the size
+  limit, one that is not UTF-8 text or one you may not read.
+
+When you put or send an earlier prompt, the words in the box are
+[kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
+changed nothing. Editing it can lose words in the box, so it [asks first](#before-a-text-goes-to-the-pane).
+It is the same on any result and on an answer. A text that this panel wrote from those very words does not ask. A filled [template](#templates) that
+"Edit it here" put in the box counts as your words when you typed an answer in it.
+
+A project is a repo with all its worktrees. Where the pane or the entry has none, or git did not
+answer in time, it is the folder. While this pane's project is not known, the list has only the templates for
+every project and says why. When git answers after the list opened, the project's join it.
+
+### Earlier prompts
 
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
 a message, a corrected text, the prompt an Explain or an ask offers for the
 agent, and a [template you filled in](#filling-in-a-template). It is kept once it
 is on screen, also when you only read it and close the panel. The text of a template is kept when
 a button uses it. An Explain's or an ask's answer itself is not kept.
-
-**"Earlier prompts" under the box** lists them. This project's entries come first, newest first,
-and `^E` switches between `see all`, which adds the other projects', and
-`this project`. A project is a repo with all its worktrees. Where the pane or the
-entry has none, or git did not answer in time, it is the folder.
-
-A row ends with the entry's project. Under `see all` it ends with the project and
-the name the window had when the panel opened on it, as in `shop · api`. Both
-names together take at most two fifths of the row, and longer ones are cut. A panel
-that came back reads the window's name again. An
-entry written before the panel kept the window's name shows its project alone.
-
-- Letters filter: an entry stays when its request, a question, an answer, its
-  text, its project's name or its window's name holds what you typed.
-- `Tab` reads the whole entry under its project and window: the request, each
-  question with your answer, and the text. On a wide screen the list shows its
-  first lines beside it.
-- `Enter` opens it as when it was written, so its buttons put, send,
-  copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
-  pane the panel was opened on, also for an entry of another project.
-- When you put or send it, the words in the box are
-  [kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
-  changed nothing.
-- Editing it can lose words in the box. The first `Enter` then says so, and `Enter` again goes on.
-  Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
-  that this panel wrote from those very words does not ask. A filled [template](#templates) that
-  "Edit it here" put in the box counts as your words when you typed an answer in it.
-- `^X` asks, and a second `^X` deletes the entry. Any other key keeps it. If another panel
-  deleted it in between, the panel says so.
-- An entry that cannot be read is listed as `cannot be read`, in every project,
-  and says why beside the list and on `Enter`. It can be deleted.
 
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
@@ -282,7 +304,7 @@ to the model, never the file. The screen is not in the file.
 The entries are in `$XDG_STATE_HOME/tmux-cockpit/panel/history`, or
 `~/.local/state/tmux-cockpit/panel/history` when that variable is unset. The
 folder is private to your user (mode 0700, each file 0600). To delete one entry,
-use `^X` in the History or delete its file. To delete them all:
+use "Delete" in the list or delete its file. To delete them all:
 
 ```sh
 rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/tmux-cockpit/panel/history"
@@ -328,33 +350,12 @@ A template is a prompt with named places, for the values that differ between
 projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
 pick them yourself, with no model. "Change" on a saved one [changes it](#changing-a-saved-template).
 
-A project is what it is in the [History](#the-history-of-written-prompts). When it is not known,
+A project is what it is in the [list](#saved-prompts). When it is not known,
 because git has not answered yet, failed or was too slow, or the pane may run on another machine,
 a template can't be saved for it alone, and the panel says why.
 
-**"Saved prompts" under the box** lists the templates of the project the pane is in, then
-those for every project, each part by name. A row has the name, how many places it has, whom it is for
-and what it is about. In a narrow window it keeps the first columns that fit. When the project is
-not known, only those for every project are listed and the list says why. When git answers after the
-list opened, the project's join it. The words in the box stay while you look.
-
 A project's template and one for every project may have the same name. Both are listed, and each
 button acts on the row you chose, never on the other one.
-
-- Letters go in "Find" and leave the templates that hold them in their name or any text. A pasted line goes
-  in "Find" too and presses nothing.
-- `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for that row.
-  `Tab` lights the next one, and `Enter` does the lit one.
-- "Fill it in" opens [its questions](#filling-in-a-template) for the pane the panel is on. One with no
-  places [opens on its text](#a-template-with-no-places), with "Open it".
-- "Change" opens [its places](#changing-a-saved-template).
-- "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
-  scroll it. One that changed since it was listed is
-  kept, and the list is read again.
-- A file that cannot be read is listed as `cannot be read` and says why: broken
-  JSON, a field the panel does not know, or more than 100 places. It has "Delete" alone, which shows
-  what the file holds, and the line under the button names the file. "Delete" can delete it, but never a link, a folder, a file over the size limit, one that is not
-  UTF-8 text or one you may not read.
 
 ### Changing a saved template
 
@@ -383,7 +384,7 @@ tmux buffer gets it as text you can read: each place's name, question and defaul
 
 ### Reuse it
 
-"Reuse it" on a written text, or on one opened from the History, and "Make reusable" on a
+"Reuse it" on a written text, or on an [earlier one](#earlier-prompts), and "Make reusable" on a
 [template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
 says before that what goes out and to which model: the one you picked in Compose, else
@@ -412,8 +413,8 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - When there is a template of that name already, "Keep both" saves the new one with a number after
   the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
   changed meanwhile, nothing is saved and the panel asks again.
-- The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
-  History. With no places, or when the History does not hold your text, the panel goes back to it.
+- The new template then [opens to fill in](#filling-in-a-template), and your text stays among
+  the earlier prompts. With no places, or when it is not among them, the panel goes back to it.
 - "Add a place" is for words [you pick yourself](#a-place-by-hand).
 - `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
   off, nothing is changed and `Enter` tries again.
@@ -425,7 +426,7 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or un
 
 ### A place by hand
 
-"Add a place" is on the changes, and in More on a written text, one opened from the History and a
+"Add a place" is on the changes, and in More on a written text, an earlier one and a
 template with no places. From More it starts with no changes, and no model is called.
 
 - The arrows move by word, and `Shift` with an arrow takes more words. In tablet mode you tap the
@@ -450,7 +451,7 @@ It gives the same text every time, so it opens on that text. No model is called.
   name, what it is for and whom. Its folder, project and branch are sent only when the text holds
   the ones of this window, as the file does not say where it was written.
 - "Delete" asks under the text, with "No, go back" lit. One that was changed meanwhile is kept.
-- Its text is in its file, so using it adds no entry to the History.
+- Its text is in its file, so using it adds no earlier prompt.
 
 ### Filling in a template
 
@@ -471,7 +472,7 @@ The text changes with each letter, and what you see is what goes out. No model i
   After "Send now" or a row of More, press that one again, as `Enter` in the box puts the text in the pane.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
+- A button that uses the text also keeps it among the [earlier prompts](#earlier-prompts), with
   each question and its answer as typed, a password too. The same answers add no second entry. When
   "Edit it here" puts the text in Compose, a write or a spelling fix sends it to the model as it is.
 - Answers you typed are kept when the panel closes, as a template's changes are. `Esc` asks
@@ -586,28 +587,25 @@ is.
   folder". The repo then passes `request::read_dir_ok`. USD 0.50 and 300 s cap
   one ask; `esc` on the busy line cancels it and goes back to the question. The model is the panel's routing's, sonnet unless one is chosen.
 - **The answer** is the Explain answer view, its note naming the files the
-  call read, from the repo (as an exploring write's does): `f` asks a follow-up in the same
+  call read, from the repo (as an exploring write's does): "Ask more" goes on in the same
   thread (the code and every turn are sent again. Nothing is kept between
   panels), and a `<prompt>` the answer ends with can be inserted into or sent
   to the pane's agent. A pane keeps the work of one panel, so when it has some already,
   what the ask holds goes to a tmux buffer as it closes.
-- **`c`, a draft for the agent** (#365 child 5, flow A). The answer's `c` opens
+- **"Edit it here", a draft for the agent** (#365 child 5, flow A). It is in the answer's More, and opens
   Compose with the answer's `<prompt>`, or else, per the owner's D8, a template:
   `About <ref>: <question>`, then the answer's first paragraph. It is cleaned
   (escape sequences, control and bidi characters out), then cut to 2000
   characters, the `…` included, on whole graphemes, backing off to a space only
   within the last 40. No model is called for it. The ask's lines go in the
   pane's prompt basket, so "Put my words in as they are" sends them as a ref ([the prompt
-  basket](#the-prompt-basket)). `c` reads the file's path again,
+  basket](#the-prompt-basket)). It reads the file's path again,
   through symlinks: if it now holds a character the text cannot carry, the ref
   stays out of the basket and a warning says why (#1886). Esc there is back at
   the answer with its thread kept (D3); a write or a spelling fix from there is a run of its
   own and ends the thread, so esc after it goes to the board. An Explain's
-  answer has the same
-  `c` (#1571): its template is the question, then the answer's first
-  paragraph, and it puts nothing in the basket. Nothing is pasted or sent. The
-  footer's `c` sits after a prompt's `i` and `s` and after `f`, so a narrow
-  footer drops `c` before those.
+  answer has the same (#1571): its template is the question, then the answer's first
+  paragraph, and it puts nothing in the basket. Nothing is pasted or sent.
 - **The prompt** is `ask-code.txt`, overridden like the others.
 
 ## Code in the panel
@@ -869,7 +867,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   rest of the answer draws as before (see **Code in the panel**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
-  source, and `x` still copies the answer as written.
+  source, and Copy still copies the answer as written.
 - **What it reads.** `participant` and `actor`, with `as` for a display name,
   and participants named only in a step. Mermaid's ten arrows (see **Arrows**).
   `autonumber`, `autonumber <start>`, `autonumber <start> <increment>` and
@@ -1181,12 +1179,12 @@ which closes the panel. Back to pc is always allowed. A panel that
 starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
 card like any other start, and `esc` closes it from the box. Below the floor the
 panel draws one card,
-`make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
-they do on the view under the card (Compose closes and keeps its draft).
+`make the window larger or rotate` and `esc goes back`. `esc` does what
+it does on the view under the card (Compose closes and keeps its draft).
 No question can be read there, so none is asked or answered: on an Answer and a
 changed template the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
-keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
+keeps what was typed (#2900) and an Answer. Any other key and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 The panel draws a line above and below its text and no bars beside it: tmux draws the pane's
@@ -1244,7 +1242,7 @@ In tablet mode:
 - **Mouse capture** is `?1002h ?1006h`, as on every screen that takes the mouse:
   presses, releases, the wheel and drags, SGR encoded. Not `?1003h`: a report for
   every pointer move is a wakeup and a redraw each. Every exit path writes
-  `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`, `esc`, `^C`, an action, SIGHUP and
+  `?1006l ?1015l ?1003l ?1002l ?1000l`: `esc`, `^C`, an action, SIGHUP and
   SIGTERM (through the loop's restore), the panic hook (`restore()`), a failed
   `init()`, and the hangup watch before its `_exit`. These are set-mode sequences,
   not queries: the terminal answers nothing, so crossterm #1104 (a wedged parser
@@ -1326,7 +1324,7 @@ Nothing is sent.
 ```
 
 **Copy, in both modes.** Copy on a Result copies it, on Steps the selected
-step's command (its note when it has none), and `x` on an Answer the prompt for the
+step's command (its note when it has none), and on an Answer the prompt for the
 agent (the last answer when there is none). The text is cleaned like a paste (control characters out, tabs and
 newlines kept): an ESC copied out would be a keystroke wherever it is pasted.
 The panel runs `tmux load-buffer -w -t <client> -` with the text on stdin
@@ -1374,18 +1372,18 @@ pane brings it back, for a day.
   an info note, `back where you left it`. The draft or an answer waits
   for its key, and so does a text the panel wrote or its list of steps. The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
-- **All of the screen is kept (#2900, #3010).** Esc in the box, q, ^C, the panel
+- **All of the screen is kept (#2900, #3010).** Esc in the box, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
   the box or on the list of questions, with no words, or on steps that are all in the pane. One exception: the
-  list of templates and the history open on the box again.
+  "Saved prompts" list opens on the box again.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
   "Edit it here" put in the box and that you did not change is not kept then.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a question, the basket list, a refused send, the
-  help or a window too small. Behind words that `c` made
+  help or a window too small. Behind words that "Edit it here" made
   from an answer is that answer, where `Esc` goes. A call that was out, failed, timed
   out or was cancelled leaves its words kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and
@@ -1437,24 +1435,21 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
+It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the History has the
-text of the run), `view`, `run` and `asides`, the words left in one-line boxes, each with the box's kind and
-the question it answers, or nothing. Four more
-keys are there only when they say something: `reuse`, the
+`draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
+earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
+the question it answers, or nothing. Five more
+keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
-that wrote the steps too, and its size limit is the same. Each
-reader refuses the other's version. The read has version 1's rules (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
-it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
-strict: one body line, the pane must be the one opened on, at most 24 h old
+it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
 known, a selection among the steps, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
@@ -1471,7 +1466,7 @@ note.
 ## A send the wrapper refuses
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
-another program now or another claude session, or its Claude is on a menu (#3198), the panel opens
+another program now or another claude session, or its Claude asks something and [the text can't go in](#while-claude-asks-something), the panel opens
 again on the view the send came from, with a question over it. It says what the pane has in front
 now and gives each reason, at most five lines, over the text. The text is not lost on any key:
 
@@ -1484,19 +1479,37 @@ now and gives each reason, at most five lines, over the text. The text is not lo
   anew. With a shell in front, a front tmux did not name, or a text of
   several lines for a program that may run each one, a yes asks once more, with "No, go back" lit.
   A send anyway from the steps comes back to the steps.
-- On a menu it also asks once more, as the text may answer the menu. Then it puts the text in the
-  pane and presses no Enter, for Send now too. The question is right
-  about a menu of numbered rows and about a pane whose hooks say `needs-input`. That state can
-  outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of
-  their own reads as a menu while it is on the screen. Then a yes is the way to put the text in.
+- While Claude asks something it also asks once more, as the text may be taken as the answer. Then it
+  puts the text in the pane and presses no Enter after it, for Send now too. The text has no brackets
+  there, so each line break in it still reaches Claude as an Enter.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
 A menu can also open after the text is in the pane and before its Enter. The Enter is then not
 pressed, the note says so, and a copy of the text is in a tmux buffer.
 
+Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
+end, and what you selected there is no longer selected. A review pasted into a pane does the same.
+
+With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
+
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+
+### While Claude asks something
+
+With a question, a permission prompt or a menu open in Claude (#3218), "Put in pane" and "Send now" put
+the text in the pane, so it reaches the question's own text field. Neither presses Enter, as that would
+answer Claude. The closing note says that the text is in the pane and that Enter was not pressed, and
+names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted. A step that went in
+this way counts as done, and the panel's note says that Enter was not pressed.
+
+The text goes in only when Claude asked tmux for bracketed pastes, as each line break is an Enter without
+that. Else the send is refused as above, and the text is kept.
+
+cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
+can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their
+own reads as a menu while it is on the screen. Then you press Enter in the pane yourself.
 
 ## The markdown viewer
 
@@ -1623,7 +1636,7 @@ does nothing, and `?` on an empty file, or one the viewer refused, is a note.
 prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
-folder) to a tmux buffer and the clipboard, as the panel's `x` does. A file
+folder) to a tmux buffer and the clipboard, as the panel's Copy does. A file
 whose whole path, folders included, holds a control, bidi, line separator or
 paragraph separator character, or is not UTF-8, is not copied, as the text
 would name another file or none, and the note says why. `?` refuses the same
@@ -1657,8 +1670,8 @@ basket's contents are never logged.
 
 The panel shows the basket in Compose: the line under "Write prompt" names the refs that go out,
 three at most and a count past them. "File references" in More lists them all, each from the
-pane's folder, drawn clean, a whole file marked `(whole file)`: `d` or Del
-removes the selected one, `D` empties the basket, esc is back to the draft. Each
+pane's folder, drawn clean, a whole file marked `(whole file)`. `↑↓` pick one, "Take it out" removes it, "Take all out" asks and then empties
+the basket, and esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
 
 "Put my words in as they are" with refs in the basket always shows the whole text first, even for a

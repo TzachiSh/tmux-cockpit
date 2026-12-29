@@ -32,9 +32,9 @@ its own is offered.
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
 `↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
-yields nothing, the status line says so and no popup appears. When tmux refuses the popup,
-as for a `@cockpit_popup_width` wider than the client, the status line of the client that
-clicked says so with tmux's words (#2629). So does the viewer popup a lone markdown file
+yields nothing, the status line says so and no popup appears. When no popup opens,
+as for a `@cockpit_popup_width` that is no size, the status line of the client that
+clicked says why (#2629). So does the viewer popup a lone markdown file
 opens in, which is the size of the pane.
 
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
@@ -362,7 +362,7 @@ its own, so it never takes over the click that selects a window.
 
 ### prefix + M: move a window between sessions
 
-One row per other session, plus `new session...` which asks for a name. Stock
+One row per other session, plus `new session…` which asks for a name. Stock
 `prefix + .` moves the window but leaves you behind in the old session, and if
 that window was the session's last, tmux destroys the session and detaches
 you: you are out of tmux. This binding switches the client first, then moves,
@@ -375,7 +375,7 @@ is refused), no session is made, nothing moves, and the status line of the clien
 pressed the key on says `cockpit: could not create session 'NAME': <why>` until a key. `prefix + .`
 is untouched for the "renumber to index N" case.
 
-The Shift is optional: the menu's `Move window to a session...` row (`prefix +
+The Shift is optional: the menu's `Move window to a session…` row (`prefix +
 a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 ### prefix + a: the menu
@@ -390,6 +390,9 @@ in the editor), switch branch `b`, new window `c`, split right `\` and down `-`,
 `R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
 does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
 and kill session ask first.
+
+The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
+tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
 
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
 running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or

@@ -9,6 +9,12 @@ prompt that follows. revdiff is required: without it `r` says
 `cockpit: revdiff not found: install it, see #233` and opens nothing
 ([install](install.md) has the steps).
 
+revdiff's frames, file list and status line take cockpit's [colours](status-bar.md), the light set
+on a light terminal. The colours of the diff itself are revdiff's. A theme or a colour that you set
+in revdiff's config file or in a `REVDIFF_COLOR_` variable wins. Set the text and the background of
+the selected file together. A role that you set to a colour's name, not to `#rrggbb`, is left to
+revdiff. A role that is empty or has a space in it leaves all nine colours to revdiff.
+
 The board lists every agent pane, on every session, blocked ones first. Each row
 shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
 `git timed out`, `git wait failed`,
@@ -296,7 +302,8 @@ human presses Enter there to actually send it. Live-verified on tmux: the
 pane shows the pasted text sitting at the prompt, unexecuted, with and
 without a trailing newline on the payload. Over 2048 bytes it lands as a
 pointer to a `0600` file in `$XDG_RUNTIME_DIR` instead, so a long review is
-not a wall of text typed straight into the agent's own prompt.
+not a wall of text typed straight into the agent's own prompt. A pane that is
+scrolled back jumps to its end for it, and a selection there is gone.
 
 **A delivered review is a state, not a flash.** The notice naming the target
 pane stays up until the next message rather than blinking away in 750 ms,
@@ -439,8 +446,7 @@ paste. The popup opens, by name, on the most recently active client attached
 to the agent's session that is not in control mode (#2630). tmux 3.8's
 `list-clients -O activity` sorts the clients by activity time to the microsecond,
 and an exact tie goes to the first by name. With no such client, `--request` says
-so and exits 1. So it does when tmux refuses the popup, as for a size over
-the client, with tmux's words (#2629), and when no review popup ran, most
+so and exits 1. So it does when tmux refuses the popup, with tmux's words (#2629), or `@cockpit_popup_width` is no size, and when no review popup ran, most
 likely because a popup is already open where it would show, which tmux turns
 down with no words (#2768). Then the agent asks the human to close that popup,
 or to finish it if it is this review, and runs `--request` again only when

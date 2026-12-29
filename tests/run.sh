@@ -2526,6 +2526,7 @@ printf "$udf" "$UDD/n" "$UDD/n" "$UDD/from" "$(command -v mktemp)" > "$UDD/bin/m
 printf '#!/bin/sh\nexit 0\n' > "$UDD/bin/revdiff"
 cat > "$UDD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
@@ -2772,6 +2773,8 @@ esac
 
 # group: deliver
 echo "== tmux-review --deliver: the composed review lands typed-but-unsent =="
+# in copy mode, where tmux brackets no paste, so each line of the review would run (#3229)
+"$TMUX_REAL" -L "$RDS" copy-mode -t "$AP"
 rundeliver "$AP" "$RDSTORE"
 # The paste reaches the pane's tty after the delivery returns: wait for its last line to show.
 until_cap "$RDS" "$AP" '*fix this*'
@@ -3980,12 +3983,40 @@ pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
+# #3218: a claude that asks for brackets gets the text into its question, as its text field may be lit. This
+# one draws no question any more once text comes, so only the test before the paste can hold the Enter back.
+pn_menu_send "printf '\\033[?2004h'; stty -echo; read -rsn1 l; clear; read -rsn24 l; echo \"\$l\"; $pn_line"
+cat "$PND/question" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
+until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
+pn_enter
+pn_gone "$PNB" || bad "#3218: the panel closes" "gone" "$(pn_cap)"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#3218: Send now while Claude asks something puts the text in with no Enter, and a buffer keeps it" \
+    "1-0|panel says hi" "$(pn_texts)|$("$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
 pn_menu_send "read -rsn1 l; cat $(tq "$PND/menu"); $pn_line"
 pn_enter
 pn_gone "$PNB"
 is "#3198: a menu that opens between the paste and the Enter gets no Enter, and a buffer keeps the text" \
     "0|panel says hi" "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'got:')|$(
         "$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
+
+# #3229: in copy mode tmux brackets no paste, so a line break is an Enter, and a key goes to the mode. The
+# stand-in shows each byte it gets. #3236: so does the pane beside it, to which tmux copies each key.
+printf '<text>line one\nline two</text>' > "$PND/reply"
+PNC=
+for key in Tab BTab; do
+    pn_menu_send "printf '\\033[?2004h'; stty raw -echo; cat -v; :"
+    PNS=$("$TMUX_REAL" -L "$PN" split-window -d -P -F '#{pane_id}' -t "$PNA" 'stty raw -echo; echo beside; cat -v')
+    until_cap "$PN" "$PNS" '*beside*' >/dev/null
+    "$TMUX_REAL" -L "$PN" set-option -w -t "$PNA" synchronize-panes on
+    "$TMUX_REAL" -L "$PN" copy-mode -t "$PNA"
+    [ "$key" = Tab ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$key"
+    pn_enter
+    pn_gone "$PNB" || PNC="$PNC the panel stays"
+    PNC="$PNC|$(until_cap "$PN" "$PNA" '*line two*' >/dev/null; "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -F line) $("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNS" | grep .)"
+done
+is "#3229: two lines for a pane in copy mode come as one paste, with one Enter for Send now and none for Put in pane, and nothing reaches a synchronized pane" \
+    '|^[[200~line one^Mline two^[[201~^M beside|^[[200~line one^Mline two^[[201~ beside' "$PNC"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"
@@ -5602,15 +5633,6 @@ is "tmux's mouse, status bar and window names are named when off, the last two o
     sek set -g automatic-rename-format mine \; set -g status 2; names; printf ' '
     sek set -g status off \; set -g @cockpit_statusbar off; names)"
 sek set -gu mouse \; set -gu status \; set -gu @cockpit_statusbar
-# the popup's size is judged in bash and in the table
-is "and a popup size is wrong for the check just when bash refuses it" "" "$(
-    . "$DIR/scripts/lib/fmt.sh"
-    for v in 100 70% 3 2 0 007 3% 2% 100% 101% % 7a 70%% -5 '7 0' 5.5; do
-        sek set -g @cockpit_popup_width "$v"
-        popup_cells se_n "$v" 100 && a=0 || a=1
-        [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
-    done)"
-sek set -gu @cockpit_popup_width
 # tui-fetch judges a pin's version. The tags are far above any floor it will have
 is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
     for v in cockpit-tui-v{99.0.0,99.0.1-rc.4,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
@@ -5977,10 +5999,12 @@ mkdir -p "$GD/bin"
 printf '#!/bin/sh\ntouch "%s/revdiff-ran"\n' "$GD" > "$GD/bin/revdiff"
 cat > "$GD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
-    display-message) for a; do :; done; printf '%s\\n' "\$a" >> "$GD/msgs" ;;
+    display-message) for a; do :; done
+        printf '%s\\n' "\$a" >> "$GD/msgs" ;;
 esac
 exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF

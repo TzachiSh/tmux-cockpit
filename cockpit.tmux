@@ -439,8 +439,7 @@ Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 # The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
 # -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
 # popup's script its words: the pane to every script but cockpit-board, cockpit-agents and cockpit-settings, and
-# the client to cockpit-board and tmux-branch (#2566). A width or height of - is the size option's,
-# which the launcher reads then (#3114).
+# the client to cockpit-board and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
@@ -454,9 +453,9 @@ fi
 # one that pressed, not the most recently active (#2630).
 tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' '#{E:@cockpit_at}'"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
-# on the pressing client at a fixed 78% by 40% (#2627).
+# on the pressing client (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' 78% 40% ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
+'#{client_height}' ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
 # tmux hands a drag's end to what is under the mouse, so text selected in a floating pane and
@@ -488,7 +487,7 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
 tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-- - ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 [ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -511,7 +510,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' - - ' info ' \
+'#{client_width}' '#{client_height}' ' info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -523,9 +522,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
-# The menu's Settings… row (#3130). It takes 90% of the client, so 80x24 holds each closed group.
+# The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' 90% 90% ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -551,7 +550,6 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
 
-# The board is wider than the option's default: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:
@@ -565,7 +563,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' 90% - ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
@@ -648,6 +646,10 @@ if [ -n "$rlk" ]; then
     } | skey reload "$rlk" || rlk=""
 fi
 
+# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
+# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
+menu_lit='bg=themeblue,fg=themeblack'
+
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).
 # User text stays data: ##{window_name} expands in display-menu, and the typed name
@@ -661,6 +663,7 @@ fi
 # option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
 # reader, so it is set with the key alone.
 if [ -n "$mk" ]; then
+    tmux set-option -g @cockpit_menu_lit "$menu_lit"
     tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
         printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
@@ -668,7 +671,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -730,7 +733,7 @@ rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
 rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-row 'Move window to a session...' M "$mk"
+row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
 # %% let a " end the string (#289). The id is the one the menu was opened on
@@ -772,10 +775,10 @@ rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
-rows+=('Kill session' Q "$kill_sess")
-tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
+rows+=('Kill session…' Q "$kill_sess")
+tmux bind-key -T cockpit m display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
-    ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+    ckey menu "$menuk" display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
 fi
 
 # The save to restore (#1691 task 4). tm offers it only on a server it starts itself, and tm <name>,

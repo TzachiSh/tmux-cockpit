@@ -201,7 +201,7 @@ pane_gone() {
 # <from> <to>: moved whole, or <from> as it was and no <to> (#3008): between two disks mv copies, and
 # a full one leaves a cut copy
 move_whole() { mv -f -- "$1" "$2" 2>/dev/null || { rm -f -- "$2"; return 1; }; }
-# #2900: what the binary kept as it left: all of it with no action (Esc in the box, q, ^C, a hangup), or
+# #2900: what the binary kept as it left: all of it with no action (Esc in the box, ^C, a hangup), or
 # a draft beside an action on another text. Its hidden body goes to the pane's hidden slot, which the next panel
 # key brings back, and the text beside it goes. When the slot cannot take the body, or there is none, as another
 # panel holds the slot, or the pane is gone, so nothing can bring it back, the text is kept as an
@@ -218,6 +218,10 @@ keep_work() {
         # the binary's own words, written before the .keep
         read -r what < "$f.words"
         dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
+    fi
+    # the panel closed before act() took the text: read where it is. What went before is another text.
+    if [ -n "${f:-}" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
+        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k sent_ok='' pasted=''
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1)) draft_k=$unsent_k
@@ -320,15 +324,16 @@ buf="cockpit-panel-$$"
 
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
-    # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so. #2875: after
+    # One line, `<verb> <pane-id>`, and `stay` when the panel opens again after it; see cockpit-board for why the read is shaped so. #2875: after
     # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
-    local anyway='' key='' front='' paneless='' menu='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
+    local anyway='' key='' front='' paneless='' menu='' asks='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
-    [ -z "$rest" ] || bad=1
+    stay=$rest
+    case $stay in '' | stay) ;; *) bad=1 ;; esac
     case "$verb" in
         paste|send) ;;
         anyway|copy) [ -n "$kept_txt" ] && [ -s "$kept_txt" ] || bad=1 ;;
@@ -339,6 +344,7 @@ act() {
     [ "$target" = "$PANE" ] || bad=1
     if [ -n "$bad" ]; then
         log "ignored action line [$verb $target $rest]"
+        rm -f -- "$f" "$f.text"          # not the panel's own, so its text is nobody's words
         return 1
     fi
     if [ "$verb" = copy ]; then
@@ -451,15 +457,19 @@ act() {
             "load-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # -p brackets the paste when the program asked for it; -d drops the buffer after. Not on a menu
-    # (#3198), unless the box said so and the person wants the text there: that one gets no Enter.
+    # -p brackets the paste when the program asked for it; -d drops the buffer after. While Claude asks
+    # something the text goes in too, with no Enter (#3218), but not with no brackets (#3198), unless
+    # the box said so and the person wants the text there.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     # a hangup from here until the text went finds the text kept, though it may have arrived
     unsent "the panel closed as the text was pasted, so it may have arrived"
+    x="paste-buffer -p -d -b $buf -t $target"
     if [ -n "$anyway" ] && [ -n "$kept_menu" ]; then
-        err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1) && rc=0 || rc=3
+        err=$(tmux if-shell -F 1 "$(to_program "$target" "$x")" 2>&1) && rc=0 || rc=3
     else
-        off_menu "$target" "paste-buffer -p -d -b $buf -t $target"; rc=$? err=$REPLY
+        off_menu "$target" "$x" "$x"; rc=$? err=$REPLY
+        # decided here for the Enter too: the text can move Claude off the menu's rows, to its text field
+        [ "$rc" -ne 4 ] || asks=1 rc=0
     fi
     case $rc in
         1) menu=1 reasons=("Claude is on a menu there, and the text may answer the menu") ;;
@@ -481,8 +491,11 @@ act() {
         refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
     fi
-    # a send's text went once its Enter did
-    if [ "$verb" = send ]; then
+    # a send's text went once its Enter did. A menu can drop what is pasted, as /model does, so a buffer
+    # keeps it.
+    if [ -n "$asks" ]; then
+        no_enter 'the text is in the pane, Enter not pressed: Claude asks something there'
+    elif [ "$verb" = send ]; then
         pasted=1; unsent "pasted into the pane, Enter not pressed, as the panel closed"
     else
         went
@@ -495,6 +508,7 @@ act() {
     if [ -s "$bk" ] && ! basket_clear "$target" "$bk"; then
         log "the basket of $target changed since the send; kept"
     fi
+    [ -z "$asks" ] || return 0
     if [ "$verb" != send ]; then
         said "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
@@ -507,9 +521,10 @@ act() {
     done
     # A menu may have opened since the paste (#3198), and may have dropped the text: a buffer keeps it.
     unsent "pasted into the pane, Enter may be pressed, as the panel closed at that moment"
-    if ! off_menu "$target" "send-keys -t $target Enter"; then
-        why="pasted into the pane, Enter not pressed: Claude is on a menu or tmux did not answer"
-        refused "$why" "$why"
+    # The Enter is a paste too, with no brackets: with synchronize-panes on, tmux gives a key to every pane
+    # of the window, and a paste to this one alone (#3236).
+    if ! off_menu "$target" "set-buffer -b $buf \"\\n\" ; paste-buffer -d -b $buf -t $target"; then
+        no_enter "the text is in the pane, Enter not pressed: Claude is on a menu there or tmux did not answer"
         return 0
     fi
     went
@@ -549,8 +564,15 @@ claude_no() {                 # <status> <pane>
 # #2875: act's text went, and an older copy of it went when it was set aside.
 went() {
     rm -f -- "$txt"
-    last=ok sent_ok=1 copied_why='' pasted=''
+    last="ok:$verb" sent_ok=1 copied_why='' pasted=''
     sent_log "ok${anyway:+, sent anyway}"
+}
+# act's text is in the pane, and nothing presses its Enter: a step counts as done, or it would go in
+# twice (#3218), and the way out keeps a copy
+no_enter() {                  # <why>
+    pasted=1 last="pasted:$1"
+    unsent "$1"
+    sent_log "$1"
 }
 # why the way out has act's text, one that Copy took too
 unsent() {                    # <why>
@@ -608,9 +630,9 @@ esc_line() {
 # Control characters in a folder's name are written as escapes, so the line stays one line.
 sent_log() { log "send $target: $verb, $n chars, $how: $(esc_line "$1")"; }
 
-# Steps stay open across actions: the binary leaves $f.state beside the action
-# line and is run again on it, in this same popup, until it exits with none.
-resume=() last=
+# Steps stay open across actions: the action line says stay, and the binary is run again on the view it
+# left in $f.back, in this same popup, until it exits with none.
+resume=() last='' stay=''
 # Moved, not read in place: the run that takes it owns it, and a second client's
 # prefix f on the same pane finds nothing.
 # an ask opens on its own question: a panel hidden on this pane stays hidden for later
@@ -685,7 +707,7 @@ fi
 # The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
-    rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket" "$f.back"
+    rm -f "$f" "$f.text" "$f.cmd" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
@@ -708,7 +730,7 @@ while :; do
         fi
         exit 0
     }
-    rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
+    dropped='' ask=()
     act || exit 0
     if [ -n "$reopen" ]; then
         # what a send anyway puts in the pane, so the question over it shows that and nothing else
@@ -717,10 +739,8 @@ while :; do
         resume=(--resume "$d/back" --last "$reopen")
         continue
     fi
-    [ -s "$f.state" ] || exit 0
-    mv -f "$f.state" "$d/resume" || exit 0
-    # the steps do not hold the draft
-    keep_work
-    rm -f "$f.keep" "$f.words"
+    [ -n "$stay" ] && [ -s "$f.back" ] || exit 0
+    # what is kept beside the send, the steps that are left, stays until the binary holds this one
+    mv -f "$f.back" "$d/resume" || exit 0
     resume=(--resume "$d/resume" --last "$last")
 done

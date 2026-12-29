@@ -67,6 +67,7 @@ the plugin's scripts call.
 | `settings reset [<option>...]` | with no option a list, else one line | With no option it changes nothing and prints a line for each saved value, by tabs: the option, the saved value, the value it goes back to, and `tmux.conf` or `default`. With options it takes those out of the file, all or none, and none when a key that comes back is another setting's by now. Then it runs a load of the plugin. So a reset of all is a reset of the options that the list named. 0, 1 and 2 as for `set` |
 | `settings export <file>` | a line for each setting | Writes each setting whose value is not its default, wherever the value comes from, and each saved one to a new file of mode 600 (#3166). 0 with a line for each, its value and where that comes from, a line `left out: <option> <why>` for each that is not in the file, and the count of both. Left out are the download settings, a value that looks like a secret and one the load would refuse. 1 with `nothing written: <why>` on stderr when the file is there already, a link too, when it cannot be made, or when there is nothing to export. 2 for other arguments. [Export and import](options.md#export-and-import) |
 | `settings import <file>` | the list, and the questions | Lists each value of the file that is not the one now, with the old and the new one, and what it leaves out and why, then asks (#3166). A command, as `@cockpit_editor`, is shown whole and has a question of its own. Only `y` or `yes` is a yes. Then it saves them all in one write, as `settings set` does, and checks each value, and that the old one is still there, once more. 0 with a line for each change. 1 with `nothing changed: <why>` on stderr after a no, with no terminal to ask on, for a file it cannot read, with nothing to import, and for each reason of `set`. 2 for other arguments |
+| `fit <screen> <columns> <rows> <width> <height> [<sessions>]` | none | 0 with the columns and the rows of the screen's popup, its border counted, on a client of that size, its status bar left out (#3238). `<width>` and `<height>` are `@cockpit_popup_width` and `@cockpit_popup_height` as they are, empty when unset, and `<sessions>` the rows the sessions screen lists. 1 with the reason on stderr for a value that is no size, a screen it does not know or a client under 3 cells, 2 with the usage line for a missing or an extra argument |
 | `panes <name>[,<name>...]` | none | 0, with one line per pane in tmux's order, one too for a pane whose window is in more than one session (#3046), cockpit's own panes left out, and the fields asked joined by `\x1f` in the order asked, and nothing with no pane. The names are `id`, `state` (`@cockpit_pstate`, what the bar shows), `review` (`@cockpit_review`), `session` (`@cockpit_session`), `runs`, `made` (`@cockpit_made`, the mark the board's resume sets on the pane it makes, #2746), `bill_mod` (`@cockpit_bill_mod`), `bill` (`@cockpit_bill`), `bill_file` (`@cockpit_bill_file`) and `bill_said` (`@cockpit_bill_said`), each at most once. `runs` is `1` when the pane runs the claude session `session` names, and `0` otherwise: its command is `claude` or version-shaped, and it has a `@panestate` or is an agent by `@cockpit_agents_glob` (#1719). A claude tmux names by its wrapper is `0`. `state` holds a waiting claude's behind a shell too (#3036), and with `@cockpit_pstate` not set it exits 1 and says so. `review` is the pane's own only when it runs an agent, its command in `@cockpit_agents_glob` or version-shaped, and empty otherwise. `session`, `made` and the four bill names are every pane's: agent-state's `account-mod held` reads its write back with the bill names (#2774). An option's newline, tab and `\x1f` print as spaces. It reads the one pane listing, so a listing tmux's format time limit cut is read again (#2718). 1 with `cockpit-tui: panes: <why>` on stderr and nothing on stdout: `tmux cut the pane listing three times`, tmux's own words for a failed call, and, with `state`, `review` or `runs` asked, `tmux did not answer the read of the agent list, @cockpit_agents_glob` or `the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config`, as those fields would then name no agent. `id`, `session`, `made` and the bill names read no agent list. 1 with `cockpit-tui: panes: cannot print: <why>` when stdout takes no write. 2 with `usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session runs made bill_mod bill bill_file bill_said` for no names, an unknown name or one asked twice |
 | `concede <line>` | the line | 0 after it prints what it did. It checks the pane (`TMUX` set and `TMUX_PANE` a pane id), then the line, then the state folder, and keeps the line's first 400 characters in `review/concede-<key>`, replaced whole through a temp file. 1 with `cockpit-tui concede: <why>; nothing recorded` on stderr |
 | `git-flags [--filters <dir>]` | none | 0, with the fixed git safety flags one word per line, and without starting git. With `--filters <dir>`, the `-c` overrides that blank every filter driver and switch off every hook `<dir>`'s config names (#2895). 1 with `cockpit-tui: refusing: a git filter driver name contains '=' (see #331)` or `cockpit-tui: refusing: a git filter driver name is not valid UTF-8 (see #2887)` on stderr, the same for `a git hook name` with `(see #2895)`, and 1 with `cockpit-tui: refusing: git config could not read the repo's config (exit <n>)`, or `(no exit code)`, when git config ends any other way than 0, and 1 with `cockpit-tui: refusing: git timed out after 2 s` when it does not answer in 2 s (#2367), its process group killed. 2 with `usage: cockpit-tui git-flags [--filters <dir>]` for any other argument |
@@ -292,10 +293,11 @@ stdout instead, and refuses an action that has an expected value (below):
 ```
 jump %N · review %N · panel %N · layouts %N            (the board)
 kill %N · resume %N · switch %N                         (the board's x, o and m)
-paste %N · send %N                                      (the panel)
+paste %N [stay] · send %N [stay]                        (the panel)
 ```
 
-The verb is `[a-z]+`, the argument is a tmux pane id. The binary executes nothing.
+The verb is `[a-z]+`, the argument is a tmux pane id. With `stay` the panel opens again after the action,
+at `$COCKPIT_ACTION.back`. The binary executes nothing.
 `scripts/cockpit-board` also takes `deliver %N`, which the board never writes, and answers it with
 `cockpit: replying from the board is not wired up yet`. Other verbs that write to
 `COCKPIT_ACTION` (`accounts pick`, `sessions`, `layouts`, `layout restore`) give their own lines.
@@ -372,29 +374,27 @@ log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok`
 the text, with control characters written as escapes.
 
 
-**Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
-written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
-view needs to come back: a `cockpit-panel-state 1` head, the pane, the captured command, the
-label, the step the action was for, the verb, a `run` line with the conversation that wrote the
-steps as one line of JSON, or `null` when there is none, then one
-`step <done 0|1>\t<lang>\t<note>\t<cmd>` line per step (`\\`, `\n`, `\r`, `\t` escaped).
-After running the action the wrapper moves it aside and runs the binary again in the same popup:
+**Steps stay open.** An action taken from the Steps view has a third word, `<verb> <pane-id> stay`. After
+it the wrapper runs the binary again in the same popup, on the view that every action leaves in
+`$COCKPIT_ACTION.back`:
 
 ```
-cockpit-tui panel %N --resume <state> --last ok|failed:<why>
+cockpit-tui panel %N --resume <back> --last ok:<verb>|pasted:<why>|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [What a closed panel keeps](../panel.md#what-a-closed-panel-keeps).)
+The file is a state file as a closed panel keeps it, with its rules
+([What a closed panel keeps](../panel.md#what-a-closed-panel-keeps)). `ok` marks that step `✓ inserted` or
+`✓ sent`, by the verb (earlier rounds' steps `✓ done`: the file keeps no verb per step), and selects the
+next one with a command. `pasted:<why>` marks it too, as its text is in the pane, and the note says why
+nothing pressed Enter. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
+binary exits with no action, or with one taken anywhere but Steps. A file the binary refuses opens the
+box with an error note. The command in it is the captured one, so the wrapper's pane guard still compares
+against what the steps were written for. The binary still executes nothing: every paste and Enter is the
+wrapper's.
 
-`ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
-state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
-shows why as an error note and marks nothing. The loop ends when the binary exits with no
-action, or with one taken anywhere but Steps. The binary reads the file back strictly: no
-symlink, a regular file of at most 1 MiB (checked before the open, which is non-blocking, and
-again on the open file), version 1, at most 64 steps, every line in its place, and the pane must
-be the one it was opened on, or it opens on the box with an error note. The command written back is
-the captured one, so the wrapper's pane guard still compares against what the steps were written
-for. The binary still executes nothing: every paste and Enter is the wrapper's.
+What the next panel would open on, the steps with this one marked, is beside the action too, until the binary
+holds the steps again. So a panel that is killed between the two loses no step, and does not offer the one
+that went a second time.
 
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
 key:
@@ -417,8 +417,10 @@ note leads with the buffer, as the status line cuts a long line:
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
 A hangup as the text is pasted gives the reason
 `the panel closed as the text was pasted, so it may have arrived`. Once the text is in the
-pane the note leads with that, so nobody pastes it twice: `cockpit: pasted into the pane, Enter not
-pressed: Claude is on a menu or tmux did not answer; text in tmux buffer <name>`. A hangup before
+pane the note leads with that, so nobody pastes it twice: `cockpit: the text is in the pane, Enter not
+pressed: Claude is on a menu there or tmux did not answer; text in tmux buffer <name>`. While Claude asks
+something it is `cockpit: the text is in the pane, Enter not pressed: Claude asks something there; text in
+tmux buffer <name>`, for an insert too. A hangup before
 the Enter gives `Enter not pressed, as the panel closed`, and one as it is pressed `Enter may be
 pressed`. A draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
@@ -433,7 +435,7 @@ A refused send opens a box over the view it came from (#2875). With every action
 writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
 through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
 `--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
-front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one,
+front of the pane now, a tab and the text's line count, a tab and `menu` when Claude is on one and the paste would have no brackets,
 then the box's lines, which say what is in front now and give each reason. Beside that view is
 `<view>.text`, the kept text as it would be pasted, which the panel shows. When the panel can't read it, the
 screen says so and offers no send. A pane that is gone gets no box, as the binary cannot open on
@@ -444,7 +446,8 @@ otherwise a new box replaces the old. For a claude its hooks named that is the s
 session and program in front, and for any other pane the same command and folder. On a menu, with
 a shell in front, a front tmux did not name, or a text of several lines for a program that may
 run each one, a yes asks once more. The paste and the Enter each run in one tmux command
-with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198), and a send refused on a
+with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198). On a menu the paste runs while
+`bracket_paste_flag` is 1, and then no Enter follows, whatever a later test says (#3218). A send refused on a
 menu comes back as the verb `paste`, so its yes presses no Enter. A send anyway from the
 steps comes back to the steps. Copy writes `copy %N`, and the wrapper loads the text into a buffer
 of its own name now and names it in the box, on its first line. A send anyway of a copied text
@@ -452,7 +455,7 @@ that is refused with no box says so as the panel closes. ^C closes the panel, an
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
-Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, q, ^C, a HUP
+Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, ^C, a HUP
 or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
 the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept, and `$COCKPIT_ACTION.keep`, the hidden
