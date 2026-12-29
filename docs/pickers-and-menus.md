@@ -390,7 +390,9 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 One menu for the cockpit and the window: `prefix + a` opens it centred, and
 tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
-opens it where you tapped. Every row has its letter on screen: the board `w`
+opens it where you tapped. A tap or a click on a row of the tapped menu does what the row says. The
+menu of `prefix + a` has its first row lit instead, for `↵` and the arrows, and takes no mouse: tmux
+gives a menu one or the other. The move menu does as the menu it was opened from. Every row has its letter on screen: the board `w`
 and `t`, the panel `f`, browse folder `o` (the pane's folder
 in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
 `M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
