@@ -9,12 +9,13 @@
 //! (`scripts/tm`) acts on it: `start <name>` or `add`.
 use crate::backend::WideCellBackend;
 use crate::board::AGED;
+use crate::chrome::{self, Input, Taps};
 use crate::data::accounts::{Said, said};
 use crate::data::{Lines, Window, fmt_dur};
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::Rect;
@@ -286,16 +287,11 @@ impl View {
         }
     }
 
-    /// A click selects; a click on the row already selected starts it, so a stray tap never does.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
-        if pick::too_small(area) || self.pick.help.is_some() {
-            return Step::Continue;
-        }
-        self.pick.header = self.header(row_width(area, &self.pick));
-        let hit = self.pick.click_chooses(m, area);
-        match self.selected() {
-            Some(a) if hit => Self::start(a),
-            _ => Step::Continue,
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize) -> Step {
+        match self.pick.tap(row) {
+            true => self.selected().map_or(Step::Continue, Self::start),
+            false => Step::Continue,
         }
     }
 
@@ -478,7 +474,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 }
 
 /// Sets the header for the width drawn, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     v.pick.header = v.header(row_width(area, &v.pick));
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
@@ -488,7 +484,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
         row: Some(&row),
         empty: None,
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to
@@ -510,20 +506,23 @@ pub fn run(
     let th = Theme::load();
     let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let answers = ask();
+    let mut taps = Taps::default();
     let step = loop {
         v.take_answers(&answers);
         let area = pick::screen(&term);
         v.pick.clamp(area);
-        if term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
+        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
             break Step::Cancel;
         }
         // while a login is due, wake to draw its answer; else wait for a key as before
-        let ready = if v.checking() { event::poll(ANSWER_TICK) } else { Ok(true) };
-        let s = match ready.and_then(|r| if r { event::read().map(Some) } else { Ok(None) }) {
-            Ok(Some(Event::Key(k))) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Some(Event::Mouse(m))) => v.mouse(m, area),
+        let s = match taps.next(v.checking().then_some(ANSWER_TICK)) {
+            Ok(Some(Input::Key(k))) => v.key(k, area),
+            Ok(Some(Input::Row(i))) => v.tap(i),
+            Ok(Some(Input::Mouse(m))) => {
+                v.pick.wheel(m, area);
+                Step::Continue
+            }
             Ok(_) => Step::Continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
             Err(_) => Step::Cancel,
         };
         if s != Step::Continue {

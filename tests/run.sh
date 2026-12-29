@@ -3620,6 +3620,13 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
 is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+sleep 0.4   # a new screen takes no click for 300 ms
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
+kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%sM\033[<0;%sm' "$kby" "$kby")"
+until_cap "$KBO" o '*More for what you write*'
+is "a click on a button of the panel presses it, with no touch mode" "More for what you write" \
+    "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -o 'More for what you write')"
 # #3238: a link of the Claude toolbar, drawn by a stand-in that takes the mouse as Claude Code does.
 "$TMUX_REAL" -L "$KB" new-window -t two: "stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033]8;;cockpit:used\\033\\\\skills 3\\033]8;;\\033\\\\ plain'; exec cat > $(tq "$KBD/clicks")"
 until_cap "$KBO" o '*skills 3 plain*'

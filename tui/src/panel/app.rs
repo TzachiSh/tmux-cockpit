@@ -161,6 +161,9 @@ pub const QUICK: [(&str, &str); 4] = [
     ),
 ];
 
+/// The row under them, for a question of the person's own.
+pub const OWN_WORDS: &str = "In your own words";
+
 /// cockpit-panel puts back a state that is still there as it ends (#3008), so one that is done goes.
 fn drop_state(f: &Path) {
     if let Err(e) = std::fs::remove_file(f) {
@@ -181,9 +184,12 @@ const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "
 
 /// The left button went down on the text and is not up yet.
 pub struct Drag {
-    view: std::mem::Discriminant<View>,
-    /// Where the text was at the press.
+    /// The screen at the press.
+    screen: Seen,
+    /// Where its text was then.
     on: Rect,
+    /// What a click there does, unless the press came too soon after the screen did.
+    tap: Option<Tap>,
     /// The column and the row of the press.
     from: (u16, u16),
     /// The row it is on now, once it is a drag and no click that slipped.
@@ -591,6 +597,10 @@ pub enum Do {
     Asked,
     /// Row `i` of the question on screen.
     Answer(usize),
+    /// Row `i` of the questions about the screen.
+    Quick(usize),
+    /// Row `i` of the kinds.
+    This(usize),
     /// Sends the line typed in a one-line box.
     Say,
     /// Opens the box for one more question about the answer.
@@ -1175,7 +1185,6 @@ impl App {
         let mut back = "back where you left it".to_string();
         let mut stale = None;
         if let Some(f) = &mut self.fill {
-            f.tablet = self.tablet;
             stale = f.stale(self.templates.as_deref());
         }
         let names = held(self).names();
@@ -1299,12 +1308,8 @@ impl App {
         } else {
             self.window(self.top.get());
         }
-        let was = match &self.view {
-            View::More { sel, back } => Some((*sel, self.more(back))),
-            View::Question { sel, .. } => Some((*sel, self.answers())),
-            _ => None,
-        };
-        let reads = was.is_some_and(|(sel, all)| self.lights(i, sel, &all, Some(now)));
+        // the lit row of any other list opens something
+        let reads = self.rows().is_some_and(|(sel, all)| self.lights(i, sel, &all, Some(now)));
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
@@ -1351,6 +1356,19 @@ impl App {
         if matches!(t, Tap::Pick(_)) && !reads {
             self.press(KeyEvent::from(KeyCode::Enter));
         }
+    }
+
+    /// The picked row and the rows of a view whose rows are pressed, as the buttons they are.
+    pub fn rows(&self) -> Option<(usize, Vec<Button<Do>>)> {
+        let of = |n: usize, act: fn(usize) -> Do| (0..n).map(|i| self.button(act(i), &self.view)).collect();
+        Some(match &self.view {
+            View::More { sel, back } => (*sel, self.more(back)),
+            // the options, the person's own answer, and a guess
+            View::Question { sel, .. } => (*sel, of(self.run.as_ref().map_or(0, |r| r.options.len() + 2), Do::Answer)),
+            View::ExplainAsk { sel } => (*sel, of(QUICK.len() + 1, Do::Quick)),
+            View::Kinds { sel } => (*sel, of(self.kinds().len(), Do::This)),
+            _ => return None,
+        })
     }
 
     /// Button `i` of `all` is chosen while `lit` is lit, by a tap at `tap` or by its digit. True: one
@@ -1804,8 +1822,9 @@ impl App {
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
         self.drag = Some(Drag {
-            view: std::mem::discriminant(&self.view),
+            screen: self.shown(),
             on: b.on,
+            tap: None,
             from: at,
             to: None,
             text: String::new(),
@@ -1815,19 +1834,25 @@ impl App {
         true
     }
 
-    /// The left button went down at `at`, on no button.
-    pub fn pressed(&mut self, at: (u16, u16)) {
-        self.mark = None;
+    /// The left button went down at `at`, over what `tap` says. In the text it waits for the release, as
+    /// it may become a drag. A button acts at once.
+    pub fn pressed(&mut self, at: (u16, u16), tap: Option<Tap>, now: u64) {
+        (self.mark, self.drag) = (None, None);
         let on = self.text_at.get();
-        self.drag = (on.y..on.bottom()).contains(&at.1).then(|| Drag {
-            view: std::mem::discriminant(&self.view),
-            on,
-            from: at,
-            to: None,
-            text: String::new(),
-            letter: None,
-            far: false,
-        });
+        if (on.y..on.bottom()).contains(&at.1) {
+            self.drag = Some(Drag {
+                screen: self.shown(),
+                on,
+                tap: tap.filter(|_| self.wait.takes_tap()),
+                from: at,
+                to: None,
+                text: String::new(),
+                letter: None,
+                far: false,
+            });
+        } else if let Some(t) = tap {
+            self.tap(t, now);
+        }
     }
 
     /// The mouse moved to `at` with the button down. One column along a row is a click that slipped:
@@ -1866,10 +1891,10 @@ impl App {
         }
     }
 
-    /// The rows that a drag marks, while the view it began on is on the screen and its text is where it was:
-    /// they are rows of that layout, and a smaller window may not have them.
+    /// The rows that a drag marks, while the screen it began on is there and its text is where it was: they
+    /// are rows of that layout, and a smaller window may not have them.
     pub fn marked(&self) -> Option<std::ops::RangeInclusive<u16>> {
-        let same = |d: &&Drag| d.letter.is_none() && d.view == std::mem::discriminant(&self.view) && d.on == self.text_at.get();
+        let same = |d: &&Drag| d.letter.is_none() && d.screen == self.shown() && d.on == self.text_at.get();
         let d = self.drag.as_ref().filter(same)?;
         let to = d.to?;
         Some(d.from.1.min(to)..=d.from.1.max(to))
@@ -1882,18 +1907,18 @@ impl App {
         }
     }
 
-    /// The button is up: the marked rows are copied.
-    pub fn drop_drag(&mut self) {
-        if let Some((view, from, far)) = self.drag.as_ref().and_then(|d| Some((d.view, d.letter?, d.far))) {
-            self.drag = None;
-            if view != std::mem::discriminant(&self.view) {
-                return;
-            }
+    /// The button is up at `now`: the marked rows are copied, or it was a click.
+    pub fn released(&mut self, now: u64) {
+        let rows = self.marked().is_some();
+        let Some(d) = self.drag.take().filter(|d| d.screen == self.shown()) else {
+            return;
+        };
+        if let Some(from) = d.letter {
             let mut to = from;
             if let Some((text, _, r)) = self.marked_text() {
                 // at the end that the mouse was on
                 to = if r.start < from { r.start } else { r.end };
-                if far {
+                if d.far {
                     self.copy = Some(text[r].to_string());
                 }
             }
@@ -1902,12 +1927,10 @@ impl App {
                 *cur = to;
                 0
             });
-            return;
-        }
-        let on = self.marked().is_some();
-        let text = self.drag.take().filter(|_| on).map(|d| d.text);
-        if let Some(t) = text.filter(|t| !t.is_empty()) {
-            self.copy = Some(t);
+        } else if d.to.is_some() {
+            self.copy = Some(d.text).filter(|t| rows && !t.is_empty());
+        } else if let Some(t) = d.tap.filter(|_| d.on == self.text_at.get()) {
+            self.tap(t, now);
         }
     }
 
@@ -2542,8 +2565,7 @@ impl App {
     /// The template `id`, whose file holds `file`, to fill in for this pane.
     fn fill_in(&mut self, id: &Id, file: Result<String, String>) {
         match file.and_then(|file| Fill::new(id, file, &self.here())) {
-            Ok(mut f) => {
-                f.tablet = self.tablet;
+            Ok(f) => {
                 (self.run, self.last_step) = (None, None);
                 self.drop_asides();
                 self.view = match f.fixed() {
@@ -2727,11 +2749,7 @@ impl App {
         let pick = |sel: usize| (usize::from(sel < n), View::Reuse { sel, scroll: None });
         match k.code {
             KeyCode::Esc if asks => {
-                let how = if self.tablet {
-                    "tap that button again, or esc, to drop it, anything else stays"
-                } else {
-                    "esc again drops it, any other key stays"
-                };
+                let how = "go back again to drop it, anything else keeps it";
                 self.ask_first(About::Leave, format!("this is not saved: {how}"));
             }
             KeyCode::Esc => self.leave_reuse(),
@@ -2800,11 +2818,7 @@ impl App {
         };
         match k.code {
             KeyCode::Esc if asks => {
-                let how = if self.tablet {
-                    "tap that button again, or esc, to drop it, anything else stays"
-                } else {
-                    "esc again drops it, any other key stays"
-                };
+                let how = "go back again to drop it, anything else keeps it";
                 self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
             }
             KeyCode::Esc if fills => self.leave_fill(),
@@ -2963,7 +2977,7 @@ impl App {
 
     /// Saves the new template `f` when its name is free. Else [`View::Taken`] asks which one stays.
     fn save_new(&mut self, f: Form, yes: Option<&About>) {
-        match f.save(self.templates.as_deref(), yes, self.tablet) {
+        match f.save(self.templates.as_deref(), yes) {
             Act::Saved(said) => {
                 let (id, fills) = (f.id(), self.fills_next());
                 self.left_saved(&id, said);
@@ -3288,6 +3302,13 @@ impl App {
         )
     }
 
+    /// What a first question about the screen sends and costs.
+    fn explain_costs(&self, own: &str) -> (String, String) {
+        let flow = Flow::Explain;
+        let model = route(&flow, self.chosen()).model;
+        self.costs_of(&flow, &[], own, &model)
+    }
+
     fn button(&self, act: Do, view: &View) -> Button<Do> {
         let steps = matches!(view, View::Steps { .. });
         let (mut few, mut now) = (String::new(), String::new());
@@ -3563,9 +3584,11 @@ impl App {
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
-                let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
                 let what = self.saves_edit().unwrap_or_else(|| "Saves a new template.".into());
-                ("Save", format!("{what} {how} switches between every project and only this pane's."))
+                (
+                    "Save",
+                    format!("{what} Space or a click on \"For\" switches between every project and only this pane's."),
+                )
             }
             Do::Save if self.edits().is_some() => ("Save", self.saves_edit().unwrap_or_default()),
             Do::Save if self.fixed().is_some() => (
@@ -3587,11 +3610,7 @@ impl App {
                     }
                     _ => 1,
                 };
-                let how = if self.tablet {
-                    "Tap the first word and the last one."
-                } else {
-                    "Arrows move by word, Shift+arrows take more words."
-                };
+                let how = "Click the first word and the last one, or use the arrows, with Shift to take more words.";
                 let then = match n {
                     0 | 1 => "Then you give it a name.".into(),
                     n => format!("They are there {n} times, and each becomes this place. Then you name it."),
@@ -3599,6 +3618,14 @@ impl App {
                 ("Make it a place", format!("{how} {then}"))
             }
             Do::Answer(i) => ("", paid(self.answer_line(i))),
+            Do::Quick(i) => match QUICK.get(i) {
+                Some((name, _)) => (name, paid(self.explain_costs("this question"))),
+                None => {
+                    let free = buttons::FREE;
+                    (OWN_WORDS, paid((format!("Opens a box for your question. {free}"), free.into())))
+                }
+            },
+            Do::This(i) => (self.kinds()[i].name, "It holds for one text.".into()),
             Do::Say => {
                 let kind = if let View::Input { kind, .. } = view {
                     *kind
@@ -3608,11 +3635,7 @@ impl App {
                 match kind {
                     InputKind::Other => ("Answer", paid(self.answers_with("Answers Claude and sends it", false))),
                     InputKind::Change => ("Change it", paid(self.change_costs())),
-                    InputKind::Explain => {
-                        let flow = Flow::Explain;
-                        let model = route(&flow, self.chosen()).model;
-                        ("Ask", paid(self.costs_of(&flow, &[], "your question", &model)))
-                    }
+                    InputKind::Explain => ("Ask", paid(self.explain_costs("your question"))),
                     InputKind::FollowUp => {
                         let more = self.run.as_ref().is_some_and(|r| !r.log.is_empty());
                         let ask = self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Ask(_)));
@@ -3637,10 +3660,9 @@ impl App {
                 "Take all out",
                 "Asks first, then empties the basket. The files themselves stay.".into(),
             ),
-            Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
-                "Tab and then Enter cancels, and so does Esc. The call may be paid already.".into(),
+                "Stops the call, which may be paid already. With keys: Tab and then Enter, or Esc.".into(),
             ),
             Do::Retry => {
                 let qa = self.run.as_ref().is_some_and(|r| r.flow.is_qa());
@@ -3674,21 +3696,7 @@ impl App {
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let twice = match act {
-            Do::Yes => true,
-            Do::Send => !self.on_claude(),
-            Do::Answer(i) => self.answer_pays(i),
-            Do::Say => {
-                !matches!(
-                    view,
-                    View::Input {
-                        kind: InputKind::Other,
-                        ..
-                    }
-                ) || self.run.as_ref().is_some_and(|r| r.ahead.is_empty())
-            }
-            _ => matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry),
-        };
+        let twice = self.takes_two(act, view);
         let opens = act == Do::More;
         Button {
             act,
@@ -3700,6 +3708,40 @@ impl App {
             opens,
             // a finger needs a button's height
             row: !self.tablet && matches!(act, Do::Saved | Do::Ask),
+        }
+    }
+
+    /// Whether a click on `act` while it is not lit only lights it, so that its line is read first: it pays,
+    /// sends, deletes or writes over something. It asks what the press does and not where it stands, and each
+    /// new one has to answer here.
+    fn takes_two(&self, act: Do, view: &View) -> bool {
+        match act {
+            // they start a paid call
+            Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry => true,
+            Do::Answer(i) => self.answer_pays(i),
+            Do::Quick(i) => i < QUICK.len(),
+            Do::Say => match view {
+                View::Input {
+                    kind: InputKind::Other, ..
+                } => self.run.as_ref().is_some_and(|r| r.ahead.is_empty()),
+                _ => true,
+            },
+            // what it sends may run at once. Claude's own box is what the panel is for
+            Do::Send => !self.on_claude(),
+            // each answers a question before something is sent, dropped or taken out
+            Do::Yes => true,
+            Do::Gone | Do::TakeOut | Do::Over => true,
+            Do::Save => self.edits().is_some() && self.reuse.as_ref().is_some_and(|r| r.over().is_some()),
+            // these put a text where it can still be changed, or copy it
+            Do::Put | Do::AsIs | Do::Copy | Do::Edit => false,
+            // these ask first
+            Do::Delete | Do::TakeAll => false,
+            // these open a view
+            Do::Change | Do::More | Do::Correct | Do::Name | Do::Place | Do::Kind | Do::Refs | Do::Settings => false,
+            Do::Saved | Do::Ask | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
+            // these change what the next press takes away again
+            Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::Touch | Do::This(_) => false,
+            Do::No | Do::Stay | Do::Return | Do::Cancel => false,
         }
     }
 
@@ -3930,11 +3972,7 @@ impl App {
                 }
             }
             Do::Drop if self.boxes().is_some_and(Boxes::touched) => {
-                let how = if self.tablet {
-                    "tap that button again, or Enter, to drop it, anything else stays"
-                } else {
-                    "Enter again drops it, any other key stays"
-                };
+                let how = "press or click the button again to drop it, anything else stays";
                 self.ask_first(About::TakeBack, format!("what you typed is not kept yet: {how}"));
             }
             Do::Keep | Do::Drop => self.close_change(act == Do::Keep),
@@ -4017,6 +4055,11 @@ impl App {
             }
             Do::TakeAll => self.asks_now(Asked::NoRefs, self.view.clone()),
             Do::Answer(i) => self.answer_row(i),
+            Do::Quick(i) => match QUICK.get(i) {
+                Some((shown, q)) => self.explain(q, shown, self.view.clone()),
+                None => self.open_box(InputKind::Explain, self.view.clone()),
+            },
+            Do::This(i) => self.out = self.kinds()[i].out,
             Do::Cancel => self.cancel(),
             Do::Retry => self.retry(),
             Do::Return => self.no_answer(),
@@ -4089,10 +4132,7 @@ impl App {
         let all = self.kinds();
         let sel = match k.code {
             KeyCode::Esc => return self.view = View::Compose,
-            KeyCode::Enter => {
-                self.out = all[sel].out;
-                return self.view = View::Compose;
-            }
+            KeyCode::Enter => return self.act_on(Do::This(sel), View::Compose),
             c => listed(c, sel, all.len()),
         };
         self.view = View::Kinds { sel };
@@ -5113,7 +5153,7 @@ impl App {
             }
             KeyCode::Char(c @ '1'..='9') => {
                 let i = c as usize - '1' as usize;
-                if self.lights(i, sel, &self.answers(), None) {
+                if self.rows().is_some_and(|(_, all)| self.lights(i, sel, &all, None)) {
                     self.view = View::Question { sel: i, scroll: None };
                 } else {
                     self.answer_row(i);
@@ -5151,13 +5191,6 @@ impl App {
             }
             _ => {}
         }
-    }
-
-    /// The rows of the question on screen as buttons, their names in its text: the options, the
-    /// person's own answer, and a guess.
-    pub fn answers(&self) -> Vec<Button<Do>> {
-        let n = self.run.as_ref().map_or(0, |r| r.options.len() + 2);
-        (0..n).map(|i| self.button(Do::Answer(i), &self.view)).collect()
     }
 
     /// Whether row `i` of the question on screen starts a call.
@@ -5410,14 +5443,16 @@ impl App {
                 };
             }
             KeyCode::Enter => sel,
-            KeyCode::Char(c @ '1'..='5') => c as usize - '1' as usize,
+            KeyCode::Char(c @ '1'..='5') => {
+                let i = c as usize - '1' as usize;
+                if self.rows().is_some_and(|(_, all)| self.lights(i, sel, &all, None)) {
+                    return self.view = View::ExplainAsk { sel: i };
+                }
+                i
+            }
             _ => return,
         };
-        let here = View::ExplainAsk { sel };
-        match QUICK.get(pick) {
-            Some((shown, q)) => self.explain(q, shown, here),
-            None => self.open_box(InputKind::Explain, here),
-        }
+        self.act_on(Do::Quick(pick), View::ExplainAsk { sel });
     }
 
     fn answer_key(&mut self, k: KeyEvent, scroll: usize) {
@@ -5431,9 +5466,9 @@ impl App {
             // the transcript is paid-for calls with no way back: one esc only asks
             KeyCode::Esc => {
                 let again = if self.tablet {
-                    "tap discard it, or esc again, to drop this conversation"
+                    "\"discard it\" drops this conversation, anything else keeps it"
                 } else {
-                    "esc again to discard this conversation"
+                    "go back again to drop this conversation, anything else keeps it"
                 };
                 // the question takes a body row: a view on the last line stays on it
                 let scroll = if scroll >= self.bottom { usize::MAX } else { scroll };

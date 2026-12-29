@@ -6,9 +6,9 @@
 //! the screen is drawn there too: stdout is the answer, and `$(...)` would swallow
 //! a UI drawn on it.
 use crate::backend::{self, WideCellBackend};
-use crate::chrome::{self, Areas, Shell};
+use crate::chrome::{self, Areas, Drawn, Hit, Input, Shell, Taps};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -425,51 +425,26 @@ impl Pick {
         Outcome::Continue
     }
 
-    /// A click as a screen on top takes it ([`Pick::mouse`]), and whether it chose: a left click
-    /// on the row already selected does, so a touch screen needs two taps and a stray one never
-    /// chooses.
-    pub fn click_chooses(&mut self, m: MouseEvent, area: Rect) -> bool {
-        if too_small(area) || self.help.is_some() {
-            return false;
-        }
-        let before = self.sel;
-        self.mouse(m, area);
-        let list = geo(area, self).list;
-        matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
-            && list.contains((m.column, m.row).into())
-            && self.top + (m.row - list.y) as usize == before
-            && before < self.shown.len()
+    /// A tap on row `i` of those shown lights it, and one on the lit row chooses it: true. So a stray tap never
+    /// chooses, and what a row does is read first.
+    pub fn tap(&mut self, i: usize) -> bool {
+        std::mem::replace(&mut self.sel, i.min(self.shown.len().saturating_sub(1))) == i
     }
 
-    /// A click selects, the wheel scrolls the window. Neither chooses.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
+    /// The wheel scrolls the window, and the selection stays in it.
+    pub fn wheel(&mut self, m: MouseEvent, area: Rect) {
         if too_small(area) || self.help.is_some() {
             return;
         }
-        let g = geo(area, self);
-        let room = g.list.height as usize;
-        match m.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                let inside = g.list.contains((m.column, m.row).into());
-                let i = self.top + (m.row.saturating_sub(g.list.y)) as usize;
-                if inside && i < self.shown.len() {
-                    self.sel = i;
-                }
-            }
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let bottom = self.shown.len().saturating_sub(room);
-                self.top = if m.kind == MouseEventKind::ScrollDown {
-                    (self.top + WHEEL).min(bottom)
-                } else {
-                    self.top.saturating_sub(WHEEL)
-                };
-                // the selection follows the window, never leaves it
-                self.sel = self
-                    .sel
-                    .clamp(self.top, (self.top + room.max(1) - 1).min(self.shown.len().saturating_sub(1)));
-            }
-            _ => {}
-        }
+        let room = self.room(area);
+        self.top = match m.kind {
+            MouseEventKind::ScrollDown => (self.top + WHEEL).min(self.shown.len().saturating_sub(room)),
+            MouseEventKind::ScrollUp => self.top.saturating_sub(WHEEL),
+            _ => return,
+        };
+        self.sel = self
+            .sel
+            .clamp(self.top, (self.top + room.max(1) - 1).min(self.shown.len().saturating_sub(1)));
     }
 }
 
@@ -528,27 +503,24 @@ pub struct Look<'a> {
     pub empty: Option<String>,
 }
 
-pub fn render(f: &mut Frame, area: Rect, p: &Pick, th: &Theme) {
-    render_with(f, area, p, th, &Look::default());
+pub fn render(f: &mut Frame, area: Rect, p: &Pick, th: &Theme) -> Drawn {
+    render_with(f, area, p, th, &Look::default())
 }
 
-pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look) {
-    if chrome::small(f, area, th, LEAST) {
-        return;
+pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look) -> Drawn {
+    if let Some(card) = chrome::small(f, area, th, LEAST) {
+        return card;
     }
     if let Some(top) = p.help {
-        match &look.help {
-            Some(h) => chrome::help(f, area, th, h, top),
-            None => chrome::help(f, area, th, &help_rows_for(&th.g, p.copy), top),
-        };
-        return;
+        let own = || help_rows_for(&th.g, p.copy);
+        return chrome::help(f, area, th, &look.help.clone().unwrap_or_else(own), top).2;
     }
     let shell = Shell {
         title: (!p.named).then_some((p.title.as_str(), "")),
         hints: look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy)),
         count: p.count(),
     };
-    shell.draw(f, area, th);
+    let mut drawn = shell.draw(f, area, th);
     let g = geo(area, p);
     let value = Style::new().fg(th.value);
     if p.filter {
@@ -557,7 +529,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
     let w = usize::from(g.header.width);
     let header = p.header.lines().map(|l| Line::styled(th.g.trunc(l, w), value));
     f.render_widget(Paragraph::new(header.collect::<Vec<_>>()), g.header);
-    list(f, g.list, p, th, look);
+    list(f, g.list, p, th, look, &mut drawn);
     if let Some(pv) = g.preview {
         let b = Block::new()
             .borders(Borders::LEFT)
@@ -574,6 +546,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         let lines = chrome::cut(th, text, usize::from(inner.width), usize::from(inner.height), value);
         f.render_widget(Paragraph::new(lines), inner);
     }
+    drawn
 }
 
 fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
@@ -588,7 +561,7 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     f.render_widget(Line::from(line), r);
 }
 
-fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look) {
+fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut Drawn) {
     let value = Style::new().fg(th.value);
     let w = usize::from(r.width).saturating_sub(1);
     if p.shown.is_empty() {
@@ -599,19 +572,19 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look) {
         f.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), r);
         return;
     }
-    let lines = (p.top..p.shown.len().min(p.top + usize::from(r.height))).map(|at| {
+    for (at, row) in (p.top..p.shown.len()).zip(r.rows()) {
         let (i, sel) = (p.shown[at], at == p.sel);
         let mut line = look.row.map_or_else(
             || {
                 let bold = if sel { value.add_modifier(Modifier::BOLD) } else { value };
                 Line::styled(th.g.trunc_middle(&p.rows[i].text, w), bold)
             },
-            |row| row(i, sel, w),
+            |draw| draw(i, sel, w),
         );
         line.spans.insert(0, chrome::lit(th, sel));
-        line
-    });
-    f.render_widget(Paragraph::new(lines.collect::<Vec<_>>()), r);
+        f.render_widget(line, row);
+        drawn.add(row, Hit::Row(at));
+    }
 }
 
 const USAGE: &str = "cockpit-tui pick [--title <text>] [--header <text>] \
@@ -707,20 +680,24 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
-    let area = screen;
+    let mut taps = Taps::default();
     let out = loop {
-        p.clamp(area(&term));
-        if term.draw(|f| render(f, f.area(), &p, &th)).is_err() {
+        let area = screen(&term);
+        p.clamp(area);
+        if taps.draw(&mut term, |f| render(f, f.area(), &p, &th)).is_err() {
             break Outcome::Cancel;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match p.key(k, area(&term)) {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => match p.key(k, area) {
                 Outcome::Continue => {}
                 o => break o,
             },
-            Ok(Event::Mouse(m)) => p.mouse(m, area(&term)),
+            Ok(Some(Input::Row(i))) if p.tap(i) => match p.key(KeyCode::Enter.into(), area) {
+                Outcome::Continue => {}
+                o => break o,
+            },
+            Ok(Some(Input::Mouse(m))) => p.wheel(m, area),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Outcome::Cancel,
         }
     };
