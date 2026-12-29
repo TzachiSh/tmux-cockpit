@@ -560,7 +560,7 @@ mod tests {
             claude,
             ..Seen::default()
         };
-        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
+        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said", "@cockpit_rl_from"]
             .map(|o| format!("set-option -pu -t %1 {o}"))
             .to_vec();
         let me = Some(Some("4242:987654".to_string()));

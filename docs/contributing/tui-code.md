@@ -245,7 +245,7 @@ not carry it.
 
 **`allow`:** the 5-hour and weekly allowance `scripts/agent-context` read
 from the status line, `@panestate_rl` (FIELDS' `Field::Allowance`, docs/reference/states.md),
-as the fetch saw it: how old the reading is and, per window, the share used and the
+as the fetch saw it, and `None` on a pane with a bill, as the reading is the login's (#3254): how old the reading is and, per window, the share used and the
 seconds left to its reset. The fetch reads the clock, so the drawing does not. `-_-`
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
 included, is `None`. A window whose reset is past, or more than 7 days and 1 hour away,

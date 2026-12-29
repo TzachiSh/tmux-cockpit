@@ -404,7 +404,10 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
             out,
             &seen.line(
                 room,
-                &statusline::Look::shipped(Payer::Login(None)),
+                &statusline::Look::shipped(Payer::Login {
+                    name: None,
+                    answered: true,
+                }),
                 statusline::mark(payload).as_deref(),
             ),
         );
