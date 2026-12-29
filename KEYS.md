@@ -114,9 +114,10 @@ A drag that selects text in a floating pane and ends outside it still copies
 pane's own copy-mode `MouseDragEnd1Pane`, yours if you bound it. Root bindings
 of your own for them are replaced. Over a pane that is in copy mode itself, tmux
 runs that pane's binding instead and nothing is copied.
-When the floating pane's program takes the mouse itself, as the panel does, these
-keys write it the release (`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing
-of a drag that left it.
+The panel takes the mouse itself, so these keys write it the release
+(`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
+With the panel in front, a drag let go on a tab stays in its window. A tab click that
+tmux took for a drag's end (#21) switches at its release, which a real drag has not.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.

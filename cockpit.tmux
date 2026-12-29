@@ -465,12 +465,14 @@ tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpi
 # tmux says the same of both drags at their end.
 # The places are all that tmux 3.8 names (KEYC_MOUSE_STRING in tmux.h). None has a stock binding
 # outside copy mode. The SideStatus ones of tmux 3.9 are left out: 3.8 refuses a key it does not know.
-# A program in it that takes the mouse itself, as the panel, gets the release, as the terminal writes it.
+# The panel takes the mouse itself, so it gets the release, as the terminal writes it. A tab press lost to
+# #21 looks the same here, but its own release still comes, at the same column, and MouseUp1Status takes it.
 drag_on="send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d"
 drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
-drag_in="if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{mouse_sgr_flag}}' \"$drag_on\""
-tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "$drag_in 'switch-client -t ='"
+drag_in="if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' \"$drag_on\""
+tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' {
+    $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
 tmux bind-key -n MouseDragEnd1Pane "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
 drag_out+=("$drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
@@ -1046,7 +1048,8 @@ tmux bind-key -n MouseUp1Control1 switch-client -T cockpit '\;' send-keys -K m
 tmux bind-key -n MouseUp1Control2 switch-client -T cockpit '\;' send-keys -K o
 tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
-    "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window"
+    "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window {
+        if-shell -F '#{==:#{mouse_x},#{@cockpit_drag_end}}' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
 tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
     'switch-client -T cockpit ; send-keys -K m'
 

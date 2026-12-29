@@ -25,6 +25,7 @@ use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -179,6 +180,8 @@ const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "
 /// The left button went down on the text and is not up yet.
 pub struct Drag {
     view: std::mem::Discriminant<View>,
+    /// Where the text was at the press.
+    on: Rect,
     /// The column and the row of the press.
     from: (u16, u16),
     /// The row it is on now, once it is a drag and no click that slipped.
@@ -775,7 +778,7 @@ pub struct App {
     /// The view the wheel or a tap was on, and the first line on screen since then.
     wheeled: Option<(std::mem::Discriminant<View>, usize)>,
     /// The rows of the last frame that hold the view's text: the first, and the one after the last.
-    pub text_rows: Cell<(u16, u16)>,
+    pub text_at: Cell<Rect>,
     pub drag: Option<Drag>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
@@ -864,7 +867,7 @@ impl App {
             cells: RefCell::default(),
             top: Cell::default(),
             wheeled: None,
-            text_rows: Cell::new((0, 0)),
+            text_at: Cell::default(),
             drag: None,
             seen: Cell::new(true),
             shows: 0,
@@ -1704,9 +1707,10 @@ impl App {
 
     /// The left button went down at `at`, on no button.
     pub fn pressed(&mut self, at: (u16, u16)) {
-        let (first, end) = self.text_rows.get();
-        self.drag = (first..end).contains(&at.1).then(|| Drag {
+        let on = self.text_at.get();
+        self.drag = (on.y..on.bottom()).contains(&at.1).then(|| Drag {
             view: std::mem::discriminant(&self.view),
+            on,
             from: at,
             to: None,
             text: String::new(),
@@ -1715,17 +1719,18 @@ impl App {
 
     /// The mouse moved to `at` with the button down. One column along a row is a click that slipped.
     pub fn dragged(&mut self, at: (u16, u16)) {
-        let (first, end) = self.text_rows.get();
         if let Some(d) = &mut self.drag
             && (d.to.is_some() || at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1)
         {
-            d.to = Some(at.1.clamp(first, end.saturating_sub(1).max(first)));
+            d.to = Some(at.1.clamp(d.on.y, d.on.bottom() - 1));
         }
     }
 
-    /// The rows that a drag marks, while the view it began on is on the screen.
+    /// The rows that a drag marks, while the view it began on is on the screen and its text is where it was:
+    /// they are rows of that layout, and a smaller window may not have them.
     pub fn marked(&self) -> Option<std::ops::RangeInclusive<u16>> {
-        let d = self.drag.as_ref().filter(|d| d.view == std::mem::discriminant(&self.view))?;
+        let same = |d: &&Drag| d.view == std::mem::discriminant(&self.view) && d.on == self.text_at.get();
+        let d = self.drag.as_ref().filter(same)?;
         let to = d.to?;
         Some(d.from.1.min(to)..=d.from.1.max(to))
     }

@@ -1251,8 +1251,10 @@ In both modes:
 - **A drag marks and copies.** It begins on the text, not on a button, and marks whole rows
   of what is on the screen. The release copies them as `y` in the markdown viewer does. A move of one
   column along a row is a click that slipped and marks nothing. tmux sends a pane nothing of a drag
-  that left it, so cockpit.tmux's `MouseDragEnd1` keys write the release to the active floating
-  pane, wherever it came. The rows marked then are those the drag was on inside the panel.
+  that left it, so cockpit.tmux's `MouseDragEnd1` keys write the release to the panel. The rows
+  marked then are those the drag was on inside it. Let go over a pane in copy mode, tmux runs that
+  pane's own key, so nothing is copied and the marks stay until the next key, click or resize.
+  The marks also end when the text gets another place or size, as with a smaller window.
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap

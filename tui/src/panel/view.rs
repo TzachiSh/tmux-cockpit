@@ -17,7 +17,7 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
@@ -1774,7 +1774,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
         small(f, area, app, th);
-        app.text_rows.set((0, 0));
+        app.text_at.set(Rect::ZERO);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
@@ -1929,7 +1929,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         ..inner
     };
     let head = b.head.len();
-    app.text_rows.set((inner.y, inner.y + (head + last - top) as u16));
+    app.text_at.set(Rect {
+        height: (head + last - top) as u16,
+        ..inner
+    });
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
     if cut {
@@ -1957,7 +1960,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     f.render_widget(Paragraph::new(pads), low);
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
-        app.text_rows.set((area.y + 1, area.bottom().saturating_sub(1)));
+        app.text_at.set(area.inner(Margin::new(0, 1)));
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
@@ -2233,7 +2236,12 @@ pub fn run(app: &mut App) -> bool {
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then(|| ms() + 100);
-        match input.next(&mut app.wait, tick) {
+        let next = input.next(&mut app.wait, tick);
+        // a drag whose release got lost is over, so a later one of another drag copies nothing
+        if matches!(&next, Ok(Some((_, e))) if !matches!(e, Event::Mouse(_))) {
+            app.drag = None;
+        }
+        match next {
             Ok(Some((at, _))) if at < from => {}
             Ok(Some((at, Event::Key(k)))) => {
                 let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
