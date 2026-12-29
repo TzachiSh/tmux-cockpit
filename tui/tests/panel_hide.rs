@@ -150,6 +150,36 @@ fn draft_left(a: &App, draft: &str) {
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
 }
 
+fn wrote(a: &mut App, reply: &str) {
+    typ(a, "write it");
+    key(a, KeyCode::Enter);
+    a.reply(Ok(reply.into()));
+}
+
+fn asked(a: &mut App) {
+    act(a, Do::Ask);
+    key(a, KeyCode::Char('1'));
+    a.reply(Ok("All fine.\n<prompt>theirs</prompt>".into()));
+}
+
+/// The way a person has to a one-line box from the screen they are on.
+fn open_box(a: &mut App, kind: InputKind) {
+    match kind {
+        InputKind::Change => act(a, Do::Change),
+        InputKind::FollowUp => typ(a, "f"),
+        InputKind::Explain => {
+            if a.view == View::Compose {
+                act(a, Do::Ask);
+            }
+            typ(a, "5");
+        }
+        InputKind::Other => {
+            let n = a.run.as_ref().unwrap().options.len() + 1;
+            typ(a, &n.to_string());
+        }
+    }
+}
+
 /// A button of the row on a result, or of its More, and Enter on it (#3117).
 fn act(a: &mut App, what: Do) {
     let there = |n: Option<usize>| n.unwrap_or_else(|| panic!("{what:?} is not there"));
@@ -721,6 +751,19 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             assert_eq!(text, k.text, "{at}");
             assert_eq!(text.matches("my own words").count(), 1, "{at}: {text}");
             assert!(with.iter().all(|w| text.contains(w)), "{at}: {text}");
+            // Esc leaves the words in the box, for a panel opened later too
+            let View::Input { kind, .. } = b.view else { unreachable!() };
+            key(&mut b, KeyCode::Esc);
+            put(&d, &hide_body(&b, NOW).unwrap());
+            b = app("bash");
+            b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+            assert_eq!(held(&b).text().matches("my own words").count(), 1, "{at}");
+            open_box(&mut b, kind);
+            assert!(
+                matches!(&b.view, View::Input { text, .. } if text == "my own words") && b.asides.is_empty(),
+                "{at}: {:?}",
+                b.view
+            );
             key(&mut b, KeyCode::Enter);
             assert_eq!(b.view, View::Busy, "{at}: it can be sent again");
             let turns = &b.run.as_ref().unwrap().turns;
@@ -852,11 +895,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 }
                 "the history" => act(&mut a, Do::Earlier),
                 "an earlier text" => from(&mut a, Do::Earlier, 0),
-                "an answer" => {
-                    act(&mut a, Do::Ask);
-                    key(&mut a, KeyCode::Char('1'));
-                    a.reply(Ok("All fine.\n<prompt>theirs</prompt>".into()));
-                }
+                "an answer" => asked(&mut a),
                 _ => {
                     key(&mut a, KeyCode::Enter);
                     a.reply(match name {
@@ -932,6 +971,106 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
     }
     // four screens with and without older words, two texts and three lists of steps
     assert_eq!(sent, 13, "each screen with \"Put in pane\" was sent from");
+
+    // words left in a one-line box with Esc, on each screen that leads to one, and what is sent from there
+    type Walk = (&'static str, &'static [InputKind], fn(&mut App));
+    let left_in: [Walk; 7] = [
+        ("the box", &[InputKind::Explain], |_| {}),
+        ("a text, and the box before it", &[InputKind::Explain, InputKind::Change], |a| {
+            wrote(a, "<prompt>Fix it.</prompt>")
+        }),
+        ("steps", &[InputKind::Change], |a| {
+            wrote(a, "<command lang=\"bash\">ls -la</command>")
+        }),
+        ("a question", &[InputKind::Other], |a| {
+            wrote(a, "<question>Which host?</question><option>a</option>")
+        }),
+        ("an answer", &[InputKind::FollowUp], |a| asked(a)),
+        ("a draft made from an answer", &[InputKind::FollowUp], |a| asked(a)),
+        ("a template with no places", &[InputKind::Explain], |a| {
+            act(a, Do::Saved);
+            key(a, KeyCode::Down);
+            key(a, KeyCode::Enter);
+        }),
+    ];
+    let words = |k: InputKind| format!("left in {k:?}");
+    for (name, kinds, go) in left_in {
+        for put_in in [false, true] {
+            let at = format!("words left on {name}, put in the pane: {put_in}");
+            let mut a = app("bash");
+            a.templates = Some(shelf.clone());
+            for k in kinds {
+                // a question about the screen is left in the first box, the others where they are asked
+                if *k != InputKind::Explain {
+                    go(&mut a);
+                }
+                open_box(&mut a, *k);
+                typ(&mut a, &words(*k));
+                key(&mut a, KeyCode::Esc);
+                if *k == InputKind::Explain {
+                    key(&mut a, KeyCode::Esc);
+                }
+            }
+            if name.starts_with("a template") {
+                go(&mut a);
+            }
+            if name.starts_with("a draft") {
+                key(&mut a, KeyCode::Char('c'));
+            }
+            let on = a.view.clone();
+            let h = if put_in {
+                match name {
+                    "a question" => continue,
+                    "the box" => {
+                        typ(&mut a, "as it is");
+                        act(&mut a, Do::AsIs);
+                    }
+                    "an answer" => {
+                        key(&mut a, KeyCode::Char('i'));
+                        act(&mut a, Do::Put);
+                    }
+                    "a draft made from an answer" => act(&mut a, Do::AsIs),
+                    _ => act(&mut a, Do::Put),
+                }
+                assert!(a.action.is_some(), "{at}: {:?}", a.view);
+                left(&a).unwrap_or_else(|| panic!("{at}: the words are lost"))
+            } else {
+                ctrl(&mut a, 'c');
+                held(&a)
+            };
+            let (d, text) = (dir("left"), h.text());
+            for k in kinds {
+                assert_eq!(text.matches(&words(*k)).count(), 1, "{at}: {text}");
+            }
+            // as the next panel reads it
+            let p = put(&d, &h.body("%3", NOW).unwrap_or_else(|| panic!("{at}: only its text is kept")));
+            for k in kinds {
+                let mut b = app("bash");
+                b.templates = Some(shelf.clone());
+                b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
+                match (put_in, name) {
+                    (false, _) => assert_eq!(b.view, on, "{at}"),
+                    (_, "a draft made from an answer") => assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view),
+                    _ if kinds.contains(&InputKind::Change) || name == "an answer" => assert_eq!(b.view, on, "{at}"),
+                    _ => assert_eq!((&b.view, b.draft.as_str()), (&View::Compose, ""), "{at}"),
+                }
+                if *k == InputKind::Explain {
+                    while b.view != View::Compose {
+                        key(&mut b, KeyCode::Esc);
+                    }
+                }
+                if b.compose_back.is_some() {
+                    key(&mut b, KeyCode::Esc);
+                }
+                open_box(&mut b, *k);
+                assert!(
+                    matches!(&b.view, View::Input { text, .. } if *text == words(*k)),
+                    "{at}: {k:?} leads to {:?}",
+                    b.view
+                );
+            }
+        }
+    }
 }
 
 /// #2923: a template made in one project is filled in for the pane of another: its folder, the

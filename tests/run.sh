@@ -3769,6 +3769,7 @@ until_cap "$PN" "$PNB" '*type what you want*' ||
     bad "#3215: the panel opens" "type what you want" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l 'echo a line'
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-j C-j
+sleep 0.1                     # a Tab right after them is one more key of a paste
 pn_enter Tab
 until_cap "$PN" "$PNB" '*as they are*No model*' >/dev/null
 pn_enter Down
