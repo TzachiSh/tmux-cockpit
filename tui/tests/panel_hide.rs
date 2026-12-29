@@ -1,10 +1,10 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 6 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 7 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, left, read_hidden, work, write_text};
-use cockpit_tui::panel::app::{App, Do, InputKind, Tile, View};
+use cockpit_tui::panel::app::{App, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
@@ -120,7 +120,7 @@ fn draft_left(a: &App, draft: &str) {
     let k = left(a).expect("a draft is left").keep("x".into());
     assert_eq!(k.text, draft);
     let d = dir("left");
-    let p = put(&d, &format!("cockpit-panel-state 6\n{}\n", k.body.unwrap()));
+    let p = put(&d, &format!("cockpit-panel-state 7\n{}\n", k.body.unwrap()));
     let mut b = app(&a.cap.cmd);
     b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -168,7 +168,6 @@ fn pick(a: &mut App, out: OutType) {
 #[test]
 fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     let mut a = app("claude");
-    key(&mut a, KeyCode::Char('1'));
     typ(&mut a, "find it");
     act(&mut a, Do::Kind);
     typ(&mut a, "quick 2");
@@ -209,7 +208,6 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
 /// Compose, a draft, then Enter, and the reply the fake claude gave.
 fn replied(draft: &str, reply: &str) -> App {
     let mut a = app("bash");
-    key(&mut a, KeyCode::Char('2'));
     assert_eq!(a.view, View::Compose);
     typ(&mut a, draft);
     key(&mut a, KeyCode::Enter);
@@ -219,18 +217,22 @@ fn replied(draft: &str, reply: &str) -> App {
 }
 
 /// #2900: a write that fails leaves its draft the person's unsent text; one whose text came back
-/// does not.
+/// does not. The words are kept for the next panel both ways, until a text made from them goes to the pane.
 #[test]
 fn a_failed_call_leaves_the_draft_unsent() {
     let mut a = app("bash");
-    key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "list the files");
     key(&mut a, KeyCode::Enter);
     assert_eq!(a.view, View::Busy);
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
     assert!(a.unsent_draft(), "a failed write leaves the draft unsent");
-    let b = replied("list the files", "<text>ls</text>");
+    let mut b = replied("list the files", "<text>ls</text>");
     assert!(!b.unsent_draft(), "a write whose text came back has had it");
+    for x in [&a, &b] {
+        assert_eq!(work(x).expect("words kept").text(), "list the files");
+    }
+    act(&mut b, Do::Put);
+    assert!(b.action.is_some() && left(&b).is_none(), "the text went to the pane");
 }
 
 /// Each key that would lose a draft typed and never sent only says so at its first press, on an
@@ -239,9 +241,7 @@ fn a_failed_call_leaves_the_draft_unsent() {
 fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     let drafted = || {
         let mut a = app("bash");
-        key(&mut a, KeyCode::Char('2'));
         typ(&mut a, "my words");
-        key(&mut a, KeyCode::Esc);
         a
     };
     let result = || {
@@ -255,7 +255,7 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     };
     let answer = || {
         let mut e = drafted();
-        key(&mut e, KeyCode::Char('3'));
+        act(&mut e, Do::Ask);
         key(&mut e, KeyCode::Char('1'));
         e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
         e
@@ -300,7 +300,6 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
 #[test]
 fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     let mut a = app("bash");
-    key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "fix the tests");
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Left);
@@ -324,7 +323,6 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
 #[test]
 fn the_state_is_per_pane_private_and_never_overwritten() {
     let mut a = app("bash");
-    key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "my words");
     let d = dir("pane");
     keep_set(Some(work(&a).unwrap().keep(d.join("act"))));
@@ -373,7 +371,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -507,11 +505,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     typ(&mut a, " ");
                 } else {
                     if held.ends_with("older draft") {
-                        key(&mut a, KeyCode::Char('2'));
                         typ(&mut a, "older words");
-                        key(&mut a, KeyCode::Esc);
                     }
-                    key(&mut a, KeyCode::Char('3'));
+                    act(&mut a, Do::Ask);
                     key(&mut a, KeyCode::Char('1'));
                     a.reply(Ok(said.into()));
                     if held == "draft" {
@@ -530,16 +526,16 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
                 let ((words, how), k) = (w.words(), w.keep("x".into()));
                 let want = match (held, *top) {
-                    ("draft", _) => "draft and conversation",
+                    ("draft", _) => "words and conversation",
                     ("answer", "typed") => "typed line and conversation",
                     ("answer", _) => "conversation",
                     ("form", _) => "changed template",
-                    (_, "typed") => "typed line, draft and conversation",
-                    _ => "draft and conversation",
+                    (_, "typed") => "typed line, words and conversation",
+                    _ => "words and conversation",
                 };
-                // ^U is named for a draft only where it is the text on screen
+                // ^U is named for the words only where it is the text on screen
                 assert_eq!(
-                    how.contains("^U in Compose drops the draft"),
+                    how.contains("^U in the box drops the words"),
                     held.ends_with("older draft"),
                     "{at}: {how}"
                 );
@@ -552,7 +548,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 6\n{j}\n");
+                let body = format!("cockpit-panel-state 7\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -572,10 +568,10 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view);
                 key(&mut b, KeyCode::Esc);
                 key(&mut b, KeyCode::Esc);
-                assert_eq!(b.view, View::Home { sel: 0 }, "{at}");
+                assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
                 assert_eq!(
                     work(&b).map(|w| w.words().0),
-                    held.ends_with("draft").then(|| "draft".into()),
+                    held.ends_with("draft").then(|| "words".into()),
                     "{at}"
                 );
             }
@@ -618,7 +614,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     typ(&mut a, "o");
                 }
                 _ => {
-                    key(&mut a, KeyCode::Char('3'));
+                    act(&mut a, Do::Ask);
                     if held == "follow-up" {
                         key(&mut a, KeyCode::Char('1'));
                         a.reply(Ok(said.into()));
@@ -645,7 +641,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -717,17 +713,16 @@ fn a_template_is_filled_in_for_another_project() {
     std::fs::write(&file, t.to_string()).unwrap();
     let mut a = app("bash");
     (a.templates, a.cap.work.dir) = (Some(d.to_path_buf()), "/new".into());
-    let open = |a: &mut App, tile: Tile| {
-        let i = a.tiles().iter().position(|t| t.0 == tile).unwrap();
-        key(a, KeyCode::Char((b'1' + i as u8) as char));
+    let open = |a: &mut App, row: Do| {
+        act(a, row);
         key(a, KeyCode::Enter);
     };
-    // a cancelled call leaves its run at Home, and the answers come back all the same
-    open(&mut a, Tile::Explain);
+    // a cancelled call leaves its run behind, and the answers come back all the same
+    open(&mut a, Do::Ask);
     assert_eq!(a.view, View::Busy);
     key(&mut a, KeyCode::Esc);
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Tile::Templates);
+    open(&mut a, Do::Templates);
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
@@ -736,7 +731,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 7\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -794,7 +789,7 @@ fn a_template_is_filled_in_for_another_project() {
     act(&mut a, Do::Edit);
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
-    open(&mut a, Tile::Templates);
+    open(&mut a, Do::Templates);
     act(&mut a, Do::Edit);
     assert!(
         note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
@@ -838,9 +833,8 @@ fn a_template_is_for_every_project_or_for_one() {
         p
     };
     let list = |p: &mut App| {
-        p.view = View::Home { sel: 0 };
-        let i = p.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
-        key(p, KeyCode::Char((b'1' + i as u8) as char));
+        p.view = View::Compose;
+        act(p, Do::Templates);
         let rows = &p.shelf.as_ref().unwrap().pick.rows;
         rows.iter()
             .map(|r| String::from_utf8_lossy(&r.key).into_owned())
@@ -944,7 +938,6 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
     std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut a = app("bash");
     (a.history, a.cap.history_keep) = (Some(Ok(d.to_path_buf())), Some(String::new()));
-    key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "x");
     key(&mut a, KeyCode::Enter);
     a.reply(Ok("<text>the new one</text>".into()));
@@ -963,8 +956,7 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
         t.backend().to_string()
     };
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
-    let tile = b.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
-    key(&mut b, KeyCode::Char((b'1' + tile as u8) as char));
+    act(&mut b, Do::Earlier);
     let own = screen(&b, 120);
     assert!(own.contains("see all") && !own.contains("the new one"), "{own}");
     ctrl(&mut b, 'e');

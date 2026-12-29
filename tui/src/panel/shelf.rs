@@ -35,8 +35,14 @@ pub fn list(templates: &Path, project: Option<&str>) -> Result<Vec<Saved>, Strin
     Ok(all)
 }
 
-/// Every template of `owner`, by name. No folder yet is no templates.
-fn of(templates: &Path, owner: &Owner) -> Result<Vec<Saved>, String> {
+/// How many templates [`list`] has, with none of them read.
+pub fn count(templates: &Path, project: Option<&str>) -> Result<usize, String> {
+    let own = project.map(|p| names(templates, &Owner::Only(p.into()))).transpose()?;
+    Ok(own.map_or(0, |all| all.len()) + names(templates, &Owner::Every)?.len())
+}
+
+/// The name of every template of `owner`. No folder yet is no templates.
+fn names(templates: &Path, owner: &Owner) -> Result<Vec<String>, String> {
     let Some(dir) = &owner.present(templates)? else { return Ok(vec![]) };
     let cannot = |e| format!("cannot read {}: {e}", shown(dir));
     let mut all = vec![];
@@ -48,11 +54,20 @@ fn of(templates: &Path, owner: &Owner) -> Result<Vec<Saved>, String> {
         let Some(name) = file.strip_suffix(".json").filter(|n| !n.starts_with('.')) else {
             continue;
         };
-        let seen = read_small(&dir.join(&file), FILE_MAX);
+        all.push(name.into());
+    }
+    Ok(all)
+}
+
+/// Every template of `owner`, by name.
+fn of(templates: &Path, owner: &Owner) -> Result<Vec<Saved>, String> {
+    let mut all = vec![];
+    for name in names(templates, owner)? {
         let id = Id {
             owner: owner.clone(),
-            name: name.into(),
+            name,
         };
+        let seen = read_small(&id.file(templates), FILE_MAX);
         let form = seen.clone().and_then(|s| Form::read(&id, &s));
         all.push(Saved { id, seen, form });
     }

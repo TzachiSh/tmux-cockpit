@@ -727,27 +727,6 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
     let back = app.leave_to().to_string();
     let help = ("?", "keys");
     match &app.view {
-        View::Home { sel } => {
-            for (i, (_, name, desc)) in app.tiles().iter().enumerate() {
-                let mark = if i == 0 { star } else { " " };
-                let rows = crate::chrome::tile(th, i == *sel, i + 1, &format!("{mark} "), name, desc, tw);
-                let r = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
-                if i == *sel {
-                    b.sel = Some(r);
-                }
-            }
-            b.lines.push(plain(""));
-            let cap = format!("{} {d} {} {d} {}", app.cap.name, app.cap.cmd, app.cap.path);
-            b.lines.push(styled(th.g.trunc(&cap, w), meta));
-            b.lines.extend(many(
-                &format!("will send: screen {} lines, {} hidden", app.screen_lines(), app.screen_hidden),
-                w,
-                "",
-                meta,
-            ));
-            let n = digits(app.tiles().len());
-            b.footer = pills(&[(&n, "pick"), help, ("esc", "close")]);
-        }
         View::Compose => {
             let n = app.draft.chars().count();
             if n > DRAFT_COUNT {
@@ -767,12 +746,17 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             }
             b.sel = Some((at, at + 1));
             b.scroll = usize::MAX;
+            let esc = match &app.compose_back {
+                Some(_) => "back",
+                None if !app.tablet && w >= 76 => "close, words are kept",
+                None => "close",
+            };
             b.footer = pills(&[
                 ("Enter", "press"),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
                 ("F1", "keys"),
-                ("esc", "home"),
+                ("esc", esc),
             ]);
         }
         View::Kinds { sel } => {
@@ -785,7 +769,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "draft")]);
+            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
         View::Busy if app.asks_reuse() => {
             b.head.push(plain(""));
@@ -1062,7 +1046,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ("^E", scope),
                 ("^X", "delete"),
                 ("F1", "keys"),
-                ("esc", "home"),
+                ("esc", "back"),
             ]);
         }
         View::Templates => {
@@ -1072,7 +1056,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 (g.key_tab, "read"),
                 ("^X", "delete"),
                 ("F1", "keys"),
-                ("esc", "home"),
+                ("esc", "back"),
             ]);
         }
         View::Entry { scroll } => {
@@ -1299,7 +1283,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 }
             }
             let n = digits(QUICK.len() + 1);
-            b.footer = pills(&[(&n, "pick"), (g.key_enter, "ask"), help, ("esc", "home")]);
+            b.footer = pills(&[(&n, "pick"), (g.key_enter, "ask"), help, ("esc", "back")]);
         }
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
@@ -1331,11 +1315,11 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
             if app.answer_drafts() {
                 hints.push(("c", "compose"));
             }
-            hints.extend([(g.key_updown, "scroll"), help, ("esc", "home")]);
+            hints.extend([(g.key_updown, "scroll"), help, ("esc", "back")]);
             b.footer = pills(&hints);
             let armed = asked(&About::Discard);
             if armed && app.tablet {
-                // the esc chip becomes keep it in place, so a second tap on home keeps;
+                // the esc chip becomes keep it in place, so a second tap on back keeps;
                 // n is a key Answer leaves unbound, and discard is up top, away from it
                 for p in b.footer.iter_mut().filter(|p| p.0 == "esc") {
                     *p = ("n".into(), "keep it".into());
@@ -1544,8 +1528,7 @@ fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
 fn named(v: Option<&View>) -> &'static str {
     match v {
-        None | Some(View::Home { .. }) => "home",
-        Some(View::Compose) => "the draft",
+        None | Some(View::Compose) => "the box",
         Some(View::Question { .. }) => "the question",
         Some(View::Result { .. }) => "the result",
         Some(View::Steps { .. }) => "the steps",
@@ -1559,13 +1542,10 @@ fn named(v: Option<&View>) -> &'static str {
 }
 
 /// Every key of the view on screen, `(keys, what)`, for the `?` overlay. Each
-/// esc row names where it goes, so the way back to home reads off the chain.
+/// esc row names where it goes, so the way back to the box reads off the chain.
 pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
-    let left = match app.leave_to() {
-        "home" => "back to home".to_string(),
-        x => format!("back to the {x}"),
-    };
+    let left = format!("back to the {}", app.leave_to());
     let row = [
         s(&format!("Tab {}", g.key_right), "the next button"),
         s(&format!("Shift+Tab {}", g.key_left), "the button before"),
@@ -1579,19 +1559,12 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let help = s("? F1", "this help");
     let scroll = s("PgUp PgDn", "scroll a page");
     let all = match &app.view {
-        View::Home { .. } => vec![
-            move_,
-            s(ret, "open the selected tile"),
-            s(&digits(app.tiles().len()), "open a tile by number"),
-            help,
-            s("esc q ^C", "close the panel"),
-        ],
-        View::Compose => compose_help(g, ret, bksp, &lr),
+        View::Compose => compose_help(app, g, ret, bksp, &lr),
         View::Kinds { .. } => vec![
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
             s(ret, "write this kind, for one text"),
             help,
-            s("esc", "back to the draft, the kind as it was"),
+            s("esc", "back to the box, the kind as it was"),
             s("^C", "close the panel; what you typed is kept"),
         ],
         View::Busy => vec![
@@ -1722,7 +1695,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("d Del", "remove the selected ref from the pane's basket"),
             s("D", "empty the basket"),
             help,
-            s("esc", "back to the draft"),
+            s("esc", "back to the box"),
             quit,
         ],
         View::History => vec![
@@ -1735,7 +1708,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^E", "see all projects, or this project alone"),
             s("^X", "delete it, on a second ^X"),
             s("F1", "this help"),
-            s("esc", "back to home"),
+            s("esc", "back to the box"),
             s("^C", "close the panel"),
         ],
         View::Templates => vec![
@@ -1748,7 +1721,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(g.key_tab, "read it whole, with its questions"),
             s("^X", "delete it, on a second ^X"),
             s("F1", "this help"),
-            s("esc", "back to home"),
+            s("esc", "back to the box"),
             s("^C", "close the panel"),
         ],
         View::Entry { .. } if app.shelf.is_some() => vec![
@@ -1771,7 +1744,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(ret, "ask the selected question"),
             s(&digits(QUICK.len() + 1), "ask by number, 5 in your words"),
             help,
-            s("esc", "back to home"),
+            s("esc", "back to the box"),
             quit,
         ],
         View::Answer { .. } => {
@@ -1783,12 +1756,12 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(&ud, "scroll"),
                 scroll,
                 help,
-                s("esc q", "twice: drop it, back to home"),
+                s("esc q", "twice: drop it, back to the box"),
                 s("^C", "close the panel"),
             ];
             // the answer can go to the agent as a draft (#365 child 5, #1571)
             if app.answer_drafts() {
-                v.insert(0, s("c", "a draft for the agent: its prompt, or the Q and A"));
+                v.insert(0, s("c", "words for the agent, in the box: its prompt, or the Q and A"));
             }
             v
         }
@@ -2204,7 +2177,7 @@ pub fn run(app: &mut App) -> bool {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
-    let mut pace = Pace::default();
+    let (mut pace, mut keyed) = (Pace::default(), false);
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2266,8 +2239,9 @@ pub fn run(app: &mut App) -> bool {
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then_some(100);
         let unread = crate::backend::wake_unread();
-        // it came while the last one was handled and drawn, however long that took
-        let waited = matches!(event::poll(Duration::ZERO), Ok(true));
+        // it came while the last key was handled and drawn, however long that took. A frame that no key
+        // asked for, such as a tick's, says nothing of the one that came during it
+        let waited = std::mem::take(&mut keyed) && matches!(event::poll(Duration::ZERO), Ok(true));
         let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
         let ev = if let Some(wait) = wait {
             match event::poll(Duration::from_millis(wait)) {
@@ -2286,6 +2260,7 @@ pub fn run(app: &mut App) -> bool {
                 let now = ms();
                 let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
                 app.key_at(k, now, pace.near(k.code, now, waited || after));
+                keyed = true;
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
             Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
@@ -2297,7 +2272,7 @@ pub fn run(app: &mut App) -> bool {
             let how = crate::backend::copy(&t, &format!("{} chars", t.chars().count()));
             app.copied(&t, how);
         }
-        // the Home tile flips the mode between two frames
+        // More's row flips the mode between two frames
         if let Err(e) = crate::backend::mouse(app.tablet) {
             app.say(Level::Warn, format!("could not switch the mouse: {e}"));
         }
@@ -2321,19 +2296,26 @@ fn basket_row(app: &App, r: &crate::refs::Ref, i: usize) -> String {
 }
 
 /// Compose's help rows.
-fn compose_help(g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(String, String)> {
+fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(String, String)> {
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
         s(ret, "press the lit button: it writes the text"),
         s("^J", "new line, as Alt+Enter does"),
-        s(g.key_tab, "the next button: More has the rest"),
+        s(g.key_tab, "the next button, then the rows under them"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
         s(lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
         s(g.key_updown, "the row above, below"),
         s("Home End", "line start, end; ^A ^E too"),
         s("Del", "delete the char after"),
         s("F1", "this help"),
-        s("esc", "back to home"),
+        s(
+            "esc",
+            if app.compose_back.is_some() {
+                "back to the answer"
+            } else {
+                "close the panel, your words are kept"
+            },
+        ),
         s("^C", "close the panel"),
     ]
 }

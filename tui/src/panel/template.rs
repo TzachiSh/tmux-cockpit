@@ -509,7 +509,7 @@ fn save(templates: &Path, id: &Id, t: &Value, over: Option<&str>) -> Result<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::app::{App, Tap, Tile, View};
+    use crate::panel::app::{App, Do, Tap, View};
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -533,9 +533,9 @@ mod tests {
     }
 
     fn open(a: &mut App) {
-        a.view = View::Home { sel: 0 };
-        let i = a.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
-        a.key(KeyEvent::from(KeyCode::Char((b'1' + i as u8) as char)));
+        a.view = View::Compose;
+        a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Templates).unwrap();
+        a.key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(a.view, View::Templates);
     }
 

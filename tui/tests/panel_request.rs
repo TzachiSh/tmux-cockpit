@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::panel::action::{hide_body, read_hidden, work};
-use cockpit_tui::panel::app::{App, Tile, View};
+use cockpit_tui::panel::app::{App, Do, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -501,8 +501,8 @@ fn a_saved_template_is_made_reusable_beside_the_old_one() {
     };
     let press = |a: &mut App, codes: &[KeyCode]| codes.iter().for_each(|c| a.key(KeyEvent::from(*c)));
     let mut a = open();
-    let tile = a.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
-    press(&mut a, &[KeyCode::Char((b'1' + tile as u8) as char)]);
+    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Templates).unwrap();
+    press(&mut a, &[KeyCode::Enter]);
     press(&mut a, &[KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
     let lock = FORK.lock().unwrap_or_else(|e| e.into_inner());
     a.launch(&rig.call(10));

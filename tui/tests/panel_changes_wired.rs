@@ -6,7 +6,7 @@
 //! `claude`, each started by its full path, so no row reaches a real one.
 mod fake;
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::app::{App, Tile, View};
+use cockpit_tui::panel::app::{App, Do, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::changes::{Collector, Gh};
 use cockpit_tui::panel::changes::{mark_seen, repo_key};
@@ -171,10 +171,10 @@ fn key(a: &mut App, c: KeyCode) {
     a.key(KeyEvent::new(c, KeyModifiers::NONE));
 }
 
-/// Home's Explain tile, then the quick question `n`.
+/// The row "Ask about this screen", then the quick question `n`.
 fn explain(a: &mut App, n: char) {
-    let i = a.tiles().iter().position(|t| t.0 == Tile::Explain).unwrap();
-    key(a, KeyCode::Char(char::from(b'1' + i as u8)));
+    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Ask).unwrap();
+    key(a, KeyCode::Enter);
     assert!(matches!(a.view, View::ExplainAsk { .. }), "{:?}", a.view);
     key(a, KeyCode::Char(n));
     assert_eq!(a.view, View::Busy);

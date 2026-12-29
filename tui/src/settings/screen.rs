@@ -303,6 +303,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
         short: String::new(),
         paid: false,
         opens: false,
+        row: false,
     }
 }
 

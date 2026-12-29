@@ -271,7 +271,7 @@ fn refs_part(refs: &[RefItem]) -> String {
 }
 
 /// The screen and the window's name as every `<screen>` sends them, redacted,
-/// and how many secrets the two hid. The panel's Home line counts with this
+/// and how many secrets the two hid. The panel's lines on what a call sends count with this
 /// call too (#964), so it cannot count the screen another way than it is sent.
 pub fn redact_screen(cap: &Capture) -> (String, String, usize) {
     let (screen, n) = redact_clean(&cap.screen);
