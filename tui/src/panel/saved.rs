@@ -102,11 +102,18 @@ impl Item {
                 (seen, text)
             }
             Item::Entry(k) => {
-                let text = k.entry.as_ref().map_or_else(|why| format!("{} cannot be read: {why}", k.name), |e| e.text.clone());
+                let text = k
+                    .entry
+                    .as_ref()
+                    .map_or_else(|why| format!("{} cannot be read: {why}", k.name), |e| e.text.clone());
                 (String::new(), text)
             }
         };
-        Ok(Doomed { key: self.key(), seen, text })
+        Ok(Doomed {
+            key: self.key(),
+            seen,
+            text,
+        })
     }
 
     fn row(self, now: u64) -> Row {
@@ -125,7 +132,11 @@ impl Item {
                         let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
                         let first = clean(first.trim());
                         let kind = e.label.strip_prefix("Your ").unwrap_or(&e.label);
-                        let rest = if kind == "prompt" { first } else { format!("{}: {first}", clean(kind)) };
+                        let rest = if kind == "prompt" {
+                            first
+                        } else {
+                            format!("{}: {first}", clean(kind))
+                        };
                         (vec![age, project::name(of(e).path())], rest)
                     }
                     Err(why) => (vec![age, "cannot be read".into()], why.clone()),
@@ -159,7 +170,13 @@ impl Row {
 impl List {
     /// The list for a pane in the project `here`. A folder that can't be read is said in its part, as is
     /// `unlisted`, why this project's own templates are not there.
-    pub fn new(templates: Result<Vec<Saved>, String>, kept: Result<Vec<Kept>, String>, here: Project, unlisted: Option<String>, now: u64) -> Self {
+    pub fn new(
+        templates: Result<Vec<Saved>, String>,
+        kept: Result<Vec<Kept>, String>,
+        here: Project,
+        unlisted: Option<String>,
+        now: u64,
+    ) -> Self {
         fn cannot<T>(why: String) -> (Vec<T>, String) {
             (vec![], format!("cannot be read: {why}"))
         }
@@ -261,7 +278,11 @@ impl List {
     /// The picked entry whole, to read: where it is from, then its text.
     pub fn reading(&self) -> Option<(String, String)> {
         let (e, row) = (self.entry()?, &self.rows[self.shown[self.sel]]);
-        let window = if e.window.is_empty() { String::new() } else { format!(", {}", clean(&e.window)) };
+        let window = if e.window.is_empty() {
+            String::new()
+        } else {
+            format!(", {}", clean(&e.window))
+        };
         Some((format!("{}{window}, {} ago", row.cells[1], row.cells[0]), whole(e)))
     }
 
@@ -271,7 +292,13 @@ impl List {
         let meta = Style::new().fg(th.meta);
         for (part, (head, note)) in ["Templates", "Earlier prompts"].iter().zip(&self.notes).enumerate() {
             let mine = |i: usize| matches!(self.rows[i].item, Item::Entry(_)) == (part == 1);
-            let all: Vec<(usize, &Row)> = self.shown.iter().enumerate().filter(|x| mine(*x.1)).map(|(n, &i)| (n, &self.rows[i])).collect();
+            let all: Vec<(usize, &Row)> = self
+                .shown
+                .iter()
+                .enumerate()
+                .filter(|x| mine(*x.1))
+                .map(|(n, &i)| (n, &self.rows[i]))
+                .collect();
             if all.is_empty() && (note.is_empty() || !self.find.trim().is_empty()) {
                 continue;
             }

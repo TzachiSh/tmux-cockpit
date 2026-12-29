@@ -2818,7 +2818,10 @@ impl App {
                 _ => ("Open it", "Opens the text, to put in this pane, send, copy or edit.".into()),
             },
             Do::Rework => ("Change", "Opens its places, their questions and its name. Nothing is sent.".into()),
-            Do::Asked => ("What you asked", "Opens your words, each question with your answer, and the text.".into()),
+            Do::Asked => (
+                "What you asked",
+                "Opens your words, each question with your answer, and the text.".into(),
+            ),
             Do::Ask => {
                 now = "what is happening here, and what to do next".into();
                 ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())

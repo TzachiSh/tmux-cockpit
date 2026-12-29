@@ -987,7 +987,10 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
     for w in [120, 44] {
         let all = screen(&b, w);
-        assert!(row(&all, "the new one").contains("proj") && row(&all, "the old one").contains("proj"), "{all}");
+        assert!(
+            row(&all, "the new one").contains("proj") && row(&all, "the old one").contains("proj"),
+            "{all}"
+        );
     }
     // only the entry that kept its window is found by it, and "What you asked" names both
     typ(&mut b, "work");
