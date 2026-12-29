@@ -308,11 +308,12 @@ button acts on the row you chose, never on the other one.
 - "Fill it in" opens [its questions](#filling-in-a-template) for the pane the panel is on. One with no
   places [opens on its text](#a-template-with-no-places), with "Open it".
 - "Change" opens [its places](#changing-a-saved-template).
-- "Delete" shows the text and asks, with "No, go back" lit. One that changed since it was listed is
+- "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
+  scroll it. One that changed since it was listed is
   kept, and the list is read again.
 - A file that cannot be read is listed as `cannot be read` and says why: broken
-  JSON, a field the panel does not know, or more than 100 places. "Delete" can delete
-  it too, but never a link, a folder, a file over the size limit, one that is not
+  JSON, a field the panel does not know, or more than 100 places. It has "Delete" alone, which shows
+  what the file holds, and the line under the button names the file. "Delete" can delete it, but never a link, a folder, a file over the size limit, one that is not
   UTF-8 text or one you may not read.
 
 ### Changing a saved template

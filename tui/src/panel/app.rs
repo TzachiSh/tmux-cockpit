@@ -275,6 +275,7 @@ pub enum View {
     Delete {
         back: Box<View>,
         what: Doomed,
+        scroll: usize,
     },
     /// More on a result (#3117): [`App::more`] for the view it came from.
     More {
@@ -1385,9 +1386,11 @@ impl App {
     /// Puts the first line on screen at `top`, wherever the picked row is.
     fn window(&mut self, top: usize) {
         match &mut self.view {
-            View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } => {
-                *scroll = top
-            }
+            View::Result { scroll, .. }
+            | View::Answer { scroll, .. }
+            | View::Confirm { scroll, .. }
+            | View::Delete { scroll, .. }
+            | View::Entry { scroll } => *scroll = top,
             View::Question { scroll, .. } | View::Reuse { scroll, .. } => *scroll = Some(top),
             v => self.wheeled = Some((std::mem::discriminant(v), top)),
         }
@@ -1617,7 +1620,7 @@ impl App {
                 }
                 KeyCode::Esc if matches!(self.view, View::Delete { .. }) => self.keep_saved(),
                 KeyCode::Esc => self.view = View::Name,
-                _ => {}
+                c => self.slide(c),
             },
             View::Busy => {
                 if k.code == KeyCode::Esc {
@@ -1717,8 +1720,11 @@ impl App {
         if let Some(top) = &mut self.help {
             return *top = (*top).min(self.bottom);
         }
-        if let View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } =
-            &mut self.view
+        if let View::Result { scroll, .. }
+        | View::Answer { scroll, .. }
+        | View::Confirm { scroll, .. }
+        | View::Delete { scroll, .. }
+        | View::Entry { scroll } = &mut self.view
         {
             *scroll = (*scroll).min(self.bottom);
         }
@@ -3055,7 +3061,25 @@ impl App {
                     format!("Saves the new one as {name}. The old one is gone then."),
                 )
             }
-            Do::Delete => ("Delete", "Deletes it from the saved prompts. Asks first.".into()),
+            Do::Delete => {
+                let odd = self
+                    .saved
+                    .as_ref()
+                    .and_then(List::selected)
+                    .filter(|s| *view == View::Saved && s.form.is_err());
+                let line = match (odd, &self.templates) {
+                    (Some(s), Some(dir)) => {
+                        let what = if s.seen.is_ok() {
+                            "Shows what it holds and asks first"
+                        } else {
+                            "Can't delete it from here"
+                        };
+                        format!("{what}. Its file is {}.", crate::store::shown(&s.id.file(dir)))
+                    }
+                    _ => "Deletes it from the saved prompts. Asks first.".into(),
+                };
+                ("Delete", line)
+            }
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
@@ -3169,7 +3193,7 @@ impl App {
             View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
                 Some(s) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
-                Some(_) => &[Do::Rework, Do::Delete],
+                Some(_) => &[Do::Delete],
                 None => &[],
             },
             _ => &[],
@@ -3346,7 +3370,7 @@ impl App {
                 match what {
                     Ok(what) => {
                         let back = Box::new(self.view.clone());
-                        (self.view, self.lit) = (View::Delete { back, what }, 0);
+                        (self.view, self.lit) = (View::Delete { back, what, scroll: 0 }, 0);
                     }
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }

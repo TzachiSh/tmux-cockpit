@@ -1130,15 +1130,14 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 ],
             );
         }
-        View::Delete { what, .. } => {
+        View::Delete { what, scroll, .. } => {
             b.head.push(plain(""));
-            b.lines = coded(th, &what.text, w, value);
-            b.lines.push(plain(""));
-            let from = b.lines.len();
             let ask = format!("Delete the template {}?", what.id.title());
-            b.lines.extend(many(&ask, w, "", heading));
-            b.sel = Some((from, b.lines.len()));
-            b.footer = row_hints(g.key_sides, &[]);
+            b.head.extend(many(&ask, w, "", heading));
+            b.head.push(plain(""));
+            b.lines = read(app, &what.text, w, value);
+            (b.scroll, b.count) = (*scroll, true);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1269,7 +1268,7 @@ fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> 
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
-                ("esc", "templates"),
+                ("esc", "saved prompts"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1625,6 +1624,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[0].clone(),
             row[1].clone(),
             row[2].clone(),
+            s(&ud, "scroll"),
+            scroll,
             help,
             s("esc", "back, nothing is deleted"),
             quit,
@@ -1658,7 +1659,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the templates, asks when you changed something"
+                    "back to the saved prompts, asks when you changed something"
                 } else {
                     "back to the text, asks when there are changes"
                 },
@@ -1679,7 +1680,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the templates, asks when you typed"
+                        "back to the saved prompts, asks when you typed"
                     } else {
                         "back to the changes"
                     },

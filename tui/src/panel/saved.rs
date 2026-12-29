@@ -87,18 +87,21 @@ impl Row {
 }
 
 impl List {
-    /// A folder that can't be read is said in the list, as is `unlisted`, why this project's own are not there.
+    /// A folder that can't be read is said in the list, before `unlisted`, why this project's own are not there.
     pub fn new(templates: Result<Vec<Saved>, String>, unlisted: Option<String>) -> Self {
-        let (all, note) = match templates {
-            Ok(all) if all.is_empty() => (all, "none yet: \"Reuse it\" on a written prompt makes one".into()),
-            Ok(all) => (all, String::new()),
-            Err(why) => (vec![], format!("cannot be read: {why}")),
+        let (all, unread) = match templates {
+            Ok(all) => (all, None),
+            Err(why) => (vec![], Some(format!("the templates cannot be read: {why}"))),
         };
+        let mut note: Vec<String> = unread.into_iter().chain(unlisted).collect();
+        if all.is_empty() && note.is_empty() {
+            note.push("none yet: \"Reuse it\" on a written prompt makes one".into());
+        }
         let rows: Vec<Row> = all.into_iter().map(Saved::row).collect();
         let mut l = Self {
             texts: rows.iter().map(Row::searched).collect(),
             rows,
-            note: unlisted.unwrap_or(note),
+            note: note.join("\n"),
             find: String::new(),
             shown: vec![],
             sel: 0,
