@@ -422,6 +422,19 @@ impl Run {
         let k = self.qstack.last().map_or(0, |s| s.at) + 1;
         (k, k + self.ahead.len())
     }
+
+    /// What an answer to the question on screen costs. A write that asks with no questions left makes
+    /// one more call by itself ([`App::write_now`]).
+    pub fn cost(&self) -> &'static str {
+        let (last, write) = (self.rounds >= self.max, matches!(self.flow, Flow::Write { .. }));
+        match (self.ahead.is_empty(), last, write) {
+            (false, _, true) => "An answer sends nothing yet. g is one paid call, or two if Claude still asks.",
+            (false, _, false) => "An answer sends nothing yet. g is one paid call.",
+            (true, true, true) => "One paid call, or two if Claude still asks.",
+            (true, false, true) => "One paid call. With g two, if Claude still asks.",
+            (true, _, false) => crate::buttons::COST,
+        }
+    }
 }
 
 /// How the turn of a change begins. The old text is in it.
@@ -1190,7 +1203,7 @@ impl App {
             }
             return self.wait.start(now);
         }
-        if enter && !self.wait.takes_enter(now) {
+        if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
             return;
         }
         if self.quit {
@@ -1204,6 +1217,17 @@ impl App {
             self.shuts(now);
         } else if into.is_some() && into == self.types() {
             self.typed();
+        }
+    }
+
+    /// Whether `k` is a letter or a digit that starts a call on the screen it is on. Held down, it
+    /// must not answer the next screen too, so it waits as Enter does.
+    fn calls(&self, k: KeyEvent) -> bool {
+        match self.view {
+            View::Question { .. } => matches!(k.code, KeyCode::Char('1'..='4' | 'g')),
+            View::ExplainAsk { .. } => matches!(k.code, KeyCode::Char('1'..='4')),
+            View::Error { .. } => k.code == KeyCode::Char('r'),
+            _ => false,
         }
     }
 

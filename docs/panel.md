@@ -73,6 +73,8 @@ file and the answer to a private temp file for the paste.
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
+  The same goes for the keys that start a call by themselves: a digit or `g` on a
+  question, a digit on Explain's questions, and `r` on an error.
   That holds for a screen a letter or a digit opened too. Text typed into a box ends
   the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
@@ -787,6 +789,9 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   before the last shows the next question at once, with no call. After the
   last, every answer goes back in one call, as turns in order: question 1,
   answer 1, question 2, answer 2.
+- **The cost.** A line under the answers, which stays when they scroll, says what one pays:
+  nothing before a batch's last question, one call, or two on the last question a write may
+  ask and after `g`, as the panel asks once more by itself when Claude still asks.
 - **The budget.** A batch takes one question each from `<questions_left>`
   when it arrives: two questions leave 1 of 3. A batch larger than the
   questions left keeps its first ones, so `rounds` never passes `max`. With

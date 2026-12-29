@@ -1832,12 +1832,20 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut b = body(app, th, w, all, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
-        let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
+        if let (View::Question { .. }, Some(r)) = (&app.view, &app.run) {
+            return (buttons::under(th, r.cost(), w, text, room), vec![]);
+        }
+        let btns = app.buttons(&app.view);
         buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
-    if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
+    let text = b.head.len() + b.lines.len();
+    let line = match app.view {
+        View::Question { .. } => row(text, up.0.len(), btn.0.len()).0.len(),
+        _ => 0,
+    };
+    if app.tablet && text + line + up.0.len() + btn.0.len() > all {
         b = body(app, th, w, all, tick, false);
         (up, btn) = pad(&b);
     }
