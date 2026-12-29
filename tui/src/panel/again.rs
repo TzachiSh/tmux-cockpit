@@ -12,8 +12,6 @@ pub enum About {
     Draft(KeyCode),
     /// Esc drops Explain's conversation, whose answers were paid calls.
     Discard,
-    /// `^X` deletes the history's entry whose file has this name (#2921).
-    Delete(String),
     /// Esc leaves what was typed or changed for a template (#2922).
     Leave,
     /// The button takes back a change with something typed in it (#3164).
@@ -33,7 +31,6 @@ impl About {
         match self {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
-            About::Delete(_) => is('x') && ctrl,
             About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
@@ -91,14 +88,10 @@ mod tests {
     use crate::panel::fill::Here;
     use crate::panel::reuse::Reuse;
     use crate::panel::template::{Id, Owner};
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent};
     use std::path::Path;
 
-    const NAMES: [&str; 6] = ["draft", "discard", "delete", "leave", "static", "secret"];
-
-    fn ctrl(c: char) -> KeyEvent {
-        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
-    }
+    const NAMES: [&str; 5] = ["draft", "discard", "leave", "static", "secret"];
 
     /// The panel where `name` is asked by the key that comes back, with its files in `d`.
     fn before(name: &str, d: &Path) -> (App, KeyEvent) {
@@ -140,13 +133,6 @@ mod tests {
                 a.view = View::Answer { scroll: 0 };
                 KeyEvent::from(KeyCode::Esc)
             }
-            "delete" => {
-                std::fs::write(d.join("1000000000001-7.json"), "").unwrap();
-                a.view = View::Compose;
-                a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Earlier).unwrap();
-                a.key(KeyEvent::from(KeyCode::Enter));
-                ctrl('x')
-            }
             "leave" => {
                 edit(&mut a, "", place);
                 a.key(KeyEvent::from(KeyCode::Char(' ')));
@@ -166,11 +152,10 @@ mod tests {
         (a, k)
     }
 
-    fn went_on(name: &str, a: &App, d: &Path) -> bool {
+    fn went_on(name: &str, a: &App) -> bool {
         match name {
             "draft" => a.view == View::Compose,
             "discard" => a.view == View::Compose,
-            "delete" => !d.join("1000000000001-7.json").exists(),
             // a paste goes into the name, so the file saved may have another one
             _ => a.reuse.is_none(),
         }
@@ -207,11 +192,11 @@ mod tests {
                 a.key(k);
                 event(&mut a, k);
                 a.key(k);
-                if went_on(name, &a, &d) || a.again().is_none() {
+                if went_on(name, &a) || a.again().is_none() {
                     bad.push(format!("{name}: {what} is no no"));
                 }
                 a.key(k);
-                if !went_on(name, &a, &d) {
+                if !went_on(name, &a) {
                     bad.push(format!("{name}: after {what} the yes does nothing"));
                 }
             }
@@ -220,7 +205,7 @@ mod tests {
             a.key(k);
             a.frame(5000);
             a.tap(Tap::Key(k), 5100);
-            if went_on(name, &a, &d) {
+            if went_on(name, &a) {
                 bad.push(format!("{name}: a double tap is a yes"));
             }
         }

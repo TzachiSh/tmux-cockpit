@@ -503,6 +503,7 @@ mod tests {
     use super::*;
     use crate::panel::app::{App, Do, Tap, View};
     use crate::panel::capture::Capture;
+    use crate::panel::saved::Item;
     use crossterm::event::{KeyCode, KeyEvent};
 
     /// A folder with the template `t`: "Deploy v3 to the folder now", both of them places.
@@ -532,7 +533,10 @@ mod tests {
     }
 
     fn picked(a: &App) -> &crate::panel::shelf::Saved {
-        a.saved.as_ref().unwrap().selected().unwrap()
+        match a.saved.as_ref().unwrap().selected() {
+            Some(Item::Template(s)) => s,
+            _ => panic!("no template is picked"),
+        }
     }
 
     fn delete(a: &mut App) {

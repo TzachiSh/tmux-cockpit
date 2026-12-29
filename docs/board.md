@@ -111,7 +111,7 @@ theme), its text in the value colour: dim on `sel` is only 3.4:1. Under
 
 **How a pane is named.** `Builder · shop/web · Draws the shop page`: its name, its project and
 folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
-the panel's History, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
+the panel's Saved prompts, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
 description the title stands there, unless it only says the folder again. The row, the tile and the detail
 panel's title all use this order. When the room is short, a pane with a name has its description cut first,
 then the folder goes, then the project. The name stays to the last, and is cut in its middle, so `Builder1` and

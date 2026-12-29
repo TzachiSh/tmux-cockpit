@@ -11,6 +11,7 @@ use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::parse::Step;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
+use cockpit_tui::panel::saved::{Item, Key};
 use cockpit_tui::panel::template::{Id, Owner};
 use cockpit_tui::panel::view::{Came, render};
 use cockpit_tui::theme::Theme;
@@ -85,10 +86,10 @@ fn listed(a: &mut App) -> Vec<String> {
     let l = a.saved.as_mut().unwrap();
     let mut all = vec![];
     l.moved(KeyCode::Home, 1);
-    while let Some(title) = l.selected().map(|s| s.id.title())
-        && all.last() != Some(&title)
+    while let Some(Key::Template(id)) = l.selected().map(Item::key)
+        && all.last() != Some(&id.title())
     {
-        all.push(title);
+        all.push(id.title());
         l.moved(KeyCode::Down, 1);
     }
     l.moved(KeyCode::Home, 1);
@@ -863,16 +864,15 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
     );
     let many: String = (0..70).map(|i| format!("<step><cmd lang=\"bash\">run {i}</cmd></step>")).collect();
     // a screen, whether a panel there with no words holds something, and what its text has
-    let table: [(&str, bool, &[&str]); 20] = [
+    let table: [(&str, bool, &[&str]); 19] = [
         ("box", false, &[]),
         ("the questions", false, &[]),
         ("an empty line", false, &[]),
         ("a typed line", true, &["typed here"]),
-        ("the templates", false, &[]),
+        ("the saved prompts", false, &[]),
         ("a filled template", true, &["v3xbeta"]),
         ("a template with no places", true, &["no places"]),
         ("a template's changes", true, &["v<<rel>>beta"]),
-        ("the history", false, &[]),
         ("an earlier text", true, &["an earlier text"]),
         ("an answer", true, &["All fine."]),
         ("a question", true, &["Which host?"]),
@@ -916,7 +916,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     key(&mut a, KeyCode::Char('5'));
                     typ(&mut a, if name == "a typed line" { "typed here" } else { "" });
                 }
-                "the templates" => act(&mut a, Do::Saved),
+                "the saved prompts" => act(&mut a, Do::Saved),
                 "a filled template" => {
                     from(&mut a, Do::Saved, 0);
                     typ(&mut a, "x");
@@ -926,8 +926,14 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     act(&mut a, Do::Saved);
                     act(&mut a, Do::Rework);
                 }
-                "the history" => act(&mut a, Do::Earlier),
-                "an earlier text" => from(&mut a, Do::Earlier, 0),
+                "an earlier text" => {
+                    // after the two templates, and Esc leads back to it
+                    from(&mut a, Do::Saved, 2);
+                    key(&mut a, KeyCode::Esc);
+                    assert_eq!((&a.view, &a.entry), (&View::Saved, &None), "{at}");
+                    key(&mut a, KeyCode::Enter);
+                    assert!(a.entry.is_some(), "{at}: {:?}", a.view);
+                }
                 "an answer" => asked(&mut a),
                 _ => {
                     key(&mut a, KeyCode::Enter);
@@ -984,7 +990,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 continue;
             }
             let shown = match &a.view {
-                View::History | View::Saved | View::Error { .. } => View::Compose,
+                View::Saved | View::Error { .. } => View::Compose,
                 View::Reuse { sel, .. } => View::Reuse {
                     sel: *sel,
                     scroll: Some(0),
@@ -1015,7 +1021,11 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             }
             if name == "an earlier text" {
                 key(&mut b, KeyCode::Esc);
-                assert_eq!(b.view, View::History, "{at}");
+                assert_eq!(
+                    (&b.view, &b.entry),
+                    (&View::Saved, &None),
+                    "{at}: a template opened next is no text of it"
+                );
             }
         }
     }
@@ -1357,7 +1367,9 @@ fn a_template_is_for_every_project_or_for_one() {
     let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
-    let first = p.saved.as_ref().unwrap().selected().unwrap();
+    let Some(Item::Template(first)) = p.saved.as_ref().unwrap().selected() else {
+        panic!("no template is picked")
+    };
     assert_eq!(first.form.as_ref().unwrap().about, "edited");
     // a list that opened before git answered takes the project's in once it has
     let mut p = pane(&lane);
@@ -1385,11 +1397,10 @@ fn a_template_is_for_every_project_or_for_one() {
     }
 }
 
-/// #3029: a prompt written in one project shows under see all in another, with its project and its
-/// window, and the filter finds it by the window. An entry from before the window was kept still
-/// lists, with its project alone, and opens.
+/// #3029: a prompt written in one project is in the list in another, with its project, and the search
+/// finds it by its window. An entry from before the window was kept still lists, and opens.
 #[test]
-fn a_prompt_of_another_project_shows_its_window_under_see_all() {
+fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
     let d = dir("window");
     std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut a = app("bash");
@@ -1406,23 +1417,24 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
+    b.templates = Some(d.join("templates"));
+    act(&mut b, Do::Saved);
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
-    act(&mut b, Do::Earlier);
-    let own = screen(&b, 120);
-    assert!(own.contains("see all") && !own.contains("the new one"), "{own}");
-    ctrl(&mut b, 'e');
-    assert!(screen(&b, 120).contains("this project"));
     for w in [120, 44] {
         let all = screen(&b, w);
-        assert!(row(&all, "the new one").contains("proj · work"), "{all}");
-        let old = row(&all, "the old one");
-        assert!(old.contains("proj") && !old.contains("proj ·"), "{all}");
+        assert!(
+            row(&all, "the new one").contains("proj") && row(&all, "the old one").contains("proj"),
+            "{all}"
+        );
     }
+    // only the entry that kept its window is found by it, and "What you asked" names both
     typ(&mut b, "work");
-    key(&mut b, KeyCode::Tab);
+    let found = screen(&b, 120);
+    assert!(found.contains("the new one") && !found.contains("the old one"), "{found}");
+    act(&mut b, Do::Asked);
     let whole = screen(&b, 120);
-    assert!(whole.contains("proj · work · ") && whole.contains("the new one"), "{whole}");
-    key(&mut b, KeyCode::Tab);
+    assert!(whole.contains("proj, work, ") && whole.contains("the new one"), "{whole}");
+    key(&mut b, KeyCode::Esc);
     ctrl(&mut b, 'u');
     key(&mut b, KeyCode::Down);
     key(&mut b, KeyCode::Enter);
@@ -1431,4 +1443,7 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
         "{:?}",
         b.view
     );
+    // its way back is the list
+    key(&mut b, KeyCode::Esc);
+    assert_eq!(b.view, View::Saved);
 }
