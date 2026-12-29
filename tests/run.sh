@@ -2530,6 +2530,7 @@ case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
     display-message) for a; do :; done
+        [ "\$a" != '#{client_width} #{client_height}' ] || { echo '106 50'; exit 0; }
         printf '%s\\n' "\$a" >> $(printf %q "$UDD/msgs") ;;
 esac
 exec $(printf %q "$TMUX_REAL") -L $(printf %q "$UD") "\$@"
@@ -6001,7 +6002,9 @@ cat > "$GD/bin/tmux" <<SHIMEOF
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
-    display-message) for a; do :; done; printf '%s\\n' "\$a" >> "$GD/msgs" ;;
+    display-message) for a; do :; done
+        [ "\$a" != '#{client_width} #{client_height}' ] || { echo '106 50'; exit 0; }
+        printf '%s\\n' "\$a" >> "$GD/msgs" ;;
 esac
 exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF
