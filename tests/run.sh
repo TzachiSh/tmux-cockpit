@@ -3402,6 +3402,7 @@ is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c
    "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
+sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
     bad "jump ends the loop" "the window closes" \
