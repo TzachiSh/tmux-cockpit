@@ -122,7 +122,7 @@ file and the answer to a private temp file for the paste.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
-- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc` or `q`
+- `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
@@ -131,7 +131,7 @@ file and the answer to a private temp file for the paste.
   call goes on. To close it, `^C` or `Esc` in the box. The words in the
   box, also when Claude has written from them, and the text, the answer or the question on screen [come back](#what-a-closed-panel-keeps)
   at the next `prefix + f` on that pane.
-- Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
+- Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` still acts as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
@@ -1179,12 +1179,12 @@ which closes the panel. Back to pc is always allowed. A panel that
 starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
 card like any other start, and `esc` closes it from the box. Below the floor the
 panel draws one card,
-`make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
-they do on the view under the card (Compose closes and keeps its draft).
+`make the window larger or rotate` and `esc goes back`. `esc` does what
+it does on the view under the card (Compose closes and keeps its draft).
 No question can be read there, so none is asked or answered: on an Answer and a
 changed template the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
-keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
+keeps what was typed (#2900) and an Answer. Any other key and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 The panel draws a line above and below its text and no bars beside it: tmux draws the pane's
