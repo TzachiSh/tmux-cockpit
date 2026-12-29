@@ -27,7 +27,7 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | `prefix R` | reload every config file tmux loaded. |
 
 `M` and `R` are the two Shift keys left: both are rare, and both have a
-Shift-free path: the `Move window...` and `Reload config` rows of `prefix a`.
+Shift-free path: the `Move window to a session…` and `Reload config` rows of `prefix a`.
 
 ## The menu, `prefix a`
 
@@ -46,7 +46,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | New window | `c` |
 | Split right | `\` |
 | Split down | `-` |
-| Move window to a session... | `M` |
+| Move window to a session… | `M` |
 | Rename window | `,` |
 | Name this pane (its `@cockpit_role`, found by `cockpit-tui pane <name>`) | `n` |
 | Kill pane… (Close window… on a single pane), with a confirm | `x` |
@@ -58,7 +58,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Detach | `d` |
 | Settings… (every setting, its value, its default and where the value comes from) | `s` |
 | Reload config | `R` |
-| Kill session, with a confirm | `Q` |
+| Kill session…, with a confirm | `Q` |
 
 The rows for plugin keys press the key they name, so rebinding a key moves its
 row and `off` drops it. `Accounts…` and `Settings…`
