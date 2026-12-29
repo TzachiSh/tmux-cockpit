@@ -219,9 +219,9 @@ keep_work() {
         read -r what < "$f.words"
         dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
     fi
-    # the panel closed before act() took the text: read where it is
-    if [ -n "${f:-}" ] && [ -s "$f" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
-        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k
+    # the panel closed before act() took the text: read where it is. What went before is another text.
+    if [ -n "${f:-}" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
+        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k sent_ok='' pasted=''
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1)) draft_k=$unsent_k

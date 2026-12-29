@@ -62,13 +62,11 @@ pub fn strip_escapes(s: &str) -> String {
     out
 }
 
-/// `<path>.text` first, then the action line, so the wrapper never reads a
-/// line whose text is not there yet. Both are created fresh, never followed.
-/// `<path>.cmd` is the command the pane ran when it was captured, for the
+/// The action line, after `<path>.text`, so the wrapper never reads a line whose text is not there
+/// yet. Both are created fresh, never followed. `<path>.cmd` is the command the pane ran when it was captured, for the
 /// wrapper to check it still runs before the paste lands. `stay` asks it to open the panel again on
 /// `<path>.back` once the text is in the pane.
 pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) -> std::io::Result<()> {
-    fresh(Path::new(&format!("{}.text", path.display())), &sanitize(&a.text))?;
     fresh(
         Path::new(&format!("{}.cmd", path.display())),
         &format!("{}\n", sanitize(cmd).replace('\n', " ")),
@@ -77,15 +75,18 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) 
 }
 
 /// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
-/// not take along ([`left`]). An error leaves none of it, so the panel can go on and try again.
+/// not take along ([`left`]). The text comes before that: there a step is marked, and a panel killed before the
+/// action line leaves the text for a tmux buffer. An error leaves none of it, so the panel can go on and try again.
 pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
     let mut made = vec!["", ".text", ".cmd", ".basket", ".back"];
-    if let Some(h) = left(a) {
+    fresh(Path::new(&format!("{}.text", f.display())), &sanitize(&act.text))?;
+    let kept = left(a).map_or(Ok(()), |h| {
         Keep::new(a, h, f.into()).write()?;
         made.extend([".draft", ".words", ".keep"]);
-    }
-    let done = {
+        Ok(())
+    });
+    let done = kept.and_then(|()| {
         // each of these is only a way back: the action goes without it
         let said = |what: &str, r: std::io::Result<()>| {
             if let Err(e) = r {
@@ -103,7 +104,7 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
             None => crate::out::err_line("cockpit-tui: the panel could not come back"),
         }
         write_action(f, &a.pane, &a.cap.cmd, act, matches!(a.view, View::Steps { .. }))
-    };
+    });
     match done {
         // from here on a hangup writes none of it again
         Ok(()) => keep_set(None),
