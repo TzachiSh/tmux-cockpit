@@ -1,6 +1,6 @@
 //! Which model answers: a small rule table. Write takes sonnet: on the #410
 //! eval it asked when due 33/33 to haiku's 30/33 at about the same latency (#414).
-use super::envelope::{Flow, OutType};
+use super::envelope::Flow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
