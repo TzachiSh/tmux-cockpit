@@ -91,7 +91,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
 | `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns. | on, off or auto | at once |
-| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. | unicode, ascii or nerd | at once on the bar and the borders, and on a screen when it opens again |
+| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once on the bar and the borders, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
 ### Popups and files
@@ -122,8 +122,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
 | `@cockpit_pool` | unset | **Accounts to switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
-| `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
-| `@cockpit_warn_7d` | `3` | **Warn at, week.** The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
+| `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
+| `@cockpit_warn_7d` | `3` | **Warn at, week.** The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
 
 ### Saved layouts
 
@@ -154,6 +154,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_used` | `on` | **Hook: skills.** Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
@@ -207,7 +208,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_bg_poll` | `10` | the seconds between two looks at background agents, or `off`. After `off`, a number set on the settings screen or with `cockpit-tui settings set` counts at once. One set with a plain `tmux set -g` counts once a window opens or a pane closes. A reload starts the check too, but it brings back an `off` that was saved on the screen |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/`: `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none ([Hook trace](#hook-trace)) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate` or `writes`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate`, `writes` or `used`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
@@ -479,7 +480,7 @@ span and is counted on stderr. A session of all zeros is refused, as OTLP has no
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are six: `subagent-log`,
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are seven: `subagent-log`,
 which writes the subagent log (docs/reference/states.md, "Subagent event log"), `session`, which
 keeps a pane's session id, folder and transcript as its options (#2112, docs/reference/states.md,
 "Session identity"), `wake`, which wakes the board's poller when a session starts, takes a prompt or
@@ -488,8 +489,9 @@ which lifts a finished lead to running when a teammate idles and writes running 
 subagent's start or a tool call's start or end (#2112, docs/reference/states.md, "Deliberately
 unwired" and "Hooks"), `review-gate`, which ends a turn on a /goal concession or at the rewake cap,
 hands over a queued review, and flags a finished turn's unreviewed diff with the ◆ (#52, #2112,
-docs/review.md, "Review the agent's changes"), and `writes`, which lists the file a file tool wrote
-in its session's list (#1658, the same section).
+docs/review.md, "Review the agent's changes"), `writes`, which lists the file a file tool wrote
+in its session's list (#1658, the same section), and `used`, which notes the skills and MCP servers a
+session used (#3238, docs/reference/states.md, "Context fill and usage: the statusLine").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
@@ -501,7 +503,7 @@ in its session's list (#1658, the same section).
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,
   and observed it makes no drain call either. `writes` off lists no file, so a file it
-  wrote is in no list and flags every pane on its tree with the ◆. With `@cockpit_trace` `on`, each call's line names
+  wrote is in no list and flags every pane on its tree with the ◆. `used` off keeps the toolbar's numbers as they are. With `@cockpit_trace` `on`, each call's line names
   the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
