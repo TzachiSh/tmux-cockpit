@@ -668,7 +668,7 @@ impl Reuse {
             return Err(format!("it holds {}, and these screens can't keep a secret", found.join(", ")));
         }
         let plan = Plan::saved(&f);
-        let mut r = Self::new("", here, View::Templates, false).of(&f);
+        let mut r = Self::new("", here, View::Saved, false).of(&f);
         (r.text, r.asking) = (plan.text.clone(), false);
         (r.done, r.from) = (Some((None, plan)), Some((id.clone(), file)));
         Ok(r)

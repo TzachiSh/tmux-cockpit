@@ -53,7 +53,7 @@ file and the answer to a private temp file for the paste.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
-  - "Templates" lists your [saved prompts with places](#templates) and says how many there are, once they are counted.
+  - "Saved prompts" lists your [templates](#templates), prompts with places, and says how many there are, once they are counted.
   - "Earlier prompts" is [the history](#the-history-of-written-prompts) of what the panel wrote.
   - "Ask about this screen" is Explain.
 - **Explain**: what the pane is doing, what should happen next, or your
@@ -318,36 +318,39 @@ is still in it.
 
 A template is a prompt with named places, for the values that differ between
 projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
-pick them yourself, with no model. `^E` on a saved one [changes it](#changing-a-saved-template).
+pick them yourself, with no model. "Change" on a saved one [changes it](#changing-a-saved-template).
 
 A project is what it is in the [History](#the-history-of-written-prompts). When it is not known,
 because git has not answered yet, failed or was too slow, or the pane may run on another machine,
 a template can't be saved for it alone, and the panel says why.
 
-**"Templates" under the box** lists the templates of the project the pane is in, then
-those for every project, each part by name. A row starts with its mark, `project` or
-`global`, and has what the template is for and its number of places. Letters filter by
-a template's name and any text of it, not by its mark. When the project is not known, only the global
-ones are listed and the panel says so. When git answers after the list opened, the
-project's join it.
+**"Saved prompts" under the box** lists the templates of the project the pane is in, then
+those for every project, each part by name. A row has the name, how many places it has, whom it is for
+and what it is about. In a narrow window it keeps the first columns that fit. When the project is
+not known, only those for every project are listed and the list says why. When git answers after the
+list opened, the project's join it. The words in the box stay while you look.
 
-A project's template and a global one may have the same name. Both are listed, and each
-key acts on the row you chose, never on the other one.
+A project's template and one for every project may have the same name. Both are listed, and each
+button acts on the row you chose, never on the other one.
 
-- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
-  [opens on its text](#a-template-with-no-places).
-- `Tab` reads it whole: the text, then each place's question and default.
-- `^E` [changes it](#changing-a-saved-template).
-- `^X` asks, and a second `^X` deletes the template. One that changed since it was
-  listed is kept, and the list is read again.
+- Letters go in "Find" and leave the templates that hold them in their name or any text. A pasted line goes
+  in "Find" too and presses nothing.
+- `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for that row.
+  `Tab` lights the next one, and `Enter` does the lit one.
+- "Fill it in" opens [its questions](#filling-in-a-template) for the pane the panel is on. One with no
+  places [opens on its text](#a-template-with-no-places), with "Open it".
+- "Change" opens [its places](#changing-a-saved-template).
+- "Delete" asks, with "No, go back" lit, and shows the text under the question. `↑` `↓` and `PgUp` `PgDn`
+  scroll it. One that changed since it was listed is
+  kept, and the list is read again.
 - A file that cannot be read is listed as `cannot be read` and says why: broken
-  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
-  it too, but never a link, a folder, a file over the size limit, one that is not
+  JSON, a field the panel does not know, or more than 100 places. It has "Delete" alone, which shows
+  what the file holds, and the line under the button names the file. "Delete" can delete it, but never a link, a folder, a file over the size limit, one that is not
   UTF-8 text or one you may not read.
 
 ### Changing a saved template
 
-`^E` opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
+"Change" opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
 called. It shows the text and each place, with what the place starts with.
 
 - "Correct it" opens the picked place: its name, its question and what it starts with.
