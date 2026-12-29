@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
+use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, account_here, clean_option_of, runs_out, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -14,6 +14,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// The least columns a model's name that has no room whole is cut to. With less it is left out.
 const NAME_W: usize = 24;
+/// The same for the account's name.
+const ACCOUNT_W: usize = 8;
 /// A bar's cells, and those of one in a line that has no room for all its parts.
 const BAR: [usize; 2] = [10, 6];
 
@@ -179,21 +181,37 @@ fn next(w: Window, kind: (u64, u64), now: u64) -> Option<String> {
 pub struct Look {
     th: Theme,
     lines: Lines,
+    /// The account the pane bills, with more than one.
+    account: Option<String>,
+    /// Whether the account mod bills the pane to another account than its login (#1817). Nobody knows
+    /// whose limits the payload has then, so the line shows none.
+    billed: bool,
 }
 
 impl Look {
     /// The roles the line draws in.
     const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
 
+    /// The options [`Look::from_said`] reads, in its order.
+    const OPTIONS: [&str; 7] = [
+        "@cockpit_icons",
+        "@cockpit_warn_5h",
+        "@cockpit_warn_7d",
+        "@cockpit_cfg",
+        "@cockpit_cfg_unseen",
+        "@cockpit_bill",
+        "@cockpit_pool",
+    ];
+
     /// The tmux format of what [`Look::from_said`] reads.
     fn ask() -> String {
-        let [icons, five, week] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"].map(clean_option_of);
-        format!("{icons}{US}{five}{US}{week}{US}{}", Theme::ask(&Self::ROLES))
+        let of = Self::OPTIONS.map(|o| clean_option_of(o) + "\u{1f}").concat();
+        format!("{of}{}", Theme::ask(&Self::ROLES))
     }
 
     /// The look, and the rest of `said` after its fields.
     fn from_said(said: &str) -> Option<(Self, &str)> {
-        let [icons, five, week, theme, rest] = said.splitn(5, US).collect::<Vec<_>>()[..] else {
+        let [icons, five, week, cfg, unseen, bill, pool, theme, rest] = said.splitn(9, US).collect::<Vec<_>>()[..] else {
             return None;
         };
         let look = Look {
@@ -206,6 +224,8 @@ impl Look {
                 five: warn_line(five, WARN_AT.0).ok(),
                 week: warn_line(week, WARN_AT.1).ok(),
             },
+            account: account_here(cfg, unseen, bill, pool),
+            billed: !bill.is_empty(),
         };
         Some((look, rest))
     }
@@ -222,6 +242,8 @@ impl Look {
                 five: Some(WARN_AT.0),
                 week: Some(WARN_AT.1),
             },
+            account: None,
+            billed: false,
         }
     }
 }
@@ -294,7 +316,7 @@ impl Seen {
             let low = u32::from(pct) >= CONTEXT_FROM;
             put([0, 0, 7], "context", pct, low.then(|| (th.error, "/compact soon".into())));
         }
-        let open = Allowance::parse(&self.rl, self.now, look.lines);
+        let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| !look.billed);
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
         for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
             let Some(w) = w else { continue };
@@ -304,22 +326,25 @@ impl Seen {
         parts
     }
 
-    /// The line in `w` columns: [`Seen::parts`], then the model and its thinking level. Where not all fits, the bars are short
+    /// The line in `w` columns: [`Seen::parts`], then the model, its thinking level and the account. Where not all fits, the bars are short
     /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The first part stays at any width. A worker's
     /// marker `mark` is the first `·`, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
         // the marker may lead, with its space
         let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
-        let model = |name: String| Part {
-            rank: 8,
-            gap: " · ",
-            text: vec![(name, Color::Reset)],
+        let grey = |rank: u8, gap: &'static str, text: String| Part {
+            rank,
+            gap,
+            text: vec![(text, Color::Reset)],
         };
         let free = |p: &[Part]| w.saturating_sub(width(p) + if p.is_empty() { 0 } else { 3 });
         let mut parts = self.parts(BAR[0], look);
+        let account = look.account.as_deref().unwrap_or_default();
+        // the columns of each with its gap, none for one that is not there
         let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
-        if self.model.width() + level > free(&parts) {
+        let named = if account.is_empty() { 0 } else { 3 + account.width() };
+        if self.model.width() + level + named > free(&parts) {
             parts = self.parts(BAR[1], look);
         }
         let mut kept = true;
@@ -330,10 +355,15 @@ impl Seen {
         }
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(model(look.th.g.trunc_middle(&self.model, left)));
-            if level > 0 && self.model.width() + level <= left {
-                let text = vec![(self.effort.clone(), Color::Reset)];
-                parts.push(Part { rank: 9, gap: " ", text });
+            parts.push(grey(8, " · ", look.th.g.trunc_middle(&self.model, left)));
+            // the account comes before the level, which stands between it and the model
+            let left = left.saturating_sub(self.model.width());
+            if level > 0 && level + named <= left {
+                parts.push(grey(10, " ", self.effort.clone()));
+            }
+            if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
+                let room = w.saturating_sub(width(&parts) + 3);
+                parts.push(grey(9, " · ", look.th.g.trunc_middle(account, room)));
             }
         }
         let mut line = String::new();
@@ -487,6 +517,20 @@ mod tests {
         assert_eq!(pace(55, 45), format!("context █████░░░░░ · {fast} · Fable 5.2 high\n"));
         let calm = "context █████░░░░░ · 5h █████░░░░░ · 7d ████░░░░░░ · Fable 5.2 high\n";
         assert_eq!(pace(54, 43), calm);
+        // the account, and no limit where nobody knows whose it is
+        let on = |cols: &str, billed: bool| {
+            let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
+            let look = Look {
+                account: Some("work-billing".into()),
+                billed,
+                ..Look::shipped()
+            };
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), &look, None)
+        };
+        let end = "Fable 5.2 high · work-billing\n";
+        assert_eq!(on("106", false), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
+        assert_eq!(on("106", true), format!("context █████░░░░░ · {end}"));
+        assert_eq!(on("56", false), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
         // the red of a used up limit is the nearest of the 256, not Claude Code's pink
         assert_eq!(near(Theme::fixed().needs), Some(203));
     }

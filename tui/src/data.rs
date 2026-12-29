@@ -3221,6 +3221,19 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
     listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
+/// #3238: the account the claude of a pane bills, for that claude's own status line, which needs no
+/// test of whether it runs: [`account_of`]'s rule, off the pane's `@cockpit_cfg`,
+/// `@cockpit_cfg_unseen` and `@cockpit_bill`. `None` with one account, as on a tile, and where the
+/// hooks saw no dir. `pool` is `@cockpit_pool`'s value.
+pub(crate) fn account_here(cfg: &str, unseen: &str, bill: &str, pool: &str) -> Option<String> {
+    let listed = accounts::read_with(&|| Ok(pool.to_string())).ok()?.accounts;
+    if listed.len() < 2 {
+        return None;
+    }
+    let login = accounts::name_of(&listed, cfg, cfg_unseen(unseen))?;
+    billed(login, bill, &listed).filter(|n| n != accounts::UNSEEN)
+}
+
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (Field::CfgUnseen), says they saw no config dir,
 /// so the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a
 /// control character (crate::panestate's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and

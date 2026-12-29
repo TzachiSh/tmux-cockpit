@@ -209,7 +209,9 @@ pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, an
 share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_out` in `tui/src/data.rs`): 15 points or more over the
 share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The board and the
 accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
-After the model comes the thinking level, `effort.level`, when it is not `medium`. A limit used up is in `@thm_needs`. On a narrow pane a low
+After the model comes the thinking level, `effort.level`, when it is not `medium`,
+and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). On a narrow pane the
+level goes first, then the account, then the model. A pane the account mod bills to another account (#1817) shows that name and no limit. A limit used up is in `@thm_needs`. On a narrow pane a low
 limit stays longer than one that is not. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
 them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
 less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux
