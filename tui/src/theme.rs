@@ -1,7 +1,7 @@
 //! The colour roles and the glyph tier, read once at startup. tmux downgrades
 //! colour per attached client, so there is no 16 tier and no terminal query:
 //! in a popup tmux answers neither OSC 11 nor DSR 996 (#240).
-use crate::data::{State, log, tmux_said};
+use crate::data::{State, clean_option_of, log, tmux_said};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 use unicode_width::UnicodeWidthStr;
@@ -57,12 +57,6 @@ fn light_set(opts: &str) -> bool {
         Some("dark" | "terminal") => false,
         _ => line("client_theme=") == Some("light"),
     }
-}
-
-/// The tmux format of option `name` with a space for each character that is not printable ASCII, so no
-/// value ends the line or the field it is asked for in.
-pub fn plain(name: &str) -> String {
-    format!("#{{s/[^ -~]/ /:{name}}}")
 }
 
 fn no_colour() -> bool {
@@ -142,7 +136,7 @@ impl Theme {
     /// The tmux format of the lines [`Theme::from_said`] reads for the roles `opts`, for a caller that
     /// has a tmux call of its own.
     pub fn ask(opts: &[&str]) -> String {
-        let role = |o: &&str| format!("\n{o} {}\n{o}_light {}", plain(o), plain(&format!("{o}_light")));
+        let role = |o: &&str| format!("\n{o} {}\n{o}_light {}", clean_option_of(o), clean_option_of(&format!("{o}_light")));
         let roles: String = opts.iter().map(role).collect();
         format!("theme #{{theme}}\nclient_theme=#{{client_theme}}{roles}")
     }
