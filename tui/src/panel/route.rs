@@ -57,7 +57,6 @@ fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {
 
 fn rule(flow: &Flow) -> (&'static str, &'static str) {
     match flow {
-        Flow::Write { out: OutType::Steps, .. } => ("sonnet", "several commands you will run - needs precision"),
         Flow::Write { .. } => ("sonnet", "asks and writes better"),
         Flow::Fix { .. } => ("haiku", "quick spelling fix"),
         Flow::Explain => ("haiku", "quick screen explanation"),
