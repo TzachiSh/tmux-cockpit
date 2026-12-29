@@ -246,7 +246,7 @@ popup_client_size() {         # <client width> <client height>
 # line, so it moves and colours nothing. No fold: it counts bytes, and cuts a Hebrew letter in two.
 # What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
 esc_close() {                 # [text]
-    local k rest line word out cols='' col=0
+    local k rest line word out cols='' col=0 down=''
     if [ -n "${1:-}" ]; then
         read -r _ cols < <(stty size 2>/dev/null)
         [ "${cols:-0}" -gt 0 ] || cols=80
@@ -274,7 +274,12 @@ esc_close() {                 # [text]
         [ "$k" = $'\033' ] || continue
         rest=''
         IFS= read -rs -d '' -n 99 -t 0.05 rest
-        case $rest in ''|'[<0;'*M*) break ;; esac
+        # a click closes when its button is up again, as wait_up in tui/src/backend.rs has it
+        case $rest in
+            ''|'[<0;'*M*m*) break ;;
+            '[<0;'*M*) down=1 ;;
+            '[<0;'*m*) [ -z "$down" ] || break ;;
+        esac
     done
     printf '\033[?1006l\033[?1000l'
 }
