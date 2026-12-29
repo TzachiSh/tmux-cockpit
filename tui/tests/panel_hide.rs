@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 8 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -142,7 +142,7 @@ fn draft_left(a: &App, draft: &str) {
     let k = left(a).expect("a draft is left").keep("x".into());
     assert_eq!(k.text, draft);
     let d = dir("left");
-    let p = put(&d, &format!("cockpit-panel-state 8\n{}\n", k.body.unwrap()));
+    let p = put(&d, &format!("cockpit-panel-state 9\n{}\n", k.body.unwrap()));
     let mut b = app(&a.cap.cmd);
     b.unhide_in(read_hidden(&p, "%3", 5).unwrap(), None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -227,19 +227,19 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
-    // a digit on a question and r on an error start a call too, so one still held is not taken
-    let mut held_then_new = |reply: Result<String, Fail>, k: char, at: u64| {
+    // a digit on a question starts a call too, and Enter does on an error, so one still held is not taken
+    let mut held_then_new = |reply: Result<String, Fail>, k: KeyCode, at: u64| {
         a.frame(at);
         a.reply(reply);
         a.frame(at + 10);
         let shown = a.view.clone();
         for held in [at + 20, at + 700, at + 1400] {
             a.wait.no_input(held - 1, false);
-            a.key_at(KeyEvent::from(KeyCode::Char(k)), held, Came::Alone);
-            assert_eq!(a.view, shown, "a held {k} starts no call");
+            a.key_at(KeyEvent::from(k), held, Came::Alone);
+            assert_eq!(a.view, shown, "a held {k:?} starts no call");
         }
         // nor does a paste that comes with no marks, and a note says why
-        for (pasted, now) in [(KeyCode::Enter, at + 2200), (KeyCode::Char(k), at + 3000)] {
+        for (pasted, now) in [(KeyCode::Enter, at + 2200), (k, at + 3000)] {
             a.wait.no_input(now, false);
             a.key_at(KeyEvent::from(KeyCode::Down), now + 1, Came::Alone);
             a.key_at(KeyEvent::from(pasted), now + 1, Came::After);
@@ -247,11 +247,15 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
             assert!(note(&a).unwrap().contains("they did nothing"));
         }
         a.wait.no_input(at + 3800, false);
-        a.key_at(KeyEvent::from(KeyCode::Char(k)), at + 3801, Came::Alone);
-        assert_eq!(a.view, View::Busy, "a new {k} does");
+        a.key_at(KeyEvent::from(k), at + 3801, Came::Alone);
+        assert_eq!(a.view, View::Busy, "a new {k:?} does");
     };
-    held_then_new(Ok("<question>Where?</question><option>src</option>".into()), '1', 20_000);
-    held_then_new(Err(Fail::Timeout), 'r', 30_000);
+    held_then_new(
+        Ok("<question>Where?</question><option>src</option>".into()),
+        KeyCode::Char('1'),
+        20_000,
+    );
+    held_then_new(Err(Fail::Timeout), KeyCode::Enter, 30_000);
     a.reply(Ok("<prompt>Find it.</prompt>".into()));
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
     // a pasted Tab moves the light no more than its line's end presses it, and one held down does
@@ -386,7 +390,7 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     // with no model picked the option as it is now counts, for the draft and for a conversation
     a.picked = None;
     key(&mut a, KeyCode::Enter);
-    a.reply(Err(Fail::Timeout));
+    a.reply(Ok("<question>Which ones?</question>".into()));
     let (_d, p) = saved(&a, "option");
     let mut b = app("bash");
     b.model = 3;
@@ -445,7 +449,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -622,7 +626,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 8\n{j}\n");
+                let body = format!("cockpit-panel-state 9\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -675,9 +679,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             };
             match held {
                 "answer" => {
-                    typ(&mut a, "ohost nine");
+                    typ(&mut a, "2host nine");
                     key(&mut a, KeyCode::Enter);
-                    typ(&mut a, "o");
+                    typ(&mut a, "1");
                 }
                 "change" => act(&mut a, Do::Change),
                 "answer after a change" => {
@@ -685,7 +689,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     typ(&mut a, "fix it for all");
                     key(&mut a, KeyCode::Enter);
                     a.reply(Ok("<question>Which host?</question>".into()));
-                    typ(&mut a, "o");
+                    typ(&mut a, "1");
                 }
                 _ => {
                     act(&mut a, Do::Ask);
@@ -715,7 +719,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -737,8 +741,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     // a round on a written text that asks first: each way out of its question leads to where the
     // round began, the box with its words or the text, and none to the draft
     for round in [Do::Change, Do::Again] {
-        for (way, hidden) in [(KeyCode::Esc, false), (KeyCode::Backspace, false), (KeyCode::Esc, true)] {
-            let at = format!("{round:?}, {way:?}, hidden {hidden}");
+        for hidden in [false, true] {
+            let at = format!("{round:?}, hidden {hidden}");
             let mut a = replied("fix the deploy", "<question>Which host?</question><option>a</option>");
             key(&mut a, KeyCode::Char('1'));
             a.reply(Ok(made.into()));
@@ -756,7 +760,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 a = app("bash");
                 a.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             }
-            key(&mut a, way);
+            key(&mut a, KeyCode::Esc);
             if round == Do::Change {
                 assert!(
                     matches!(&a.view, View::Input { kind: InputKind::Change, text, .. } if text == "my own words"),
@@ -805,7 +809,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 8\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 9\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();

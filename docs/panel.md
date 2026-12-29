@@ -59,14 +59,27 @@ file and the answer to a private temp file for the paste.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
-- Claude may ask up to 3 multiple-choice questions first (6 for Explain):
-  `1`-`4` picks, `o` types your own answer, `g` tells it to guess. A write
+- **While Claude works** the screen shows your words, how long it has taken and when it stops
+  by itself, and what was sent. Its one button is Cancel. It is not lit, so an `Enter` ends
+  no call: `Tab` lights it, and `Esc` cancels at once.
+- Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
+  row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
+  else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
+  row, and a digit its own row at once. The line under the rows says what the lit one does
+  and costs, so a digit of a row that pays only lights it while that line says another
+  cost, and the second press answers. "You decide" is also for the questions of a batch
+  still to come, and its row says so. In tablet mode the first tap on a row that pays only lights it. A write
   asks rather than guesses what only you know, with 2 options a question, and
-  may ask up to 3 independent questions at once: you answer them one by one
-  (`question 1 of 2`), and they go back together. A
+  may ask up to 3 independent questions at once: you answer them one by one, and they go
+  back together. A
   write that still asks with no questions left is told once to write it
   anyway, leaving that point to Claude Code's options or a placeholder. The
   error shows only if it asks again.
+- **A call with no answer** says why and shows your words. "Try again" makes the same call
+  once more. "Change my words" goes back to the box, and `Esc` does the same. After a
+  question it is "Back to the question". The lit one is what is likely to help: other
+  words after a call that stopped at its budget or still asked, else the same ones again.
+  Where no call can help, as with a wrong setting, "Go back" is the only button.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
@@ -77,8 +90,8 @@ file and the answer to a private temp file for the paste.
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
-  The same goes for the keys that start a call by themselves: a digit or `g` on a
-  question, a digit on Explain's questions, and `r` on an error.
+  The same goes for the keys that start a call by themselves: a digit on a question or on
+  Explain's questions.
   That holds for a screen a letter or a digit opened too. Text typed into a box ends
   the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
@@ -291,7 +304,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
 | `out` | the kind a write was asked for: `auto`, `prompt`, `command` or `text`, and in older entries also `steps`, `format` or `hint`. `null` for the others |
 | `request` | what you typed, the Explain question you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
-| `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
+| `answers` | each question the panel or the template asked, with your answer. After "You decide" that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
@@ -628,9 +641,9 @@ folder, then writing`.
   a quick one or typed words, does not count. It reads the folder wherever a write
   could, and runs `Profile::TEXT` at every effort wherever a write is
   refused: an ssh-like pane, one tmux gives no folder, or a folder
-  `read_dir_ok` refuses. While it reads, Busy says `reading the folder`, as the
+  `read_dir_ok` refuses. While it reads, Busy says `Reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
-  offers only `r`. Only the effort moves its caps: `@cockpit_panel_timeout` does
+  names no setting. Only the effort moves its caps: `@cockpit_panel_timeout` does
   not raise them, and Explain has no toggle.
 - **The folder is the repo.** It is the git toplevel of the pane's folder
   (`capture::toplevel`: `rev-parse --show-toplevel` under gitsafe's flags, in
@@ -780,27 +793,25 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   question. One question stays `Reply::Question`, parsed exactly as before. A
   reply with more than `parse::MAX_BATCH` (3) keeps the first 3: the prompt
   orders them most important first, so the first are the ones worth asking.
-- **The screen.** A batch shows `question k of N` above the question, and
-  `R of at most 3 questions asked` below it. Each question takes the same keys
-  as a lone one: a digit or Enter picks, `o` types your own answer. An answer
+- **The screen.** The title counts the questions, `Claude asks ── 2 of at most 3
+  questions`, those of a batch one by one. Each takes the same keys as a lone one. An answer
   before the last shows the next question at once, with no call. After the
   last, every answer goes back in one call, as turns in order: question 1,
   answer 1, question 2, answer 2.
 - **The cost.** A line under the answers, which stays when they scroll, says what one pays:
   nothing before a batch's last question, one call, or two on the last question a write may
-  ask and after `g`, as the panel asks once more by itself when Claude still asks.
+  ask and for "You decide", as the panel asks once more by itself when Claude still asks.
 - **The budget.** A batch takes one question each from `<questions_left>`
   when it arrives: two questions leave 1 of 3. A batch larger than the
   questions left keeps its first ones, so `rounds` never passes `max`. With
   none left a batch is its first question, and the write is told once to
   write it, as a lone question is.
-- **Back and esc.** `⌫` and `←` go back one question: within a batch to the
-  one before, its answer dropped, and from the first question of a later round to
-  the last question of the batch before it. `esc` leaves the whole flow, as on
-  any question: the batch's answers go with the run, and the draft is kept.
-- **Best guess.** `g` answers the question on screen and every one after it in
+- **Esc** goes back one question: within a batch to the one before, its answer dropped, and
+  from the first question of a later round to the last question of the batch before it. From
+  the first of all it goes to where the write began, and the draft is kept.
+- **You decide** answers the question on screen and every one after it in
   the batch with the best-guess line, in the one call. A cancelled call comes
-  back on the question `g` was pressed on, with the questions after it still to
+  back on the question it was chosen on, with the questions after it still to
   answer and the rounds given back.
 - **Closing** keeps the batch: each shown question's place in it, and the
   questions still to come (`ahead`). A state file from before batches has no
@@ -1095,7 +1106,7 @@ Explain shows it (`panel::look`):
   input and has the model cite an item by its sha or #N, never adding one.
   The secrets the collector hid in what the part carries (the kept items and
   the folder names the line shows, not the commit past the cap or the names
-  past six) count in Busy's `sent:` line as `N in what changed`.
+  past six) count in Busy's `Sent:` line as `N in what changed`.
 - **Answer first.** The first answer of an Explain whose list is not yet seen
   opens at its top. A list that lands after the answer, which only a call past
   the limit allows, is drawn there when it lands: the panel's loop wakes every
@@ -1184,8 +1195,7 @@ One paid call.
   `N-M of T` shows what is cut, and `PgUp` reads the question from its start.
   When that moved the selection off the screen or cut it off, the first `Enter` only shows it
   again, and the next one answers it; `PgDn` back to the bottom, or a resize that fits the whole
-  question, drops the scroll. A
-  question with no options shows no digit hint.
+  question, drops the scroll.
 - **Tiles** drop their description under 50 columns of text and cut it with an
   ellipsis above. A long option or step note wraps under itself.
 - **The top border** gives the title way first, with an ellipsis, then drops the
@@ -1336,7 +1346,7 @@ pane brings it back, for a day.
 - **Kept with the work:** your words, with the cursor at its end, the kind of text, the model
   picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
-  agent, and the model the call went to and why. With no model picked, the option as it is now
+  agent, and the model the call went to. With no model picked, the option as it is now
   replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
@@ -1410,7 +1420,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 8 of the panel's state file: a `cockpit-panel-state 8` line,
+It is version 9 of the panel's state file: a `cockpit-panel-state 9` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
