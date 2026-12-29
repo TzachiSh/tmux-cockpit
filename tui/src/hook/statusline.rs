@@ -284,9 +284,11 @@ impl Seen {
 
     /// The line in `w` columns: [`Seen::parts`], then the model. Where not all fits, the bars are short
     /// and the parts come in by rank until one does not fit. The model is the last, and its name is
-    /// cut in the middle, to [`NAME_W`] columns or more. The first part stays at any width. A worker's
+    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The first part stays at any width. A worker's
     /// marker `mark` is the first `·`, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
+        // the marker may lead, with its space
+        let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
         let model = |name: String| Part {
             rank: 8,
             gap: " · ",
@@ -304,7 +306,7 @@ impl Seen {
             kept = false;
         }
         let left = free(&parts);
-        if kept && (self.model.width() <= left || left >= NAME_W) {
+        if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
             parts.push(model(look.th.g.trunc_middle(&self.model, left)));
         }
         let mut line = String::new();
@@ -431,6 +433,9 @@ mod tests {
             "⚠ context █████░ · 5h ░░░░░░ · 7d █░░░░░\n"
         );
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
+        assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
+        // a worker's marker takes two columns of the room
+        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fabl…5.2\n");
         // a plan can have one limit alone
         let (week, five) = (half.replace("five_hour", "gone"), half.replace("seven_day", "gone"));
         assert_eq!(

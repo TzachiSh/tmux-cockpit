@@ -196,8 +196,8 @@ JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pa
 context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
 ```
 
-Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. A bar is
-empty only at 0% and full only at 100%. A part the payload does not give is left out, as is a limit whose reset is past,
+Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. By
+the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
 cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it, and then parts go from the end. The first stays.
