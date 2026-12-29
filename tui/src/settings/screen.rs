@@ -301,7 +301,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
         now: String::new(),
         line,
         short: String::new(),
-        paid: false,
+        twice: false,
         opens: false,
         row: false,
     }

@@ -3755,11 +3755,9 @@ is "Put in pane puts the answer into the target pane without Enter, though Enter
 
 pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "Put in pane" "$(pn_cap)"
 pn_enter Tab
-until_cap "$PN" "$PNB" '*confirm*'
-pn_enter
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
-is "Send now, after its confirm, sends the answer and presses Enter" "2" \
+is "Send now sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
@@ -3801,7 +3799,7 @@ pn_insert() {                 # Put in pane, then the panel gone
 }
 pn_refuse() {                 # Put in pane on a send the panel refuses: its box closed with ^C, and the log's line
     pn_enter
-    until_cap "$PN" "$PNB" '*not sent*' >/dev/null
+    until_cap "$PN" "$PNB" '*Not sent*' >/dev/null
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
     pn_gone "$PNB"
     grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
@@ -3903,20 +3901,20 @@ is "#2875: a popup torn down while the send is checked keeps the text in a tmux 
     "0|panel says hi" \
     "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
 # #2875: a refused send opens a box over its text. With a shell in front of the claude,
-# the first y only arms the box, and the second sends.
+# the first yes only asks once more, and the second sends.
 pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
     bad "the panel reaches its result view (a shell in front, the box)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
 pn_enter
-until_cap "$PN" "$PNB" '*not sent*y*insert anyway*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
+until_cap "$PN" "$PNB" '*Not sent*Put it in anyway*' >/dev/null
+pn_enter Tab Tab
+until_cap "$PN" "$PNB" '*all the same*Yes, put it in*' >/dev/null
 PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_enter Tab
 pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
-is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
+is "#2875: a shell in front asks twice: the first yes sends nothing, the second sends" "0|1" \
     "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 # #3198: a menu that opened after the panel did gets no text and no Enter. The stand-in is a bash named
@@ -3939,11 +3937,11 @@ cat > "$PND/question" <<'QUESTION'
   ↑/↓ to navigate · enter to select · esc to cancel
 QUESTION
 pn_line='while read -r l; do echo "got: $l"; done'
-pn_menu_send() {              # <claude's script>  Send now, up to its confirm
+pn_menu_send() {              # <claude's script>  the panel with Send now lit
     pn_go "exec $(tq "$PNMN/claude") --norc -c $(tq "$1")" 'say hi' ||
         bad "the panel reaches its result view (a menu)" "Put in pane" "$(pn_cap)"
-    pn_enter Tab
-    until_cap "$PN" "$PNB" '*confirm*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Tab
+    until_cap "$PN" "$PNB" '*and presses Enter*' >/dev/null
 }
 pn_texts() {                  # how often PNA shows the text, and how often it was sent
     printf '%s-%s' "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')" \
@@ -3953,14 +3951,14 @@ pn_menu_send "$pn_line"
 cat "$PND/question" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
 until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
 pn_enter
-until_cap "$PN" "$PNB" '*is on a menu*y*insert anyway*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again inserts it all the same*' >/dev/null
+until_cap "$PN" "$PNB" '*is on a menu*Put it in anyway*' >/dev/null
+pn_enter Tab Tab
+until_cap "$PN" "$PNB" '*all the same*Yes, put it in*' >/dev/null
 PNC=$(pn_texts)
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_enter Tab
 pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
-is "#3198: Send now on a menu that opened since pastes nothing, and y twice then pastes with no Enter" "0-0|1-0" \
+is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
 pn_menu_send "read -rsn1 l; cat $(tq "$PND/menu"); $pn_line"
 pn_enter

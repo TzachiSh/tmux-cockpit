@@ -172,7 +172,7 @@ d=''
 UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
 unsent_k=0 unsent_why=("the work kept for this pane could not be brought back") panel_exit='' textkeep=''
-# #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
+# #2875: the box's text, verb, key, basket and lines, for its send anyway and Copy; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_menu='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
 # copied text's refusal, which the way out says as the text is no longer among the unsent
@@ -463,7 +463,7 @@ act() {
         front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
         refused "${reasons[0]}"
         # y puts the text of a send there all the same, but no Enter goes to a menu
-        [ -z "$menu" ] || [ "$verb" = paste ] || { verb='paste'; reasons+=("y puts it in the pane and presses no Enter"); }
+        [ -z "$menu" ] || [ "$verb" = paste ] || { verb='paste'; }
         box || log "the refused send to $target: no box, so the way out keeps its text"
         return 0
     fi
@@ -550,7 +550,7 @@ refused() {                   # <why> [<log words>]
 }
 # #2875: act's refusal as a box over the view the send came from, when the binary kept that view
 # (.back) and the pane is there to send to. It reads act's locals. The box names what is in front
-# now, then each reason; its first line is the verb and that program, for y's second ask.
+# now, then each reason; its first line is the verb and that program, for the panel's second question.
 box() {
     local l x
     [ -z "$paneless" ] && [ -s "$f.back" ] || return 1
@@ -565,7 +565,7 @@ box() {
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
     # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok), and a menu, on which
-    # y asks twice
+    # a yes asks once more
     kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")

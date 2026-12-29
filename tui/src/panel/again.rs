@@ -13,8 +13,6 @@ pub enum About {
     Draft(KeyCode),
     /// Esc drops Explain's conversation, whose answers were paid calls.
     Discard,
-    /// `y` sends a refused text to a pane with a shell in front (#2875).
-    SendToShell,
     /// `^X` deletes the history's entry whose file has this name (#2921).
     Delete(String),
     /// `^X` deletes this template, whose file held this (#2922).
@@ -38,7 +36,6 @@ impl About {
         match self {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
-            About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
@@ -47,7 +44,7 @@ impl About {
 
     /// Whether a no is all that the key does. Else it also does what it does with no question.
     pub fn spends(&self) -> bool {
-        !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
+        !matches!(self, About::Draft(_) | About::Discard)
     }
 }
 
@@ -100,7 +97,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
-    const NAMES: [&str; 7] = ["draft", "discard", "shell", "delete", "leave", "static", "secret"];
+    const NAMES: [&str; 6] = ["draft", "discard", "delete", "leave", "static", "secret"];
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -146,15 +143,6 @@ mod tests {
                 a.view = View::Answer { scroll: 0 };
                 KeyEvent::from(KeyCode::Esc)
             }
-            "shell" => {
-                a.view = View::Refused {
-                    lines: vec![],
-                    verb: "send",
-                    shell: true,
-                    back: Box::new(result),
-                };
-                KeyEvent::from(KeyCode::Char('y'))
-            }
             "delete" => {
                 std::fs::write(d.join("1000000000001-7.json"), "").unwrap();
                 a.view = View::Compose;
@@ -185,7 +173,6 @@ mod tests {
         match name {
             "draft" => a.view == View::Compose,
             "discard" => a.view == View::Compose,
-            "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
             // a paste goes into the name, so the file saved may have another one
             _ => a.reuse.is_none(),
