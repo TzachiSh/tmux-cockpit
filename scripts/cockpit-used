@@ -18,4 +18,4 @@ if [ $# -ne 2 ] || [ "$1" != -p ]; then
 fi
 tui_glyphs
 tui_glyphs_export
-"$COCKPIT_TUI_BIN" used "$2" || any_key
+"$COCKPIT_TUI_BIN" used "$2" || { tui_ended "the list" "$?"; esc_close "$REPLY"; }
