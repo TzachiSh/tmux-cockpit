@@ -469,13 +469,12 @@ impl Popup {
         }
     }
 
-    pub fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
-        if chrome::small(f, area, th, (MIN_W, MIN_H)) {
-            return;
+    pub fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> chrome::Drawn {
+        if let Some(card) = chrome::small(f, area, th, (MIN_W, MIN_H)) {
+            return card;
         }
         if let Some(top) = self.help {
-            chrome::help(f, area, th, &help_rows(&th.g), top);
-            return;
+            return chrome::help(f, area, th, &help_rows(&th.g), top).2;
         }
         let b = self.lay(th, area);
         let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -495,10 +494,11 @@ impl Popup {
                 String::new()
             },
         };
-        shell.draw(f, area, th);
+        let drawn = shell.draw(f, area, th);
         let n = b.steps.len() as u16;
         let [steps, _, rest] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(0)]).areas(b.inner);
         f.render_widget(Paragraph::new(b.steps), steps);
         f.render_widget(Paragraph::new(b.lines.into_iter().skip(b.top).collect::<Vec<_>>()), rest);
+        drawn
     }
 }

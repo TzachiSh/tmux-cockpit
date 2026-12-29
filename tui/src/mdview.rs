@@ -7,10 +7,10 @@
 pub mod code;
 pub mod render;
 
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::pick::{clean, open_screen, screen};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -662,24 +662,21 @@ impl Screen {
 
     /// The wheel scrolls. On a row, a click drops a selection's anchor and a
     /// second ends it (two taps, the phone's way), a drag moves its end, and a
-    /// shift-click extends it. On the footer, a hint is its key.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Out {
-        // only what is drawn takes a tap: not the rows under the floor card or
-        // the help, nor footer chips they hide
+    /// shift-click extends it.
+    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
+        // only what is drawn takes a tap: not the rows under the floor card or the help
         if self.help.is_some() || chrome::too_small(area, LEAST) {
-            return Out::Stay;
+            return;
         }
-        let at = self.areas(area);
-        let room = at.rows();
+        let room = self.areas(area).rows();
         let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
         // a drag let go outside the popup or the pane sends no release: the next press ends it too
         self.held = self.held.filter(|_| m.kind != left);
         match m.kind {
             MouseEventKind::ScrollUp => self.top = self.top.saturating_sub(WHEEL),
             MouseEventKind::ScrollDown => self.top = (self.top + WHEEL).min(self.bottom(room)),
-            k if k == left && m.row == at.keys.y => return self.tap_keys(m.column, area),
             k if k == left => {
-                let Some(row) = self.row_at(m.row, area) else { return Out::Stay };
+                let Some(row) = self.row_at(m.row, area) else { return };
                 let l = self.rows[row].line;
                 let shift = m.modifiers.contains(KeyModifiers::SHIFT);
                 self.held = (!shift).then_some(row);
@@ -711,22 +708,6 @@ impl Screen {
             MouseEventKind::Up(crossterm::event::MouseButton::Left) => self.held = None,
             _ => {}
         }
-        Out::Stay
-    }
-
-    /// A tap on the key line: the hint under it, pressed.
-    fn tap_keys(&mut self, x: u16, area: Rect) -> Out {
-        if self.field.is_some() || self.note.is_some() {
-            return Out::Stay;
-        }
-        let g = if self.opts.ascii { Glyphs::ascii() } else { Glyphs::unicode() };
-        let at = self.areas(area);
-        let code = match at.hint(&shell(self, &g, area, at.rows()), x, at.keys.y).as_deref() {
-            Some("esc") => KeyCode::Esc,
-            Some(k) if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
-            _ => return Out::Stay,
-        };
-        self.key(KeyEvent::new(code, KeyModifiers::NONE), area)
     }
 
     fn areas(&self, area: Rect) -> chrome::Areas {
@@ -851,7 +832,7 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     if s.sel.is_none() {
         h.push(kv("/", "find"));
         if !s.hits.is_empty() {
-            h.push(kv("n N", "next"));
+            h.push(kv("n", "next"));
         }
     }
     h.push(kv("e", "edit"));
@@ -901,17 +882,16 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
     ])
 }
 
-pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
-    if chrome::small(f, area, th, LEAST) {
-        return;
+pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::Drawn {
+    if let Some(card) = chrome::small(f, area, th, LEAST) {
+        return card;
     }
     if let Some(top) = s.help {
         let mut rows = help_for(th.g.ascii, s.mode);
         if s.back {
             rows.iter_mut().filter(|r| r.1 == "close").for_each(|r| r.1 = "back".into());
         }
-        chrome::help(f, area, th, &rows, top);
-        return;
+        return chrome::help(f, area, th, &rows, top).2;
     }
     let at = s.areas(area);
     s.layout(at.cols());
@@ -924,7 +904,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
         shell.hints.clear();
         shell.count.clear();
     }
-    shell.draw(f, area, th);
+    let drawn = shell.draw(f, area, th);
     let inner = at.body;
     let w = inner.width as usize;
     let lines: Vec<Line> = match &s.doc {
@@ -981,9 +961,10 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
     let said = match (&s.field, &s.note) {
         (Some((text, _)), _) => field_line(th, s, text, w),
         (None, Some(n)) => Line::styled(th.g.trunc(n, w), Style::new().fg(th.needs)),
-        _ => return,
+        _ => return drawn,
     };
     f.render_widget(Paragraph::new(said), at.keys);
+    drawn
 }
 
 const USAGE: &str = "cockpit-tui view [--line <n>] [--] <file>";
@@ -1040,25 +1021,20 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let mut taps = Taps::default();
     let out = loop {
-        if term.draw(|f| render(f, f.area(), &th, &mut s)).is_err() {
+        if taps.draw(&mut term, |f| render(f, f.area(), &th, &mut s)).is_err() {
             break Out::Close;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => {
                 let o = s.key(k, screen(&term));
                 if let Some(o) = side(&mut s, o) {
                     break o;
                 }
             }
-            Ok(Event::Mouse(m)) => {
-                let o = s.mouse(m, screen(&term));
-                if let Some(o) = side(&mut s, o) {
-                    break o;
-                }
-            }
+            Ok(Some(Input::Mouse(m))) => s.mouse(m, screen(&term)),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Out::Close,
         }
     };

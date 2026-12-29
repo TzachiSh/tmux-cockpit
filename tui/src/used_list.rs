@@ -1,13 +1,13 @@
 //! `cockpit-tui used %N` (#3238): the skills and MCP servers that the session of a pane used, on
 //! `pick`'s screen. The menu's row opens it. The rows are the lines of the used plugin's file
 //! ([`used::list`]), in the order of first use. It only shows: Enter does nothing.
+use crate::chrome::{self, Input, Taps};
 use crate::hook::plugin::{self, Switch};
 use crate::hook::plugins::used::{self, Use};
 use crate::layout::age;
 use crate::pick::{self, Look, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
-use crate::{backend, board, chrome, data, out, store};
-use crossterm::event::{self, Event, KeyEventKind};
+use crate::{backend, board, data, out, store};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -133,7 +133,7 @@ fn help(g: &Glyphs) -> Vec<(String, String)> {
     ])
 }
 
-fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
+fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, lit: bool, w: usize| v.line(i, lit, w, th);
     let look = Look {
         hints: Some(hints(&th.g)),
@@ -141,7 +141,7 @@ fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
         row: Some(&row),
         empty: v.uses.is_empty().then(|| v.empty.clone()),
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// The pane's session and whether it runs, and the plugin's switch.
@@ -206,21 +206,23 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let mut taps = Taps::default();
     let code = loop {
         let area = pick::screen(&term);
         v.fit(area);
-        if term.draw(|f| draw(f, f.area(), &v, &th)).is_err() {
+        if taps.draw(&mut term, |f| draw(f, f.area(), &v, &th)).is_err() {
             break 1;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => {
                 if v.pick.key(k, pick::screen(&term)) == Outcome::Cancel {
                     break 0;
                 }
             }
-            Ok(Event::Mouse(m)) => v.pick.mouse(m, pick::screen(&term)),
+            // it only shows, so a second tap chooses nothing
+            Ok(Some(Input::Row(i))) => _ = v.pick.tap(i),
+            Ok(Some(Input::Mouse(m))) => v.pick.wheel(m, pick::screen(&term)),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break 1,
         }
     };
@@ -254,7 +256,7 @@ mod tests {
         v.fit(Rect::new(0, 0, 44, 12));
         std::fs::remove_dir_all(&dir).unwrap();
         let mut term = Terminal::new(TestBackend::new(44, 12)).unwrap();
-        term.draw(|f| draw(f, f.area(), &v, &Theme::fixed())).unwrap();
+        term.draw(|f| _ = draw(f, f.area(), &v, &Theme::fixed())).unwrap();
         let shown = term.backend().to_string();
         let rows: Vec<Vec<&str>> = shown
             .lines()

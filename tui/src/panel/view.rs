@@ -14,7 +14,7 @@ use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
@@ -471,30 +471,12 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
     r
 }
 
-/// The key a footer hint names, as a tap; its last word, so `↵ y` is `y`. A
-/// range or the arrows name no single key, and become no button.
+/// The key a footer hint names, as a tap; its last word, so `↵ y` is `y`. A digit's answer and the lit button of
+/// `Enter press` have a place of their own to tap.
 fn tap_of(g: &Glyphs, k: &str) -> Option<Tap> {
-    let t = k.rsplit(' ').next()?;
-    let code = match t {
-        "esc" => KeyCode::Esc,
-        "F1" => KeyCode::F(1),
-        "space" => KeyCode::Char(' '),
-        _ if t == g.key_tab => KeyCode::Tab,
-        _ if t == g.key_bksp => KeyCode::Backspace,
-        _ if t == g.key_enter => KeyCode::Enter,
-        _ => {
-            let mut cs = t.chars();
-            match (cs.next(), cs.next(), cs.next()) {
-                (Some('^'), Some(c), None) => {
-                    let k = KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::CONTROL);
-                    return Some(Tap::Key(k));
-                }
-                (Some(c), None, None) if c.is_ascii_graphic() && !c.is_ascii_digit() => KeyCode::Char(c),
-                _ => return None,
-            }
-        }
-    };
-    Some(Tap::Key(KeyEvent::from(code)))
+    let t = k.rsplit(' ').next().filter(|t| *t != "Enter")?;
+    let key = crate::chrome::pressed(g, t).filter(|k| !matches!(k.code, KeyCode::Char('0'..='9')))?;
+    Some(Tap::Key(key))
 }
 
 fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
@@ -1801,7 +1783,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
 /// The `?` overlay over the whole panel. Returns the key count and rows, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
-    crate::chrome::help(f, area, th, &keys(app, &th.g), top)
+    let (total, rows, _) = crate::chrome::help(f, area, th, &keys(app, &th.g), top);
+    (total, rows)
 }
 
 /// A view as it is at a width, before anything is known of the window's rows. [`render`] puts it into the window.

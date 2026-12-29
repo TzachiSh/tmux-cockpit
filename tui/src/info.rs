@@ -7,7 +7,7 @@ use crate::data::info::{BaseRead, Facts, gather};
 use crate::data::{Label, fmt_dur};
 use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -150,13 +150,12 @@ fn areas(s: &Screen, area: Rect) -> chrome::Areas {
     chrome::areas(area, !s.named || label(s).is_some())
 }
 
-pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
-    if chrome::small(f, area, th, (MIN_W, MIN_H)) {
-        return;
+pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Drawn {
+    if let Some(card) = chrome::small(f, area, th, (MIN_W, MIN_H)) {
+        return card;
     }
     if let (Some(top), Ok(_)) = (s.help, &s.facts) {
-        chrome::help(f, area, th, &help_rows(&th.g), top);
-        return;
+        return chrome::help(f, area, th, &help_rows(&th.g), top).2;
     }
     // the pane by its label, never its id, which the first row keeps (#1407)
     let at = areas(s, area);
@@ -191,8 +190,9 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
         }
     }
     let shell = chrome::Shell { title, hints, count };
-    shell.draw(f, area, th);
+    let drawn = shell.draw(f, area, th);
     f.render_widget(Paragraph::new(lines), at.body);
+    drawn
 }
 
 /// A key over `area`. The help takes any key but a scroll key as its close.
@@ -272,17 +272,18 @@ pub fn main(args: &[String]) -> i32 {
     let th = Theme::load();
     let mut s = Screen::open(pane);
     s.named = chrome::named();
-    let mut term = match crate::backend::init(false, false) {
+    let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: info: {e}"));
             return 1;
         }
     };
+    let mut taps = chrome::Taps::default();
     let code = loop {
-        let _ = term.draw(|f| render(f, f.area(), &th, &s));
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
+        let _ = taps.draw(&mut term, |f| render(f, f.area(), &th, &s));
+        match taps.next(None) {
+            Ok(Some(chrome::Input::Key(k))) => {
                 let sz = term.size().unwrap_or_default();
                 if let Out::Close = key(&mut s, &th, k.code, Rect::new(0, 0, sz.width, sz.height)) {
                     break 0;
