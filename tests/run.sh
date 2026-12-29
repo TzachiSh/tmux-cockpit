@@ -3588,6 +3588,23 @@ until_out 1 kb_wins Builder; kbs="$(kb_wins Builder) $((kbs - $(kb_wins claude))
 is "a window has its agent's name, one named by hand keeps its own, and so does the user's own format" "1 0 0 mine" \
     "$kbs $("$TMUX_REAL" -L "$KB" show -gv automatic-rename-format)"
 unset -f kb_wins
+# #3238: the panel takes the mouse itself, and tmux tells a pane nothing of a drag that left it.
+"$TMUX_REAL" -L "$KBO" send-keys -t o n   # the question about KBF is still open
+"$TMUX_REAL" -L "$KB" kill-pane -t "$KBF"
+"$TMUX_REAL" -L "$KB" run-shell "XDG_STATE_HOME=$(tq "$KBD/state") XDG_CONFIG_HOME=$(tq "$KBD") \
+    XDG_CACHE_HOME=$(tq "$KBD") $(tq "$DIR/scripts/cockpit-panel") --open -p $KBX -c x >/dev/null 2>&1"
+until_cap "$KBO" o '*Write it*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l 'words to copy'
+until_cap "$KBO" o '*words to copy*'
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'words to copy' | cut -d: -f1)
+kbs=$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;20;%sM\033[<32;30;%sM' "$kby" "$kby")"
+until_out '*48*' eval '"$TMUX_REAL" -L "$KBO" capture-pane -pe -t o | sed -n "${kby}p"' >/dev/null
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<32;30;30M\033[<0;30;30m')"
+until_out 'words to copy' "$TMUX_REAL" -L "$KB" show-buffer
+is "a drag over the panel's text copies it, also when let go on the bar, and the window stays" "words to copy $kbs" \
+    "$("$TMUX_REAL" -L "$KB" show-buffer 2>/dev/null) \
+$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
