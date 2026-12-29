@@ -5843,7 +5843,7 @@ hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
-    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit: name and describe this pane now' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -5895,7 +5895,7 @@ ow_far="$ow_far|$(ow_say 2 Seller w)|$(ow_to 0 Seller)"
 is "each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices" \
    "Builder+w:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller+w:0|${OWI}2 shop/Seller " "$ow_far"
 ow_say 2 end >/dev/null
-# #3112: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed
+# #3112, #3230: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed. A prompt says nothing to any
 for ow_i in 4 5 6; do "$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1; done
 ow_title() { "$TMUX_REAL" -L "$OWN" set-option -p -t "%$1" @cockpit_title "$2"; }
 ow_is() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_role}=#{@cockpit_desc}'; }
@@ -5904,8 +5904,8 @@ ow_title 5 'Fix the checkout tests #(touch ran)'; ow_title 6 'use password=hunte
 ow_fill="$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)|$(ow_say 5 ask)$(ow_say 5 stop) $(ow_is 5)|$(ow_say 6 ask)$(ow_say 6 stop) $(ow_is 6)"
 ow_title 4 'Draw the cart'; ow_fill="$ow_fill|$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
 ow_fill="$ow_fill|$(ow_say 4 Painter 'Draws the cart') $(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
-is "a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
-   "1stop:0 W=w on other|1stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|1stop:0 mine=w on other|1stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
+is "a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
+   "0stop:0 W=w on other|0stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|0stop:0 mine=w on other|0stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
 # after a compaction: what the note says of the pane, d its description, n that its number is not needed
 ow_note() {
     ow_say "$1" note >/dev/null

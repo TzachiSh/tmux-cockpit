@@ -5,8 +5,8 @@
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
-//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) and while the pane has no name or
-//! description from its claude or the user (#3112). A Stop plans cockpit's own for what is missing
+//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064). A Stop plans cockpit's own
+//! name and description for what the claude and the user did not give (#3112, #3230)
 //! ([`crate::name::Fill`]). It names one
 //! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
@@ -117,7 +117,7 @@ impl Plugin for Session {
             _ => None,
         };
         let (named, held) = (session::named(&seen, &had), session::held(&seen, &had));
-        // #3112: only the pane's own claude is asked, filled in for or given a title (#3151), and no claude -p
+        // #3112: only the pane's own claude is filled in for or given a title (#3151), and no claude -p
         let missing = matches!(named, Named::No | Named::Cockpits) || held != Desc::Given;
         let ours = matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) || missing;
         let me = seen
@@ -133,11 +133,10 @@ impl Plugin for Session {
         let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
-            Body::UserPromptSubmit(_) if me.is_some() => remind = Some(crate::msg::Reminder { named, moved: None }),
             // #3064: a prompt on another branch than the description's says so once
-            Body::UserPromptSubmit(_) if session::desc(&seen, &had).is_some() => {
+            Body::UserPromptSubmit(_) if me.is_none() && session::desc(&seen, &had).is_some() => {
                 let moved = session::moved(&seen, &had);
-                remind = moved.map(|moved| crate::msg::Reminder { named, moved: Some(moved) });
+                remind = moved.map(|moved| crate::msg::Reminder { named, moved });
             }
             Body::Stop(_) => {
                 let has = !matches!(named, Named::No);
@@ -150,7 +149,7 @@ impl Plugin for Session {
             tmux: session::calls(pane, &seen, &had, full, &folder),
             note,
             // the reminder's and the title's writes, once the line is out, and the fill's
-            calls: u32::from(remind.as_ref().is_some_and(|r| r.moved.is_some()))
+            calls: u32::from(remind.is_some())
                 + fill.as_ref().map_or(0, Fill::calls)
                 + retitle.as_ref().map_or(0, crate::name::Retitle::calls),
             unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), Named::No),

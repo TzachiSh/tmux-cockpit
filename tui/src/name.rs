@@ -787,8 +787,8 @@ impl Named {
     /// The start note's words, `cmd` the launcher as one shell word. A path that needs no quotes goes
     /// in without them, as a permission rule names it (docs/pickers-and-menus.md). The user's name is
     /// data: it goes in with no backtick and no quote. `desc` is the pane's description, by
-    /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name:
-    /// each prompt asks for one ([`Named::ask`]).
+    /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name: the
+    /// pane has cockpit's, from the session's title, and no claude is asked for one (#3230).
     pub(crate) fn words(&self, cmd: &str, desc: Option<&str>, beside: &str) -> Option<String> {
         let mut words = match self {
             Named::No | Named::Cockpits => return None,
@@ -814,19 +814,7 @@ impl Named {
             Named::Agent(n) | Named::User(n) if refused(n).is_none() => n.as_str(),
             _ => "<Name>",
         };
-        format!(
-            "use the cockpit-events name tool, or run `{} name {n} \"<what you do now>\"`",
-            word(cmd)
-        )
-    }
-
-    /// The line each prompt carries until the claude or the user gave the pane a name and a description
-    /// (#3112). No hook says which request the user refused, so the line says that a refusal ends it.
-    pub(crate) fn ask(&self, cmd: &str) -> String {
-        format!(
-            "Cockpit: name and describe this pane now: {}. If the user refused that in this session, do not try again.",
-            self.how(cmd)
-        )
+        format!("run `{} name {n} \"<what you do now>\"`", word(cmd))
     }
 
     /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as

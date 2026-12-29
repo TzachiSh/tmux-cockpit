@@ -196,7 +196,8 @@ If you used the plugin's catppuccin setup, delete all of it:
 A pane with a name of its own (`@cockpit_role`), from its Claude or from the menu's Name this pane, shows that
 name alone on its window's tab, a shell's pane too: `2 PanelBuilder ●`. What it does now is always on
 the board, and on its border, at the top, when that is not hidden and has room. With the panel in front, the tab
-keeps the name of the pane under it. The rest of this part is about a pane with no name.
+keeps the name of the pane under it. A name cockpit made from the session's title is not such a name
+(`@cockpit_given_role`, #3230): its tab is that of a pane with no name. The rest of this part is about a pane with no name.
 
 For an agent pane the tab shows the **session's name**, not the window name: the
 `@cockpit_title` cockpit's status line writes from Claude Code's `session_name`
