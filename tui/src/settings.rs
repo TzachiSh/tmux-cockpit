@@ -234,7 +234,7 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
-    colour("@thm_sel", "Selected row", "Behind the selected row of a list.", "#3a4252", SCREEN),
+    colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and the lines you select in the viewer.", "#3a4252", SCREEN),
     colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
@@ -246,7 +246,7 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
-    colour("@thm_sel_light", "Selected row, light", "The same on a light terminal.", "#c8d1df", SCREEN),
+    colour("@thm_sel_light", "Marked text, light", "The same on a light terminal.", "#c8d1df", SCREEN),
     colour("@thm_faint_light", "Lines, light", "The same on a light terminal.", "#7c828c", SCREEN),
 ];
 
@@ -551,8 +551,10 @@ struct Entry {
     option: &'static str,
     now: String,
     changed: bool,
-    /// Where the value comes from, and the default when the value is another. It can be empty.
+    /// Where the value comes from. It can be empty.
     was: String,
+    /// The default of a setting that has another value, else empty.
+    default: String,
     about: &'static str,
     /// The allowed values, and when a change counts.
     rule: String,
@@ -579,11 +581,6 @@ fn or_unset(v: &str) -> String {
 fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
     let changed = !now.is_empty() && now != s.default;
     let from = saved::source(s, now, marks);
-    let mut was = vec![from.said()];
-    if changed {
-        was.push(format!("default {}", s.shown(s.default)));
-    }
-    was.retain(|w| !w.is_empty());
     let change = match s.change {
         Change::Free => "",
         Change::AfterShowing => " A screen changes it only after it showed the whole command.",
@@ -595,7 +592,8 @@ fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
         option: s.option,
         now: s.shown(if changed { now } else { s.default }),
         changed,
-        was: was.join(", "),
+        was: from.said().to_string(),
+        default: if changed { s.shown(s.default) } else { String::new() },
         about: s.about,
         rule: format!("Allowed: {}. A change counts {}.{change}", s.allowed, s.when),
         setting: Some(s),
@@ -643,6 +641,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             now,
             changed,
             was,
+            default: String::new(),
             about: s.about,
             rule: String::new(),
             setting: None,
@@ -672,7 +671,13 @@ fn text(all: &[Entry]) -> String {
             group = e.group.0;
         }
         let mark = if e.changed { "*" } else { " " };
-        let was = if e.was.is_empty() { String::new() } else { format!(" ({})", e.was) };
+        let default = Some(format!("default {}", e.default)).filter(|_| !e.default.is_empty());
+        let was: Vec<String> = [e.was.clone()].into_iter().filter(|w| !w.is_empty()).chain(default).collect();
+        let was = if was.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", was.join(", "))
+        };
         let option = if e.option.is_empty() {
             String::new()
         } else {

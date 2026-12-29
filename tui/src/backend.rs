@@ -268,12 +268,12 @@ const UP: Duration = Duration::from_secs(1);
 /// The terminal's next event. Every screen reads through here, so [`restore`] knows whether a button is down.
 pub fn read() -> io::Result<Event> {
     let e = event::read()?;
-    if let Event::Mouse(m) = &e {
-        match m.kind {
-            MouseEventKind::Down(_) => DOWN.store(true, Ordering::SeqCst),
-            MouseEventKind::Up(_) => DOWN.store(false, Ordering::SeqCst),
-            _ => {}
-        }
+    match &e {
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(_)) => DOWN.store(true, Ordering::SeqCst),
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Up(_)) => DOWN.store(false, Ordering::SeqCst),
+        // a button let go outside a popup sends no release, and who types has let go
+        Event::Key(_) => DOWN.store(false, Ordering::SeqCst),
+        _ => {}
     }
     Ok(e)
 }
