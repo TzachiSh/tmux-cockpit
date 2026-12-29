@@ -219,6 +219,10 @@ keep_work() {
         read -r what < "$f.words"
         dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
     fi
+    # the panel closed before act() took the text: read where it is
+    if [ -n "${f:-}" ] && [ -s "$f" ] && [ -s "$f.text" ] && [ -z "$textkeep${COCKPIT_READONLY:-}" ]; then
+        unsent_k=$((unsent_k + 1)) textkeep=$f.text txt=.$unsent_k
+    fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1)) draft_k=$unsent_k
         unsent_why[unsent_k]="your words, a template or a conversation the panel could not keep for its next open"
@@ -340,6 +344,7 @@ act() {
     [ "$target" = "$PANE" ] || bad=1
     if [ -n "$bad" ]; then
         log "ignored action line [$verb $target $rest]"
+        rm -f -- "$f"          # not the panel's own, so its text is nobody's words
         return 1
     fi
     if [ "$verb" = copy ]; then
@@ -702,7 +707,7 @@ while :; do
         fi
         exit 0
     }
-    rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
+    dropped='' ask=()
     act || exit 0
     if [ -n "$reopen" ]; then
         # what a send anyway puts in the pane, so the question over it shows that and nothing else

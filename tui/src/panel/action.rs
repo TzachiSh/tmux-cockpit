@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
-//! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel ([`HIDE_HEAD`], #278).
+//! state read back at `--resume` ([`HIDE_HEAD`], #278): a panel closed, or left
+//! with an action that comes back to it.
 use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Run, Shown, View, boundary, written};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;

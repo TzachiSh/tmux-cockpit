@@ -292,10 +292,11 @@ stdout instead, and refuses an action that has an expected value (below):
 ```
 jump %N · review %N · panel %N · layouts %N            (the board)
 kill %N · resume %N · switch %N                         (the board's x, o and m)
-paste %N · send %N                                      (the panel)
+paste %N [stay] · send %N [stay]                        (the panel)
 ```
 
-The verb is `[a-z]+`, the argument is a tmux pane id. The binary executes nothing.
+The verb is `[a-z]+`, the argument is a tmux pane id. With `stay` the panel opens again after the action,
+at `$COCKPIT_ACTION.back`. The binary executes nothing.
 `scripts/cockpit-board` also takes `deliver %N`, which the board never writes, and answers it with
 `cockpit: replying from the board is not wired up yet`. Other verbs that write to
 `COCKPIT_ACTION` (`accounts pick`, `sessions`, `layouts`, `layout restore`) give their own lines.
