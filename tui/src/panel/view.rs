@@ -171,7 +171,7 @@ struct Body {
     count: bool,
     /// A cut-off body ends in "… N more lines".
     more: bool,
-    /// The first rows of `lines` that go, from the last one up to the first, where the rest needs the room.
+    /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
     gives: usize,
     /// Line ranges a tap selects or picks, in tablet mode.
     taps: Vec<((usize, usize), Tap)>,
@@ -1873,15 +1873,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let mut room = rows.saturating_sub(b.head.len());
     let over = b.lines.len().saturating_sub(room);
-    if b.gives > 1 && over > 0 {
-        let keep = b.gives.saturating_sub(over).max(1);
+    if b.gives > 0 && over >= b.gives {
+        // the empty row under them goes too
+        b.lines.drain(..=b.gives);
+    } else if over > 0 && b.gives > 0 {
+        let keep = b.gives - over;
         b.lines.drain(keep..b.gives);
         let last = &mut b.lines[keep - 1];
         let t: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
-        *last = Line::styled(
-            th.g.trunc(&format!("{t} {}", th.g.ellipsis), w),
-            last.spans.first().map_or(last.style, |s| s.style),
-        );
+        let st = last.spans.first().map_or(last.style, |s| s.style);
+        *last = Line::styled(th.g.trunc(&format!("{t} {}", th.g.ellipsis), w), st);
     }
     let mut total = b.lines.len();
     let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
