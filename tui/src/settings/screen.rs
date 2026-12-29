@@ -199,7 +199,7 @@ impl View {
         matches!(self, View::List | View::Words(..) | View::Box(..))
     }
 
-    /// Whether the first button takes many settings or a command from elsewhere, so that Cancel is lit.
+    /// Whether the first button takes many settings or a command from elsewhere, so that the one that goes back is lit.
     fn asks(&self) -> bool {
         self.read_first() && !matches!(self, View::Command(..))
     }
@@ -408,7 +408,7 @@ impl Screen {
     }
 
     /// The lit button. A light belongs to the view and the row it was set on: anywhere else, and when its
-    /// button is gone, the first button is lit, or Cancel where the first one changes many settings.
+    /// button is gone, the first button is lit, or the one that goes back where the first one changes many settings.
     fn lit(&self) -> usize {
         let light = self.light.as_ref().filter(|(at, _)| *at == self.spot());
         light
@@ -566,7 +566,7 @@ impl Screen {
                 let s = if n == 1 { "" } else { "s" };
                 let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
                 all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
-                all.push(cancel());
+                all.push(button(Act::Back, "No, go back", "Nothing changes.".into()));
             }
             (View::More, ..) => {
                 all.push(button(
