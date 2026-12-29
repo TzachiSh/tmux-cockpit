@@ -294,6 +294,13 @@ fn replied(draft: &str, reply: &str) -> App {
     a
 }
 
+/// The panel as it is drawn, `w` cells wide.
+fn screen(a: &App, w: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
+    t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
+    t.backend().to_string()
+}
+
 /// The panel that opens again after a step of `a` went holds what is kept for the next one: a panel that is
 /// killed before it opens loses nothing, and the step is marked in both. After a refused send it is not.
 fn comes_back(a: &App, at: &str) -> cockpit_tui::panel::action::Hidden {
@@ -979,11 +986,16 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             let mut b = fresh();
             b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
             assert_eq!((&b.view, &b.draft, held(&b).text()), (&shown, &a.draft, k.text), "{at}");
-            // an earlier text is still of its own project
-            let of = (held(&a).entry, a.leave_to());
-            assert_eq!((held(&b).entry, b.leave_to()), of, "{at}");
+            // what a screen shows and `held` does not take is not in the picture
+            if shown == a.view {
+                (a.note, b.note) = (None, None);
+                // the line under a button is there only while it is lit
+                for lit in 0..b.buttons(&b.view).len().max(1) {
+                    (a.lit, b.lit) = (lit, lit);
+                    assert_eq!(screen(&b, 100), screen(&a, 100), "{at}");
+                }
+            }
             if name == "an earlier text" {
-                assert_eq!(of.1, "history");
                 key(&mut b, KeyCode::Esc);
                 assert_eq!(b.view, View::History, "{at}");
             }
@@ -1378,11 +1390,6 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
-    let screen = |a: &App, w: u16| {
-        let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
-        t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
-        t.backend().to_string()
-    };
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
     act(&mut b, Do::Earlier);
     let own = screen(&b, 120);

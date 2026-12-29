@@ -87,7 +87,6 @@ file and the answer to a private temp file for the paste.
   conversation they belong to. A panel that closes keeps them too. After "Put in pane" or "Send now" the next
   panel opens on the answer or the text whose box has them, and on its own box for a question about the screen.
   From the first question about code, which has nothing to go back to, they go in the panel's own box.
-  Words for a question that Claude does not ask again go in the box of the question it asks instead.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest

@@ -4650,12 +4650,6 @@ impl App {
         let first = qs.remove(0);
         r.ahead = qs;
         self.show(first, 0);
-        // words left for a question that no round has any more go in the box of the one in its place
-        let Some(r) = &self.run else { return };
-        let there = |q: &str| r.question == q || r.ahead.iter().any(|a| a.text == q) || r.qstack.iter().any(|s| s.text == q);
-        for a in self.asides.iter_mut().filter(|a| a.kind == InputKind::Other && !there(&a.about)) {
-            a.about = r.question.clone();
-        }
     }
 
     /// Puts `q` on screen as question `at` of its batch, with its turn.
@@ -4911,8 +4905,8 @@ impl App {
     /// Opens a one-line box over `back`, with the words that were left in it.
     fn open_box(&mut self, kind: InputKind, back: View) {
         let about = self.about(kind);
-        let left: Vec<_> = self.asides.extract_if(.., |a| a.kind == kind && a.about == about).collect();
-        let text = left.into_iter().map(|a| a.text).collect::<Vec<_>>().join(" ");
+        let left = self.asides.iter().position(|a| a.kind == kind && a.about == about);
+        let text = left.map(|i| self.asides.remove(i).text).unwrap_or_default();
         self.view = View::Input {
             kind,
             cur: text.len(),
