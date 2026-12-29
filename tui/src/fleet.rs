@@ -1085,9 +1085,9 @@ pub(crate) fn gated_launch(
     Ok(())
 }
 
-/// #1817: what a switch writes of a pane's bill: the account, its token file, and what the mod said of
-/// the one before.
-const BILLED: [&str; 3] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
+/// #1817: what a switch writes of a pane's bill: the account, its token file, what the mod said of
+/// the one before, and since when the limits count (#3254).
+const BILLED: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said", crate::data::RL_FROM];
 
 /// #1817: bills `pane` to account `next`, whose token file is `file`, for the switch, and for R of a
 /// pane billed before (#2868), which names in `again` the claude it started: tmux then tests in the
@@ -1106,6 +1106,7 @@ pub(crate) fn write_bill(pane: &str, next: &str, file: &str, again: Option<&str>
         (BILLED[0], None),
         (BILLED[1], Some(file)),
         (BILLED[2], None),
+        (BILLED[3], None),
         (BILLED[0], Some(next)),
     ];
     let mut args: Vec<String> = crate::data::twice_q(pane, &sets).into_iter().map(String::from).collect();

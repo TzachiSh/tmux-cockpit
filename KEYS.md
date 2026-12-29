@@ -44,7 +44,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Browse folder | `o` |
 | Switch branch | `b` |
 | New window | `c` |
-| Split right | `\` |
+| Split right (left out on a touch client and under 26 rows, as Split down is) | `\` |
 | Split down | `-` |
 | Move window to a session… | `M` |
 | Rename window | `,` |
@@ -52,6 +52,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Kill pane… (Close window… on a single pane), with a confirm | `x` |
 | Full screen (hide the bar) | `e` |
 | Pane info | `i` |
+| Skills and MCP servers… (what this pane's session used) | `u` |
 | Rename session | `$` |
 | Layouts… (the saves picker: restore a layout save, or save now) | `l` |
 | Accounts… (the `prefix y` picker) | `y` |
@@ -61,9 +62,9 @@ the path or the branch, and the two splits are left out on a touch client.
 | Kill session…, with a confirm | `Q` |
 
 The rows for plugin keys press the key they name, so rebinding a key moves its
-row and `off` drops it. `Accounts…` and `Settings…`
-press `y` and `s` in cockpit's own key table, so they stay whatever `prefix y`
-and `prefix s` are.
+row and `off` drops it. `Skills and MCP servers…`, `Accounts…` and `Settings…`
+press `u`, `y` and `s` in cockpit's own key table, so they stay whatever `prefix u`,
+`prefix y` and `prefix s` are.
 
 ## Mouse and touch
 

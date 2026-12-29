@@ -229,6 +229,10 @@ and in a fork, which have a new session id. A file that took no new name for 30 
 A typed skill needs the `UserPromptExpansion` hook. Until `install.sh --hooks` has run again, typed ones are missing from the number,
 and `install.sh --check` names the hook.
 
+The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
+Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
+It says so when that session has ended, when `@cockpit_plugin_used` is not `on`, and when the file can't be read.
+
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer
 that stalls is a silent no-op within a bounded read, the same contract
@@ -247,6 +251,20 @@ subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 `five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
 context figure and neither window unsets the option. The minute is part of the value, so
 figures that stay the same are written once a minute at most.
+
+The payload doesn't say whose limits it has, and it repeats those of the last answer. So the option and
+the account's file get them only when they are surely of the pane's login (#3254):
+
+- the account mod bills the pane to no other account, and
+- an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
+  the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
+  higher time, the mark is `own`. A line of another session sets the mark anew and proves nothing, as `/clear` starts the
+  time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
+  new claude's `SessionStart` do. An `own` mark stays through a `/clear`, so the limits do too.
+
+The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
+its limits come with the first answer after it. A payload with no such time never counts, and
+`tui.log` says so once for each claude.
 
 It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
 status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
