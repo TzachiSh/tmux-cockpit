@@ -434,8 +434,7 @@ A `/rename` inside Claude Code gives the pane a name the same way, at the next p
 [states.md](reference/states.md#a-session-has-its-panes-name)).
 
 A pane you did not name has a name and a description from cockpit, from the session's title or the folder,
-by the end of its Claude's first turn (#3112). No Claude is asked for them (#3230). Its tab still shows the
-session's title, as the name is made from it, and the border shows both. A Claude can name its own pane with
+by the end of its Claude's first turn (#3112). No Claude is asked for them (#3230). A Claude can name its own pane with
 `<plugin>/scripts/cockpit-msg name <Name> "<description>"` (#3064), and its own
 replaces cockpit's. Such a name goes when that Claude ends. A Claude is told the command when its pane has
 its own name or yours, so give it to any other one yourself. A name you typed is never replaced by one,

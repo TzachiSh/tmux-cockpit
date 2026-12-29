@@ -234,9 +234,8 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
 /// [`whose`](crate::name::whose) says whose a title is.
 ///
 /// - No title, or cockpit's: the session gets the pane's name. Claude Code takes none at a
-///   `/clear`, whose next prompt gives it. A name cockpit made is given to no session: Claude Code keeps
-///   the title it generates, which the name and the description come from (#3112, #3230). As a title it
-///   would come back at a resume as a name someone gave.
+///   `/clear`, whose next prompt gives it. A name cockpit made waits for the title Claude Code generates,
+///   which ends with a name, as the pane's description comes from it (#3112).
 /// - One the user gave and cockpit has met: it stays until the user names the pane in tmux.
 /// - A new one of the user's names the pane. At a fork it is an old one, and so it is at a resume, where
 ///   it leaves a name of the user's and one that a restart or a restore kept. One that is not known, in a
@@ -259,12 +258,12 @@ pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name
     let named = named(seen, had);
     let name = if named == Named::No { "" } else { &had.role };
     let users = matches!(named, Named::User(_));
-    // a name cockpit made is given to no session, whatever title the session has now
-    let give = || Retitle::give(sid, name).filter(|_| source != "clear" && named != Named::Cockpits);
+    let give = || Retitle::give(sid, name).filter(|_| source != "clear");
     let go_on = || (from != sid && !kept.is_empty()).then(|| Retitle::keep(sid, kept.into()));
     let title = match title {
         // a /clear may say no title of a session that still has one
         Title::Unread => return go_on(),
+        Title::No if named == Named::Cockpits && had.title.is_empty() => return go_on(),
         Title::No => return give().or_else(go_on),
         Title::Is(t) => t,
     };

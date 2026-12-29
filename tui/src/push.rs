@@ -210,7 +210,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
             "#{pane_id}",
             "#{@cockpit_panel}",
             &mine("#{?#{E:@cockpit_ctx_on},#{E:@cockpit_ctx_pct},}"),
-            &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_given_role}}"),
+            &mine("#{s/[\n\t\u{1f}]/ /:#{@cockpit_role}}"),
             &mine("#{s/[\n\t\u{1f}]/ /:#{E:@cockpit_label_under}}"),
         ]
         .join("\u{1f}");
