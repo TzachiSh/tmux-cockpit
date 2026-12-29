@@ -5904,10 +5904,10 @@ done
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*Find: *in all*'
 sso send-keys hooks; until_cap "$SSO" o '*! Hooks *▸ Show the change*'; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*▸ Repair it*'
+sso send-keys Enter; until_cap "$SSO" o '*Repair it *▸ No, go back*'
 is "a hook of cockpit that is gone from Claude Code is named, and the look at its repair writes nothing" "$(cat "$SSD/less")" "$(cat "$SSF")"
-sleep 1; sso send-keys Enter; until_cap "$SSO" o '*backup: *'
-is "one press puts it back, keeps a copy, and leaves every entry of the user's own" "$ss_all|1" \
+sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*backup: *'
+is "a yes puts it back, keeps a copy, and leaves every entry of the user's own" "$ss_all|1" \
     "$(jq -cS . "$SSF")|$(find "$SSD/.claude" -name 'settings.json.bak-*' | wc -l)"
 end_block "$SSD" -L "$SST" -L "$SSO"
 unset SST SSO SSP SSD SSF ss_c ss_all; unset -f sst sso ss_start

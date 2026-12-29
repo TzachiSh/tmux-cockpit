@@ -203,9 +203,10 @@ impl View {
         matches!(self, View::List | View::Words(..) | View::Box(..))
     }
 
-    /// Whether the first button takes many settings or a command from elsewhere, so that the one that goes back is lit.
+    /// Whether the first button takes many settings or a command from elsewhere, or writes to Claude Code's own file,
+    /// so that a safe one is lit.
     fn asks(&self) -> bool {
-        self.read_first() && !matches!(self, View::Command(..))
+        matches!(self, View::All(_) | View::Runs(_) | View::Changes(_) | View::Repair(_))
     }
 
     /// Whether it is read to its end before the button that takes it comes. [`Screen::buttons`] and
@@ -417,7 +418,7 @@ impl Screen {
     }
 
     /// The lit button. A light belongs to the view and the row it was set on: anywhere else, and when its
-    /// button is gone, the first button is lit, or the one that goes back where the first one changes many settings.
+    /// button is gone, the first button is lit, or a safe one where [`View::asks`].
     fn lit(&self) -> usize {
         let light = self.light.as_ref().filter(|(at, _)| *at == self.spot());
         light
