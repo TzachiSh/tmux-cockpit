@@ -537,85 +537,39 @@ own() {
 # the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
-  local n nneed touch pw ph t=0 rows w h hmax said refused='' why='' pre=''
+  local n nneed rows=0 w h said screen=sessions
   SAY_TO=$client
   [ -z "$client" ] || DIE_RC=0
-  popup_client_size "$cw" "$ch" || die "cockpit: tm --popup $REPLY"
-  case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
+  case $mode in ''|--needs) ;; --layouts|--accounts) screen=${mode#--} ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
-  IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \
-    "#{server_sessions}$US#{n:#{S:#{?#{m:*needs-input*,$st},x,#{?#{m:*error*,$st},x,}}}}$US#{@cockpit_touch}$US#{@cockpit_popup_width}$US#{@cockpit_popup_height}")
-  num "$n" && num "$nneed" || die "cockpit: tm --popup could not count the sessions"
-  case ${touch:-auto} in on) t=1 ;; off) ;; *) [ "$cw" -lt 100 ] && t=1 ;; esac
-  rows=$n; [ "$mode" = --needs ] && [ "$nneed" -gt 0 ] && rows=$nneed
-  # The saves picker's preview is a save's plan, a line per pane: it takes all the height it may.
-  [ "$mode" != --layouts ] || rows=$ch
-  # The accounts are few: the floor's 14 lines hold nine of them.
-  [ "$mode" != --accounts ] || rows=0
-  # 5 = the prompt, the header line, the footer and the popup's border (2); the
-  # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
-  # 12 inside it, or it draws its "too short" card.
-  if [ "$t" = 1 ]; then
-    w=$cw; ceiling w "$pw" "$cw" @cockpit_popup_width
-    h=$((rows + 5)); clamp h 14 "$ch"; ceiling h "$ph" "$ch" @cockpit_popup_height
-  else
-    w=$((cw * 70 / 100)); [ "$cw" -ge 160 ] || w=$((cw * 90 / 100))
-    # The user's size options are ceilings, not sizes.
-    ceiling w "$pw" "$cw" @cockpit_popup_width
-    hmax=$((ch * 70 / 100)); clamp hmax 14 "$ch"; ceiling hmax "$ph" "$ch" @cockpit_popup_height
-    h=$((rows + 5)); clamp h 14 "$hmax"
+  if [ "$screen" = sessions ]; then
+    IFS=$US read -r n nneed < <(tmux display-message -p \
+      "#{server_sessions}$US#{n:#{S:#{?#{m:*needs-input*,$st},x,#{?#{m:*error*,$st},x,}}}}")
+    num "$n" && num "$nneed" || die "cockpit: tm --popup could not count the sessions"
+    rows=$n; [ "$mode" = --needs ] && [ "$nneed" -gt 0 ] && rows=$nneed
   fi
-  # One line per press: a second display-message replaces the first, as tmux 3.8's
-  # status_message_set clears the client's message before it sets one (status.c:359) (#2551).
-  # So a refused option goes first in any line tm dies with after this (#2589).
-  [ -z "$refused" ] || why="$refused, not N or N%" pre="$why, and "
-  # popup_fits says a size tmux opens no popup at, before tm asks (#2565). Checked before the
-  # refusal is said, so the one line names both. A client under 14 lines gets a window instead.
-  [ "$ch" -lt 14 ] || popup_fits "$w" "$h" ||
-    die "cockpit: ${pre}$REPLY, so raise @cockpit_popup_width or @cockpit_popup_height"
-  if [ -n "$refused" ]; then
-    said="cockpit: $why, so the popup keeps its own size"
-    printf '%s\n' "$said" >&2
-    client_say "$said"
-  fi
+  load_tui; popup_fit "$screen" "$sid" "$cw" "$ch" "$rows" || die "cockpit: $REPLY"
   # The four values go in with -e, outside the command: tmux puts each in the environment as
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, and popup_open).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
     -e "TM_PANE=$pane")
-  local name=sessions title=' sessions '
+  local title=' sessions '
   case $mode in
     --needs) words+=(--needs) ;;
-    --layouts) words+=(-r) name=layouts title=' layout saves ' ;;
-    --accounts) words+=(--accounts) name=accounts title=' accounts ' ;;
+    --layouts) words+=(-r) title=' layout saves ' ;;
+    --accounts) words+=(--accounts) title=' accounts ' ;;
   esac
-  # A client under 14 lines has no room for a popup and its border: a window of
-  # the client's session has it all.
-  if [ "$ch" -lt 14 ]; then
+  # Under 14 lines a list has no room in a popup and its border: a window of the client's
+  # session has no border.
+  if [ "$h" -lt 14 ]; then
     # new-window returns once the window is there and prints nothing without -P, so a failure
     # is its status, with tmux's words (#2552)
-    said=$(tmux new-window -t "$sid:" -n "$name" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||
-      die "cockpit: ${pre}tmux opened no window: $said"
+    said=$(tmux new-window -t "$sid:" -n "$screen" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||
+      die "cockpit: tmux opened no window: $said"
     return
   fi
   popup_open "$client" "$sid" "$w" "$h" "$title" "${tenv[@]}" -- "${words[@]}" ||
-    die "cockpit: ${pre}$REPLY"
-}
-
-clamp() {  # clamp VAR LOW HIGH -- HIGH wins when the two cross
-  local _v=${!1}
-  [ "$_v" -ge "$2" ] || _v=$2
-  [ "$_v" -le "$3" ] || _v=$3
-  printf -v "$1" '%d' "$_v"
-}
-
-ceiling() {  # ceiling VAR OPTION WHOLE NAME -- OPTION, tmux's NAME, as N% of WHOLE or N cells
-  # OPTION is read in cells by lib/fmt.sh's popup_cells, as key-popup reads its size (#2627).
-  # Any other value is added to popup()'s refused as "NAME is OPTION", for popup() to say in one
-  # line (#2551).
-  local c
-  [ -n "$2" ] || return 0
-  popup_cells c "$2" "$3" || { refused+="${refused:+ and }$4 is $2"; return 0; }
-  [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
+    die "cockpit: $REPLY"
 }
 
 # Says why nothing happened: on stderr, and on the client's status line (client_say).

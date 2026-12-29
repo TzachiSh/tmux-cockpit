@@ -167,7 +167,6 @@ test('session start registers the send tool, with how to list who can receive', 
       inputSchema: SCHEMA,
       isDeferred: true,
     },
-    expect.objectContaining({ name: 'name', isDeferred: false }),
   ])
 })
 

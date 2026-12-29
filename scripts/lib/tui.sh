@@ -90,7 +90,8 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 17 since session asks for a pane's name and description
+# number, refuses every hook verb the scripts move to it. 18 since session asks no claude for a name or a
+# description at a prompt (#3230), 17 before it since session asks for a pane's name and description
 # and sub-reconcile gives those left out (#3112), 16 before it since launch prints the test that agent-state's own
 # writes start with (#3070), 15 before it since statusline draws agent-context's
 # line and makes its writes, in place of acct-note, gone (#1627), 14 before it since the session verb keeps or
@@ -103,7 +104,7 @@ tui_state() {
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=17
+HOOK_ABI=18
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -365,6 +366,45 @@ tui_failed() {
     else
         stale_fix
     fi
+}
+
+# popup_fit SCREEN TARGET CLIENT_WIDTH CLIENT_HEIGHT [SESSIONS]: the columns and rows of SCREEN's popup, its border
+# counted, into w and h, by cockpit-tui fit, the one size rule (#3238). A popup keeps its size from the opening, so
+# each launcher asks here before popup_open. The user's two options are read now, never at the load, so
+# a new size counts at once (#3114). The rows of the status bar in TARGET's session are left out: tmux master
+# refuses a popup higher than the window (cmd-display-menu.c:495 at a73616d7), so there a popup as high as
+# a phone would not open. 1, with the reason in REPLY, when the client has no size, the
+# board can't be asked, or an option is no size: then no popup opens, and the caller says REPLY.
+popup_fit() {
+    local pw ph bar said rc
+    if ! popup_client_size "$3" "$4"; then REPLY="the popup $REPLY"
+    elif ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"
+    else
+        pw=$(tmux show-option -gqv @cockpit_popup_width)
+        ph=$(tmux show-option -gqv @cockpit_popup_height)
+        bar=$(tmux show-option -Aqv -t "$2" status)
+        case $bar in off) bar=0 ;; [2345]) ;; *) bar=1 ;; esac
+        said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$3" $((10#$4 > bar ? 10#$4 - bar : 0)) \
+            "$pw" "$ph" ${5:+"$5"} 2>&1)
+        rc=$?
+        case $rc in
+            0) w=${said% *} h=${said#* }; return 0 ;;
+            1) REPLY=$said ;;
+            124) tui_silent fit ;;
+            *) tui_failed "$rc" fit "$said" ;;
+        esac
+    fi
+    REPLY="no popup opened: $REPLY"
+    return 1
+}
+
+# client_fit SCREEN CLIENT PANE: popup_fit for a launcher that no key gave the size of CLIENT, a client of
+# PANE's session.
+client_fit() {
+    local size
+    size=$(marked_read display-message -p -c "$2" -t "$3" '#{client_width} #{client_height}') ||
+        { REPLY="no popup opened: tmux did not say the terminal's size"; return 1; }
+    popup_fit "$1" "$3" "${size% *}" "${size#* }"
 }
 
 # The file of the saved settings (#3129), in the folder that `store::xdg_dir` of cockpit-tui takes: an

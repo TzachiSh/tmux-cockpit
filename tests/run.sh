@@ -2526,6 +2526,7 @@ printf "$udf" "$UDD/n" "$UDD/n" "$UDD/from" "$(command -v mktemp)" > "$UDD/bin/m
 printf '#!/bin/sh\nexit 0\n' > "$UDD/bin/revdiff"
 cat > "$UDD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
@@ -5632,15 +5633,6 @@ is "tmux's mouse, status bar and window names are named when off, the last two o
     sek set -g automatic-rename-format mine \; set -g status 2; names; printf ' '
     sek set -g status off \; set -g @cockpit_statusbar off; names)"
 sek set -gu mouse \; set -gu status \; set -gu @cockpit_statusbar
-# the popup's size is judged in bash and in the table
-is "and a popup size is wrong for the check just when bash refuses it" "" "$(
-    . "$DIR/scripts/lib/fmt.sh"
-    for v in 100 70% 3 2 0 007 3% 2% 100% 101% % 7a 70%% -5 '7 0' 5.5; do
-        sek set -g @cockpit_popup_width "$v"
-        popup_cells se_n "$v" 100 && a=0 || a=1
-        [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
-    done)"
-sek set -gu @cockpit_popup_width
 # tui-fetch judges a pin's version. The tags are far above any floor it will have
 is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
     for v in cockpit-tui-v{99.0.0,99.0.1-rc.4,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
@@ -5873,7 +5865,7 @@ hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
-    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit: name and describe this pane now' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit:' > "$OWD/out.\$n"; continue; }
     v=
     [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d > "$OWD/said.\$n" 2>&1
         r=\$(grep -o 'sessionTitle":"[^"]*' "$OWD/said.\$n" || echo '":"-'); grep -q '"systemMessage":"cockpit: ' "$OWD/said.\$n" && r="\$r!"
@@ -5925,7 +5917,7 @@ ow_far="$ow_far|$(ow_say 2 Seller w)|$(ow_to 0 Seller)"
 is "each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices" \
    "Builder+w:0|${OWI}0 Builder |${OWI}2 Builder |${OWI}2 shop/Builder |0 $ow_p/Builder (${OWI}0)|1|Seller+w:0|${OWI}2 shop/Seller " "$ow_far"
 ow_say 2 end >/dev/null
-# #3112: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed
+# #3112, #3230: three more in the shop: 4 names itself late, 5 never does, 6 has a name the user typed. A prompt says nothing to any
 for ow_i in 4 5 6; do "$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1; done
 ow_title() { "$TMUX_REAL" -L "$OWN" set-option -p -t "%$1" @cockpit_title "$2"; }
 ow_is() { "$TMUX_REAL" -L "$OWN" display-message -p -t "%$1" '#{@cockpit_role}=#{@cockpit_desc}'; }
@@ -5934,8 +5926,8 @@ ow_title 5 'Fix the checkout tests #(touch ran)'; ow_title 6 'use password=hunte
 ow_fill="$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)|$(ow_say 5 ask)$(ow_say 5 stop) $(ow_is 5)|$(ow_say 6 ask)$(ow_say 6 stop) $(ow_is 6)"
 ow_title 4 'Draw the cart'; ow_fill="$ow_fill|$(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
 ow_fill="$ow_fill|$(ow_say 4 Painter 'Draws the cart') $(ow_say 4 ask)$(ow_say 4 stop) $(ow_is 4)"
-is "a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
-   "1stop:0 W=w on other|1stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|1stop:0 mine=w on other|1stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
+is "a claude that gave no name or description is asked for none and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays" \
+   "0stop:0 W=w on other|0stop:0 FixCheckoutTests=Fix the checkout tests (touch ran)|0stop:0 mine=w on other|0stop:0 W=Draw the cart|Painter+Draws the cart:0 0stop:0 Painter=Draws the cart" "$ow_fill"
 # after a compaction: what the note says of the pane, d its description, n that its number is not needed
 ow_note() {
     ow_say "$1" note >/dev/null
@@ -6007,10 +5999,12 @@ mkdir -p "$GD/bin"
 printf '#!/bin/sh\ntouch "%s/revdiff-ran"\n' "$GD" > "$GD/bin/revdiff"
 cat > "$GD/bin/tmux" <<SHIMEOF
 #!/bin/sh
+case "\$*" in *'#{client_width} #{client_height}'*) printf '106 50\\0371\n'; exit 0 ;; esac   # marked_read's row
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
-    display-message) for a; do :; done; printf '%s\\n' "\$a" >> "$GD/msgs" ;;
+    display-message) for a; do :; done
+        printf '%s\\n' "\$a" >> "$GD/msgs" ;;
 esac
 exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF

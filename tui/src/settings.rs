@@ -179,12 +179,12 @@ pub static ALL: [Setting; 73] = [
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
-    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
+    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
     row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
-    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS).unit("columns"),
-    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. The settings screen has a height of its own.", SIZE, "70%", OPEN).of(WINDOWS).unit("rows"),
+    row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
+    row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -688,11 +688,9 @@ fn kept(v: &str) -> bool {
     crate::store::keep_count("", "", v, 1).is_ok()
 }
 
-/// A popup's size, as `popup_cells` in scripts/lib/fmt.sh takes it: a whole number from 3, or a share from 3% to 100%.
+/// A popup's most, as [`crate::fit::cells`] takes it.
 fn size(v: &str) -> bool {
-    let n = v.strip_suffix('%').unwrap_or(v);
-    let most = if n == v { u64::MAX } else { 100 };
-    crate::data::agents::all_digits(n) && n.parse::<u64>().is_ok_and(|n| (3..=most).contains(&n))
+    crate::fit::cells(v, 100).is_some()
 }
 
 /// The agents list as `cockpit.tmux` takes it: the names between `^(` and `)$`, none for a list it refuses.
@@ -1108,7 +1106,7 @@ pub fn over_this_pane() -> Result<(), String> {
     let scripts = Path::new(&plugin).join("scripts");
     let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
     let mut popup = std::process::Command::new(scripts.join("key-popup"))
-        .args([client, &pane, w, h, "90%", "90%", " settings "])
+        .args([client, &pane, w, h, " settings "])
         .arg(scripts.join("cockpit-settings"))
         .arg(format!("COCKPIT_PANEL_MODE={mode}"))
         .stdin(std::process::Stdio::null())
@@ -1155,7 +1153,6 @@ mod tests {
         // the defaults that bash and tmux use, as the plugin's files write them
         let load = include_str!("../../cockpit.tmux");
         let bar = include_str!("../../scripts/lib/statusbar.conf");
-        let fmt = include_str!("../../scripts/lib/fmt.sh");
         let theme = include_str!("theme.rs");
         let mut held = Vec::new();
         for s in ALL {
@@ -1208,12 +1205,10 @@ mod tests {
             held.push(o);
         }
         // the word that no reader names is the one an unset option gets
-        let tm = include_str!("../../scripts/tm");
         for (o, written) in [
             (
                 "@cockpit_touch",
-                tm.contains(&format!("case ${{touch:-{}}} in", default("@cockpit_touch")))
-                    && !bar.contains(&format!("@cockpit_touch}},{}", default("@cockpit_touch")))
+                !bar.contains(&format!("@cockpit_touch}},{}", default("@cockpit_touch")))
                     && ["==:#{@cockpit_touch},on}", "!=:#{@cockpit_touch},off}"]
                         .iter()
                         .all(|t| bar.contains(t)),
@@ -1235,14 +1230,9 @@ mod tests {
             bar.matches("set -goq @thm_").count(),
             ALL.iter().filter(|s| s.group == COLOURS).count()
         );
-        for (o, var, file) in [
-            ("@cockpit_popup_width", "pw", fmt),
-            ("@cockpit_popup_height", "ph", fmt),
-            ("@cockpit_panel_mode", "pmode", load),
-        ] {
-            assert!(file.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
-            held.push(o);
-        }
+        let mode = "@cockpit_panel_mode";
+        assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
+        held.push(mode);
         assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));
         let review = include_str!("../../scripts/lib/review-diff.sh");

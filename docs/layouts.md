@@ -54,12 +54,11 @@ name, so a kill never lands on a session renamed or replaced since the screen wa
 drawn. A refusal says why with a `✕`.
 
 **Touch.** A click selects a row and a click on the selected row switches. There
-is no separate touch layout. Below 100 client columns the popup is full width
-(`set -g @cockpit_touch auto|on|off`, default `auto`). `set -g @cockpit_icons
+is no separate touch layout. Below 100 client columns the popup is full width. `set -g @cockpit_icons
 ascii` swaps the glyphs for `! x * + .` where a terminal draws them at the wrong
 width.
 
-A client under 14 lines high has no room for a popup and its border, so `prefix + s` opens `tm`
+A client with under 14 lines beside its status bar has no room for a popup and its border, so `prefix + s` opens `tm`
 in a window of the client's session instead. The window closes when `tm` is done. Under 13 lines
 even that is too short and the screen asks for a larger terminal.
 
