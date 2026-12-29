@@ -549,10 +549,7 @@ mod tests {
         a.templates = Some(d.clone());
         open(&mut a);
         press(&mut a, Do::Rework);
-        [KeyCode::Tab, KeyCode::Enter]
-            .map(KeyEvent::from)
-            .iter()
-            .for_each(|k| a.key(*k));
+        [KeyCode::Tab, KeyCode::Enter].map(KeyEvent::from).iter().for_each(|k| a.key(*k));
         assert_eq!(a.view, View::Change);
         a.frame(0);
         for (k, now) in [(KeyCode::Enter, 5000), (KeyCode::Char(' '), 5100)] {
