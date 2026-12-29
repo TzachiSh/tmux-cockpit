@@ -529,7 +529,10 @@ pub fn main(args: &[String]) -> i32 {
                 Outcome::Continue => {}
                 o => break o,
             },
-            Ok(Some(Input::Row(i))) => _ = f.pick.tap(i),
+            Ok(Some(Input::Row(i))) if f.pick.tap(i) => match f.key(KeyCode::Enter.into(), pick::screen(&term)) {
+                Outcome::Continue => {}
+                o => break o,
+            },
             Ok(Some(Input::Mouse(m))) => f.pick.wheel(m, pick::screen(&term)),
             Ok(_) => {}
             Err(_) => break Outcome::Cancel,

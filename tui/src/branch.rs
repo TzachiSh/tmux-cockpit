@@ -236,9 +236,13 @@ impl Ui {
         }
     }
 
-    pub fn tap(&mut self, row: usize) {
-        self.pick.tap(row);
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize, area: Rect) -> Outcome {
+        if self.pick.tap(row) {
+            return self.key(KeyCode::Enter.into(), area);
+        }
         self.sync();
+        Outcome::Continue
     }
 
     pub fn wheel(&mut self, m: MouseEvent, area: Rect) {
@@ -568,21 +572,26 @@ pub fn main(args: &[String]) -> i32 {
             Err(_) => break Outcome::Cancel,
         };
         dirty = true;
-        match came {
-            Input::Key(k) => match ui.key(k, pick::screen(&term)) {
-                Outcome::Continue => {}
-                Outcome::Choose(line) => match choose(&dir, &line, &from) {
-                    Ok(said) => {
-                        acted = Some(said);
-                        break Outcome::Cancel;
-                    }
-                    Err(e) => ui.failed(&e),
-                },
-                o => break o,
+        let area = pick::screen(&term);
+        let does = match came {
+            Input::Key(k) => ui.key(k, area),
+            Input::Row(i) => ui.tap(i, area),
+            Input::Mouse(m) => {
+                ui.wheel(m, area);
+                Outcome::Continue
+            }
+            Input::Nothing => Outcome::Continue,
+        };
+        match does {
+            Outcome::Continue => {}
+            Outcome::Choose(line) => match choose(&dir, &line, &from) {
+                Ok(said) => {
+                    acted = Some(said);
+                    break Outcome::Cancel;
+                }
+                Err(e) => ui.failed(&e),
             },
-            Input::Row(i) => ui.tap(i),
-            Input::Mouse(m) => ui.wheel(m, pick::screen(&term)),
-            Input::Nothing => {}
+            o => break o,
         }
     };
     drop(term);

@@ -5776,7 +5776,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
 
         // short, because this poll is also how soon a finished fetch is drawn
         let ev = match event::poll(Duration::from_millis(50)) {
-            Ok(true) => match event::read() {
+            Ok(true) => match crate::backend::read() {
                 Ok(e) => Some(e),
                 Err(e) if transient(&e) => None,
                 Err(_) => break,

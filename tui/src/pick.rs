@@ -717,7 +717,10 @@ pub fn main(args: &[String]) -> i32 {
                 Outcome::Continue => {}
                 o => break o,
             },
-            Ok(Some(Input::Row(i))) => _ = p.tap(i),
+            Ok(Some(Input::Row(i))) if p.tap(i) => match p.key(KeyCode::Enter.into(), area) {
+                Outcome::Continue => {}
+                o => break o,
+            },
             Ok(Some(Input::Mouse(m))) => p.wheel(m, area),
             Ok(_) => {}
             Err(_) => break Outcome::Cancel,
