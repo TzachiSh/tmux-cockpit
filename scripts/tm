@@ -23,9 +23,9 @@ fi
 # SELF is this script's path, its folder resolved by cd -P: the popup it opens runs it.
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
-# A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as
+# A popup closes as tm exits, and takes its lines with it: there, a failure waits for esc, as
 # tmux-branch's does.
-popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1; }; }
+popup_pause() { [ -z "${TM_POPUP:-}" ] || esc_close "$@" >&2; }
 # SAY_TO, the client tm runs for, whose status line its refusals reach through client_say: the
 # popup's, TM_CLIENT, set below once the libs load, or the binding's, which popup() sets from its
 # first argument. Empty when tm runs for no client, as from a shell, and before the libs load:
@@ -42,7 +42,7 @@ client_say() {  # client_say TEXT
 # tm --popup by run-shell -b, which shows a job that exits non-zero in the pressed pane's view
 # mode, "returned 1", and that mode takes the user's keys until q (#493, #2765).
 DIE_RC=1
-die() { printf '%s\n' "$*" >&2; client_say "$*"; popup_pause; exit "$DIE_RC"; }
+die() { client_say "$*"; if [ -n "${TM_POPUP:-}" ]; then popup_pause "$*"; else printf '%s\n' "$*" >&2; fi; exit "$DIE_RC"; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
 # tmux for a call that can start the server, with none of one Claude session's variables
@@ -260,7 +260,7 @@ layouts() {
   ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
   # 1 cancelled: tm exits 1 too, so a caller tells a cancel from a restore (the board's L). It
   # exits 0 only once a restore has attached.
-  case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the saves picker exited $rc · see the lines above" ;; esac
+  case $rc in 0) ;; 1) exit 1 ;; *) tui_ended "the saves picker" "$rc"; die "$REPLY" ;; esac
   act_line "$PICK_DIR/act" "the saves picker"
   case $verb in
     restore) ;;
@@ -298,7 +298,7 @@ accounts() {
     exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
-  case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the accounts picker exited $rc · see the lines above" ;; esac
+  case $rc in 0) ;; 1) exit 1 ;; *) tui_ended "the accounts picker" "$rc"; die "$REPLY" ;; esac
   act_line "$PICK_DIR/act" "the accounts picker"
   case $verb in
     start|add) ;;
@@ -311,7 +311,7 @@ accounts() {
     "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}"
   fi 2>"$PICK_DIR/said"
   rc=$?
-  # What it said stays until a key, a start's trust it could not copy too (#1816): the popup
+  # What it said stays until esc, a start's trust it could not copy too (#1816): the popup
   # closes as tm exits.
   [ ! -s "$PICK_DIR/said" ] || { cat "$PICK_DIR/said" >&2; popup_pause; }
   exit "$rc"
@@ -625,7 +625,7 @@ pick() {
     # The picker's own stderr still reaches the terminal, after it has left the screen.
     [ ! -s "$d/err" ] || cat "$d/err" >&2
     ! tui_stale "$rc" "$d/err" || stale_exit
-    case $rc in 0) ;; 1) return 0 ;; *) die "cockpit: the sessions picker exited $rc · see the lines above" ;; esac
+    case $rc in 0) ;; 1) return 0 ;; *) tui_ended "the sessions picker" "$rc"; die "$REPLY" ;; esac
     act_line "$d/act" "the picker"
     case $verb in
       switch)

@@ -128,15 +128,6 @@ TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui
 tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_icons 2>/dev/null); }
 tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS"; }
 
-# any_key keeps a popup's last lines on screen until a key: the popup closes when its script exits,
-# taking any error with it.
-any_key() {
-    printf '\n[any key]\033[?1000h\033[?1006h'
-    read -rs -d '' -n 9999 -t 0.1 _
-    read -rsn1 _
-    printf '\033[?1006l\033[?1000l'
-}
-
 # pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
 # $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
 # PIN_AGE and PIN_WHAT from the first, third and fourth. 1 for any other answer, with REPLY the
@@ -217,6 +208,9 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
+# tui_ended WHAT RC: a picker that ended with a status of no answer, after it said why on stderr. The
+# line in REPLY says what to do about it.
+tui_ended() { REPLY="cockpit: $1 exited $2, for the reason above. Open it again, and if that fails too, run ./install.sh --check"; }
 # tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
 # TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook

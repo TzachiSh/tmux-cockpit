@@ -184,7 +184,7 @@ starts, so a folder you trust under `main` later does not ask again under the ot
 board sees a claude on that account, or cannot tell (as when tmux cut the pane listing at each of
 three reads), the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
-file, or the write fails. The popup shows why until you press a key. claude starts either way.
+file, or the write fails. The popup shows why until `Esc`, `q` or a tap. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
 When that folder is gone by then, or can't be entered, claude does not start, the window closes,
 and tmux shows `cockpit: claude for <name> did not start: <dir> is gone or can't be entered` until
