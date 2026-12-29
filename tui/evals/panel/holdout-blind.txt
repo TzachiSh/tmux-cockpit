@@ -96,6 +96,7 @@ note: the focus and the limit are given, and four files across a branch fit one 
 branch: feat/sso
 upstream: origin/feat/sso [ahead 4]
 root: /home/u/projects/auth
+checkout: main
 status: clean
 recent commits:
   c41d0e2 sso: map groups to roles
@@ -568,6 +569,7 @@ $ npx playwright test checkout
 branch: fix/flaky-checkout
 upstream: origin/main
 root: /home/u/work/webshop
+checkout: main
 status:
   M tests/checkout.spec.ts
 recent commits:
@@ -588,6 +590,7 @@ note: names four parts (catalogue, checkout, waitlist, steward screen) and says 
 branch: main
 upstream: origin/main
 root: /home/u/projects/toolshed
+checkout: main
 status:
 recent commits:
   c41f0aa members: profile page
@@ -609,6 +612,7 @@ note: same size of feature as the lending case, but the request says it is for t
 branch: main
 upstream: origin/main
 root: /home/u/projects/musicdept
+checkout: main
 status:
 recent commits:
   8d2e6b1 staff: login
