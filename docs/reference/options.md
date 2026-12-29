@@ -122,8 +122,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
 | `@cockpit_pool` | unset | **Accounts to switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
-| `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board and the accounts warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
-| `@cockpit_warn_7d` | `3` | **Warn at, week.** The board and the accounts warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
+| `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
+| `@cockpit_warn_7d` | `3` | **Warn at, week.** The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 
 ### Saved layouts
 

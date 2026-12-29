@@ -72,8 +72,9 @@ pub(crate) use review::queued;
 /// it did so with the pane's description too, and a prompt after a branch change said so (#3064). It was
 /// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627). It was
 /// 15 until `launch` printed the test that agent-state's own writes start with (#3070), and 16 until `session` asked
-/// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112).
-pub const ABI: u32 = 17;
+/// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
+/// until `session` asked no more: its prompt prints a line only after a branch change (#3230).
+pub const ABI: u32 = 18;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,17 +396,20 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     };
     let room = statusline::room(std::env::var("COLUMNS").ok().as_deref());
     if statusline::worker() {
-        say(out, &seen.line(room, statusline::mark(payload).as_deref()));
+        say(
+            out,
+            &seen.line(room, &statusline::Look::shipped(), statusline::mark(payload).as_deref()),
+        );
         return Ok(());
     }
     let done = env::read().map(|env| {
-        let Some(pane) = env.pane() else { return (false, Ok(())) };
-        let kept = seen.write(pane).map_or(Ok(()), |rl| keep(&env, pane, rl, time));
-        (true, kept)
+        let Some(pane) = env.pane() else { return (None, Ok(())) };
+        let (look, rl) = seen.write(pane);
+        (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
     });
-    let (drawn, kept) = done.unwrap_or_else(|why| (true, Err(why)));
-    if drawn {
-        say(out, &seen.line(room, None));
+    let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped()), Err(why)));
+    if let Some(look) = look {
+        say(out, &seen.line(room, &look, None));
     }
     kept.map_err(Fault::from)
 }

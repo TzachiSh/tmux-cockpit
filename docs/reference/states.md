@@ -196,11 +196,19 @@ JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pa
 context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
 ```
 
-Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. A bar is
-empty only at 0% and full only at 100%. A part the payload does not give is left out, as is a limit whose reset is past,
+Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. By
+the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
 cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it, and then parts go from the end. The first stays.
+
+The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
+`@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
+`@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit used up is in `@thm_needs`. On a narrow pane a low
+limit stays longer than one that is not. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
+them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
+less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux
+call. A background worker may ask no tmux, so its line has the shipped warning lines and no colour.
 
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer
@@ -1291,10 +1299,9 @@ two can differ. A pane's address does not follow it.
 
 ## A pane an agent named
 
-Each Claude has a name and a description (#3112). It gives both with the cockpit-events mod's name tool
-([mod.md](../mod.md#name-tool)) or with `scripts/cockpit-msg name <Name> "<description>"` (#3064). Until it or
-the user has, each prompt carries one line that asks for them. At the end of a turn that left one out, the
-`Stop` hook gives the pane one of its own, with no model call:
+Each Claude has a name and a description (#3112), and no Claude is asked for them (#3230). A Claude may give
+both with `scripts/cockpit-msg name <Name> "<description>"` (#3064), as when the user tells it to. At the end
+of a turn that left one out, the `Stop` hook gives the pane one of its own, with no model call:
 
 - The description is the session's title, `@cockpit_title`, cut at a word to 60 columns, else the folder and its
   branch, as `shop on main`. A title that holds a secret is not used. While the description is cockpit's, a
@@ -1310,9 +1317,7 @@ cockpit's, so one given meanwhile stays. A failed one is in tui.log, and the nex
 session gets both at the end of its next turn. A layout save leaves cockpit's own out, and after a restore they are
 filled in anew.
 
-In the default permission mode the tool and the command ask you first. No hook tells cockpit which request you
-refused, so the prompt's line says that a refusal ends it for that session, and cockpit's own values stay. The
-line itself comes with each prompt. An allow rule ends the question
+In the default permission mode the command asks you first. An allow rule ends the question
 ([pickers-and-menus.md](../pickers-and-menus.md)).
 
 The start note says the name an agent or the user set, at a start, a resume, a `/clear`, a fork and after a
@@ -1320,7 +1325,7 @@ compaction, and the description, but not one of cockpit's, which can hold a bran
 another pane of the project has the same name. When a name has a number, no other pane of the project has that
 word, and one of another project has it plain, the note says to take it without the number (#3110). A `claude -p` and a claude another agent started get
 no such words and no name, and the command refuses them. A subagent runs its commands in the same claude with
-the same environment, so the command cannot tell it apart. The name tool can, and refuses it.
+the same environment, so the command cannot tell it apart.
 
 `@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
 names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane is the
