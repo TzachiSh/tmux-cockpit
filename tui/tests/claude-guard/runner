@@ -39,8 +39,8 @@ case $1 in
 esac
 case ${dir##*/}/${1##*/} in
     deps/* | out/* | examples/*-$h | rustdoctest*/rust_out) ;;
-    # `cargo run`: the product, and the examples by their source
-    */cockpit-tui) exec "$@" ;;
+    # `cargo run`: the repo's two programs, and the examples by their source
+    */cockpit-tui | */contracts-check) exec "$@" ;;
     examples/*)
         [ ! -f "${0%/*}/../../examples/${1##*/}.rs" ] || exec "$@"
         unknown=1
@@ -49,7 +49,7 @@ case ${dir##*/}/${1##*/} in
 esac
 [ -z "$unknown" ] || {
     echo "$me: error: not a folder of cargo's tests or of cargo run, the binary was not started binary=$1" >&2
-    echo "$me: a new cargo may have moved its tests: add the folder to ${0%/*}/runner (#3206)" >&2
+    echo "$me: a new cargo may have moved its tests, or the repo has a new program: add the folder or the name to ${0%/*}/runner (#3206)" >&2
     exit 1
 }
 # `cargo bench` adds --bench, and the harness then runs no test unless --test
