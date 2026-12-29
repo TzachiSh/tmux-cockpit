@@ -494,9 +494,7 @@ act() {
     # a send's text went once its Enter did. A menu can drop what is pasted, as /model does, so a buffer
     # keeps it.
     if [ -n "$asks" ]; then
-        why='the text is in the pane, where Claude asks something'
-        [ "$verb" = paste ] || why='the text is in the pane, Enter not pressed: Claude asks something there'
-        pasted=1; unsent "$why"
+        no_enter 'the text is in the pane, Enter not pressed: Claude asks something there'
     elif [ "$verb" = send ]; then
         pasted=1; unsent "pasted into the pane, Enter not pressed, as the panel closed"
     else
@@ -510,11 +508,7 @@ act() {
     if [ -s "$bk" ] && ! basket_clear "$target" "$bk"; then
         log "the basket of $target changed since the send; kept"
     fi
-    if [ -n "$asks" ]; then
-        last=ok; [ "$verb" = paste ] || last="failed:$why"
-        sent_log "$why"
-        return 0
-    fi
+    [ -z "$asks" ] || return 0
     if [ "$verb" != send ]; then
         said "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
@@ -528,8 +522,7 @@ act() {
     # A menu may have opened since the paste (#3198), and may have dropped the text: a buffer keeps it.
     unsent "pasted into the pane, Enter may be pressed, as the panel closed at that moment"
     if ! off_menu "$target" "send-keys -t $target Enter"; then
-        why="pasted into the pane, Enter not pressed: Claude is on a menu or tmux did not answer"
-        refused "$why" "$why"
+        no_enter "the text is in the pane, Enter not pressed: Claude is on a menu there or tmux did not answer"
         return 0
     fi
     went
@@ -571,6 +564,13 @@ went() {
     rm -f -- "$txt"
     last="ok:$verb" sent_ok=1 copied_why='' pasted=''
     sent_log "ok${anyway:+, sent anyway}"
+}
+# act's text is in the pane, and nothing presses its Enter: a step counts as done, or it would go in
+# twice (#3218), and the way out keeps a copy
+no_enter() {                  # <why>
+    pasted=1 last="pasted:$1"
+    unsent "$1"
+    sent_log "$1"
 }
 # why the way out has act's text, one that Copy took too
 unsent() {                    # <why>

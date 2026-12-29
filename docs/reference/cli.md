@@ -378,13 +378,14 @@ it the wrapper runs the binary again in the same popup, on the view that every a
 `$COCKPIT_ACTION.back`:
 
 ```
-cockpit-tui panel %N --resume <back> --last ok:<verb>|failed:<why>
+cockpit-tui panel %N --resume <back> --last ok:<verb>|pasted:<why>|failed:<why>
 ```
 
 The file is a state file as a closed panel keeps it, with its rules
 ([What a closed panel keeps](../panel.md#what-a-closed-panel-keeps)). `ok` marks that step `✓ inserted` or
 `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the file keeps no verb per step), and selects the
-next one with a command. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
+next one with a command. `pasted:<why>` marks it too, as its text is in the pane, and the note says why
+nothing pressed Enter. `failed:<why>` shows why as an error note and marks nothing. The loop ends when the
 binary exits with no action, or with one taken anywhere but Steps. A file the binary refuses opens the
 box with an error note. The command in it is the captured one, so the wrapper's pane guard still compares
 against what the steps were written for. The binary still executes nothing: every paste and Enter is the
@@ -415,10 +416,10 @@ note leads with the buffer, as the status line cuts a long line:
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
 A hangup as the text is pasted gives the reason
 `the panel closed as the text was pasted, so it may have arrived`. Once the text is in the
-pane the note leads with that, so nobody pastes it twice: `cockpit: pasted into the pane, Enter not
-pressed: Claude is on a menu or tmux did not answer; text in tmux buffer <name>`. While Claude asks
+pane the note leads with that, so nobody pastes it twice: `cockpit: the text is in the pane, Enter not
+pressed: Claude is on a menu there or tmux did not answer; text in tmux buffer <name>`. While Claude asks
 something it is `cockpit: the text is in the pane, Enter not pressed: Claude asks something there; text in
-tmux buffer <name>` for a send, and `the text is in the pane, where Claude asks something` for an insert. A hangup before
+tmux buffer <name>`, for an insert too. A hangup before
 the Enter gives `Enter not pressed, as the panel closed`, and one as it is pressed `Enter may be
 pressed`. A draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
