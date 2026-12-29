@@ -68,7 +68,7 @@ file and the answer to a private temp file for the paste.
   row, and a digit its own row at once. The line under the rows says what the lit one does
   and costs, so a digit of a row that pays only lights it while that line says another
   cost, and the second press answers. "You decide" is also for the questions of a batch
-  still to come, and its row says so. In tablet mode the first tap on a row that pays only lights it. A write
+  still to come, and its row says so. The first click on a row that pays only lights it. A write
   asks rather than guesses what only you know, with 2 options a question, and
   may ask up to 3 independent questions at once: you answer them one by one, and they go
   back together. A
@@ -156,8 +156,8 @@ shows the text with the question under it:
 - **A send that cockpit-panel refused.** See [A send the wrapper refuses](#a-send-the-wrapper-refuses).
 
 The button that changes nothing is lit, and `esc` is the same as it, but for your own words with
-file references, where "Put in pane" is lit. A tap on a yes only lights it, and a second tap does it. So does a tap on
-"Send now" when the pane does not run Claude.
+file references, where "Put in pane" is lit. A click on a yes only lights it, and a second click does it. So it is with each button and row that
+pays, deletes, replaces a saved text, or sends to a pane that does not run Claude.
 
 Secrets on the screen, in the window's name and in the pane's folder are
 blanked before anything is sent (#937). The window's command is a program's
@@ -401,7 +401,7 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - **New wording** lists words about one project that are replaced or go. Read these: the panel
   can't tell whether they are right.
 - `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
-- `Enter` on a picked change, or a second tap, opens it. A place has a name, a question and
+- `Enter` on a picked change, or a second click, opens it. A place has a name, a question and
   "Starts with", its first answer. For new wording you type the words, and with none your old
   ones go. "Keep" puts it in the text. `Esc` and "Take back" ask before they drop what you typed.
 - A change that does not fit your text is left out, and the screen says which and why. So is a
@@ -430,8 +430,8 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or un
 "Add a place" is on the changes, and in More on a written text, an earlier one and a
 template with no places. From More it starts with no changes, and no model is called.
 
-- The arrows move by word, and `Shift` with an arrow takes more words. In tablet mode you tap the
-  first word and then the last one, and a swipe between them only scrolls. The marks around the
+- The arrows move by word, and `Shift` with an arrow takes more words. With the mouse you click the
+  first word and then the last one, and the wheel or a swipe between them only scrolls. The marks around the
   words stay in the text.
 - "Make it a place" asks for its name and its question, and "Starts with" has the words you picked.
   This window's own folder, project or branch gets that name, and the pane fills it.
@@ -519,11 +519,10 @@ rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the 
 
 ## On a tablet
 
-Under Termux the panel opens in tablet mode: big tiles, a row of tap buttons
-in place of the keys. A tap is a
-press, so it acts once, and a tap in the first 500 ms of a new screen is
-dropped, so a double tap answers no question. The wheel or a swipe only scrolls,
-it never picks anything. Keys keep working.
+Under Termux the panel opens in tablet mode: big tiles, and a row of tap buttons
+in place of the keys. Taps are clicks, which the panel takes in every mode. One in the first
+500 ms of a new screen is dropped, so a double tap answers no question. The wheel or a swipe only
+scrolls, it never picks anything. Keys keep working.
 
 ```sh
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
@@ -1245,8 +1244,8 @@ One state machine and one set of views, shown two ways. `pc` is the default off
 Termux. `tablet` is the default on it. "Big buttons for touch" in Compose's More flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
-Why two modes and not one layout: a touch screen needs tall tiles and taps, and
-the tiles cost rows a keyboard user has no use for.
+Why two modes and not one layout: a touch screen needs tall tiles, and
+they cost rows a keyboard user has no use for.
 
 In both modes:
 
@@ -1268,16 +1267,15 @@ In both modes:
   marked then are those the drag was on inside it. Let go over a pane in copy mode, tmux runs that
   pane's own key, so nothing is copied and the marks stay until the next key, click or resize.
   The marks also end when the text gets another place or size, as with a smaller window.
+  **Shift** and drag is the terminal's own selection, for a part of a row. It knows no panes, so it takes the text beside the panel too.
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap
   leaves the window where it is.
-
-In tablet mode:
-
 - **A tap is a bare left press.** The right button, motion,
   and a press with Shift, Ctrl or Alt held (a click meant for the terminal) do
-  nothing, and a release only ends a drag, so a press and its release are one action.
+  nothing. A button acts at the press. A row of the text acts at the release, as the press
+  may begin a drag, and only while the screen is the one of the press.
 - **What acts on the picked row needs it on the screen.** Every frame records whether it
   had all of that row, or its first lines when it is longer than the window. Of a long pick
   of words, the word picked last is enough. When it had
@@ -1295,18 +1293,9 @@ In tablet mode:
   a paid call), so a tap on a card the user cannot read must not lose anything.
   The `esc` key still goes back, but for an Answer and a changed template, where
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
-- **Tiles are boxed, 3 rows tall,** on Question and Explain, when the
-  whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height.
-- **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
-  arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
-- **The button row** of a result stays at the bottom, over those buttons. A tap does
-  what a button says. A paid one that is not lit takes two taps: the first lights it,
-  so you read its line. More's list works the same.
-- **An armed Answer** gets a big `discard it`
-  (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
-  `[ keep it ]` in place. Its note says "tap discard it, or esc again".
+- **A tap on a button does what it says.** One that pays, sends to anything but Claude, deletes or
+  writes over something takes two taps while it is not lit (`App::takes_two`, for every button and row): the first
+  lights it, so you read its line. More's list works the same.
 - **A double tap answers nothing.** Two defences, as in type-panel, whose tap
   guard was there for the same reason:
   - Two taps: a yes that is not lit is only lit by a tap. What drops an answer is drawn at the
@@ -1319,6 +1308,19 @@ In tablet mode:
     the guard too, and after a steps resume it lasts 800 ms: the close, the
     paste and the reopen fit inside a slow double tap, and the reopened Steps
     put "Put in pane" back under the same finger. The state file is unchanged.
+
+In tablet mode:
+
+- **Tiles are boxed, 3 rows tall,** on Question and Explain, when the
+  whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
+  a fixed height.
+- **Buttons replace the footer.** Each footer hint that names one key becomes a
+  `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
+  arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
+- **The button row** of a result stays at the bottom, over those buttons.
+- **An armed Answer** gets a big `discard it`
+  (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
+  `[ keep it ]` in place. Its note names "discard it".
 
 At 40x20, a phone in portrait, a send of two lines:
 

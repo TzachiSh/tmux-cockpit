@@ -46,10 +46,12 @@ drop_store() {
 
 # cockpit's colours for revdiff, in COLOURS as NAME=value: the light set or the dark one, as
 # Theme::load in theme.rs picks it. They go in as revdiff's environment, which its own config file
-# and theme win over, and one that is set there already stays. The diff's own colours are revdiff's.
+# and theme win over, and one that is set there already stays. The diff's own colours are revdiff's: its
+# default ones on a dark terminal, and on a light one those of its light theme, catppuccin-latte, as
+# revdiff 1.13.0 prints them with --dump-theme.
 revdiff_colours() {
     local light='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
-    local pair name fmt="" got
+    local pair name fmt="#{?$light,1,0} " got
     local -a names=() values
     COLOURS=()
     for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
@@ -61,6 +63,16 @@ revdiff_colours() {
     done
     got=$(tmux display-message -p ${REVIEW_CLIENT:+-c "$REVIEW_CLIENT"} "$fmt") || return 0
     read -ra values <<< "$got"
+    if [ "${values[0]:-}" = 1 ]; then
+        for pair in CHROMA_STYLE:catppuccin-latte COLOR_ADD_FG:#40a02b COLOR_ADD_BG:#d4edda \
+                    COLOR_REMOVE_FG:#d20f39 COLOR_REMOVE_BG:#f5d5d9 COLOR_MODIFY_FG:#fe640b \
+                    COLOR_MODIFY_BG:#fde5d0 COLOR_ANNOTATION:#df8e1d COLOR_SEARCH_FG:#4c4f69 \
+                    COLOR_SEARCH_BG:#ffeeba; do
+            name=REVDIFF_${pair%%:*}
+            [ -n "${!name:-}" ] || COLOURS+=("$name=${pair#*:}")
+        done
+    fi
+    values=(${values[@]+"${values[@]:1}"})
     [ "${#values[@]}" -eq "${#names[@]}" ] || return 0
     local i
     for i in "${!names[@]}"; do
