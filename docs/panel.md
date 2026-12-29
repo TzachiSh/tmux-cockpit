@@ -80,6 +80,13 @@ file and the answer to a private temp file for the paste.
   question it is "Back to the question". The lit one is what is likely to help: other
   words after a call that stopped at its budget or still asked, else the same ones again.
   Where no call can help, as with a wrong setting, "Go back" is the only button.
+- **A box of one line** takes your own answer to Claude, a question about the screen or the code, a
+  follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
+  it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
+  `Esc` goes back and leaves your words in the box, until you send or delete them or leave the
+  conversation they belong to. A panel that closes keeps them too. After "Put in pane" or "Send now" the next
+  panel opens on the answer or the text whose box has them, and on its own box for a question about the screen.
+  From the first question about code, which has nothing to go back to, they go in the panel's own box.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
   the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
@@ -100,7 +107,8 @@ file and the answer to a private temp file for the paste.
 - "Change it" on a text or steps that Claude wrote opens a box, "What should
   change?". The text is under it, any `Assumed:` lines first. Enter sends your words
   with the text, one paid call, and the new text takes its place. That takes one of
-  the 3 questions, but a change is still sent when none are left. If Claude asks
+  the 3 questions, but a change is still sent when none are left. It can then take two calls, and the
+  line says so. If Claude asks
   something first, `esc` goes back to the box with your words, and from there to the
   text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
   without a call, "Edit it here" under More puts the text in the box.
@@ -1382,7 +1390,7 @@ pane brings it back, for a day.
   out or was cancelled leaves its words kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and
   the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
-  `back where you left it: words and text`. The names are `typed line` (of a one-line box), `words` (of the box),
+  `back where you left it: words and text`. The names are `typed line` (of a one-line box, also after `Esc` left it) or `typed lines`, `words` (of the box),
   `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
@@ -1432,7 +1440,8 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the History has the
-text of the run), `view` and `run`. Four more
+text of the run), `view`, `run`, `entry` (the work folder and the repo of the History's entry the text is from, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
+the question it answers, or nothing. Four more
 keys are there only when they say something: `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
@@ -1440,12 +1449,9 @@ template that is filled in, its file's text, what the window had for its own pla
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
-that wrote the steps too, and its size limit is the same. Each
-reader refuses the other's version. The read has version 1's rules (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
-it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
-strict: one body line, the pane must be the one opened on, at most 24 h old
+it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
 known, a selection among the steps, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
@@ -1476,7 +1482,8 @@ now and gives each reason, at most five lines, over the text. The text is not lo
   several lines for a program that may run each one, a yes asks once more, with "No, go back" lit.
   A send anyway from the steps comes back to the steps.
 - While Claude asks something it also asks once more, as the text may be taken as the answer. Then it
-  puts the text in the pane and presses no Enter, for Send now too.
+  puts the text in the pane and presses no Enter after it, for Send now too. The text has no brackets
+  there, so each line break in it still reaches Claude as an Enter.
 - `?` lists the keys, and ^C closes the panel. Any way out keeps the text in a
   buffer and says where.
 
@@ -1486,12 +1493,16 @@ pressed, the note says so, and a copy of the text is in a tmux buffer.
 Putting or sending a text ends copy mode, or a list such as `choose-tree`, in that pane (#3229): it goes to its
 end, and what you selected there is no longer selected. A review pasted into a pane does the same.
 
+When the last send went through and an earlier text was not sent, the closing note leads with
+that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+
 ### While Claude asks something
 
 With a question, a permission prompt or a menu open in Claude (#3218), "Put in pane" and "Send now" put
 the text in the pane, so it reaches the question's own text field. Neither presses Enter, as that would
 answer Claude. The closing note says that the text is in the pane and that Enter was not pressed, and
-names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted.
+names a tmux buffer with a copy, as a menu such as `/model` drops what is pasted. A step that went in
+this way counts as done, and the panel's note says that Enter was not pressed.
 
 The text goes in only when Claude asked tmux for bracketed pastes, as each line break is an Enter without
 that. Else the send is refused as above, and the text is kept.
@@ -1499,9 +1510,6 @@ that. Else the send is refused as above, and the text is kept.
 cockpit knows it from the hooks' `needs-input` or from a menu of numbered rows on the screen. That state
 can outlast a menu closed with Esc, and an earlier prompt with both `1. Yes` and `2.` on lines of their
 own reads as a menu while it is on the screen. Then you press Enter in the pane yourself.
-
-When the last send went through and an earlier text was not sent, the closing note leads with
-that, as `cockpit: sent; an earlier text in tmux buffer ...`.
 
 ## The markdown viewer
 

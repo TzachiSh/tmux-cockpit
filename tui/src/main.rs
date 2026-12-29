@@ -68,21 +68,14 @@ fn panel(args: &[String]) {
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());
-    } else if let Some((f, last)) = resume
-        && let Some(("refused", why)) = last.split_once(':')
-    {
-        // #2875: a send cockpit-panel refused, back on its text
-        a.reopened = true;
-        let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
-        a.refused_file(std::path::Path::new(f), why, unix_now(), std::path::Path::new(&held));
     } else if let Some((f, last)) = resume {
         a.reopened = true;
-        match action::read_state(std::path::Path::new(f), pane) {
-            Ok((cmd, r)) => a.resumed(cmd, r, last),
-            Err(e) => {
-                out::err_line(format_args!("cockpit-tui: cannot resume from {f}: {e}"));
-                a.say(app::Level::Error, format!("could not reopen the steps: {e}"));
-            }
+        let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
+        let (back, held) = (std::path::Path::new(f), std::path::Path::new(&held));
+        match last.split_once(':') {
+            // #2875: a send cockpit-panel refused, back on its text
+            Some(("refused", why)) => a.refused_file(back, why, unix_now(), held),
+            _ => a.resumed(back, last, unix_now(), held),
         }
     }
     // cockpit-panel says when an ask opens with a panel already hidden on the pane
@@ -115,8 +108,8 @@ fn panel(args: &[String]) {
     }
 }
 
-/// #2900: a panel leaving with no action (Esc in the box, q, ^C, a hangup) keeps its unsent draft for
-/// cockpit-panel, once: the hangup watch may have written it already.
+/// #2900: a panel that leaves with no action (Esc in the box, q, ^C, a hangup) keeps all that it holds for the
+/// next one, through cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
     let f = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty());
     let Some(keep) = action::Keep::of(a, f.clone().unwrap_or_default().into()) else {

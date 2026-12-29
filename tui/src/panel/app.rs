@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, held, sanitize, state_body, under, under_box};
+use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again, Press};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
@@ -23,6 +23,7 @@ use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -174,9 +175,9 @@ fn shown_dir(d: &str) -> String {
     if d.is_empty() { "?".into() } else { d }
 }
 
-/// Programs that take a bracketed paste as one block, with [`SSH_LIKE`]: the
+/// Programs that take a bracketed paste as one block, with [`claude_cmd`]'s and [`SSH_LIKE`]: the
 /// remote shell gets it. Anywhere else each line of a paste may run alone.
-const BRACKETED_OK: [&str; 8] = ["bash", "zsh", "fish", "claude", "node", "tmux", "vim", "nvim"];
+const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "nvim"];
 
 /// What a tap on a recorded hit rect does: the key the element stands for, or
 /// an entry chosen by its index (`Pick` also presses Enter on it).
@@ -198,6 +199,14 @@ pub enum InputKind {
     FollowUp,
     /// What should change in the text or the steps under it (#3123).
     Change,
+}
+
+/// The words of a one-line box that was left, and the question they answer, if they answer one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aside {
+    pub kind: InputKind,
+    pub about: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -359,20 +368,6 @@ pub struct Action {
     pub text: String,
 }
 
-/// The Steps view across a paste: the wrapper runs the action and opens the
-/// panel again on this, in the same popup.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Resume {
-    pub label: String,
-    pub items: Vec<Step>,
-    /// The step the action was taken on.
-    pub sel: usize,
-    pub done: Vec<bool>,
-    pub verb: &'static str,
-    /// What wrote them, so "Change it" and "Write it again" go on after the action.
-    pub run: Option<Run>,
-}
-
 /// What a call carried when its reply came: the turn in flight, and the rounds
 /// to give back if it is dropped.
 #[derive(Clone, Copy)]
@@ -456,6 +451,15 @@ impl Run {
         let told = self.turns.last().is_some_and(|t| t.text.ends_with(WRITE_NOW));
         let last = guess || self.rounds >= self.max;
         if last && !told && matches!(self.flow, Flow::Write { .. }) {
+            buttons::COST_TWO
+        } else {
+            buttons::COST
+        }
+    }
+
+    /// What the call of a change costs: it takes one of the questions that are left.
+    pub fn cost_of_change(&self) -> &'static str {
+        if self.rounds + 1 >= self.max {
             buttons::COST_TWO
         } else {
             buttons::COST
@@ -551,6 +555,8 @@ pub enum Do {
     Rework,
     /// Row `i` of the question on screen.
     Answer(usize),
+    /// Sends the line typed in a one-line box.
+    Say,
     /// Ends the call that is out.
     Cancel,
     /// Makes the call that got no answer once more.
@@ -607,6 +613,8 @@ pub struct App {
     pub cap: Capture,
     pub session: Option<Session>,
     pub view: View,
+    /// What was typed in a one-line box and not sent, once Esc left it. An open box holds its own.
+    pub asides: Vec<Aside>,
     /// The lit button of the view's row.
     pub lit: usize,
     pub draft: String,
@@ -670,8 +678,6 @@ pub struct App {
     counts: Option<Counts>,
     /// Counting them, on a thread of its own: a folder may be slow.
     counting: Option<std::sync::mpsc::Receiver<Counts>>,
-    /// Set with an action taken from Steps: what `<action>.state` carries.
-    pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
@@ -735,6 +741,9 @@ pub struct App {
     /// The History view's list, from when it opens until its way back to the box: an entry
     /// opened from it goes back to it.
     pub past: Option<Past>,
+    /// The work folder and the repo of the entry that is open from the history, which its text was written in.
+    /// While it is set, Esc on a text with no run goes back to the history.
+    pub entry: Option<(String, Option<String>)>,
     /// The Saved prompts list, from when it opens until its way back to the box: what is opened from it
     /// goes back to it.
     pub saved: Option<List>,
@@ -815,13 +824,13 @@ impl App {
             note: None,
             said: 0,
             action: None,
-            resume: None,
             hide_taken: false,
             basket: vec![],
             basket_raw: String::new(),
             claude: false,
             basket_body: None,
             sent_basket: None,
+            asides: vec![],
             compose_back: None,
             filled: String::new(),
             again: None,
@@ -858,6 +867,7 @@ impl App {
             changes: None,
             history: None,
             past: None,
+            entry: None,
             reuse: None,
             written: None,
             kept: false,
@@ -867,47 +877,46 @@ impl App {
         }
     }
 
-    /// Back on the Steps a resume file carried, after the wrapper ran its
-    /// action. `last` is `ok`, or `failed:<why>` from the wrapper.
-    pub fn resumed(&mut self, cmd: String, r: Resume, last: &str) {
-        // the steps were written for this command: the wrapper's guard checks it
-        self.cap.cmd = cmd;
-        self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
-        let Resume {
-            label,
-            items,
-            mut sel,
-            mut done,
-            verb,
-            run,
-        } = r;
-        // Esc goes back to the words they were written from, until a step of them is in the pane
-        if let Some(Flow::Write { draft, .. }) = run.as_ref().map(|r| &r.flow)
-            && last != "ok"
-            && !done.contains(&true)
-        {
-            (self.draft, self.cur) = (draft.clone(), draft.len());
+    /// The panel that sent something, back where it was: `back` is its [`hide_body`](super::action::hide_body).
+    /// When that can't be read, the words that were kept beside the send at `action` are in the box, as text.
+    fn comes_back(&mut self, back: &Path, now: u64, action: &Path) -> Result<(), String> {
+        let read = super::action::read_hidden(back, &self.pane, now).map(|h| self.unhide_in(h, None));
+        self.note = None;
+        if let Err(e) = &read {
+            let f = back.display();
+            crate::out::err_line(format_args!("cockpit-tui: cannot bring the panel back from {f}: {e}"));
+            self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
         }
-        self.run = run;
+        // both are held here now
+        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
+        read
+    }
+
+    /// Back on the steps after the wrapper ran the action of one. `last` is `ok:<verb>`,
+    /// `pasted:<why>` when the text is in the pane and nothing pressed its Enter, or `failed:<why>`.
+    pub fn resumed(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
+        if let Err(e) = self.comes_back(back, now, action) {
+            return self.say(Level::Error, format!("could not reopen the steps: {e}"));
+        }
+        let View::Steps { sel, .. } = self.view else { return };
         let n = sel + 1;
-        self.first_guard = RESUME_GUARD_MS;
-        match last.strip_prefix("failed:") {
-            None if last == "ok" => {
-                done[sel] = true;
+        let clean = |why: &str| -> String { sanitize(why).replace('\n', " ").chars().take(200).collect() };
+        match last.split_once(':') {
+            Some((how @ ("ok" | "pasted"), said)) => {
+                let h = sent(self);
+                (self.view, self.draft, self.cur) = (h.view, h.draft, h.cur);
+                let (verb, level, note) = match (how, said) {
+                    ("pasted", why) => ("paste", Level::Warn, format!("step {n}: {}", clean(why))),
+                    (_, "send") => ("send", Level::Info, format!("step {n} sent")),
+                    _ => ("paste", Level::Info, format!("step {n} inserted")),
+                };
                 self.last_step = Some((sel, verb));
-                let what = if verb == "send" { "sent" } else { "inserted" };
-                self.say(Level::Info, format!("step {n} {what}"));
-                if let Some(next) = (sel + 1..items.len()).find(|&i| !done[i] && !items[i].cmd.is_empty()) {
-                    sel = next;
-                }
+                self.say(level, note);
             }
-            Some(why) => {
-                let why: String = sanitize(why).replace('\n', " ").chars().take(200).collect();
-                self.say(Level::Error, format!("step {n} was not sent: {why}"));
-            }
-            None => self.say(Level::Error, format!("step {n}: no word on how it went")),
+            Some(("failed", why)) => self.say(Level::Error, format!("step {n} was not sent: {}", clean(why))),
+            _ => self.say(Level::Error, format!("step {n}: no word on how it went")),
         }
-        self.view = View::Steps { label, items, sel, done };
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
@@ -918,25 +927,11 @@ impl App {
     /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
     /// may run line by line ([`line_hazard`]) makes a yes ask once more.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
-        let pane = self.pane.clone();
         // on the question itself, as any key clears a note
         let mut lost = vec![];
-        match super::action::read_hidden(back, &pane, now) {
-            Ok(h) => {
-                self.unhide_in(h, None);
-                self.note = None;
-            }
-            Err(e) => {
-                let f = back.display();
-                crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                lost.push(format!("The screen you sent from could not come back: {e}"));
-                // the one that was kept beside the send, as text
-                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
-            }
+        if let Err(e) = self.comes_back(back, now, action) {
+            lost.push(format!("The screen you sent from could not come back: {e}"));
         }
-        // both are held here now
-        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
-        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
         let mut head = head.split('\t');
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
@@ -1025,10 +1020,9 @@ impl App {
                 text: Some(text),
                 ..
             } => self.asks_now(Asked::Anyway { verb, risk, text }, self.view.clone()),
-            Asked::Refused { verb, .. } | Asked::Anyway { verb, .. } => {
+            Asked::Refused { .. } | Asked::Anyway { .. } => {
                 let back = unasked(*back);
                 if !self.stays_closed(&back) {
-                    self.keep_steps(&back, verb);
                     self.refused_out("anyway", back);
                 }
             }
@@ -1086,12 +1080,12 @@ impl App {
     /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
     /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
-        // as in a steps resume: the wrapper's guard checks what it was written for
+        // the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
-        self.compose_back = h.compose_back;
+        (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -1361,6 +1355,18 @@ impl App {
         if near && text && !self.quit && !self.boxed() && !self.text_key(k) && moves(k) {
             return;
         }
+        // a Tab in a paste goes on to the next box, and not from the last one to a button
+        if near && text && !self.quit && k.code == KeyCode::Tab && self.types().is_some() {
+            let (lit, at) = (self.lit, self.boxes().map(Boxes::at));
+            self.key(k);
+            if !self.boxed() || self.lit != lit {
+                self.lit = lit;
+                if let (Some(at), Some(all)) = (at, self.boxes_mut()) {
+                    all.pick(at);
+                }
+            }
+            return;
+        }
         if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
             return;
         }
@@ -1461,7 +1467,7 @@ impl App {
 
     /// The action is not done, and the view it came from stays.
     fn stays(&mut self, now: u64) {
-        (self.quit, self.action, self.resume, self.sent_basket) = (false, None, None, None);
+        (self.quit, self.action, self.sent_basket) = (false, None, None);
         // the Enter that sent the text may still be held
         self.wait.start(now);
     }
@@ -1869,6 +1875,7 @@ impl App {
             About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
+                self.drop_asides();
                 self.view = View::Compose;
             }
             About::Delete(name) => self.delete_entry(&name),
@@ -1965,7 +1972,6 @@ impl App {
     /// Out with no action, the call killed: a hangup, or a loop that broke.
     pub fn stop(&mut self) {
         self.action = None;
-        self.resume = None;
         self.exit();
     }
 
@@ -2072,31 +2078,10 @@ impl App {
         if self.stays_closed(&back) {
             return;
         }
-        self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
         self.action = Some(Action { verb, text });
         self.exit();
-    }
-
-    /// A send from `back`, when it is the Steps view, keeps them for the wrapper to reopen on, the
-    /// step marked by `verb` once it lands.
-    fn keep_steps(&mut self, back: &View, verb: &'static str) {
-        if let View::Steps { label, items, sel, done } = back {
-            let r = Resume {
-                label: label.clone(),
-                items: items.clone(),
-                sel: *sel,
-                done: done.clone(),
-                verb,
-                run: self.run.clone(),
-            };
-            if state_body(&self.pane, &self.cap.cmd, &r).is_some() {
-                self.resume = Some(r);
-            } else {
-                crate::out::err_line("cockpit-tui: the steps are too long to keep open");
-            }
-        }
     }
 
     fn flip_mode(&mut self) {
@@ -2206,7 +2191,7 @@ impl App {
         }
         match p.pick.key(k, p.area) {
             pick::Outcome::Cancel => {
-                self.past = None;
+                (self.past, self.entry) = (None, None);
                 self.view = View::Compose;
             }
             pick::Outcome::Choose(_) => self.open_entry(),
@@ -2304,6 +2289,7 @@ impl App {
             Ok(mut f) => {
                 f.tablet = self.tablet;
                 (self.run, self.last_step) = (None, None);
+                self.drop_asides();
                 self.view = match f.fixed() {
                     Some(_) => View::Result {
                         label: id.name.clone(),
@@ -2413,14 +2399,13 @@ impl App {
                 branch: held(here.branch),
             };
         }
-        let kept = self.past.as_ref().filter(|_| self.run.is_none()).and_then(Past::selected);
-        let Some(e) = kept.and_then(|k| k.entry.as_ref().ok()) else {
+        let Some((dir, repo)) = self.entry.as_ref().filter(|_| self.run.is_none()) else {
             return self.here();
         };
-        let repo = e.repo.as_deref();
+        let repo = repo.as_deref();
         Here {
-            project: project::name(Project { dir: &e.dir, repo }.path()),
-            folder: e.dir.clone(),
+            project: project::name(Project { dir, repo }.path()),
+            folder: dir.clone(),
             branch: String::new(),
         }
     }
@@ -2800,6 +2785,8 @@ impl App {
         match k.entry.clone() {
             Ok(e) => {
                 (self.run, self.last_step) = (None, None);
+                self.drop_asides();
+                self.entry = Some((e.dir, e.repo));
                 self.view = if e.steps.is_empty() {
                     View::Result {
                         label: e.label,
@@ -2995,6 +2982,14 @@ impl App {
         .unwrap_or_default()
     }
 
+    /// The same for a change of the text on screen.
+    fn change_costs(&self) -> (String, String) {
+        let Some(r) = &self.run else { return Default::default() };
+        let (line, few) = self.costs_of(&r.flow, &r.turns, "your words, this text", &r.model);
+        let cost = |s: String| s.replace(buttons::COST, r.cost_of_change());
+        (cost(line), cost(few))
+    }
+
     /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
     /// button that starts it: whole, and in few words.
     fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str) -> (String, String) {
@@ -3032,12 +3027,19 @@ impl App {
         } else {
             format!("{} and {last}", sent.join(", "))
         };
-        let reads = if self.explores(flow) {
-            " It may read the project's files."
-        } else {
-            ""
+        let reads = match flow {
+            Flow::Ask(_) => format!(
+                " It may read the project's files and the web, and stops at ${:.2}.",
+                super::ask::BUDGET_USD
+            ),
+            _ if self.explores(flow) => " It may read the project's files.".into(),
+            _ => String::new(),
         };
-        let may = if self.explores(flow) { " Reads files." } else { "" };
+        let may = match flow {
+            Flow::Ask(_) => " Reads files, web.",
+            _ if reads.is_empty() => "",
+            _ => " Reads files.",
+        };
         (
             format!("Sends {what} to {model}.{reads} {}", buttons::COST),
             format!("Sends {} to {model}.{may} {}", few.join(", "), buttons::COST),
@@ -3176,10 +3178,7 @@ impl App {
             Do::Again => ("Write it again", paid(self.costs("your words", self.asks()))),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
-                (
-                    "Change it",
-                    format!("{asks} {}", self.costs("your words, this text", self.asks()).0),
-                )
+                ("Change it", format!("{asks} {}", self.change_costs().0))
             }
             Do::Edit => (
                 "Edit it here",
@@ -3309,7 +3308,7 @@ impl App {
                         _ => ("Put it in anyway", "presses no Enter"),
                     };
                     let asks = if risk.is_some() { "Asks once more. " } else { "" };
-                    let place = if front.is_empty() || front == "claude" { "the pane" } else { front };
+                    let place = if front.is_empty() || claude_cmd(front) { "the pane" } else { front };
                     (name, format!("{asks}Puts the text in {place} and {enter}."))
                 }
                 View::Ask {
@@ -3357,6 +3356,32 @@ impl App {
                 ("Make it a place", format!("{how} {then}"))
             }
             Do::Answer(i) => ("", paid(self.answer_line(i))),
+            Do::Say => {
+                let kind = if let View::Input { kind, .. } = view {
+                    *kind
+                } else {
+                    InputKind::Explain
+                };
+                match kind {
+                    InputKind::Other => ("Answer", paid(self.answers_with("Answers Claude and sends it", false))),
+                    InputKind::Change => ("Change it", paid(self.change_costs())),
+                    InputKind::Explain => {
+                        let flow = Flow::Explain;
+                        let model = route(&flow, self.chosen()).model;
+                        ("Ask", paid(self.costs_of(&flow, &[], "your question", &model)))
+                    }
+                    InputKind::FollowUp => {
+                        let more = self.run.as_ref().is_some_and(|r| !r.log.is_empty());
+                        let ask = self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Ask(_)));
+                        let own = match (more, ask) {
+                            (false, _) => "your question and the lines you picked",
+                            (_, true) => "your question, the lines you picked and the talk so far",
+                            _ => "your question, the talk so far",
+                        };
+                        ("Ask", paid(self.costs(own, self.asks())))
+                    }
+                }
+            }
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
@@ -3398,6 +3423,15 @@ impl App {
             Do::Yes => true,
             Do::Send => !self.on_claude(),
             Do::Answer(i) => self.answer_pays(i),
+            Do::Say => {
+                !matches!(
+                    view,
+                    View::Input {
+                        kind: InputKind::Other,
+                        ..
+                    }
+                ) || self.run.as_ref().is_some_and(|r| r.ahead.is_empty())
+            }
             _ => matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry),
         };
         let opens = act == Do::More;
@@ -3483,6 +3517,7 @@ impl App {
                 None => &[],
             },
             View::Busy => &[Do::Cancel],
+            View::Input { .. } => &[Do::Say],
             View::Error { cure: Cure::Elsewhere, .. } => &[Do::Return],
             View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
@@ -3699,14 +3734,7 @@ impl App {
                 self.round(self.view.clone());
                 self.busy(self.view.clone());
             }
-            Do::Change => {
-                self.view = View::Input {
-                    kind: InputKind::Change,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(self.view.clone()),
-                }
-            }
+            Do::Change => self.open_box(InputKind::Change, self.view.clone()),
             Do::Edit => self.edit_here(text),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
@@ -3722,6 +3750,8 @@ impl App {
                 self.view = View::Kinds { sel };
             }
             Do::Refs => self.view = View::Basket { sel: 0 },
+            // the box sends its line itself
+            Do::Say => {}
             // More does these itself, as it stays open
             Do::Explore | Do::Model | Do::Touch | Do::Settings => {}
             Do::More => {
@@ -3746,7 +3776,7 @@ impl App {
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
         let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
-        (self.past, self.saved) = (None, None);
+        (self.past, self.entry, self.saved) = (None, None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
         if !typed {
@@ -3754,6 +3784,7 @@ impl App {
         }
         self.cap_note(n);
         self.run = None;
+        self.drop_asides();
         self.view = View::Compose;
     }
 
@@ -3920,6 +3951,7 @@ impl App {
 
     fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
         let model = route(&flow, self.chosen()).model;
+        self.drop_asides();
         self.before = None;
         self.run = Some(Run {
             flow,
@@ -4212,12 +4244,8 @@ impl App {
         self.pending = false;
         self.building = None;
         self.busy_back = None;
-        self.view = View::Input {
-            kind: InputKind::FollowUp,
-            text: String::new(),
-            cur: 0,
-            back: Box::new(back),
-        };
+        self.open_box(InputKind::FollowUp, back);
+        self.lit = self.first_lit();
     }
 
     /// Counts what the rows under the box open, by the names of the files alone. It waits for git, which
@@ -4556,23 +4584,11 @@ impl App {
                 } else {
                     format!("Your commands in steps ({lang})")
                 };
-                let r = Resume {
+                self.view = View::Steps {
                     label,
                     done: vec![false; steps.len()],
                     items: steps,
                     sel: 0,
-                    verb: "paste",
-                    run: self.run.clone(),
-                };
-                // said here, while it can be read: the panel closes on the action
-                if state_body(&self.pane, &self.cap.cmd, &r).is_none() {
-                    self.say(Level::Warn, "steps too long to keep open: the panel closes after one");
-                }
-                self.view = View::Steps {
-                    label: r.label,
-                    items: r.items,
-                    sel: 0,
-                    done: r.done,
                 };
             }
             Reply::Untagged(t) => self.result("Your text", t),
@@ -4585,6 +4601,9 @@ impl App {
                 let hint = "Ask for a prompt or a command instead.";
                 self.fault("the panel can't take file edits".into(), Some(hint.into()), Cure::Words);
             }
+        }
+        if matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. }) {
+            self.asked_all();
         }
         if matches!(self.view, View::Result { .. } | View::Steps { .. })
             && matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. } | Flow::Fix { .. }))
@@ -4738,13 +4757,14 @@ impl App {
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
             None if self.fixed().is_some() => "saved prompts",
-            None if self.past.is_some() => "history",
+            None if self.entry.is_some() => "history",
             _ => "box",
         }
     }
 
     /// Out of the question rounds, to where the flow or its last round began.
     fn leave(&mut self) {
+        self.asked_all();
         if let Some(Before { view, run }) = self.before.take() {
             return (self.view, self.run) = (view, Some(run));
         }
@@ -4756,10 +4776,16 @@ impl App {
                 }
                 self.view = View::Answer { scroll: usize::MAX };
             }
-            "history" => self.view = View::History,
+            "history" if self.past.is_some() => self.view = View::History,
+            // a panel that opened again on the entry has no list yet
+            "history" => {
+                (self.view, self.entry) = (View::Compose, None);
+                self.open_history();
+            }
             "saved prompts" => self.leave_fill(),
             _ => {
                 self.run = None;
+                self.drop_asides();
                 self.view = View::Compose;
             }
         }
@@ -4810,14 +4836,7 @@ impl App {
         let n = self.run.as_ref().map_or(0, |r| r.options.len());
         match i {
             _ if i < n => self.pick_option(i),
-            _ if i == n => {
-                self.view = View::Input {
-                    kind: InputKind::Other,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(View::Question { sel: i, scroll: None }),
-                }
-            }
+            _ if i == n => self.open_box(InputKind::Other, View::Question { sel: i, scroll: None }),
             _ if i == n + 1 => {
                 if let Some(r) = self.run.as_mut() {
                     r.guessed_from = Some(r.rounds);
@@ -4862,12 +4881,21 @@ impl App {
             0 => "Answers Claude and sends it".into(),
             _ => format!("Claude decides {}. Sends that", r.left()),
         };
-        let free = "Nothing is sent yet.";
-        match i {
-            _ if self.answer_pays(i) => (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into()),
-            _ if i == r.options.len() => (format!("Opens a box for your answer. {free}"), free.into()),
-            _ => (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into()),
+        if i == r.options.len() {
+            let free = buttons::FREE;
+            return (format!("Opens a box for your answer. {free}"), free.into());
         }
+        self.answers_with(&own, guess)
+    }
+
+    /// What an answer to the question on screen does and costs, `own` its first words when it is sent.
+    fn answers_with(&self, own: &str, guess: bool) -> (String, String) {
+        let Some(r) = &self.run else { return Default::default() };
+        if guess || r.ahead.is_empty() {
+            return (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into());
+        }
+        let free = buttons::FREE;
+        (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into())
     }
 
     /// Whether Esc on a question goes to one before it.
@@ -4911,17 +4939,57 @@ impl App {
         }
     }
 
+    /// The question that the words of a box answer. The others belong to the whole conversation.
+    fn about(&self, kind: InputKind) -> String {
+        match kind {
+            InputKind::Other => self.run.as_ref().map_or_else(String::new, |r| r.question.clone()),
+            _ => String::new(),
+        }
+    }
+
+    /// Opens a one-line box over `back`, with the words that were left in it.
+    fn open_box(&mut self, kind: InputKind, back: View) {
+        let about = self.about(kind);
+        let left = self.asides.iter().position(|a| a.kind == kind && a.about == about);
+        let text = left.map(|i| self.asides.remove(i).text).unwrap_or_default();
+        self.view = View::Input {
+            kind,
+            cur: text.len(),
+            text,
+            back: Box::new(back),
+        };
+    }
+
+    /// The conversation is gone, and with it what its boxes were about.
+    fn drop_asides(&mut self) {
+        self.asides.retain(|a| a.kind == InputKind::Explain);
+    }
+
+    /// No question is open, and none leads back to one.
+    fn asked_all(&mut self) {
+        self.asides.retain(|a| a.kind != InputKind::Other);
+    }
+
     fn input_key(&mut self, k: KeyEvent, ctrl: bool, kind: InputKind, mut text: String, mut cur: usize, back: View) {
         match k.code {
             KeyCode::Esc => {
                 self.note = None;
+                let typed = !text.trim().is_empty();
+                if typed && back == View::Compose {
+                    // the first question about code: nothing leads back to its box
+                    (self.cur, self.draft) = (text.len(), text);
+                } else if typed {
+                    let about = self.about(kind);
+                    self.asides.push(Aside { kind, about, text });
+                }
                 return self.view = back;
             }
+            KeyCode::Enter if text.trim().is_empty() => self.say(Level::Warn, "type something first"),
             KeyCode::Enter => {
                 let t = text.trim().to_string();
                 // an answer or a follow-up with no conversation to join: the box stays
                 let joins = kind == InputKind::Explain || self.run.is_some();
-                if !t.is_empty() && joins {
+                if joins {
                     // the call goes out from the box, so a call with no answer comes back to the
                     // line it was sent from (#3010)
                     let from = View::Input {
@@ -5025,14 +5093,7 @@ impl App {
         let here = View::ExplainAsk { sel };
         match QUICK.get(pick) {
             Some((shown, q)) => self.explain(q, shown, here),
-            None => {
-                self.view = View::Input {
-                    kind: InputKind::Explain,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(here),
-                }
-            }
+            None => self.open_box(InputKind::Explain, here),
         }
     }
 
@@ -5052,15 +5113,7 @@ impl App {
                     .map(|l| l.1.clone());
                 self.copy_out(&ready.or(last).unwrap_or_default());
             }
-            KeyCode::Char('f') => {
-                let back = Box::new(View::Answer { scroll: usize::MAX });
-                self.view = View::Input {
-                    kind: InputKind::FollowUp,
-                    text: String::new(),
-                    cur: 0,
-                    back,
-                };
-            }
+            KeyCode::Char('f') => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
             KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
             KeyCode::Char('i' | 's') => {
                 let Some(text) = ready else {
@@ -5290,7 +5343,7 @@ fn asked(q: &Query) -> String {
 }
 
 pub fn bracketed_ok(cmd: &str) -> bool {
-    BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
+    claude_cmd(cmd) || BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
 }
 
 /// Whether a paste of `n` lines into `cmd` may run each line: the question's rule, and a
