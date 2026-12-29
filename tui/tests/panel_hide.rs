@@ -1023,6 +1023,7 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
 
     let mut b = app("bash");
     (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
+    b.templates = Some(d.join("templates"));
     act(&mut b, Do::Saved);
     let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
     for w in [120, 44] {
