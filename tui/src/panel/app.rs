@@ -199,6 +199,14 @@ pub enum InputKind {
     Change,
 }
 
+/// The words of a one-line box that was left, and the question they answer, if they answer one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aside {
+    pub kind: InputKind,
+    pub about: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum View {
     Compose,
@@ -459,6 +467,15 @@ impl Run {
         }
     }
 
+    /// What the call of a change costs: it takes one of the questions that are left.
+    pub fn cost_of_change(&self) -> &'static str {
+        if self.rounds + 1 >= self.max {
+            buttons::COST_TWO
+        } else {
+            buttons::COST
+        }
+    }
+
     /// The question on screen and those of its batch still to come, in words.
     pub fn left(&self) -> String {
         match self.ahead.len() {
@@ -544,6 +561,8 @@ pub enum Do {
     Ask,
     /// Row `i` of the question on screen.
     Answer(usize),
+    /// Sends the line typed in a one-line box.
+    Say,
     /// Ends the call that is out.
     Cancel,
     /// Makes the call that got no answer once more.
@@ -600,6 +619,8 @@ pub struct App {
     pub cap: Capture,
     pub session: Option<Session>,
     pub view: View,
+    /// What was typed in a one-line box and not sent, once Esc left it. An open box holds its own.
+    pub asides: Vec<Aside>,
     /// The lit button of the view's row.
     pub lit: usize,
     pub draft: String,
@@ -814,6 +835,7 @@ impl App {
             claude: false,
             basket_body: None,
             sent_basket: None,
+            asides: vec![],
             compose_back: None,
             filled: String::new(),
             again: None,
@@ -1083,7 +1105,7 @@ impl App {
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
-        self.compose_back = h.compose_back;
+        (self.compose_back, self.asides) = (h.compose_back, h.asides);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -1350,6 +1372,18 @@ impl App {
             return self.wait.start(now);
         }
         if near && text && !self.quit && !self.boxed() && !self.text_key(k) && moves(k) {
+            return;
+        }
+        // a Tab in a paste goes on to the next box, and not from the last one to a button
+        if near && text && !self.quit && k.code == KeyCode::Tab && self.types().is_some() {
+            let (lit, at) = (self.lit, self.boxes().map(Boxes::at));
+            self.key(k);
+            if !self.boxed() || self.lit != lit {
+                self.lit = lit;
+                if let (Some(at), Some(all)) = (at, self.boxes_mut()) {
+                    all.pick(at);
+                }
+            }
             return;
         }
         if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
@@ -1854,6 +1888,7 @@ impl App {
             About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
+                self.drop_asides();
                 self.view = View::Compose;
             }
             About::Delete(name) => self.delete_entry(&name),
@@ -2347,6 +2382,7 @@ impl App {
             Ok(mut f) => {
                 f.tablet = self.tablet;
                 (self.run, self.last_step) = (None, None);
+                self.drop_asides();
                 self.view = match f.fixed() {
                     Some(_) => View::Result {
                         label: id.name.clone(),
@@ -2843,6 +2879,7 @@ impl App {
         match k.entry.clone() {
             Ok(e) => {
                 (self.run, self.last_step) = (None, None);
+                self.drop_asides();
                 self.view = if e.steps.is_empty() {
                     View::Result {
                         label: e.label,
@@ -3008,6 +3045,14 @@ impl App {
         .unwrap_or_default()
     }
 
+    /// The same for a change of the text on screen.
+    fn change_costs(&self) -> (String, String) {
+        let Some(r) = &self.run else { return Default::default() };
+        let (line, few) = self.costs_of(&r.flow, &r.turns, "your words, this text", &r.model);
+        let cost = |s: String| s.replace(buttons::COST, r.cost_of_change());
+        (cost(line), cost(few))
+    }
+
     /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
     /// button that starts it: whole, and in few words.
     fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str) -> (String, String) {
@@ -3045,12 +3090,19 @@ impl App {
         } else {
             format!("{} and {last}", sent.join(", "))
         };
-        let reads = if self.explores(flow) {
-            " It may read the project's files."
-        } else {
-            ""
+        let reads = match flow {
+            Flow::Ask(_) => format!(
+                " It may read the project's files and the web, and stops at ${:.2}.",
+                super::ask::BUDGET_USD
+            ),
+            _ if self.explores(flow) => " It may read the project's files.".into(),
+            _ => String::new(),
         };
-        let may = if self.explores(flow) { " Reads files." } else { "" };
+        let may = match flow {
+            Flow::Ask(_) => " Reads files, web.",
+            _ if reads.is_empty() => "",
+            _ => " Reads files.",
+        };
         (
             format!("Sends {what} to {model}.{reads} {}", buttons::COST),
             format!("Sends {} to {model}.{may} {}", few.join(", "), buttons::COST),
@@ -3178,10 +3230,7 @@ impl App {
             Do::Again => ("Write it again", paid(self.costs("your words", self.asks()))),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
-                (
-                    "Change it",
-                    format!("{asks} {}", self.costs("your words, this text", self.asks()).0),
-                )
+                ("Change it", format!("{asks} {}", self.change_costs().0))
             }
             Do::Edit => (
                 "Edit it here",
@@ -3341,6 +3390,32 @@ impl App {
                 ("Make it a place", format!("{how} {then}"))
             }
             Do::Answer(i) => ("", paid(self.answer_line(i))),
+            Do::Say => {
+                let kind = if let View::Input { kind, .. } = view {
+                    *kind
+                } else {
+                    InputKind::Explain
+                };
+                match kind {
+                    InputKind::Other => ("Answer", paid(self.answers_with("Answers Claude and sends it", false))),
+                    InputKind::Change => ("Change it", paid(self.change_costs())),
+                    InputKind::Explain => {
+                        let flow = Flow::Explain;
+                        let model = route(&flow, self.chosen()).model;
+                        ("Ask", paid(self.costs_of(&flow, &[], "your question", &model)))
+                    }
+                    InputKind::FollowUp => {
+                        let more = self.run.as_ref().is_some_and(|r| !r.log.is_empty());
+                        let ask = self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Ask(_)));
+                        let own = match (more, ask) {
+                            (false, _) => "your question and the lines you picked",
+                            (_, true) => "your question, the lines you picked and the talk so far",
+                            _ => "your question, the talk so far",
+                        };
+                        ("Ask", paid(self.costs(own, self.asks())))
+                    }
+                }
+            }
             Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
@@ -3382,6 +3457,15 @@ impl App {
             Do::Yes => true,
             Do::Send => !self.on_claude(),
             Do::Answer(i) => self.answer_pays(i),
+            Do::Say => {
+                !matches!(
+                    view,
+                    View::Input {
+                        kind: InputKind::Other,
+                        ..
+                    }
+                ) || self.run.as_ref().is_some_and(|r| r.ahead.is_empty())
+            }
             _ => matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry),
         };
         let opens = act == Do::More;
@@ -3462,6 +3546,7 @@ impl App {
             View::Compose if self.history.is_some() => &[Do::Write, Do::More, Do::Templates, Do::Earlier, Do::Ask],
             View::Compose => &[Do::Write, Do::More, Do::Templates, Do::Ask],
             View::Busy => &[Do::Cancel],
+            View::Input { .. } => &[Do::Say],
             View::Error { cure: Cure::Elsewhere, .. } => &[Do::Return],
             View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
@@ -3656,14 +3741,7 @@ impl App {
                 self.round(self.view.clone());
                 self.busy(self.view.clone());
             }
-            Do::Change => {
-                self.view = View::Input {
-                    kind: InputKind::Change,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(self.view.clone()),
-                }
-            }
+            Do::Change => self.open_box(InputKind::Change, self.view.clone()),
             Do::Edit => self.edit_here(text),
             Do::Answer(i) => self.answer_row(i),
             Do::Cancel => self.cancel(),
@@ -3679,6 +3757,8 @@ impl App {
                 self.view = View::Kinds { sel };
             }
             Do::Refs => self.view = View::Basket { sel: 0 },
+            // the box sends its line itself
+            Do::Say => {}
             // More does these itself, as it stays open
             Do::Explore | Do::Model | Do::Touch | Do::Settings => {}
             Do::More => {
@@ -3711,6 +3791,7 @@ impl App {
         }
         self.cap_note(n);
         self.run = None;
+        self.drop_asides();
         self.view = View::Compose;
     }
 
@@ -3877,6 +3958,7 @@ impl App {
 
     fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
         let model = route(&flow, self.chosen()).model;
+        self.drop_asides();
         self.before = None;
         self.run = Some(Run {
             flow,
@@ -4169,12 +4251,8 @@ impl App {
         self.pending = false;
         self.building = None;
         self.busy_back = None;
-        self.view = View::Input {
-            kind: InputKind::FollowUp,
-            text: String::new(),
-            cur: 0,
-            back: Box::new(back),
-        };
+        self.open_box(InputKind::FollowUp, back);
+        self.lit = self.first_lit();
     }
 
     /// Counts what the rows under the box open, by the names of the files alone. It waits for git, which
@@ -4544,6 +4622,9 @@ impl App {
                 self.fault("the panel can't take file edits".into(), Some(hint.into()), Cure::Words);
             }
         }
+        if matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. }) {
+            self.asked_all();
+        }
         if matches!(self.view, View::Result { .. } | View::Steps { .. })
             && matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. } | Flow::Fix { .. }))
         {
@@ -4703,6 +4784,7 @@ impl App {
 
     /// Out of the question rounds, to where the flow or its last round began.
     fn leave(&mut self) {
+        self.asked_all();
         if let Some(Before { view, run }) = self.before.take() {
             return (self.view, self.run) = (view, Some(run));
         }
@@ -4718,6 +4800,7 @@ impl App {
             "templates" => self.leave_fill(),
             _ => {
                 self.run = None;
+                self.drop_asides();
                 self.view = View::Compose;
             }
         }
@@ -4768,14 +4851,7 @@ impl App {
         let n = self.run.as_ref().map_or(0, |r| r.options.len());
         match i {
             _ if i < n => self.pick_option(i),
-            _ if i == n => {
-                self.view = View::Input {
-                    kind: InputKind::Other,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(View::Question { sel: i, scroll: None }),
-                }
-            }
+            _ if i == n => self.open_box(InputKind::Other, View::Question { sel: i, scroll: None }),
             _ if i == n + 1 => {
                 if let Some(r) = self.run.as_mut() {
                     r.guessed_from = Some(r.rounds);
@@ -4820,12 +4896,21 @@ impl App {
             0 => "Answers Claude and sends it".into(),
             _ => format!("Claude decides {}. Sends that", r.left()),
         };
-        let free = "Nothing is sent yet.";
-        match i {
-            _ if self.answer_pays(i) => (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into()),
-            _ if i == r.options.len() => (format!("Opens a box for your answer. {free}"), free.into()),
-            _ => (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into()),
+        if i == r.options.len() {
+            let free = buttons::FREE;
+            return (format!("Opens a box for your answer. {free}"), free.into());
         }
+        self.answers_with(&own, guess)
+    }
+
+    /// What an answer to the question on screen does and costs, `own` its first words when it is sent.
+    fn answers_with(&self, own: &str, guess: bool) -> (String, String) {
+        let Some(r) = &self.run else { return Default::default() };
+        if guess || r.ahead.is_empty() {
+            return (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into());
+        }
+        let free = buttons::FREE;
+        (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into())
     }
 
     /// Whether Esc on a question goes to one before it.
@@ -4869,17 +4954,57 @@ impl App {
         }
     }
 
+    /// The question that the words of a box answer. The others belong to the whole conversation.
+    fn about(&self, kind: InputKind) -> String {
+        match kind {
+            InputKind::Other => self.run.as_ref().map_or_else(String::new, |r| r.question.clone()),
+            _ => String::new(),
+        }
+    }
+
+    /// Opens a one-line box over `back`, with the words that were left in it.
+    fn open_box(&mut self, kind: InputKind, back: View) {
+        let about = self.about(kind);
+        let left = self.asides.iter().position(|a| a.kind == kind && a.about == about);
+        let text = left.map(|i| self.asides.remove(i).text).unwrap_or_default();
+        self.view = View::Input {
+            kind,
+            cur: text.len(),
+            text,
+            back: Box::new(back),
+        };
+    }
+
+    /// The conversation is gone, and with it what its boxes were about.
+    fn drop_asides(&mut self) {
+        self.asides.retain(|a| a.kind == InputKind::Explain);
+    }
+
+    /// No question is open, and none leads back to one.
+    fn asked_all(&mut self) {
+        self.asides.retain(|a| a.kind != InputKind::Other);
+    }
+
     fn input_key(&mut self, k: KeyEvent, ctrl: bool, kind: InputKind, mut text: String, mut cur: usize, back: View) {
         match k.code {
             KeyCode::Esc => {
                 self.note = None;
+                let typed = !text.trim().is_empty();
+                if typed && back == View::Compose {
+                    // the first question about code: nothing leads back to its box
+                    (self.cur, self.draft) = (text.len(), text);
+                } else if typed {
+                    let about = self.about(kind);
+                    self.asides.push(Aside { kind, about, text });
+                }
                 return self.view = back;
             }
+            KeyCode::Enter if text.trim().is_empty() => self.say(Level::Warn, "type something first"),
             KeyCode::Enter => {
                 let t = text.trim().to_string();
                 // an answer or a follow-up with no conversation to join: the box stays
                 let joins = kind == InputKind::Explain || self.run.is_some();
-                if !t.is_empty() && joins {
+                if joins {
                     // the call goes out from the box, so a call with no answer comes back to the
                     // line it was sent from (#3010)
                     let from = View::Input {
@@ -4983,14 +5108,7 @@ impl App {
         let here = View::ExplainAsk { sel };
         match QUICK.get(pick) {
             Some((shown, q)) => self.explain(q, shown, here),
-            None => {
-                self.view = View::Input {
-                    kind: InputKind::Explain,
-                    text: String::new(),
-                    cur: 0,
-                    back: Box::new(here),
-                }
-            }
+            None => self.open_box(InputKind::Explain, here),
         }
     }
 
@@ -5010,15 +5128,7 @@ impl App {
                     .map(|l| l.1.clone());
                 self.copy_out(&ready.or(last).unwrap_or_default());
             }
-            KeyCode::Char('f') => {
-                let back = Box::new(View::Answer { scroll: usize::MAX });
-                self.view = View::Input {
-                    kind: InputKind::FollowUp,
-                    text: String::new(),
-                    cur: 0,
-                    back,
-                };
-            }
+            KeyCode::Char('f') => self.open_box(InputKind::FollowUp, View::Answer { scroll: usize::MAX }),
             KeyCode::Char('c') if self.answer_drafts() => self.prefill(scroll),
             KeyCode::Char('i' | 's') => {
                 let Some(text) = ready else {

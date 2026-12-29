@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel ([`HIDE_HEAD`], #278).
-use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary, written};
+use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary, written};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -317,6 +317,8 @@ pub struct Hidden {
     pub reuse: Option<Reuse>,
     /// The answer a draft was made from (#2979).
     pub compose_back: Option<View>,
+    /// The words of the one-line boxes that Esc left.
+    pub asides: Vec<Aside>,
 }
 
 /// The screen that a panel left on `v` opens on again: `v`, but for what lies over another screen, and for
@@ -372,19 +374,29 @@ pub fn held(app: &App) -> Hidden {
         reuse: app.reuse.clone().filter(|_| changes),
         run,
         compose_back,
+        asides: app.asides.clone(),
         view,
     }
 }
 
 /// What a panel that ends with an action keeps for the next one: only typed words that were not sent. Those
-/// in the box are, unless they or a text made from them go to the pane.
+/// in the box are, unless they or a text made from them go to the pane. Those left in a one-line box are,
+/// with the answer or the text that leads back to it.
 pub fn left(app: &App) -> Option<Hidden> {
     let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
     let mut h = held(app);
     if used || !app.other_words() {
         h.draft.clear();
     }
-    let rest = h.words_alone();
+    let rest = if h.led() {
+        // behind a draft made from an answer, that answer
+        if let Some(answer) = h.compose_back.take() {
+            h.view = answer;
+        }
+        h
+    } else {
+        h.words_alone()
+    };
     (!rest.parts().is_empty()).then_some(rest)
 }
 
@@ -395,7 +407,13 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
 }
 
 impl Hidden {
-    /// The words in the box, and nothing else of it.
+    /// Words were left in a box that only its conversation leads back to. A question about the screen is
+    /// asked from the panel's own box.
+    fn led(&self) -> bool {
+        self.asides.iter().any(|a| a.kind != InputKind::Explain)
+    }
+
+    /// The words in the box and in those that it leads to, and nothing else of it.
     fn words_alone(self) -> Self {
         Self {
             cmd: self.cmd,
@@ -411,6 +429,7 @@ impl Hidden {
             fill: None,
             reuse: None,
             compose_back: None,
+            asides: self.asides,
         }
     }
 
@@ -427,6 +446,7 @@ impl Hidden {
             reuse,
             // the answer is in the run
             compose_back: _,
+            asides,
             // settings, no work
             cmd: _,
             cur: _,
@@ -468,8 +488,11 @@ impl Hidden {
         // a change has the text and the words for it in its turn
         let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
         let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
+        let lines = [typed].into_iter().chain(asides.iter().map(|a| a.text.as_str()));
+        let lines: Vec<_> = lines.filter(|t| !t.trim().is_empty()).collect();
+        let name = if lines.len() > 1 { "typed lines" } else { "typed line" };
         let all = [
-            Some(("typed line", typed.into())),
+            Some((name, lines.join("\n\n"))),
             Some(("words", draft.clone())),
             screen,
             earlier.map(|b| ("earlier text", written(&b.view))),
@@ -494,7 +517,7 @@ impl Hidden {
 
     /// The file's text. It is read back as the next panel will read it, so one that would be refused is
     /// never written, and its text goes to a tmux buffer.
-    fn body(&self, pane: &str, now: u64) -> Option<String> {
+    pub fn body(&self, pane: &str, now: u64) -> Option<String> {
         let written = || {
             let b = format!("{HIDE_HEAD}\n{}\n", self.json(pane, now).ok_or("a screen with no form")?);
             if b.len() as u64 > HIDE_MAX {
@@ -523,6 +546,7 @@ impl Hidden {
             fill,
             reuse,
             compose_back,
+            asides,
         } = self;
         let mut j = json!({
             "pane": pane,
@@ -536,6 +560,7 @@ impl Hidden {
             "kept": kept,
             "view": view_out(view)?,
             "run": run.as_ref().map(run_out),
+            "asides": asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect::<Vec<_>>(),
         });
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
@@ -613,6 +638,7 @@ impl Keep {
     pub fn of(app: &App, path: std::path::PathBuf) -> Option<Self> {
         let mut h = held(app);
         if let View::Steps { items, done, .. } = &h.view
+            && !h.led()
             && done.contains(&true)
             && items.iter().zip(done).all(|(s, done)| *done || s.cmd.is_empty())
         {
@@ -697,6 +723,20 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     r
 }
 
+fn kind_out(k: InputKind) -> &'static str {
+    match k {
+        InputKind::Other => "other",
+        InputKind::Explain => "explain",
+        InputKind::FollowUp => "followup",
+        InputKind::Change => "change",
+    }
+}
+
+fn kind_in(s: &str) -> Result<InputKind, String> {
+    let all = [InputKind::Other, InputKind::Explain, InputKind::FollowUp, InputKind::Change];
+    all.into_iter().find(|k| kind_out(*k) == s).ok_or("an unknown box".into())
+}
+
 fn view_out(v: &View) -> Option<Value> {
     Some(match v {
         // [`screen`] gives none of these
@@ -721,13 +761,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
-            let name = match kind {
-                InputKind::Other => "other",
-                InputKind::Explain => "explain",
-                InputKind::FollowUp => "followup",
-                InputKind::Change => "change",
-            };
-            json!({"v": "input", "kind": name, "text": text, "cur": cur, "back": view_out(back)?})
+            json!({"v": "input", "kind": kind_out(*kind), "text": text, "cur": cur, "back": view_out(back)?})
         }
         View::Result { label, text, scroll } => json!({"v": "result", "label": label, "text": text, "scroll": scroll}),
         View::Steps { label, items, sel, done } => {
@@ -965,13 +999,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         },
         // a box opens from a question, the asks or an answer: never from a box
         "input" if !nested => {
-            let kind = match o.text("kind")?.as_str() {
-                "other" => InputKind::Other,
-                "explain" => InputKind::Explain,
-                "followup" => InputKind::FollowUp,
-                "change" => InputKind::Change,
-                _ => return Err("an unknown box".into()),
-            };
+            let kind = kind_in(&o.text("kind")?)?;
             let text = o.text("text")?;
             let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
@@ -1139,6 +1167,16 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             _ => return Err("a draft made from no answer".into()),
         },
     };
+    let mut asides = vec![];
+    for a in o.list("asides")? {
+        let [kind, about, words] = tuple(a)?;
+        let (kind, about, text) = (kind_in(&text(kind)?)?, text(about)?, text(words)?);
+        // only its conversation leads back to such a box
+        if kind != InputKind::Explain && run.is_none() {
+            return Err("words for a conversation that is not there".into());
+        }
+        asides.push(Aside { kind, about, text });
+    }
     let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
@@ -1203,5 +1241,6 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         fill,
         reuse,
         compose_back,
+        asides,
     })
 }
