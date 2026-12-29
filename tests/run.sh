@@ -3979,6 +3979,16 @@ pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
+# #3218: a claude that asks for brackets gets the text into its question, as its text field may be lit. This
+# one draws no question any more once text comes, so only the test before the paste can hold the Enter back.
+pn_menu_send "printf '\\033[?2004h'; stty -echo; read -rsn1 l; clear; read -rsn24 l; echo \"\$l\"; $pn_line"
+cat "$PND/question" > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
+until_cap "$PN" "$PNA" '*esc to cancel*' >/dev/null
+pn_enter
+pn_gone "$PNB" || bad "#3218: the panel closes" "gone" "$(pn_cap)"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#3218: Send now while Claude asks something puts the text in with no Enter, and a buffer keeps it" \
+    "1-0|panel says hi" "$(pn_texts)|$("$TMUX_REAL" -L "$PN" show-buffer -b "$(pn_unsent)" 2>/dev/null)"
 pn_menu_send "read -rsn1 l; cat $(tq "$PND/menu"); $pn_line"
 pn_enter
 pn_gone "$PNB"
