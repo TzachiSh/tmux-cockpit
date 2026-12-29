@@ -57,7 +57,7 @@
     "wraps one of your own instead: agent-context --pass runs first and hands the",
     "payload on to your command's stdin (#2115).",
     "",
-    "Requires jq. Silently prints '<model> · ctx NN%' and does nothing to the",
+    "Requires jq. Prints nothing and does nothing to the",
     "pane on any input it cannot parse -- see scripts/agent-context."
   ],
   "statusLine": { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-context" },
