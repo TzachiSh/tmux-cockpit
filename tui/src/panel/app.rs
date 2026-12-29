@@ -4394,7 +4394,7 @@ impl App {
             let line = format!("Claude has no questions left and still asks: {text}");
             // it fits the button that leads back
             let hint = match self.busy_back {
-                Some(View::Question { .. }) => "\"Something else\" there takes an answer in your words.",
+                Some(View::Question { .. }) => "Pick \"Something else\" on the question to answer in your own words.",
                 Some(View::Input { .. }) => "Say it in other words.",
                 _ => "Put the answer in your words.",
             };
