@@ -1505,3 +1505,39 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Saved);
 }
+
+/// #3251: `^U` deleted only what was before the cursor, and nothing brought it back.
+#[test]
+fn a_cleared_box_is_empty_and_comes_back() {
+    let mut a = app("claude");
+    let words = "fix the cart @src/cart.rs:4 שלום 👩‍💻\n".repeat(200);
+    a.paste(&words);
+    let whole = a.draft.clone();
+    assert!(whole.chars().count() > 7000);
+    a.cur = whole.len() / 2;
+    ctrl(&mut a, 'u');
+    assert_eq!((a.draft.as_str(), a.cur), ("", 0));
+    assert!(note(&a).unwrap().contains("^Z"), "{:?}", note(&a));
+    // what is typed since stays, and a second clear loses none of the first
+    typ(&mut a, "second");
+    ctrl(&mut a, 'u');
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, "second");
+    ctrl(&mut a, 'u');
+    ctrl(&mut a, 'u');
+    typ(&mut a, "new ");
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, "new second");
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, format!("new second{whole}"));
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, format!("new second{whole}"), "each comes back once");
+    // no room for all of it: it is kept, and none of it is cut off
+    ctrl(&mut a, 'u');
+    typ(&mut a, &"x".repeat(1500));
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, "x".repeat(1500));
+    (0..1500).for_each(|_| key(&mut a, KeyCode::Backspace));
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, format!("new second{whole}"));
+}

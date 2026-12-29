@@ -667,6 +667,8 @@ pub struct App {
     pub timeout: Duration,
     pub busy_back: Option<View>,
     pub note: Option<Note>,
+    /// What `^U` cleared, each with the kind picked for it, for `^Z`. The last is the newest.
+    pub cleared: Vec<(String, OutType)>,
     /// Counts [`App::say`] calls, so a key can tell a note it set from an old one.
     said: u64,
     pub action: Option<Action>,
@@ -830,6 +832,7 @@ impl App {
             timeout: Duration::ZERO,
             busy_back: None,
             note: None,
+            cleared: vec![],
             said: 0,
             action: None,
             hide_taken: false,
@@ -1788,6 +1791,12 @@ impl App {
             self.help = Some(0);
             return;
         }
+        if boxed && ctrl && k.code == KeyCode::Char('u') {
+            return self.clear_box();
+        }
+        if boxed && ctrl && k.code == KeyCode::Char('z') {
+            return self.bring_back();
+        }
         // the views that own text are moved out, never cloned: each handler puts its view back
         match &self.view {
             View::Compose => self.compose_key(k, ctrl),
@@ -1847,6 +1856,69 @@ impl App {
         }
     }
 
+    /// Runs `f` on the text and the cursor of the box on screen, and on whether it takes more than one line.
+    /// `None` where no box takes text.
+    fn in_box(&mut self, f: impl FnOnce(&mut String, &mut usize, bool) -> usize) -> Option<usize> {
+        if self.on_whom() {
+            return None;
+        }
+        match &mut self.view {
+            View::Compose => {
+                self.lit = 0;
+                Some(f(&mut self.draft, &mut self.cur, true))
+            }
+            View::Input { text, cur, .. } => Some(f(text, cur, false)),
+            View::Saved => {
+                self.lit = 0;
+                Some(self.saved.as_mut()?.typed(|text, cur| f(text, cur, false)))
+            }
+            _ => Some(self.boxes_mut()?.typed(|text, cur| f(text, cur, false))),
+        }
+    }
+
+    /// `^U`: the box on screen is empty, wherever its cursor was (#3251). A search is not kept for `^Z`.
+    fn clear_box(&mut self) {
+        let (mut was, out) = (String::new(), self.out);
+        self.in_box(|text, cur, _| {
+            (was, *cur) = (std::mem::take(text), 0);
+            0
+        });
+        self.note = None;
+        if was.is_empty() || self.view == View::Saved {
+            return;
+        }
+        if self.view == View::Compose {
+            // the kind goes with the text it was for
+            self.out = usual(&self.cap);
+        }
+        self.cleared.push((was, out));
+        self.say(Level::Info, "cleared, ^Z brings it back");
+    }
+
+    /// `^Z`: what was cleared last goes in at the cursor, whole or not at all.
+    fn bring_back(&mut self) {
+        if self.view == View::Saved {
+            return;
+        }
+        let Some((was, out)) = self.cleared.pop() else { return };
+        let (alone, mut fits) = (self.view == View::Compose && self.draft.is_empty(), None);
+        self.in_box(|text, cur, multi| {
+            let ok = text.chars().count() + was.chars().count() <= MAX_DRAFT;
+            fits = Some(ok);
+            if ok { put(text, cur, &pasted(&was, multi)) } else { 0 }
+        });
+        self.note = None;
+        if fits == Some(true) {
+            self.out = if alone { out } else { self.out };
+            return;
+        }
+        self.cleared.push((was, out));
+        if fits.is_some() {
+            let why = format!("no room to bring it back: the box holds {MAX_DRAFT} characters");
+            self.say(Level::Warn, why);
+        }
+    }
+
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
@@ -1855,25 +1927,8 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
-        if self.on_whom() {
+        let Some(dropped) = self.in_box(|text, cur, multi| put(text, cur, &pasted(s, multi))) else {
             return;
-        }
-        let dropped = match &mut self.view {
-            View::Compose => {
-                self.lit = 0;
-                put(&mut self.draft, &mut self.cur, &pasted(s, true))
-            }
-            View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
-            View::Saved => {
-                self.lit = 0;
-                let Some(l) = &mut self.saved else { return };
-                l.typed(|text, cur| put(text, cur, &pasted(s, false)))
-            }
-            View::Fill | View::Change | View::Name => match self.boxes_mut() {
-                Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
-                None => return,
-            },
-            _ => return,
         };
         self.cap_note(dropped);
         self.typed();
@@ -5174,8 +5229,6 @@ pub(crate) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, 
         KeyCode::Backspace => (prev(text, c), c),
         KeyCode::Delete => (c, next(text, c)),
         KeyCode::Char('w') if ctrl => (word_left(text, c), c),
-        // readline's ^U: the whole text before the cursor, not its line
-        KeyCode::Char('u') if ctrl => (0, c),
         KeyCode::Char('j') if ctrl && multi => return put(text, cur, "\n"),
         KeyCode::Enter if multi => return put(text, cur, "\n"),
         KeyCode::Char(ch) if !ctrl => {
