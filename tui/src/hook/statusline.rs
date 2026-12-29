@@ -33,10 +33,12 @@ pub struct Seen {
     /// The session's name, on one line of up to 120 characters, empty with none.
     title: String,
     /// The session's id, by which [`TITLED`] says whose that name is (#3151).
-    sid: String,
+    pub sid: String,
     model: String,
     /// The thinking level, empty for the usual one, "medium", and for a model without levels.
     effort: String,
+    /// How many skills and MCP servers the session used ([`super::plugins::used::count`]).
+    pub used: [usize; 2],
 }
 
 /// `v`'s field `key`. A null has null fields, and any other value that is no object is bad input.
@@ -69,6 +71,7 @@ pub fn read(payload: &[u8], now: u64) -> Option<Seen> {
         pct: fill(at(&v, "context_window")?)?,
         rl: allowance(at(&v, "rate_limits")?, now),
         now,
+        used: [0; 2],
         sid: at(&v, "session_id")?.as_str().unwrap_or_default().into(),
         title: name,
         effort: v["effort"]["level"]
@@ -326,7 +329,7 @@ impl Seen {
         parts
     }
 
-    /// The line in `w` columns: [`Seen::parts`], then the model, its thinking level and the account. Where not all fits, the bars are short
+    /// The line in `w` columns: [`Seen::parts`], then the model, its thinking level, the account and the numbers of what the session used. Where not all fits, the bars are short
     /// and the parts come in by rank until one does not fit. The model is the last but its level, and its name is
     /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The first part stays at any width. A worker's
     /// marker `mark` is the first `·`, and leads a line that has none.
@@ -344,7 +347,11 @@ impl Seen {
         // the columns of each with its gap, none for one that is not there
         let level = if self.effort.is_empty() { 0 } else { 1 + self.effort.width() };
         let named = if account.is_empty() { 0 } else { 3 + account.width() };
-        if self.model.width() + level + named > free(&parts) {
+        // no 0: nothing was used
+        let used = ["skills", "mcp"].into_iter().zip(self.used).filter(|(_, n)| *n > 0);
+        let used: Vec<String> = used.map(|(what, n)| format!("{what} {n}")).collect();
+        let counts: usize = used.iter().map(|u| 3 + u.width()).sum();
+        if self.model.width() + level + named + counts > free(&parts) {
             parts = self.parts(BAR[1], look);
         }
         let mut kept = true;
@@ -364,6 +371,13 @@ impl Seen {
             if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
                 let room = w.saturating_sub(width(&parts) + 3);
                 parts.push(grey(9, " · ", look.th.g.trunc_middle(account, room)));
+            }
+            // the numbers come in last
+            for text in used {
+                if level + named > left || text.width() > free(&parts) {
+                    break;
+                }
+                parts.push(grey(11, " · ", text));
             }
         }
         let mut line = String::new();
@@ -531,6 +545,20 @@ mod tests {
         assert_eq!(on("106", false), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
         assert_eq!(on("106", true), format!("context █████░░░░░ · {end}"));
         assert_eq!(on("56", false), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
+        // the numbers go first, the servers' before the skills', and none is a 0
+        let on = |cols: &str, used| {
+            let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
+            let seen = Seen {
+                used,
+                ..read(p.as_bytes(), 0).unwrap()
+            };
+            seen.line(room(Some(cols)), &Look::shipped(), None)
+        };
+        let short = "context ███░░░ · 7d █░░░░░ · Fable 5.2";
+        assert_eq!(on("62", [3, 2]), format!("{short} · skills 3 · mcp 2\n"));
+        assert_eq!(on("54", [3, 2]), format!("{short} · skills 3\n"));
+        assert_eq!(on("44", [3, 2]), format!("{short}\n"));
+        assert_eq!(on("54", [0, 2]), format!("{short} · mcp 2\n"));
         // the red of a used up limit is the nearest of the 256, not Claude Code's pink
         assert_eq!(near(Theme::fixed().needs), Some(203));
     }

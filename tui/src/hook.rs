@@ -72,8 +72,9 @@ pub(crate) use review::queued;
 /// it did so with the pane's description too, and a prompt after a branch change said so (#3064). It was
 /// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627). It was
 /// 15 until `launch` printed the test that agent-state's own writes start with (#3070), and 16 until `session` asked
-/// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112).
-pub const ABI: u32 = 17;
+/// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
+/// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238).
+pub const ABI: u32 = 18;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,9 +391,12 @@ fn say(out: &mut dyn Write, line: &str) {
 /// and bad input is no error.
 fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     let time = clock();
-    let Some(seen) = statusline::read(payload, now(time)?.as_secs()) else {
+    let Some(mut seen) = statusline::read(payload, now(time)?.as_secs()) else {
         return Ok(());
     };
+    let env = env::read();
+    let root = env.as_ref().ok().and_then(env::Env::root);
+    seen.used = root.map_or([0; 2], |r| plugins::used::count(&r, &seen.sid));
     let room = statusline::room(std::env::var("COLUMNS").ok().as_deref());
     if statusline::worker() {
         say(
@@ -401,7 +405,7 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
         );
         return Ok(());
     }
-    let done = env::read().map(|env| {
+    let done = env.map(|env| {
         let Some(pane) = env.pane() else { return (None, Ok(())) };
         let (look, rl) = seen.write(pane);
         (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))

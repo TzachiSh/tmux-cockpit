@@ -88,6 +88,7 @@ fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
         // of this plugin names (GRANTS)
         Body::SessionStart(_)
         | Body::UserPromptSubmit(_)
+        | Body::UserPromptExpansion(_)
         | Body::CwdChanged(_)
         | Body::PreToolUse(_)
         | Body::PermissionRequest(_)
