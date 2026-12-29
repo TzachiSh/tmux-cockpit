@@ -44,7 +44,6 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
         "settings" => (WIDTH, 34, list),
         "branch" | "layouts" | "paths" => (WIDTH, 26, list),
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
-        "agents" => (WIDTH, 20, (1, 1)),
         "sessions" => (WIDTH, rows.saturating_add(AROUND), list),
         "accounts" => (WIDTH, 0, list),
         _ => return None,

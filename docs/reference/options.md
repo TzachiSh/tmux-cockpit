@@ -199,7 +199,7 @@ What some of these options do in every case. A row that says (state) is no setti
 
 | option | default | does |
 |--------|---------|------|
-| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
+| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone, and takes the board's rows `w` and `t` out of the menu |
 | `@cockpit_board_window` | `off` | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/accounts.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
@@ -373,7 +373,7 @@ columns each has the whole width. From 100 columns:
 | files, and the viewer in it | 92, or 70% when that is more | 26 |
 | settings | 92 | 34 |
 | branches, layout saves, the files of a clicked line | 92 | 26 |
-| info, the agents list | 92 | 20 |
+| info | 92 | 20 |
 | sessions | 92 | one for each session and 5 more, at least 14 |
 | accounts | 92 | 14 |
 
