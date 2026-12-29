@@ -88,6 +88,11 @@ f="$d/act" said_f="$d/said" failed_f="$d/failed"
 # brings the board back once, as it is the only place a refusal is said (#2583).
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
+# let_go: ends once no key came for 750 ms, which is the board's own wait too (QUIET_MS in tui/src/buttons.rs).
+# A popup that closes while the Enter of a yes is still held gives its repeats to the pane under it,
+# and they submit what is typed there.
+let_go() { while IFS= read -rsn1 -t 0.75 _; do :; done; }
+
 # Why x or o could not read its pane, from marked_read's exit (#2933). A pane that is gone is no
 # failed read: tmux answers it whole, and empty.
 unread_why() {                # <1 or 2>
@@ -515,7 +520,7 @@ while :; do
                         tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
                         tmux select-window -t "$new" 2>/dev/null
                         tmux select-pane -t "$new" 2>/dev/null
-                        exit 0
+                        let_go; exit 0
                     fi
                     log "resume of $want: no pane holds the mark $tok, and the split exited $split"
                     if [ "$split" != 0 ]; then
@@ -651,7 +656,7 @@ while :; do
             exit 0
             ;;
     esac
-    [ -s "$failed_f" ] || back || exit 0
+    [ -s "$failed_f" ] || back || { let_go; exit 0; }
     args=(--select "$target")
     if [ -s "$failed_f" ]; then args+=(--failed "$failed_f")
     elif [ -s "$said_f" ]; then args+=(--said "$said_f"); fi

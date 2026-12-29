@@ -728,6 +728,8 @@ note: the selection is back on the pane just acted on, and the footer row shows 
 board that exits non-zero, and
 `@cockpit_board_return off` end the loop. With the option off, an action that left a failure
 still runs the board once more to show it, and the next action is one-way again.
+When an action ends the loop, the popup closes once no key came for 750 ms, so an Enter still held on the yes
+reaches no pane.
 
 The note is the action's last line. `review` writes
 none, except when the board was opened with no client, where it runs no review and its `✕`
