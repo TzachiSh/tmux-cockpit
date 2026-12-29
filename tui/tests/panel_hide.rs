@@ -11,7 +11,7 @@ use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
 use cockpit_tui::panel::template::{Id, Owner};
-use cockpit_tui::panel::view::render;
+use cockpit_tui::panel::view::{Came, render};
 use cockpit_tui::theme::Theme;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -197,8 +197,12 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     // a pasted line's end, which comes with the keys beside it, and an Enter held after it write nothing
     a.frame(100);
     a.wait.end();
-    for (at, near, draft) in [(200, true, "find it\n"), (240, false, "find it\n"), (250, true, "find it\n")] {
-        a.key_at(KeyEvent::from(KeyCode::Enter), at, near);
+    for (at, came, draft) in [
+        (200, Came::First, "find it\n"),
+        (240, Came::Alone, "find it\n"),
+        (250, Came::First, "find it\n"),
+    ] {
+        a.key_at(KeyEvent::from(KeyCode::Enter), at, came);
         assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, draft), "at {at}");
     }
     key(&mut a, KeyCode::Backspace);
@@ -211,19 +215,55 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     // the last one was read late: no look before it found the queue empty
     for (look, held) in [(1748, 1749), (2497, 2498), (3247, 9000)] {
         a.wait.no_input(look, false);
-        a.key_at(KeyEvent::from(KeyCode::Enter), held, false);
+        a.key_at(KeyEvent::from(KeyCode::Enter), held, Came::Alone);
         assert!(
             matches!(a.view, View::Steps { .. }),
             "an Enter pressed while waiting, or held, spends nothing"
         );
     }
     a.wait.no_input(9750, false);
-    a.key_at(KeyEvent::from(KeyCode::Enter), 9751, false);
+    a.key_at(KeyEvent::from(KeyCode::Enter), 9751, Came::Alone);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
+    // a digit on a question and r on an error start a call too, so one still held is not taken
+    let mut held_then_new = |reply: Result<String, Fail>, k: char, at: u64| {
+        a.frame(at);
+        a.reply(reply);
+        a.frame(at + 10);
+        let shown = a.view.clone();
+        for held in [at + 20, at + 700, at + 1400] {
+            a.wait.no_input(held - 1, false);
+            a.key_at(KeyEvent::from(KeyCode::Char(k)), held, Came::Alone);
+            assert_eq!(a.view, shown, "a held {k} starts no call");
+        }
+        // nor does a paste that comes with no marks, and a note says why
+        for (pasted, now) in [(KeyCode::Enter, at + 2200), (KeyCode::Char(k), at + 3000)] {
+            a.wait.no_input(now, false);
+            a.key_at(KeyEvent::from(KeyCode::Down), now + 1, Came::Alone);
+            a.key_at(KeyEvent::from(pasted), now + 1, Came::After);
+            assert_eq!(a.view, shown, "a pasted {pasted:?} presses nothing, and what moved goes back");
+            assert!(note(&a).unwrap().contains("they did nothing"));
+        }
+        a.wait.no_input(at + 3800, false);
+        a.key_at(KeyEvent::from(KeyCode::Char(k)), at + 3801, Came::Alone);
+        assert_eq!(a.view, View::Busy, "a new {k} does");
+    };
+    held_then_new(Ok("<question>Where?</question><option>src</option>".into()), '1', 20_000);
+    held_then_new(Err(Fail::Timeout), 'r', 30_000);
     a.reply(Ok("<prompt>Find it.</prompt>".into()));
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
+    // a pasted Tab moves the light no more than its line's end presses it, and one held down does
+    for (k, came, lit) in [
+        (KeyCode::Tab, Came::Alone, 1),
+        (KeyCode::Enter, Came::After, 0),
+        (KeyCode::Tab, Came::After, 0),
+        (KeyCode::Tab, Came::Alone, 1),
+        (KeyCode::Tab, Came::After, 2),
+    ] {
+        a.key_at(KeyEvent::from(k), 50_000, came);
+        assert_eq!((a.lit, a.quit), (lit, false), "{k:?} {came:?}");
+    }
 }
 
 /// Compose, a draft, then Enter, and the reply the fake claude gave.

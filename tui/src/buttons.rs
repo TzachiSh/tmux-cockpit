@@ -43,7 +43,8 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// - calls [`Wait::frame`] with the time straight after each draw, before anything slow,
 /// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
 ///   [`Wait::no_input`] when the poll found nothing,
-/// - asks [`Wait::takes_enter`] before an Enter and [`Wait::takes_tap`] before a tap, and
+/// - asks [`Wait::takes_enter`] before an Enter, or another key that starts a paid call, and
+///   [`Wait::takes_tap`] before a tap, and
 /// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
 ///
 /// A loop that leaves out `frame`, `takes_enter` or `takes_tap` has no protection, and nothing shows it.
@@ -288,6 +289,15 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
         }
     }
     (rows, at)
+}
+
+/// The line alone, for a screen whose answers are rows of its text: it is on the screen when they scroll.
+pub fn under(th: &Theme, line: &str, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
+    let mut said = many(line, w, "", Style::new().fg(th.meta));
+    if text + said.len() < room {
+        said.insert(0, Line::default());
+    }
+    said
 }
 
 /// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its

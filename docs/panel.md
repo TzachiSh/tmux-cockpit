@@ -45,7 +45,11 @@ file and the answer to a private temp file for the paste.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
-  writes only once 0.75 s went by without one, so one you hold presses nothing.
+  writes only once 0.75 s went by without one, so one you hold presses nothing. Where no box takes
+  text, a line end or a letter that comes this close to another key presses nothing, a `Tab` or an
+  arrow with it moves nothing, and a note says so. Over a slow link, keys you typed fast can come like
+  that too: wait a second and try again. A paste of only a `Tab` and a line end that arrives in two
+  parts looks like your own `Tab` and `Enter`, and still presses.
 - Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
@@ -73,6 +77,8 @@ file and the answer to a private temp file for the paste.
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
+  The same goes for the keys that start a call by themselves: a digit or `g` on a
+  question, a digit on Explain's questions, and `r` on an error.
   That holds for a screen a letter or a digit opened too. Text typed into a box ends
   the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
@@ -790,6 +796,9 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   before the last shows the next question at once, with no call. After the
   last, every answer goes back in one call, as turns in order: question 1,
   answer 1, question 2, answer 2.
+- **The cost.** A line under the answers, which stays when they scroll, says what one pays:
+  nothing before a batch's last question, one call, or two on the last question a write may
+  ask and after `g`, as the panel asks once more by itself when Claude still asks.
 - **The budget.** A batch takes one question each from `<questions_left>`
   when it arrives: two questions leave 1 of 3. A batch larger than the
   questions left keeps its first ones, so `rounds` never passes `max`. With
