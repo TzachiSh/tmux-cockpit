@@ -3126,12 +3126,7 @@ for i in $(seq 1 20); do
 done
 
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT -c rkc" Enter
-for i in $(seq 1 20); do
-    case "$("$TMUX_REAL" -L "$RK" capture-pane -p -t "$RKCTL")" in
-        *"1 comment(s) pinned"*) break ;;
-    esac
-    sleep 0.25
-done
+review_enter "$RK" "$RKCTL"
 
 rkstore=""
 # The glob names comments.md itself, so head -1 is just belt-and-suspenders
@@ -3146,7 +3141,7 @@ done
 # d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
 # away first, so the run-shell chain has actually been reached.
-"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" d
+review_key "$RK" "$RKCTL" d
 # Bounded poll, not a fixed wait: unlike a real refusal, a queued delivery
 # still reports success (rc=0), so start_deliver's job still archives the
 # store -- its removal runs in the background of the same job as the

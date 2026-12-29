@@ -242,7 +242,7 @@ not `HEAD` itself (the branch plus its uncommitted work),
 else `HEAD` (today's uncommitted view). An agent that commits as it goes stays
 on the board that way instead of dropping out of it the moment it commits. `b`
 at the prompt cycles the bases that hold, the prompt's first line names the one
-in force (`review · base since last review`), and the choice is kept beside the
+in force (`After the review since last review`), and the choice is kept beside the
 comments (`comments.md.base`), so a resumed review reads the same diff it did
 before, and so does the `Stop` hook's `◆`.
 
