@@ -402,14 +402,14 @@ browse_state() {
 # view. The loop's folder is `at`: `dir` stays the pane's, the editor window's -c
 # in open_one.
 browse_folder() {
-    local pw ph key rc sel='' path at=$dir
+    local w h key rc sel='' path at=$dir
     local -a STATE=()
     if [ "$BROWSE" -eq 0 ]; then
-        popup_size
         # popup_open judges the popup by tmux's words, and a refusal is said on the client:
         # run-shell -b drops this job's stderr (#2629). 0, as run-shell would show a non-zero
         # exit over the note.
-        popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " files · $dirlast ")" -- \
+        client_fit files "$client" "$pane" &&
+            popup_open "$client" "$pane" "$w" "$h" "$(fesc " files · $dirlast ")" -- \
             "$0" --browse "$client" "$pane" || note "cockpit: $REPLY"
         return 0
     fi
@@ -645,9 +645,9 @@ fi
 
 # Several: a popup re-enters with --pick and rebuilds the list.
 if [ "$PICK" -eq 0 ]; then
-    popup_size
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
-    popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " open path · $dirlast ")" -- \
+    client_fit paths "$client" "$pane" &&
+        popup_open "$client" "$pane" "$w" "$h" "$(fesc " open path · $dirlast ")" -- \
         "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
     exit 0
 fi

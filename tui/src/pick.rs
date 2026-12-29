@@ -19,8 +19,8 @@ use std::io::{Read, Write};
 use unicode_width::UnicodeWidthStr;
 
 /// Below this the list cannot show a row and the footer's way out together.
-const MIN_W: u16 = 28;
-const MIN_H: u16 = 12;
+pub const MIN_W: u16 = 28;
+pub const MIN_H: u16 = 12;
 /// The preview needs a list worth reading beside it.
 const PREVIEW_MIN_W: u16 = 60;
 /// A wheel notch, in rows.

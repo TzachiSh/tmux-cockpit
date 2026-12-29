@@ -1298,12 +1298,15 @@ impl Screen {
                 h.saturating_sub(4 + info.len() + main.len() + usize::from(!main.is_empty()))
             }
         };
-        let draw = |all: &[Button<Act>], lit| buttons::draw(th, all, lit, w, buttons::TEXT, buttons::TEXT + free);
-        let (mut lines, mut at) = draw(&self.buttons(), self.lit());
+        let place = |all: &[Button<Act>], lit, row| buttons::place(th, all, lit, row, buttons::TEXT, buttons::TEXT + free);
+        let own = self.buttons();
+        let row = buttons::measure(th, &own, w);
+        let (mut lines, mut at) = place(&own, self.lit(), &row);
         if self.view.read_first() {
             // the text has the same rows with each button there and lit, so none hides a row that was read
             let all = self.every_button();
-            let most = (0..all.len()).map(|lit| draw(&all, lit).0.len()).max().unwrap_or(0);
+            let row = buttons::measure(th, &all, w);
+            let most = (0..all.len()).map(|lit| place(&all, lit, &row).0.len()).max().unwrap_or(0);
             let over = most.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
             at.iter_mut().for_each(|(r, _)| r.y += over as u16);
