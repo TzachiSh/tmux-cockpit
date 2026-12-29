@@ -320,7 +320,7 @@ buf="cockpit-panel-$$"
 
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
-    # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so. #2875: after
+    # One line, `<verb> <pane-id>`, and `stay` when the panel opens again after it; see cockpit-board for why the read is shaped so. #2875: after
     # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
@@ -328,7 +328,8 @@ act() {
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
-    [ -z "$rest" ] || bad=1
+    stay=$rest
+    case $stay in '' | stay) ;; *) bad=1 ;; esac
     case "$verb" in
         paste|send) ;;
         anyway|copy) [ -n "$kept_txt" ] && [ -s "$kept_txt" ] || bad=1 ;;
@@ -542,7 +543,7 @@ claude_no() {                 # <status> <pane>
 # #2875: act's text went, and an older copy of it went when it was set aside.
 went() {
     rm -f -- "$txt"
-    last=ok sent_ok=1 copied_why='' pasted=''
+    last="ok:$verb" sent_ok=1 copied_why='' pasted=''
     sent_log "ok${anyway:+, sent anyway}"
 }
 # why the way out has act's text, one that Copy took too
@@ -601,9 +602,9 @@ esc_line() {
 # Control characters in a folder's name are written as escapes, so the line stays one line.
 sent_log() { log "send $target: $verb, $n chars, $how: $(esc_line "$1")"; }
 
-# Steps stay open across actions: the binary leaves $f.state beside the action
-# line and is run again on it, in this same popup, until it exits with none.
-resume=() last=
+# Steps stay open across actions: the action line says stay, and the binary is run again on the view it
+# left in $f.back, in this same popup, until it exits with none.
+resume=() last='' stay=''
 # Moved, not read in place: the run that takes it owns it, and a second client's
 # prefix f on the same pane finds nothing.
 # an ask opens on its own question: a panel hidden on this pane stays hidden for later
@@ -678,7 +679,7 @@ fi
 # The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
-    rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket" "$f.back"
+    rm -f "$f" "$f.text" "$f.cmd" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
@@ -710,10 +711,8 @@ while :; do
         resume=(--resume "$d/back" --last "$reopen")
         continue
     fi
-    [ -s "$f.state" ] || exit 0
-    mv -f "$f.state" "$d/resume" || exit 0
-    # the steps do not hold the draft
-    keep_work
-    rm -f "$f.keep" "$f.words"
+    [ -n "$stay" ] && [ -s "$f.back" ] || exit 0
+    # what is kept beside the send, the steps that are left, stays until the binary holds this one
+    mv -f "$f.back" "$d/resume" || exit 0
     resume=(--resume "$d/resume" --last "$last")
 done

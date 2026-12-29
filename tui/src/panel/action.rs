@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel ([`HIDE_HEAD`], #278).
-use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary, written};
+use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Run, Shown, View, boundary, written};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
@@ -13,8 +13,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const STATE_HEAD: &str = "cockpit-panel-state 1";
-const STATE_STEPS: usize = 64;
 const HIDE_HEAD: &str = "cockpit-panel-state 10";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
@@ -67,21 +65,22 @@ pub fn strip_escapes(s: &str) -> String {
 /// `<path>.text` first, then the action line, so the wrapper never reads a
 /// line whose text is not there yet. Both are created fresh, never followed.
 /// `<path>.cmd` is the command the pane ran when it was captured, for the
-/// wrapper to check it still runs before the paste lands.
-pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action) -> std::io::Result<()> {
+/// wrapper to check it still runs before the paste lands. `stay` asks it to open the panel again on
+/// `<path>.back` once the text is in the pane.
+pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action, stay: bool) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.text", path.display())), &sanitize(&a.text))?;
     fresh(
         Path::new(&format!("{}.cmd", path.display())),
         &format!("{}\n", sanitize(cmd).replace('\n', " ")),
     )?;
-    fresh(path, &format!("{} {pane}\n", a.verb))
+    fresh(path, &format!("{} {pane}{}\n", a.verb, if stay { " stay" } else { "" }))
 }
 
 /// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
 /// not take along ([`left`]). An error leaves none of it, so the panel can go on and try again.
 pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     let Some(act) = &a.action else { return Ok(()) };
-    let mut made = vec!["", ".text", ".cmd", ".state", ".basket", ".back"];
+    let mut made = vec!["", ".text", ".cmd", ".basket", ".back"];
     if let Some(h) = left(a) {
         Keep::new(a, h, f.into()).write()?;
         made.extend([".draft", ".words", ".keep"]);
@@ -93,20 +92,17 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
                 crate::out::err_line(format_args!("cockpit-tui: {what}: {e}"));
             }
         };
-        if let Some(r) = &a.resume {
-            said("cannot write the steps to resume", write_state(f, &a.pane, &a.cap.cmd, r));
-        }
         // before the action line: cockpit-panel clears the basket only when this says
         // the send carried it, and only after the paste lands
         if let Some(b) = &a.sent_basket {
             said("the basket will not be cleared after the send", write_basket(f, b));
         }
-        // #2875: the view the send came from, for cockpit-panel to reopen on if it refuses the send
+        // #2875: the view the send came from, for cockpit-panel to reopen on: steps, or a send it refuses
         match hide_body(a, clock()) {
-            Some(b) => said("a refused send could not come back", write_back(f, &b)),
-            None => crate::out::err_line("cockpit-tui: a refused send could not come back"),
+            Some(b) => said("the panel could not come back", write_back(f, &b)),
+            None => crate::out::err_line("cockpit-tui: the panel could not come back"),
         }
-        write_action(f, &a.pane, &a.cap.cmd, act)
+        write_action(f, &a.pane, &a.cap.cmd, act, matches!(a.view, View::Steps { .. }))
     };
     match done {
         // from here on a hangup writes none of it again
@@ -170,133 +166,11 @@ fn fresh(p: &Path, body: &str) -> std::io::Result<()> {
     })
 }
 
-fn state_esc(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-}
-
-fn state_unesc(s: &str) -> Result<String, String> {
-    let mut out = String::new();
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('\\') => out.push('\\'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            _ => return Err("a bad escape".into()),
-        }
-    }
-    Ok(out)
-}
-
-/// `<path>.state`, for the wrapper to hand back with `--resume`: written before
-/// the action line, created fresh and never followed, like the other two.
-pub fn write_state(path: &Path, pane: &str, cmd: &str, r: &Resume) -> std::io::Result<()> {
-    let b = state_body(pane, cmd, r).ok_or(std::io::Error::new(std::io::ErrorKind::InvalidInput, "steps too long to keep"))?;
-    fresh(Path::new(&format!("{}.state", path.display())), &b)
-}
-
-/// The state file's text, or `None` when [`read_state`] would refuse it.
-pub fn state_body(pane: &str, cmd: &str, r: &Resume) -> Option<String> {
-    if r.items.len() > STATE_STEPS {
-        return None;
-    }
-    let mut b = format!(
-        "{STATE_HEAD}\npane {pane}\ncmd {}\nlabel {}\nsel {}\nverb {}\nrun {}\n",
-        state_esc(cmd),
-        state_esc(&r.label),
-        r.sel,
-        r.verb,
-        state_esc(&json!(r.run.as_ref().map(run_out)).to_string())
-    );
-    for (s, d) in r.items.iter().zip(&r.done) {
-        let f = [&s.lang, &s.note, &s.cmd].map(|x| state_esc(x));
-        b.push_str(&format!("step {}\t{}\t{}\t{}\n", u8::from(*d), f[0], f[1], f[2]));
-    }
-    (b.len() as u64 <= HIDE_MAX).then_some(b)
-}
-
-/// The command and the steps a [`write_state`] file holds, refused unless it is
-/// a small regular file of this version, for this very pane.
-pub fn read_state(path: &Path, pane: &str) -> Result<(String, Resume), String> {
-    let body = read_small(path, HIDE_MAX)?;
-    let Some(body) = body.strip_suffix('\n') else {
-        return Err("cut short".into());
-    };
-    let mut lines = body.split('\n');
-    if lines.next() != Some(STATE_HEAD) {
-        return Err("not a version 1 state file".into());
-    }
-    let mut field = |key: &str| -> Result<String, String> {
-        let l = lines.next().ok_or(format!("no {key} line"))?;
-        let v = l
-            .strip_prefix(key)
-            .and_then(|v| v.strip_prefix(' '))
-            .ok_or(format!("{key} expected"))?;
-        state_unesc(v)
-    };
-    if field("pane")? != pane {
-        // a pane by its id tells a person nothing (#1407)
-        return Err("it is for another pane".into());
-    }
-    let cmd = field("cmd")?;
-    let label = field("label")?;
-    let sel: usize = field("sel")?.parse().map_err(|_| "a bad sel".to_string())?;
-    let verb = match field("verb")?.as_str() {
-        "paste" => "paste",
-        "send" => "send",
-        _ => return Err("a bad verb".into()),
-    };
-    let run = match serde_json::from_str(&field("run")?).map_err(|e| format!("not JSON: {e}"))? {
-        Value::Null => None,
-        v => Some(run_in(v)?),
-    };
-    let (mut items, mut done) = (vec![], vec![]);
-    for l in lines {
-        let rest = l.strip_prefix("step ").ok_or("a line that is not a step")?;
-        let f: Vec<&str> = rest.split('\t').collect();
-        let [d, lang, note, cmd] = f[..] else {
-            return Err("a step needs four fields".into());
-        };
-        done.push(match d {
-            "0" => false,
-            "1" => true,
-            _ => return Err("a bad done mark".into()),
-        });
-        items.push(Step {
-            lang: state_unesc(lang)?,
-            note: state_unesc(note)?,
-            cmd: state_unesc(cmd)?,
-        });
-    }
-    if items.is_empty() || items.len() > STATE_STEPS || sel >= items.len() {
-        return Err("no step to come back to".into());
-    }
-    Ok((
-        cmd,
-        Resume {
-            label,
-            items,
-            sel,
-            done,
-            verb,
-            run,
-        },
-    ))
-}
-
 /// What a panel holds, and all that a closed one keeps (#3010): [`held`] takes it from the panel,
 /// [`Hidden::json`] writes it, [`read_hidden`] reads it back and [`App::unhide_in`] restores it. Whether
 /// there is anything to keep, the text for a tmux buffer and the words about it are asked of it alone.
 pub struct Hidden {
-    /// The captured command, kept for the wrapper's pane guard, as in a steps resume.
+    /// The captured command, kept for the wrapper's pane guard.
     pub cmd: String,
     /// The screen it was left on, as [`screen`] gives it.
     pub view: View,
@@ -319,6 +193,8 @@ pub struct Hidden {
     pub compose_back: Option<View>,
     /// The words of the one-line boxes that Esc left.
     pub asides: Vec<Aside>,
+    /// The work folder and the repo of the history's entry the text is from.
+    pub entry: Option<(String, Option<String>)>,
 }
 
 /// The screen that a panel left on `v` opens on again: `v`, but for what lies over another screen, and for
@@ -360,6 +236,7 @@ pub fn held(app: &App) -> Hidden {
     let fills = changes || matches!(view, View::Fill | View::Result { .. });
     Hidden {
         cmd: app.cap.cmd.clone(),
+        entry: app.entry.clone().filter(|_| !home && run.is_none()),
         draft: app.draft.clone(),
         cur: app.cur,
         out: app.out,
@@ -379,25 +256,36 @@ pub fn held(app: &App) -> Hidden {
     }
 }
 
-/// What a panel that ends with an action keeps for the next one: only typed words that were not sent. Those
-/// in the box are, unless they or a text made from them go to the pane. Those left in a one-line box are,
-/// with the answer or the text that leads back to it.
-pub fn left(app: &App) -> Option<Hidden> {
+/// What the panel holds once its text is in the pane. The words that were sent, or that the text was made
+/// from, are used. A step is done, and the next one is lit.
+pub fn sent(app: &App) -> Hidden {
     let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
     let mut h = held(app);
     if used || !app.other_words() {
-        h.draft.clear();
+        (h.draft, h.cur) = Default::default();
     }
-    let rest = if h.led() {
+    if let View::Steps { items, sel, done, .. } = &mut h.view {
+        done[*sel] = true;
+        let next = (*sel + 1..items.len()).find(|&i| !done[i] && !items[i].cmd.is_empty());
+        *sel = next.unwrap_or(*sel);
+    }
+    h
+}
+
+/// What a panel that ends with an action keeps for the next one: the steps that are left, and else only
+/// typed words that were not sent. Those left in a one-line box are, with the answer or the text that leads
+/// back to it.
+pub fn left(app: &App) -> Option<Hidden> {
+    let mut h = sent(app);
+    if h.led() {
         // behind a draft made from an answer, that answer
         if let Some(answer) = h.compose_back.take() {
             h.view = answer;
         }
-        h
-    } else {
-        h.words_alone()
-    };
-    (!rest.parts().is_empty()).then_some(rest)
+    } else if !matches!(h.view, View::Steps { .. }) {
+        h = h.words_alone();
+    }
+    h.kept()
 }
 
 /// The panel as text for a file, saved at `now` (unix seconds), or `None` when it is too much to keep or
@@ -430,7 +318,19 @@ impl Hidden {
             reuse: None,
             compose_back: None,
             asides: self.asides,
+            entry: None,
         }
+    }
+
+    /// It, or `None` when it holds nothing. Steps that are all in the pane are used up.
+    fn kept(self) -> Option<Self> {
+        let over =
+            |items: &[Step], done: &[bool]| done.contains(&true) && items.iter().zip(done).all(|(s, done)| *done || s.cmd.is_empty());
+        let h = match &self.view {
+            View::Steps { items, done, .. } if !self.led() && over(items, done) => self.words_alone(),
+            _ => self,
+        };
+        (!h.parts().is_empty()).then_some(h)
     }
 
     /// Each thing it holds that was typed or paid for, by name and as text. None: there is nothing to keep.
@@ -447,7 +347,8 @@ impl Hidden {
             // the answer is in the run
             compose_back: _,
             asides,
-            // settings, no work
+            // settings and where its text is from, no work
+            entry: _,
             cmd: _,
             cur: _,
             out: _,
@@ -503,7 +404,9 @@ impl Hidden {
 
     /// All of it as text, a blank line between.
     pub fn text(&self) -> String {
-        self.parts().into_iter().map(|p| p.1).collect::<Vec<_>>().join("\n\n")
+        let all: Vec<_> = self.parts().into_iter().map(|p| p.1).collect();
+        // it may be pasted from a tmux buffer, where a control character is a key
+        sanitize(&strip_escapes(&all.join("\n\n")))
     }
 
     /// The names of what it holds, empty when that is nothing.
@@ -547,6 +450,7 @@ impl Hidden {
             reuse,
             compose_back,
             asides,
+            entry,
         } = self;
         let mut j = json!({
             "pane": pane,
@@ -560,6 +464,7 @@ impl Hidden {
             "kept": kept,
             "view": view_out(view)?,
             "run": run.as_ref().map(run_out),
+            "entry": entry,
             "asides": asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect::<Vec<_>>(),
         });
         if let Some(b) = before {
@@ -578,9 +483,9 @@ impl Hidden {
     }
 }
 
-/// #2875: `<path>.back`, the [`hide_body`] of the view a send came from, under [`write_state`]'s
-/// rules, for cockpit-panel to reopen the panel on the same text when it refuses the send. It
-/// lives in the wrapper's private folder, and the wrapper removes it when the send went through.
+/// #2875: `<path>.back`, the [`hide_body`] of the view a send came from, created fresh, never
+/// followed, mode 0600, for cockpit-panel to reopen the panel on: on the next step, or on the same text
+/// when it refuses the send. It lives in the wrapper's private folder.
 pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.back", path.display())), body)
 }
@@ -615,8 +520,7 @@ fn conversation(r: &Run, v: &View) -> String {
     }
     let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
     let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
-    let all = log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
-    sanitize(&strip_escapes(&all))
+    log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n")
 }
 
 /// What a panel that ends keeps beside the action file `path`: set by the loop before each
@@ -633,18 +537,9 @@ pub struct Keep {
 }
 
 impl Keep {
-    /// All that the panel holds, or `None` when that is nothing (#2900). Steps that are all in the pane are
-    /// used up.
+    /// All that the panel holds, or `None` when that is nothing (#2900).
     pub fn of(app: &App, path: std::path::PathBuf) -> Option<Self> {
-        let mut h = held(app);
-        if let View::Steps { items, done, .. } = &h.view
-            && !h.led()
-            && done.contains(&true)
-            && items.iter().zip(done).all(|(s, done)| *done || s.cmd.is_empty())
-        {
-            h = h.words_alone();
-        }
-        (!h.parts().is_empty()).then(|| Self::new(app, h, path))
+        held(app).kept().map(|h| Self::new(app, h, path))
     }
 
     fn new(app: &App, h: Hidden, path: std::path::PathBuf) -> Self {
@@ -1167,6 +1062,14 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             _ => return Err("a draft made from no answer".into()),
         },
     };
+    let entry = match o.take("entry")? {
+        Value::Null => None,
+        _ if run.is_some() || view == View::Compose => return Err("a text of the history on another view".into()),
+        v => {
+            let [dir, repo] = tuple(v)?;
+            Some((text(dir)?, Some(repo).filter(|r| !r.is_null()).map(text).transpose()?))
+        }
+    };
     let mut asides = vec![];
     for a in o.list("asides")? {
         let [kind, about, words] = tuple(a)?;
@@ -1242,5 +1145,6 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         reuse,
         compose_back,
         asides,
+        entry,
     })
 }

@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, held, sanitize, state_body, under, under_box};
+use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again, Press};
 use super::boxes::Boxes;
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
@@ -364,20 +364,6 @@ pub struct Action {
     pub text: String,
 }
 
-/// The Steps view across a paste: the wrapper runs the action and opens the
-/// panel again on this, in the same popup.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Resume {
-    pub label: String,
-    pub items: Vec<Step>,
-    /// The step the action was taken on.
-    pub sel: usize,
-    pub done: Vec<bool>,
-    pub verb: &'static str,
-    /// What wrote them, so "Change it" and "Write it again" go on after the action.
-    pub run: Option<Run>,
-}
-
 /// What a call carried when its reply came: the turn in flight, and the rounds
 /// to give back if it is dropped.
 #[derive(Clone, Copy)]
@@ -684,8 +670,6 @@ pub struct App {
     counts: Option<Counts>,
     /// Counting them, on a thread of its own: a folder may be slow.
     counting: Option<std::sync::mpsc::Receiver<Counts>>,
-    /// Set with an action taken from Steps: what `<action>.state` carries.
-    pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
@@ -749,6 +733,9 @@ pub struct App {
     /// The History view's list, from when it opens until its way back to the box: an entry
     /// opened from it goes back to it.
     pub past: Option<Past>,
+    /// The work folder and the repo of the entry that is open from the history, which its text was written in.
+    /// While it is set, Esc on a text with no run goes back to the history.
+    pub entry: Option<(String, Option<String>)>,
     /// The Templates list, from when it opens until it goes back to the box.
     pub shelf: Option<Shelf>,
     /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
@@ -828,7 +815,6 @@ impl App {
             note: None,
             said: 0,
             action: None,
-            resume: None,
             hide_taken: false,
             basket: vec![],
             basket_raw: String::new(),
@@ -872,6 +858,7 @@ impl App {
             changes: None,
             history: None,
             past: None,
+            entry: None,
             reuse: None,
             written: None,
             kept: false,
@@ -881,47 +868,44 @@ impl App {
         }
     }
 
-    /// Back on the Steps a resume file carried, after the wrapper ran its
-    /// action. `last` is `ok`, or `failed:<why>` from the wrapper.
-    pub fn resumed(&mut self, cmd: String, r: Resume, last: &str) {
-        // the steps were written for this command: the wrapper's guard checks it
-        self.cap.cmd = cmd;
-        self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
-        let Resume {
-            label,
-            items,
-            mut sel,
-            mut done,
-            verb,
-            run,
-        } = r;
-        // Esc goes back to the words they were written from, until a step of them is in the pane
-        if let Some(Flow::Write { draft, .. }) = run.as_ref().map(|r| &r.flow)
-            && last != "ok"
-            && !done.contains(&true)
-        {
-            (self.draft, self.cur) = (draft.clone(), draft.len());
+    /// The panel that sent something, back where it was: `back` is its [`hide_body`](super::action::hide_body).
+    /// When that can't be read, the words that were kept beside the send at `action` are in the box, as text.
+    fn comes_back(&mut self, back: &Path, now: u64, action: &Path) -> Result<(), String> {
+        let read = super::action::read_hidden(back, &self.pane, now).map(|h| self.unhide_in(h, None));
+        self.note = None;
+        if let Err(e) = &read {
+            let f = back.display();
+            crate::out::err_line(format_args!("cockpit-tui: cannot bring the panel back from {f}: {e}"));
+            self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
         }
-        self.run = run;
+        // both are held here now
+        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
+        read
+    }
+
+    /// Back on the steps after the wrapper ran the action of one. `last` is `ok:<verb>`, or
+    /// `failed:<why>`.
+    pub fn resumed(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
+        if let Err(e) = self.comes_back(back, now, action) {
+            return self.say(Level::Error, format!("could not reopen the steps: {e}"));
+        }
+        let View::Steps { sel, .. } = self.view else { return };
         let n = sel + 1;
-        self.first_guard = RESUME_GUARD_MS;
-        match last.strip_prefix("failed:") {
-            None if last == "ok" => {
-                done[sel] = true;
+        match last.split_once(':') {
+            Some(("ok", verb)) => {
+                let h = sent(self);
+                (self.view, self.draft, self.cur) = (h.view, h.draft, h.cur);
+                let (verb, what) = if verb == "send" { ("send", "sent") } else { ("paste", "inserted") };
                 self.last_step = Some((sel, verb));
-                let what = if verb == "send" { "sent" } else { "inserted" };
                 self.say(Level::Info, format!("step {n} {what}"));
-                if let Some(next) = (sel + 1..items.len()).find(|&i| !done[i] && !items[i].cmd.is_empty()) {
-                    sel = next;
-                }
             }
-            Some(why) => {
+            Some(("failed", why)) => {
                 let why: String = sanitize(why).replace('\n', " ").chars().take(200).collect();
                 self.say(Level::Error, format!("step {n} was not sent: {why}"));
             }
-            None => self.say(Level::Error, format!("step {n}: no word on how it went")),
+            _ => self.say(Level::Error, format!("step {n}: no word on how it went")),
         }
-        self.view = View::Steps { label, items, sel, done };
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
@@ -932,25 +916,11 @@ impl App {
     /// lines, at most five. A menu, a shell in front, none named, or a multi-line text the program
     /// may run line by line ([`line_hazard`]) makes a yes ask once more.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
-        let pane = self.pane.clone();
         // on the question itself, as any key clears a note
         let mut lost = vec![];
-        match super::action::read_hidden(back, &pane, now) {
-            Ok(h) => {
-                self.unhide_in(h, None);
-                self.note = None;
-            }
-            Err(e) => {
-                let f = back.display();
-                crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
-                lost.push(format!("The screen you sent from could not come back: {e}"));
-                // the one that was kept beside the send, as text
-                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
-            }
+        if let Err(e) = self.comes_back(back, now, action) {
+            lost.push(format!("The screen you sent from could not come back: {e}"));
         }
-        // both are held here now
-        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
-        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
         let mut head = head.split('\t');
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
@@ -1039,10 +1009,9 @@ impl App {
                 text: Some(text),
                 ..
             } => self.asks_now(Asked::Anyway { verb, risk, text }, self.view.clone()),
-            Asked::Refused { verb, .. } | Asked::Anyway { verb, .. } => {
+            Asked::Refused { .. } | Asked::Anyway { .. } => {
                 let back = unasked(*back);
                 if !self.stays_closed(&back) {
-                    self.keep_steps(&back, verb);
                     self.refused_out("anyway", back);
                 }
             }
@@ -1100,12 +1069,12 @@ impl App {
     /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
     /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
-        // as in a steps resume: the wrapper's guard checks what it was written for
+        // the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
-        (self.compose_back, self.asides) = (h.compose_back, h.asides);
+        (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
@@ -1486,7 +1455,7 @@ impl App {
 
     /// The action is not done, and the view it came from stays.
     fn stays(&mut self, now: u64) {
-        (self.quit, self.action, self.resume, self.sent_basket) = (false, None, None, None);
+        (self.quit, self.action, self.sent_basket) = (false, None, None);
         // the Enter that sent the text may still be held
         self.wait.start(now);
     }
@@ -1981,7 +1950,6 @@ impl App {
     /// Out with no action, the call killed: a hangup, or a loop that broke.
     pub fn stop(&mut self) {
         self.action = None;
-        self.resume = None;
         self.exit();
     }
 
@@ -2088,31 +2056,10 @@ impl App {
         if self.stays_closed(&back) {
             return;
         }
-        self.keep_steps(&back, verb);
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
         self.view = back;
         self.action = Some(Action { verb, text });
         self.exit();
-    }
-
-    /// A send from `back`, when it is the Steps view, keeps them for the wrapper to reopen on, the
-    /// step marked by `verb` once it lands.
-    fn keep_steps(&mut self, back: &View, verb: &'static str) {
-        if let View::Steps { label, items, sel, done } = back {
-            let r = Resume {
-                label: label.clone(),
-                items: items.clone(),
-                sel: *sel,
-                done: done.clone(),
-                verb,
-                run: self.run.clone(),
-            };
-            if state_body(&self.pane, &self.cap.cmd, &r).is_some() {
-                self.resume = Some(r);
-            } else {
-                crate::out::err_line("cockpit-tui: the steps are too long to keep open");
-            }
-        }
     }
 
     fn flip_mode(&mut self) {
@@ -2222,7 +2169,7 @@ impl App {
         }
         match p.pick.key(k, p.area) {
             pick::Outcome::Cancel => {
-                self.past = None;
+                (self.past, self.entry) = (None, None);
                 self.view = View::Compose;
             }
             pick::Outcome::Choose(_) => self.open_entry(),
@@ -2491,14 +2438,13 @@ impl App {
                 branch: held(here.branch),
             };
         }
-        let kept = self.past.as_ref().filter(|_| self.run.is_none()).and_then(Past::selected);
-        let Some(e) = kept.and_then(|k| k.entry.as_ref().ok()) else {
+        let Some((dir, repo)) = self.entry.as_ref().filter(|_| self.run.is_none()) else {
             return self.here();
         };
-        let repo = e.repo.as_deref();
+        let repo = repo.as_deref();
         Here {
-            project: project::name(Project { dir: &e.dir, repo }.path()),
-            folder: e.dir.clone(),
+            project: project::name(Project { dir, repo }.path()),
+            folder: dir.clone(),
             branch: String::new(),
         }
     }
@@ -2880,6 +2826,7 @@ impl App {
             Ok(e) => {
                 (self.run, self.last_step) = (None, None);
                 self.drop_asides();
+                self.entry = Some((e.dir, e.repo));
                 self.view = if e.steps.is_empty() {
                     View::Result {
                         label: e.label,
@@ -3783,7 +3730,7 @@ impl App {
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
         let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
-        (self.past, self.shelf) = (None, None);
+        (self.past, self.entry, self.shelf) = (None, None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
         if !typed {
@@ -4592,23 +4539,11 @@ impl App {
                 } else {
                     format!("Your commands in steps ({lang})")
                 };
-                let r = Resume {
+                self.view = View::Steps {
                     label,
                     done: vec![false; steps.len()],
                     items: steps,
                     sel: 0,
-                    verb: "paste",
-                    run: self.run.clone(),
-                };
-                // said here, while it can be read: the panel closes on the action
-                if state_body(&self.pane, &self.cap.cmd, &r).is_none() {
-                    self.say(Level::Warn, "steps too long to keep open: the panel closes after one");
-                }
-                self.view = View::Steps {
-                    label: r.label,
-                    items: r.items,
-                    sel: 0,
-                    done: r.done,
                 };
             }
             Reply::Untagged(t) => self.result("Your text", t),
@@ -4715,6 +4650,12 @@ impl App {
         let first = qs.remove(0);
         r.ahead = qs;
         self.show(first, 0);
+        // words left for a question that no round has any more go in the box of the one in its place
+        let Some(r) = &self.run else { return };
+        let there = |q: &str| r.question == q || r.ahead.iter().any(|a| a.text == q) || r.qstack.iter().any(|s| s.text == q);
+        for a in self.asides.iter_mut().filter(|a| a.kind == InputKind::Other && !there(&a.about)) {
+            a.about = r.question.clone();
+        }
     }
 
     /// Puts `q` on screen as question `at` of its batch, with its turn.
@@ -4777,7 +4718,7 @@ impl App {
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
             None if self.fixed().is_some() => "templates",
-            None if self.past.is_some() => "history",
+            None if self.entry.is_some() => "history",
             _ => "box",
         }
     }
@@ -4796,7 +4737,12 @@ impl App {
                 }
                 self.view = View::Answer { scroll: usize::MAX };
             }
-            "history" => self.view = View::History,
+            "history" if self.past.is_some() => self.view = View::History,
+            // a panel that opened again on the entry has no list yet
+            "history" => {
+                (self.view, self.entry) = (View::Compose, None);
+                self.open_history();
+            }
             "templates" => self.leave_fill(),
             _ => {
                 self.run = None;
@@ -4965,8 +4911,8 @@ impl App {
     /// Opens a one-line box over `back`, with the words that were left in it.
     fn open_box(&mut self, kind: InputKind, back: View) {
         let about = self.about(kind);
-        let left = self.asides.iter().position(|a| a.kind == kind && a.about == about);
-        let text = left.map(|i| self.asides.remove(i).text).unwrap_or_default();
+        let left: Vec<_> = self.asides.extract_if(.., |a| a.kind == kind && a.about == about).collect();
+        let text = left.into_iter().map(|a| a.text).collect::<Vec<_>>().join(" ");
         self.view = View::Input {
             kind,
             cur: text.len(),
