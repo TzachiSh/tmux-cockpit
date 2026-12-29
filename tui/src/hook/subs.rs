@@ -260,7 +260,11 @@ fn body(v: &RawValue) -> Option<&str> {
 /// string with an escape is no id. None for any other value. [`Members::id`] reads an id by it,
 /// and so do the typed payloads ([`super::event`]).
 pub fn plain_id(v: &RawValue) -> Option<&str> {
-    let s = body(v)?;
+    body(v).and_then(plain_id_str)
+}
+
+/// `s` when it is a plain id: [`plain`], of [`ID_MAX`] bytes at most.
+pub fn plain_id_str(s: &str) -> Option<&str> {
     (plain(s) && s.len() <= ID_MAX).then_some(s)
 }
 

@@ -16,7 +16,7 @@ end is lost: over a pane that is in copy mode itself, nothing is copied and the 
 in copy mode, where `q` ends it. Over the unused area beside or below a window that a smaller second
 device keeps small, as `window-size smallest` does, the text is copied once the mouse moves back over
 the window. When the program in the pane takes the mouse itself, the drag goes
-to that program. **Shift** and drag is the terminal's own selection, which knows no panes and takes
+to that program. The [panel](panel.md) does, and copies whole lines, or letters in a box. **Shift** and drag is the terminal's own selection, which knows no panes and takes
 the text beside them too.
 
 ## The path picker
@@ -31,7 +31,7 @@ its own is offered.
 
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
-`↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
+`↵` opens the highlighted row, `esc` closes it, and typing filters. When the line
 yields nothing, the status line says so and no popup appears. When no popup opens,
 as for a `@cockpit_popup_width` that is no size, the status line of the client that
 clicked says why (#2629). So does the viewer popup a lone markdown file
@@ -55,7 +55,7 @@ such as a dead one, opens only absolute and `~` paths.
 **`alt-c` copies the highlighted row's path** instead of opening it: the
 absolute path goes to the tmux buffer and, as OSC 52, to the clipboard, for
 pasting into an agent's prompt. It reaches the system clipboard only if your
-terminal accepts clipboard writes. The footer names the key.
+terminal accepts clipboard writes. The key line names the key.
 
 **The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
 the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
@@ -63,9 +63,9 @@ popup on the pane's current folder (#363). Type to filter; `↵` on a folder goe
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
 `.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
-never listed). The footer names both keys and their state. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
-absolute path (a folder's too), `esc` leaves. The header shows the folder, cut on
-the left when it is long, and browsing above the repo root is allowed. A popup tmux refuses
+never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
+absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
+the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses
 is said on that client's status line, as the picker's is.
 
 `↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
@@ -250,7 +250,7 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --prompt branch --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --header 'switch to' --preview notes.txt
 ```
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
@@ -265,18 +265,22 @@ is the rows and stdout is the answer.
 | 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
 | 10 | `alt-c` on a row, only with `--copy`, and its key is on stdout |
 
-A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
-shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: it then has
+no search line, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
 
-`--copy` adds `alt-c` and its footer hint. Without it `alt-c`
+`--copy` adds `alt-c` and its hint. Without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with
 `pick: unknown argument --copy`, which `tui_stale` (`scripts/lib/tui.sh`) reads as a stale binary.
 
 `--preview <file>` is static text shown right of the list when the screen is 60
 columns or wider (the first 64 KiB, no scrolling). Nothing mutates: the caller
 acts on the key. Row, header and preview text have control characters stripped
-before they are drawn, and every text is drawn in `value`. Under 28x12 the
-screen is the floor card.
+before they are drawn, and drawn in `value`. Under 28x12 the
+screen is the card "Make the window larger or rotate".
+
+The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`, but only where no
+popup border names the list. The row lit and how many there are stand at the right end of the key line, as
+`3 of 12`. A name too long for its row is cut in the middle.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
@@ -293,15 +297,15 @@ command. Ctrl and Alt chords are not letters.
 | click | select the row under the pointer, and `↵` chooses |
 | wheel | scroll the window three rows, the selection stays inside it |
 | `F1` | the keys, and any key but a scroll key closes it |
-| `esc` `^C` | cancel |
+| `esc` `^C` | close |
 
 The key is bytes: rows are split on `\n` and the first tab as bytes and the key is
 printed exactly as sent (a path need not be UTF-8). Only the display is decoded.
 Input is read up to 8 MiB and cut at a line boundary, and the header then ends with
 `(first N rows)`. Bidi and zero-width controls are stripped with the other
 controls, so a row cannot show one name and print another. If stdout cannot be
-written the exit is 2. At the narrowest popup the footer keeps `↵ choose` and
-`esc cancel`.
+written the exit is 2. At the narrowest popup the key line keeps `Enter choose` and
+`esc close`.
 
 Mouse capture is on for the picker, unlike the board: a list you click is the
 point of it.
@@ -314,9 +318,9 @@ stdout is empty and the exit is 1.
 
 **Reusing it.** `sessions` (and the branch picker) build on the same `Pick`:
 `Pick::set_rows` swaps the rows of an open list and keeps the query and the
-selection on the row with the same key; `Look` swaps the floor card's title, the
-footer's hints, the `F1` help, each row's line and the empty-list text without
-redrawing the screen; `Pick::entry` borrows the prompt line to ask for something
+selection on the row with the same key; `Look` swaps the
+key line's hints, the `F1` help, each row's line and the empty-list text without
+redrawing the screen; `Pick::entry` borrows the search line to ask for something
 else; `Pick::list_pct` moves the divider when a preview sits beside the list;
 `open_screen` and `screen` are the tty setup both pickers share.
 
@@ -335,7 +339,7 @@ too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#
 Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
 a remote-only branch becomes a local tracking branch. The list is most recent
 first and marks the branch you are on with `●`. A branch held by a linked
-worktree carries `⑂name`: git would refuse it, so `↵` goes to that worktree
+worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` goes to that worktree
 instead. It selects the pane already working there (the tree its board row
 shows is inside it), an agent's pane before a shell, and opens a new window in
 the tree when no pane is there. An agent pane with no session id counts by its

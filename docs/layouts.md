@@ -83,7 +83,7 @@ older than `TUI_MIN` is refused before the picker opens, as `tm -r <save>` is.
 `tm` tells the picker what of tmux-resurrect's the server has, and the picker warns as `tm -r`
 does. With no server there is nothing to tell it yet, and the restore says so once it has
 started one. The menu's `Layouts…` row (`prefix + a l`) opens the same picker in a popup, and
-the board's `L` in the board's popup. There a refusal waits for a key, so its line is not lost
+the board's `L` in the board's popup. There a refusal waits for `Esc`, `q` or a tap, so its line is not lost
 as the popup closes. A stale binary's line goes to the client's status line, as in the sessions
 popup.
 
@@ -238,14 +238,14 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 `cockpit-tui: sessions: <why>`. A refresh with no list keeps the one on screen (#2718).
 
 ```
- session> ▏                                                                   1/5
+ Find: ▏
  5 sessions · ▲1 ✕1 ●1
-▎ 1 ▲ api                  1a 2w       45s  │ api · 2 windows
-  2 ✕ ops                  1a 1w        5s  │ ▎0 ▲ claude needs you
-  3 ● web                  1a 1w   ◉ 1m05s  │       Run rm -rf build/ before the
-  4   docs                 - 2w      4m12s  │       tests?
-  5 ✓ tmux-cockpit (here)  1a 1w            │  1   shell no agent
- ↵ switch   ^X kill   F2 rename   F1 keys   esc cancel
+▎1 ▲ api                  1a 2w       45s │ api · 2 windows
+ 2 ✕ ops                  1a 1w        5s │ ▎0 ▲ claude needs you
+ 3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
+ 4   docs                 - 2w      4m12s │       tests?
+ 5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
+ Enter switch  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close          1 of 5
 ```
 
 Each row is a jump digit, the worst agent state over the session's panes (`▲` needs
@@ -277,9 +277,9 @@ preview.
 | `↵` | switch to the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
 | `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `no agent ends · 2 windows stay open in another session` (#3050). When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. When tmux gives no list it counts nothing and says `it may hold other agents, cockpit cannot tell`. A second `^X` reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it confirms. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, the header says `checking what runs in api ...`, and a `^X` pressed then does nothing. Any other key, `esc` and a click keep the session and are spent. The question takes as many rows as it needs. Where it does not fit the header says so, and `^X` does nothing. A window too small for the list keeps the session too. Your own session refuses |
-| `F2` | rename: the prompt becomes `rename>` with the old name; `↵` confirms, `esc` goes back |
+| `F2` | rename: the search line becomes `New name: ` with the old name; `↵` confirms, `esc` goes back |
 | click | select. Click the selected row again to switch (two taps, so a stray one never switches) |
-| `F1`, `esc` `^C` | the keys, cancel |
+| `F1`, `esc` `^C` | the keys, close |
 
 **The action contract.** The binary mutates nothing. It writes one line,
 `<verb> <target>`, to `$COCKPIT_ACTION`, the target a tmux id (`$N`, checked
@@ -1097,19 +1097,18 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 the board's `L` in the board's own popup.
 
 ```
- layout saves                                                               1/4
  4 saves
-▎ 10m manual  9 panes   12 panes fewer  │ 1795964400000-manual.json · 10m ago
-   1h manual  21 panes                  │ 2 sessions, 5 windows, 9 panes (3
-   2h manual  cannot be read            │   claude, 1 ssh)
-   4h manual  21 panes                  │ 12 panes fewer than the save before
-                                        │
-                                        │ work:0.0  restore: shell in ~/src
-                                        │ ops:0.0  fail: folder ~/gone is not
-                                        │   there (shell)
-                                        │ restore 2 of 4 panes, 1 already
-                                        │   there or running, 1 fail
- ↵ restore   s save now   F1 keys   esc cancel
+▎10m manual  9 panes  12 panes fewer │ 1795964400000-manual.json · 10m ago
+  1h manual  21 panes                │ 2 sessions, 5 windows, 9 panes (3
+  2h manual  cannot be read          │   claude, 1 ssh)
+  4h manual  21 panes                │ 12 panes fewer than the save before
+                                     │
+                                     │ work:0.0  restore: shell in ~/src
+                                     │ ops:0.0  fail: folder ~/gone is not
+                                     │   there (shell)
+                                     │ restore 2 of 4 panes, 1 already
+                                     │   there or running, 1 fail
+ Enter restore  s save now  ↑↓ move  F1 keys  esc close          1 of 4
 ```
 
 - **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
@@ -1132,11 +1131,11 @@ the board's `L` in the board's own popup.
   picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
   else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
   then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
-  PgUp PgDn, Home End and the wheel move. Esc, `q` and ^C cancel. F1 lists the keys. The
+  PgUp PgDn, Home End and the wheel move. Esc, `q` and ^C close it. F1 lists the keys. The
   screen goes only once each save `s` asked for is done: the process exits next, which would
   end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
-  `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
+  `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line over the list:
   `continuum restores first · drop it and tmux-resurrect from tmux.conf`, or
   `tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf`. That is the short
   form of the advice the doctor and `tm -r` give in full, the script's `RESURRECT_FIX`: the
