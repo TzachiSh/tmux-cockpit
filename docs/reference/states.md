@@ -201,7 +201,7 @@ Each bar grows with use, and a full one is used up. The board and the accounts p
 the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
+cells to 6 where that lets more in, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
 The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
