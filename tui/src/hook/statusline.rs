@@ -3,11 +3,11 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, runs_out, tmux_write, warn_line};
+use crate::data::{Allowance, FIVE, Lines, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
-use crate::theme::{Glyphs, Theme, near, plain};
+use crate::theme::{Glyphs, Theme, near};
 use ratatui::style::Color;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
@@ -187,18 +187,18 @@ impl Look {
 
     /// The tmux format of what [`Look::from_said`] reads.
     fn ask() -> String {
-        let [icons, five, week] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"].map(plain);
+        let [icons, five, week] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d"].map(clean_option_of);
         format!("{icons}{US}{five}{US}{week}{US}{}", Theme::ask(&Self::ROLES))
     }
 
-    fn from_said(said: &str) -> Option<Self> {
-        let [icons, five, week, theme] = said.splitn(4, US).collect::<Vec<_>>()[..] else {
+    /// The look, and the rest of `said` after its fields.
+    fn from_said(said: &str) -> Option<(Self, &str)> {
+        let [icons, five, week, theme, rest] = said.splitn(5, US).collect::<Vec<_>>()[..] else {
             return None;
         };
-        let g = Glyphs::of(icons.trim());
-        Some(Look {
+        let look = Look {
             th: Theme {
-                g,
+                g: Glyphs::of(icons.trim()),
                 ..Theme::from_said(theme)
             },
             // the board logs a value it refuses
@@ -206,7 +206,8 @@ impl Look {
                 five: warn_line(five, WARN_AT.0).ok(),
                 week: warn_line(week, WARN_AT.1).ok(),
             },
-        })
+        };
+        Some((look, rest))
     }
 
     /// With no tmux to ask, as a worker has none: the shipped lines, and no colour, since nobody says
@@ -364,8 +365,7 @@ impl Seen {
         if crate::data::replaced() {
             return (Look::shipped(), None); // the pane's account is the new claude's (#3070)
         }
-        let (look, said) = said.split_once(END).unwrap_or_default();
-        let look = Look::from_said(look).unwrap_or_else(Look::shipped);
+        let (look, said) = Look::from_said(&said).unwrap_or_else(|| (Look::shipped(), ""));
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
@@ -393,7 +393,7 @@ impl Seen {
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
         let read = format!(
-            "{}{END}#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
+            "{}{US}#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}",
             Look::ask()
         );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
@@ -421,8 +421,6 @@ impl Seen {
 }
 
 const US: char = '\u{1f}';
-/// Ends what [`Look::ask`] asks for. No value there holds it.
-const END: char = '\u{1e}';
 
 #[cfg(test)]
 mod tests {
