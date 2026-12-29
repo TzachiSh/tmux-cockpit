@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# cockpit-used — the popup of the menu's Skills and MCP servers… row: what the session of a pane used (#3238).
+#   cockpit-used -p <pane>
+# scripts/key-popup opens it. It loads lib/tui.sh as cockpit-info does, for tui_glyphs: the binary
+# reads only its environment.
+set -u
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# shellcheck source=lib/tui.sh
+. "${d%/*}/lib/tui.sh" || exit 1
+
+if [ $# -ne 2 ] || [ "$1" != -p ]; then
+    printf 'usage: cockpit-used -p <pane>\n' >&2
+    exit 2
+fi
+tui_glyphs
+tui_glyphs_export
+"$COCKPIT_TUI_BIN" used "$2" || { tui_ended "the list" "$?"; esc_close "$REPLY"; }

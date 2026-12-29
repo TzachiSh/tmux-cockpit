@@ -221,8 +221,10 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
 /// its place. A confirm's and the find's hints name their own.
 fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Drawn {
     let note = v.note.filter(|_| v.confirm.is_none());
-    if v.lost {
-        hints = chrome::pairs(&[("^L", "retry")]);
+    // no action works then, but a question and the find field keep their own keys
+    if v.lost && v.confirm.is_none() {
+        hints.retain(|(k, _)| ["?", "F1", "esc"].contains(&k.as_str()));
+        hints.insert(0, ("^L".into(), "retry".into()));
     }
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));

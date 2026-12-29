@@ -288,6 +288,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
 | popups | `each_popup_fits_its_screen_and_the_users_size_is_its_most` | tui/src/fit.rs |
+| the Claude toolbar | `the_list_has_each_skill_and_server_once_in_the_order_of_first_use` | tui/src/used_list.rs |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
