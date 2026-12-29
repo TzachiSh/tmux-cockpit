@@ -454,7 +454,7 @@ that is refused with no box says so as the panel closes. ^C closes the panel, an
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
-Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, q, ^C, a HUP
+Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, ^C, a HUP
 or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
 the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept, and `$COCKPIT_ACTION.keep`, the hidden
