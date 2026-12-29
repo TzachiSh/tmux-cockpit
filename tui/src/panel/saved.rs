@@ -56,6 +56,7 @@ pub struct List {
     /// What stands under each of the two headings before its rows: why some are not there.
     notes: [String; 2],
     find: String,
+    cur: usize,
     /// The rows the search leaves, and the picked one of them.
     shown: Vec<usize>,
     pub sel: usize,
@@ -218,6 +219,7 @@ impl List {
             rows,
             notes: [first, second],
             find: String::new(),
+            cur: 0,
             shown: vec![],
             sel: 0,
             waits: false,
@@ -235,6 +237,7 @@ impl List {
     /// gone leaves its place to the next.
     pub fn like(&mut self, was: &Self) {
         self.find.clone_from(&was.find);
+        self.cur = was.cur;
         self.filter();
         let there = was.selected().and_then(|i| self.at(&i.key()));
         self.sel = there.unwrap_or(was.sel.min(self.shown.len().saturating_sub(1)));
@@ -248,17 +251,17 @@ impl List {
     pub fn pick(&mut self, key: &Key) {
         if self.at(key).is_none() {
             self.find.clear();
+            self.cur = 0;
             self.filter();
         }
         self.sel = self.at(key).unwrap_or(self.sel);
     }
 
-    /// Runs `f` on the search and its cursor, which is always at the end. Blanks around the words find
+    /// Runs `f` on the search and its cursor. Blanks around the words find
     /// nothing else, so they leave the picked row: the Enter of a paste with no marks is one.
     pub fn typed(&mut self, f: impl FnOnce(&mut String, &mut usize) -> usize) -> usize {
         let was = self.find.trim().to_string();
-        let mut end = self.find.len();
-        let left_out = f(&mut self.find, &mut end);
+        let left_out = f(&mut self.find, &mut self.cur);
         if self.find.trim() != was {
             self.filter();
         }
@@ -278,8 +281,8 @@ impl List {
         to.is_some()
     }
 
-    pub fn find(&self) -> &str {
-        &self.find
+    pub fn find(&self) -> (&str, usize) {
+        (&self.find, self.cur)
     }
 
     pub fn selected(&self) -> Option<&Item> {
