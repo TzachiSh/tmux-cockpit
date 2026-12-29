@@ -6,7 +6,12 @@
 use crate::data::{ROLE, tmux_write};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
+use crate::theme::Glyphs;
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
+
+/// The least columns a model's name that has no room whole is cut to. With less it is left out.
+const NAME_W: usize = 24;
 
 /// What the payload says, by the names of
 /// <https://code.claude.com/docs/en/statusline>, "Available data".
@@ -105,6 +110,14 @@ pub fn worker() -> bool {
     set("CLAUDE_JOB_DIR") && !set("TMUX_PANE")
 }
 
+/// The columns the line may take, by `cols`, the COLUMNS Claude Code gives its width in. It cuts a line
+/// that is less than 4 columns narrower (<https://code.claude.com/docs/en/statusline>, "Size output to
+/// the terminal"). A Claude Code that gives none sets no limit.
+pub fn room(cols: Option<&str>) -> usize {
+    cols.and_then(|c| c.parse::<usize>().ok())
+        .map_or(usize::MAX, |c| c.saturating_sub(4))
+}
+
 /// The job marker of the payload's session, or none for a session id the poller would not read back.
 pub fn mark(payload: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(payload).ok()?;
@@ -112,18 +125,19 @@ pub fn mark(payload: &[u8]) -> Option<String> {
 }
 
 impl Seen {
-    /// The line of a pane's status line: none before the payload has a context figure.
-    pub fn line(&self) -> String {
-        self.pct.map_or(String::new(), |n| format!("{} · ctx {n}%\n", self.model))
-    }
-
-    /// The line of a worker's, its marker in the place of the `·`, or alone with no figure yet.
-    pub fn worker_line(&self, mark: Option<&str>) -> String {
-        match (self.pct, mark) {
-            (Some(n), m) => format!("{} {} ctx {n}%\n", self.model, m.unwrap_or("·")),
-            (None, Some(m)) => format!("{m}\n"),
-            (None, None) => String::new(),
-        }
+    /// The line in `w` columns: the model's name and the context figure. A name that does not fit beside
+    /// the figure is cut in the middle, and left out where under [`NAME_W`] columns are free. None
+    /// before the payload has a figure. A worker's line has its marker `mark` in the place of the `·`,
+    /// at any width, and alone with no figure yet.
+    pub fn line(&self, w: usize, mark: Option<&str>) -> String {
+        let ctx = self.pct.map(|n| format!("ctx {n}%"));
+        let name = ctx.as_ref().and_then(|c| {
+            let free = w.saturating_sub(c.width() + 3);
+            (self.model.width() <= free || free >= NAME_W).then(|| Glyphs::from_env().trunc_middle(&self.model, free))
+        });
+        let dot = mark.or(name.is_some().then_some("·"));
+        let parts: Vec<&str> = [name.as_deref(), dot, ctx.as_deref()].into_iter().flatten().collect();
+        if parts.is_empty() { String::new() } else { parts.join(" ") + "\n" }
     }
 
     /// Writes what moved on `pane`. The allowance, when the account's file is to have it too: one that
@@ -190,3 +204,22 @@ impl Seen {
 }
 
 const US: char = '\u{1f}';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_toolbar_keeps_the_context_at_any_width() {
+        let line = |model: &str, cols: &str| {
+            let p = format!(r#"{{"model":{{"display_name":"{model}"}},"context_window":{{"used_percentage":52}}}}"#);
+            read(p.as_bytes(), 0).unwrap().line(room(Some(cols)), None)
+        };
+        let long = "eu.anthropic.claude-fable-5-2-20261104-v1:0 (1M context)";
+        assert_eq!(line("Fable 5.2", "209"), "Fable 5.2 · ctx 52%\n");
+        assert_eq!(line(long, "106"), format!("{long} · ctx 52%\n"));
+        assert_eq!(line(long, "44"), "eu.anthropic.cl…0 (1M context) · ctx 52%\n");
+        assert_eq!(line(long, "37"), "ctx 52%\n");
+        assert_eq!(line("Fable 5.2", "20"), "ctx 52%\n");
+    }
+}
