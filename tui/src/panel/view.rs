@@ -94,13 +94,13 @@ type Stops = Vec<(usize, usize)>;
 /// The rows of a text box `w` columns wide, each with its stops, then the cursor's own row and column.
 /// Rows are visual: the box word-wraps with the cursor glyph in it (`typed`), so this lays the text out
 /// the same way and reads each grapheme's column back off the rows [`wrap`] made.
-fn laid(text: &str, cur: usize, w: usize) -> (Vec<Stops>, (usize, usize)) {
+fn laid(text: &str, cur: Option<usize>, w: usize) -> (Vec<Stops>, (usize, usize)) {
     // one unit per drawn grapheme: (text, the offset a cursor there takes)
-    let c = boundary(text, cur);
+    let c = cur.map(|c| boundary(text, c));
     let mut units: Vec<(&str, Option<usize>)> = Vec::new();
-    let mut glyph = 0;
+    let mut glyph = usize::MAX;
     for (o, g) in text.grapheme_indices(true).chain([(text.len(), "")]) {
-        if o == c {
+        if Some(o) == c {
             glyph = units.len();
             units.push(("|", None));
         }
@@ -161,18 +161,45 @@ fn stop(stops: &[(usize, usize)], col: usize) -> Option<usize> {
 /// The cursor after Up or Down in a text box `w` columns wide: the same column
 /// on the row above or below, as drawn. The first or last row keeps the cursor where it is.
 pub fn vertical(text: &str, cur: usize, w: usize, up: bool) -> usize {
-    let (rows, (row, col)) = laid(text, cur, w);
+    let (rows, (row, col)) = laid(text, Some(cur), w);
     let to = if up { row.checked_sub(1) } else { Some(row + 1) };
     to.and_then(|t| stop(rows.get(t)?, col)).unwrap_or_else(|| boundary(text, cur))
 }
 
 /// The offset drawn at `row` and `col` of a text box `w` columns wide. Past the last row it is in the last one.
-pub fn under(text: &str, cur: usize, w: usize, (row, col): (usize, usize)) -> usize {
+pub fn under(text: &str, cur: Option<usize>, w: usize, (row, col): (usize, usize)) -> usize {
     let (rows, here) = laid(text, cur, w);
-    if (row, col) == here {
+    if let Some(cur) = cur.filter(|_| (row, col) == here) {
         return boundary(text, cur);
     }
     rows.get(row).or(rows.last()).and_then(|r| stop(r, col)).unwrap_or(0)
+}
+
+/// Where a box that takes text is in a [`Body`].
+struct Typing {
+    /// Which of the screen's boxes it is.
+    i: usize,
+    /// Its lines, in the head or in `lines`.
+    rows: (usize, usize),
+    head: bool,
+    /// The first of its rows that is there.
+    first: usize,
+    /// Its first column, and how many it has.
+    x: usize,
+    w: usize,
+}
+
+impl Typing {
+    fn new(i: usize, rows: (usize, usize), x: usize, w: usize) -> Self {
+        Self {
+            i,
+            rows,
+            head: false,
+            first: 0,
+            x,
+            w,
+        }
+    }
 }
 
 struct Body {
@@ -186,8 +213,8 @@ struct Body {
     sel: Option<(usize, usize)>,
     /// The text cursor's line in an entry that can be taller than the body, kept on screen over `sel`.
     cursor: Option<usize>,
-    /// The lines of the box that a click and a drag work in.
-    typing: Option<(usize, usize)>,
+    /// The boxes that a click and a drag work in.
+    typing: Vec<Typing>,
     /// Footer hints, `(key, verb)`, the most wanted first.
     footer: Vec<(String, String)>,
     /// Shows "N-M of T" when the lines do not fit.
@@ -549,7 +576,7 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
 /// what was deleted.
 fn clears(app: &App, g: &Glyphs, text: Option<&str>) -> (&'static str, &'static str) {
     match text {
-        Some(_) if app.marked_text().is_some() => (g.key_bksp, "delete"),
+        _ if app.marked_text().is_some() => (g.key_bksp, "delete"),
         Some(_) if app.undoes() => ("^Z", "bring back"),
         Some(t) if !t.is_empty() => ("^U", "clear"),
         Some(_) if app.brings_back() => ("^Z", "bring back"),
@@ -758,7 +785,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         scroll: 0,
         sel: None,
         cursor: None,
-        typing: None,
+        typing: vec![],
         footer: vec![],
         count: false,
         more: false,
@@ -803,7 +830,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, dim)])], 0);
             } else {
                 (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor);
-                b.typing = Some((0, b.lines.len()));
+                b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
             }
             // the window moves no more than the cursor makes it
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
@@ -948,7 +975,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
-            b.typing = Some((0, b.lines.len()));
+            b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
             b.footer = pills(&[
                 ("Enter", "press"),
                 clears(app, g, Some(text)),
@@ -1074,9 +1101,16 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         View::Saved => {
             let Some(l) = &app.saved else { return b };
             let find = "Find: ";
-            let (mut rows, at) = typed(g, l.find(), l.find().len(), w.saturating_sub(find.len()), value, cursor_style(th));
+            let ((text, cur), room) = (l.find(), w.saturating_sub(find.len()));
+            let (mut rows, at) = typed(g, text, cur, room, value, cursor_style(th));
             let mut line = rows.swap_remove(at);
             line.spans.insert(0, Span::styled(find, label));
+            let row = b.head.len() + 1;
+            b.typing.push(Typing {
+                head: true,
+                first: at,
+                ..Typing::new(0, (row, row + 1), find.len(), room)
+            });
             b.head = [b.head, vec![plain(""), line, plain("")]].concat();
             for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
                 b.lines.push(line);
@@ -1090,6 +1124,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.count = true;
             b.footer = pills(&[
                 ("Enter", "press"),
+                clears(app, g, None),
                 (g.key_tab, "next"),
                 (g.key_updown, "pick a prompt"),
                 ("F1", "keys"),
@@ -1212,10 +1247,14 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                     many(&l.text, w, "", if here { value.add_modifier(Modifier::BOLD) } else { value })
                 });
                 b.taps.push((t, Tap::Select(i)));
+                let beside = w >= LABEL + VALUE;
+                let (lead, under) = if beside { (LABEL, 0) } else { (2, 1) };
+                if !app.is_whom(i) {
+                    b.typing.push(Typing::new(i, (t.0 + under, t.1), lead, w.saturating_sub(lead)));
+                }
                 if here {
                     b.sel = Some(t);
-                    let beside = w >= LABEL + VALUE;
-                    b.cursor = Some(from + at + usize::from(!beside));
+                    b.cursor = Some(from + at + under);
                 }
             }
             let switch = if app.on_whom() { "space" } else { "" };
@@ -1254,6 +1293,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 } else {
                     (many(&l.text, room, "", value), 0)
                 };
+                let (long, mut under) = (rows.len(), 0);
                 if beside {
                     for (n, r) in rows.iter_mut().enumerate() {
                         let asks = if n == 0 { l.label.as_str() } else { "" };
@@ -1264,7 +1304,8 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                     rows[0].push_span(Span::styled(format!("{}{}", " ".repeat(gap), from[i]), meta));
                 } else {
                     let asks = many(&format!("{} {d} {}", l.label, from[i]), w, "", st);
-                    at += asks.len();
+                    under = asks.len();
+                    at += under;
                     rows.splice(0..0, asks);
                 }
                 if let Some(why) = no_folder.as_ref().filter(|_| f.no_folder(i)) {
@@ -1275,6 +1316,8 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
                 let t = push_tile(&mut b, rows);
                 b.taps.push((t, Tap::Select(i)));
+                let text = (t.0 + under, t.0 + under + long);
+                b.typing.push(Typing::new(i, text, if beside { ask } else { 0 }, room));
                 if here {
                     b.sel = Some(t);
                 }
@@ -1658,7 +1701,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 ),
                 row[2].clone(),
                 s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
-                s("^Z", "bring back what ^U deleted"),
+                s("a drag", "marks: a key deletes that or writes over it"),
+                s("^Z", "bring back what ^U or a mark deleted"),
                 s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
                 scroll,
                 s("F1", "this help"),
@@ -1696,6 +1740,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Saved => vec![
             s("a letter", "find: any text of a template or an earlier prompt"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+            s("a drag", "marks: a key deletes that or writes over it"),
             s(g.key_updown, "pick a prompt"),
             s("PgUp PgDn", "move a page; Home End to the first, the last"),
             row[0].clone(),
@@ -1828,7 +1873,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if too_small(area, app.tablet) {
         small(f, area, app, th);
         app.text_at.set(Rect::ZERO);
-        app.box_at.set(None);
+        app.boxes_at.replace(vec![]);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
@@ -1878,7 +1923,14 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         b.lines.splice(0..0, rest);
         b.sel = b.sel.map(|(s, e)| (s + n, e + n));
         b.cursor = b.cursor.map(|c| c + n);
-        b.typing = b.typing.map(|(s, e)| (s + n, e + n));
+        for t in &mut b.typing {
+            let (s, e) = t.rows;
+            if !t.head {
+                t.rows = (s + n, e + n);
+            } else if s >= b.pin {
+                (t.head, t.rows) = (false, (s - b.pin, e - b.pin));
+            }
+        }
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
@@ -1988,20 +2040,19 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         height: (head + last - top) as u16,
         ..inner
     });
-    app.box_at.set(b.typing.filter(|(s, e)| *e > top && *s < last).map(|(s, e)| {
-        let (from, to) = (s.max(top), e.min(last));
-        let at = Rect {
-            y: inner.y + (head + from - top) as u16,
-            height: (to - from) as u16,
-            ..inner
-        };
-        BoxAt {
-            on: at,
-            first: from - s,
-            above: from > s,
-            below: to < e,
-        }
-    }));
+    let boxes = b.typing.iter().filter_map(|t| {
+        // the head is all on the screen, and none of it scrolls
+        let (from, to, up) = if t.head { (0, head, 0) } else { (top, last, head) };
+        let (s, e) = (t.rows.0.max(from), t.rows.1.min(to));
+        (s < e).then(|| BoxAt {
+            i: t.i,
+            on: Rect::new(inner.x + t.x as u16, inner.y + (up + s - from) as u16, t.w as u16, (e - s) as u16),
+            first: t.first + s - t.rows.0,
+            above: s > t.rows.0,
+            below: e < t.rows.1,
+        })
+    });
+    app.boxes_at.replace(boxes.collect());
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
     if cut {
@@ -2026,8 +2077,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..inner
         },
     );
-    if let (Some(BoxAt { on: at, first, .. }), Some((text, cur, m))) = (app.box_at.get(), app.marked_text()) {
-        let rows = laid(text, cur, w).0;
+    if let (Some(BoxAt { on: at, first, .. }), Some((text, cur, m))) = (app.box_at(), app.marked_text()) {
+        let rows = laid(text, Some(cur), at.width.into()).0;
         for (y, stops) in (at.y..at.bottom()).zip(rows.iter().skip(first)) {
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
                 let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));
@@ -2040,7 +2091,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
         app.text_at.set(area.inner(Margin::new(0, 1)));
-        app.box_at.set(None);
+        app.boxes_at.replace(vec![]);
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
@@ -2349,11 +2400,7 @@ pub fn run(app: &mut App) -> bool {
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
-    // the reader ends first, and what is typed from here on is the next program's
-    drop(input);
-    // SAFETY: crossterm handles this signal, and wakes the reader by it
-    unsafe { libc::raise(libc::SIGWINCH) };
-    let _ = reader.join();
+    input.end(reader);
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
     handed

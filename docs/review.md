@@ -147,10 +147,9 @@ pinned in an earlier round are loaded into it, so it shows what is already
 pinned. When revdiff exits 10 (comments are left), what it wrote replaces the
 pinned set, so deleting some of them unpins those. revdiff exits 0 both when
 you delete every pinned comment and press `q` and on `Q`, and it cannot say
-which, so when comments were pinned the popup asks
-`revdiff returned no comments · unpin N? y/N`: `y` unpins them all, any other
-key keeps them and goes on to the prompt below. With nothing pinned, exit 0
-asks nothing. `x` at the prompt unpins them all too. Any other exit ends the
+which, so when comments were pinned the popup asks whether to keep them.
+`Keep` is lit, `y` unpins them all, and both go on to the question below. With
+nothing pinned, exit 0 asks nothing. `x` at the question below unpins them all too. Any other exit ends the
 review with `cockpit: revdiff exited N: <its first stderr line>`, and the
 pinned set stays.
 
@@ -159,21 +158,24 @@ had for that anchor, else the line as the tree has it now (for a `-` line, as th
 base has it). The quote, not the line number, is what the agent finds the spot
 by after it edits again.
 
-When revdiff closes, the popup asks for one key. Its first line names the base
-(`review · base since last review`), the next says how many comments are
-pinned, and the last lists the keys that apply:
+When revdiff closes, the popup asks what now. Its first line names the base
+(`After the review since last review`), the next says how many comments are
+pinned, and each answer has a row. `Leave` is lit, `↑` and `↓` move, `Enter`
+takes the lit row, and each row has a key of its own. A tap lights a row, and one
+more takes it:
 
 | key | when | what it does |
 |-----|------|--------------|
-| `d` | comments are pinned | deliver the batch to the agent's pane, which the prompt names |
+| `l`, `q`, `Esc` | always | leave, and the pinned comments stay |
+| `d` | comments are pinned | deliver the batch to the agent's pane, which the row names |
 | `a` | nothing is pinned | approve what you just read (below) |
 | `r` | always | open revdiff again, on the tree as it is now |
 | `b` | another base holds | switch to the next base and open revdiff again against it |
-| `x` | comments are pinned | discard them, after a `y/N` |
-| any other key | always | leave, and the pinned comments stay |
+| `x` | comments are pinned | discard them, after one more question, where `No, go back` is lit |
 
-A key from the table pressed outside its "when" does nothing. With comments
-pinned the prompt names `l` for leave. Leaving keeps the comments on disk:
+Any other key does nothing, nor does one from the table outside its "when", or
+one that was typed or pasted before the question could be read. `?` or `F1`
+lists the keys. Leaving keeps the comments on disk:
 `prefix + r` and `r` on that pane pick the review up where you left it and say
 `cockpit: resumed N pinned comment(s)`. A review opened on a tree that does not
 differ from its base never starts revdiff: it ends with
@@ -241,7 +243,7 @@ not `HEAD` itself (the branch plus its uncommitted work),
 else `HEAD` (today's uncommitted view). An agent that commits as it goes stays
 on the board that way instead of dropping out of it the moment it commits. `b`
 at the prompt cycles the bases that hold, the prompt's first line names the one
-in force (`review · base since last review`), and the choice is kept beside the
+in force (`After the review since last review`), and the choice is kept beside the
 comments (`comments.md.base`), so a resumed review reads the same diff it did
 before, and so does the `Stop` hook's `◆`.
 

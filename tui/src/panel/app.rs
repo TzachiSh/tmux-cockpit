@@ -193,11 +193,15 @@ pub struct Drag {
     /// It began in the box, on the letter at this offset, and marks letters. The cursor stays there until
     /// the release: it takes a cell, so letters would move under the mouse.
     letter: Option<usize>,
+    /// It went further than a click that slipped by one column, so its end copies.
+    far: bool,
 }
 
-/// The box that a drag marks in, as the last frame drew it.
+/// A box that takes text, as the last frame drew it.
 #[derive(Clone, Copy, Debug)]
 pub struct BoxAt {
+    /// Which of the screen's boxes it is.
+    pub i: usize,
     pub on: Rect,
     /// The first of its rows on the screen.
     pub first: usize,
@@ -805,8 +809,8 @@ pub struct App {
     pub mark: Option<(std::mem::Discriminant<View>, Range<usize>)>,
     /// Marked text was deleted in the box of this view, and only typing came since: the way back stays on screen.
     undo: Option<std::mem::Discriminant<View>>,
-    /// Where the last frame drew the box that a drag marks in.
-    pub box_at: Cell<Option<BoxAt>>,
+    /// Where the last frame drew the boxes that take text.
+    pub boxes_at: RefCell<Vec<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
     /// How often a press only showed a row.
@@ -898,7 +902,7 @@ impl App {
             text_at: Cell::default(),
             mark: None,
             undo: None,
-            box_at: Cell::default(),
+            boxes_at: RefCell::default(),
             drag: None,
             seen: Cell::new(true),
             shows: 0,
@@ -1743,43 +1747,70 @@ impl App {
         text.get(r.clone()).map(|_| (text, cur, r))
     }
 
-    /// The text of a box that a drag marks in, and its cursor.
+    /// The text of the box with the cursor, and its cursor.
     fn typing(&self) -> Option<(&str, usize)> {
         match &self.view {
             View::Compose => Some((&self.draft, self.cur)),
             View::Input { text, cur, .. } => Some((text, *cur)),
-            _ => None,
+            View::Saved => self.saved.as_ref().map(List::find),
+            _ if self.on_whom() => None,
+            _ => {
+                let b = self.boxes()?;
+                b.all.get(b.on()?).map(|l| (l.text.as_str(), l.cur))
+            }
         }
     }
 
-    /// The offset in the box at `at`. Above or under the rows on screen it is in the next one there.
-    fn letter_at(&self, at: (u16, u16)) -> Option<usize> {
-        let (b, (text, cur)) = (self.box_at.get()?, self.typing()?);
+    /// Where the last frame drew the box with the cursor.
+    pub fn box_at(&self) -> Option<BoxAt> {
+        let on = self.boxes().map_or(Some(0), Boxes::on)?;
+        self.boxes_at.borrow().iter().find(|b| b.i == on).copied()
+    }
+
+    /// The offset in the box at `at`. Above or under its rows on screen it is in the next one there.
+    /// `bare`, the last frame drew that box with no cursor.
+    fn letter_at(&self, at: (u16, u16), bare: bool) -> Option<usize> {
+        let (b, (text, cur)) = (self.box_at()?, self.typing()?);
         let row = match at.1 {
             y if y < b.on.y => b.first - usize::from(b.above),
             y if y >= b.on.bottom() => b.first + usize::from(b.on.height) - usize::from(!b.below),
             y => b.first + usize::from(y - b.on.y),
         };
         let col = usize::from(at.0.saturating_sub(b.on.x));
-        Some(super::view::under(text, cur, b.on.width.into(), (row, col)))
+        Some(super::view::under(text, (!bare).then_some(cur), b.on.width.into(), (row, col)))
     }
 
     /// The left button went down at `at`: in the box a drag from there marks, and the release puts the cursor.
     pub fn box_pressed(&mut self, at: (u16, u16)) -> bool {
-        let on = self.box_at.get().map(|b| b.on).filter(|on| on.contains(at.into()) && !self.quit);
-        let Some((on, i)) = on.zip(self.letter_at(at)) else {
+        let there = |b: &&BoxAt| b.on.contains(at.into()) && !self.quit;
+        let Some(b) = self.boxes_at.borrow().iter().find(there).copied() else {
             return false;
         };
+        let mut bare = false;
+        if let Some(all) = self.boxes_mut().filter(|all| all.on() != Some(b.i)) {
+            all.pick(b.i);
+            // one at the end moves no letter, but a last word that has no room for it goes to the next row
+            all.with(|l| {
+                l.cur = l.text.len();
+                0
+            });
+            self.lit = 0;
+            bare = true;
+            // the box stays under the mouse
+            self.window(self.top.get());
+        }
+        let Some(i) = self.letter_at(at, bare) else { return false };
         (self.again, self.mark, self.undo) = (None, None, None);
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
         self.drag = Some(Drag {
             view: std::mem::discriminant(&self.view),
-            on,
+            on: b.on,
             from: at,
             to: None,
             text: String::new(),
             letter: Some(i),
+            far: false,
         });
         true
     }
@@ -1795,18 +1826,21 @@ impl App {
             to: None,
             text: String::new(),
             letter: None,
+            far: false,
         });
     }
 
-    /// The mouse moved to `at` with the button down. One column along a row is a click that slipped,
-    /// but in the box another letter is a drag.
+    /// The mouse moved to `at` with the button down. One column along a row is a click that slipped:
+    /// in a box it marks the letter it came to, and copies nothing.
     pub fn dragged(&mut self, at: (u16, u16)) {
         let Some(d) = &self.drag else { return };
+        let far = at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1;
         let moved = match d.letter {
-            Some(from) => self.letter_at(at).is_some_and(|i| i != from),
-            None => at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1,
+            Some(from) => self.letter_at(at, false).is_some_and(|i| i != from),
+            None => far,
         };
         if let Some(d) = self.drag.as_mut().filter(|d| moved || d.to.is_some()) {
+            d.far |= far;
             d.to = Some(at.1.clamp(d.on.y, d.on.bottom() - 1));
             if let Some(from) = d.letter {
                 self.mark_to(from, at);
@@ -1817,7 +1851,7 @@ impl App {
     /// Marks the box from the letter at `from` to the one at `at`, both in it. Past an edge of what is on
     /// screen the window moves by a row.
     fn mark_to(&mut self, from: usize, at: (u16, u16)) {
-        let Some((i, b)) = self.letter_at(at).zip(self.box_at.get()) else {
+        let Some((i, b)) = self.letter_at(at, false).zip(self.box_at()) else {
             return;
         };
         let Some((text, _)) = self.typing() else { return };
@@ -1850,7 +1884,7 @@ impl App {
 
     /// The button is up: the marked rows are copied.
     pub fn drop_drag(&mut self) {
-        if let Some((view, from)) = self.drag.as_ref().and_then(|d| Some((d.view, d.letter?))) {
+        if let Some((view, from, far)) = self.drag.as_ref().and_then(|d| Some((d.view, d.letter?, d.far))) {
             self.drag = None;
             if view != std::mem::discriminant(&self.view) {
                 return;
@@ -1859,7 +1893,9 @@ impl App {
             if let Some((text, _, r)) = self.marked_text() {
                 // at the end that the mouse was on
                 to = if r.start < from { r.start } else { r.end };
-                self.copy = Some(text[r].to_string());
+                if far {
+                    self.copy = Some(text[r].to_string());
+                }
             }
             self.unwheel();
             self.in_box(|_, cur, _, _| {
@@ -2192,6 +2228,8 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
+        // the keys card would hide where it goes
+        self.help = None;
         if let Some((.., r)) = self.marked_text().filter(|_| !pasted(s, false).is_empty()) {
             self.cut_marked(r);
         }
@@ -2745,7 +2783,12 @@ impl App {
 
     /// The cursor is on whom the template is for, which is switched and not typed.
     pub fn on_whom(&self) -> bool {
-        self.view == View::Name && self.boxes().and_then(Boxes::on) == Some(2)
+        self.boxes().and_then(Boxes::on).is_some_and(|i| self.is_whom(i))
+    }
+
+    /// Whether the box `i` of the screen is a switch, which takes no text.
+    pub fn is_whom(&self, i: usize) -> bool {
+        self.view == View::Name && i == 2
     }
 
     fn box_key(&mut self, k: KeyEvent, ctrl: bool) {

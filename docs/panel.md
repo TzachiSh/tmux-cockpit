@@ -244,7 +244,7 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 Copy on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
 A drag over the panel's text marks whole lines and copies them when you let go, while Claude
-writes as well. In the box it marks letters, and `⌫` or `Del` then deletes them. The wheel scrolls a text that is longer than the panel. See
+writes as well. In a box it marks letters, and `⌫` or `Del` then deletes them. The wheel scrolls a text that is longer than the panel. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## Saved prompts
@@ -547,13 +547,13 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
   puts what was cleared last back at the cursor, then what was cleared before that. What you typed since
   stays. Each box has its own, so a prompt never lands in another box. When there is no room for all of
   it, nothing is put back and a note says so. A panel or a form that closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
-- A drag in the box of your prompt or of a one-line question marks letters, over wrapped rows too. Past the
+- A drag in a box marks letters, over wrapped rows too, also in a box that had no cursor. Past the
   first or last row on the screen the text scrolls a row for each move of the mouse, not while it is still.
   The release copies what is marked and puts the cursor at its end. `⌫`, `Del` and `^W` then
   delete it, and what you type or paste takes its place. `^Z` brings it back at the cursor, and what you
   typed over it stays. The note and the key line name `^Z` while you go on typing, until another key or a click. A key that
   sends or moves ends the mark and leaves the text, and so does a click.
-  A click puts the cursor where it is. The other boxes, such as the answers of a template, have no such mark yet.
+  A click puts the cursor where it is. What you delete in the find line of the saved prompts does not come back.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
   stray combining mark takes the mark, and the cursor goes past both.
@@ -1227,6 +1227,7 @@ One paid call.
   chain. In the Compose box and the one-line boxes `?` is text, so `F1` opens it
   there (and everywhere else). Any key closes it; `↑↓` `j` `k` `PgUp` `PgDn`
   scroll it when it does not fit.
+  A paste closes the list and goes into the box under it.
 - **Question and Steps keep the selection on screen.** A long question
   scrolls with its options, so the options never fall off the bottom. Its
   `N-M of T` shows what is cut, and `PgUp` reads the question from its start.
@@ -1260,9 +1261,9 @@ In both modes:
   mouse whenever the popup does, with `mouse` on or off, and hands the popup
   popup-relative coordinates.
 - **A drag marks and copies.** It begins on the text, not on a button, and marks whole rows
-  of what is on the screen. In the box it marks letters, as a range of the text (`App::mark`), so a
+  of what is on the screen. In a box it marks letters, as a range of the text (`App::mark`), so a
   scroll or another size does not move it. The release copies them as `y` in the markdown viewer does. A move of one
-  column along a row is a click that slipped and marks nothing, but in the box a move to the next letter marks. tmux sends a pane nothing of a drag
+  column along a row is a click that slipped and marks nothing, but in a box it marks two letters, with no copy. tmux sends a pane nothing of a drag
   that left it, so cockpit.tmux's `MouseDragEnd1` keys write the release to the panel. The rows
   marked then are those the drag was on inside it. Let go over a pane in copy mode, tmux runs that
   pane's own key, so nothing is copied and the marks stay until the next key, click or resize.

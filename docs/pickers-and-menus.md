@@ -16,7 +16,7 @@ end is lost: over a pane that is in copy mode itself, nothing is copied and the 
 in copy mode, where `q` ends it. Over the unused area beside or below a window that a smaller second
 device keeps small, as `window-size smallest` does, the text is copied once the mouse moves back over
 the window. When the program in the pane takes the mouse itself, the drag goes
-to that program. The [panel](panel.md) does, and copies whole lines, or letters in the box of a prompt. **Shift** and drag is the terminal's own selection, which knows no panes and takes
+to that program. The [panel](panel.md) does, and copies whole lines, or letters in a box. **Shift** and drag is the terminal's own selection, which knows no panes and takes
 the text beside them too.
 
 ## The path picker
