@@ -19,7 +19,8 @@ pub struct Theme {
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
-    /// frames, rules, separators and the fill of small buttons: never text (@thm_faint, 3:1)
+    /// frames, rules, separators, the fill of small buttons, and of text the file names git ignores and
+    /// the account names not checked yet (@thm_faint, 3:1)
     pub faint: Color,
     /// the selected list row's band (@thm_sel); its text stays `value`
     pub sel: Color,
@@ -28,7 +29,7 @@ pub struct Theme {
 
 /// The @thm option of each field: the plugin's palette, shared with the status line. The light set is
 /// `<option>_light`, and [`crate::settings`] has both defaults. Must-read text is fg or dim, and dim
-/// holds 4.5:1 on bg; faint (3:1) is for frames, rules and separators, never for text.
+/// holds 4.5:1 on bg; faint (3:1) is for what [`Theme::faint`] lists.
 const ROLES: [&str; 12] = [
     "@thm_dim",     // label
     "@thm_fg",      // value
