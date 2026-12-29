@@ -416,9 +416,11 @@ note leads with the buffer, as the status line cuts a long line:
 `; the panel exited N — see <log>`. The log names each buffer too. A buffer with a name of
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
 A hangup as the text is pasted gives the reason
-`the panel closed as the text was pasted, so it may have arrived`. A menu that opens after the
-paste gives `pasted with no Enter into <label>, as Claude is on a menu or tmux did not answer`. A
-draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
+`the panel closed as the text was pasted, so it may have arrived`. Once the text is in the
+pane the note leads with that, so nobody pastes it twice: `cockpit: pasted into the pane, Enter not
+pressed: Claude is on a menu or tmux did not answer; text in tmux buffer <name>`. A hangup before
+the Enter gives `Enter not pressed, as the panel closed`, and one as it is pressed `Enter may be
+pressed`. A draft kept beside the text gives its own reason only when it is alone. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
 tmux for no more loads, and the note goes to the log only. A text tmux does not take goes to the
 hidden panels' folder as

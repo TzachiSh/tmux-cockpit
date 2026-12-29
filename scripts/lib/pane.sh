@@ -81,9 +81,8 @@ marked_read() {  # marked_read ARGS... FORMAT
 # one drawn before its hook has run. It is a lit numbered row, with the rows "1. Yes" and "2." or with
 # the line of a menu's keys, which Claude Code 2.1.358 writes in small letters (#3202). An earlier
 # prompt "1. Yes, ..." is a lit row too, but mostly has no "2." below it. One that has reads as a menu
-# while it is on the screen, and so does any earlier prompt that begins with a number while an answer
-# says "esc to cancel", as the other mistake is worse. With another program in front (@cockpit_lent)
-# the state is that of the claude behind it.
+# while it is on the screen, as the other mistake is worse. With another program in front
+# (@cockpit_lent) the state is that of the claude behind it.
 # shellcheck disable=SC2034  # read by the scripts that source this
 AGENT_MENU='#{||:#{&&:#{!:#{E:@cockpit_lent}},#{==:#{@panestate},needs-input}},#{&&:#{C/r:^[ │]*[❯>] *[0-9]+[.] },#{||:#{&&:#{C/r:^[ │]*[❯>]? *1[.] +Yes},#{C/r:^[ │]*[❯>]? *2[.] }},#{C/ri:(esc to (cancel|exit|go back)|enter to (select|confirm))}}}}'
 AGENT_MENU="#{&&:#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{@cockpit_claude_pid},#{!:#{E:@cockpit_lent}}}},$AGENT_MENU}"
