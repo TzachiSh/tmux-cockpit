@@ -716,8 +716,8 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 
 **No mouse on the board.** It is a screen you hold for seconds, and its keys do
 all of it. With tmux's `mouse off`, capture would also take your terminal's text
-selection away while the board is open. The panel captures the mouse in tablet mode: see
-[The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
+selection away while the board is open. The panel captures the mouse, and copies
+what you drag over itself: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 

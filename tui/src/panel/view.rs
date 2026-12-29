@@ -16,8 +16,9 @@ use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Margin, Rect};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1798,6 +1799,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
         small(f, area, app, th);
+        app.text_at.set(Rect::ZERO);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
@@ -1952,6 +1954,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         ..inner
     };
     let head = b.head.len();
+    app.text_at.set(Rect {
+        height: (head + last - top) as u16,
+        ..inner
+    });
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
     if cut {
@@ -1979,6 +1985,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     f.render_widget(Paragraph::new(pads), low);
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
+        app.text_at.set(area.inner(Margin::new(0, 1)));
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
@@ -2043,18 +2050,48 @@ pub fn hit(hits: &[Hit], x: u16, y: u16) -> Option<Tap> {
     hits.iter().find(|h| h.at.contains(p)).map(|h| h.tap)
 }
 
-/// A mouse event: a bare left press taps, and in tablet mode the wheel scrolls.
-/// The release is ignored, so one tap is one action; `now` feeds the tap guard.
+/// Marks the rows of a drag on the frame just drawn, and returns their text.
+fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
+    let style = match th.sel {
+        Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
+        sel => Style::new().bg(sel),
+    };
+    let area = buf.area;
+    let mut text = vec![];
+    for y in rows {
+        let (mut x, mut line) = (area.x, String::new());
+        while x < area.right() {
+            let c = &buf[(x, y)];
+            let s = c.symbol();
+            // the box's cursor is no part of its words. The ascii one is a pipe too, so it goes by its style
+            let cursor = s == th.g.cursor && (!s.is_ascii() || c.modifier.contains(Modifier::REVERSED));
+            line.push_str(if cursor { "" } else { s });
+            // a wide letter's second cell is empty
+            x += s.width().max(1) as u16;
+        }
+        text.push(line.trim_end().to_string());
+        buf.set_style(Rect::new(area.x, y, area.width, 1), style);
+    }
+    text.join("\n").trim_matches('\n').to_string()
+}
+
+/// A mouse event: a bare left press taps, or starts a drag on the text, whose end copies the rows it
+/// marked. The wheel scrolls. So one tap is one action; `now` feeds the tap guard.
 /// Shift, Ctrl or Alt held is no tap: a click meant for the terminal.
 pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) if m.modifiers.is_empty() => {
             if let Some(t) = hit(hits, m.column, m.row) {
+                app.drag = None;
                 app.tap(t, now);
+            } else {
+                app.pressed((m.column, m.row));
             }
         }
-        MouseEventKind::ScrollUp if app.tablet && !app.quit => app.wheel(true),
-        MouseEventKind::ScrollDown if app.tablet && !app.quit => app.wheel(false),
+        MouseEventKind::Drag(MouseButton::Left) => app.dragged((m.column, m.row)),
+        MouseEventKind::Up(MouseButton::Left) => app.drop_drag(),
+        MouseEventKind::ScrollUp if !app.quit => app.wheel(true),
+        MouseEventKind::ScrollDown if !app.quit => app.wheel(false),
         _ => {}
     }
 }
@@ -2138,7 +2175,7 @@ pub fn run(app: &mut App) -> bool {
         libc::signal(libc::SIGHUP, on_stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
     }
-    let mut term = match crate::backend::init(true, app.tablet) {
+    let mut term = match crate::backend::init(true, true) {
         Ok(t) => t,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: {e}"));
@@ -2201,6 +2238,9 @@ pub fn run(app: &mut App) -> bool {
             size = (f.area().width, f.area().height);
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
+            if let Some(rows) = app.marked() {
+                app.mark(mark(f.buffer_mut(), rows, &th));
+            }
         });
         // before the disk is written, which may be slow: the screen can be read from here on
         let shown = ms();
@@ -2221,7 +2261,12 @@ pub fn run(app: &mut App) -> bool {
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then(|| ms() + 100);
-        match input.next(&mut app.wait, tick) {
+        let next = input.next(&mut app.wait, tick);
+        // a drag whose release got lost is over, so a later one of another drag copies nothing
+        if matches!(&next, Ok(Some((_, e))) if !matches!(e, Event::Mouse(_))) {
+            app.drag = None;
+        }
+        match next {
             Ok(Some((at, _))) if at < from => {}
             Ok(Some((at, Event::Key(k)))) => {
                 let Ok(more) = (if app.presses(k) { input.more(at) } else { Ok(false) }) else {
@@ -2230,17 +2275,13 @@ pub fn run(app: &mut App) -> bool {
                 app.key_at(k, at, pace.came(k.code, at, more));
             }
             Ok(Some((_, Event::Paste(s)))) => app.paste(&s),
-            Ok(Some((at, Event::Mouse(m)))) if app.tablet => mouse(app, &page.2, m, at),
+            Ok(Some((at, Event::Mouse(m)))) => mouse(app, &page.2, m, at),
             Ok(_) => {}
             Err(_) => break,
         }
         if let Some(t) = app.copy.take() {
             let how = crate::backend::copy(&t, &format!("{} chars", t.chars().count()));
             app.copied(&t, how);
-        }
-        // More's row flips the mode between two frames
-        if let Err(e) = crate::backend::mouse(app.tablet) {
-            app.say(Level::Warn, format!("could not switch the mouse: {e}"));
         }
     }
     if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
