@@ -99,6 +99,7 @@ fn panel(args: &[String]) {
                 a.view = app::View::Error {
                     line: format!("cannot ask about it: {e}"),
                     hint: None,
+                    cure: app::Cure::Elsewhere,
                 }
             }
         }

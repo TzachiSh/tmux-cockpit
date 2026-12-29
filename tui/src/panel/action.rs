@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 8, #278).
+//! hidden panel ([`HIDE_HEAD`], #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 8";
+const HIDE_HEAD: &str = "cockpit-panel-state 9";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -318,7 +318,7 @@ pub struct Hidden {
 }
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
-/// `None` when it cannot be kept: a call is out (Busy), or it tops [`HIDE_MAX`].
+/// `None` when it cannot be kept: a call is out or got no answer, or it tops [`HIDE_MAX`].
 /// A Confirm is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
@@ -687,6 +687,7 @@ fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
         // `under` gives none of these
         View::Busy
+        | View::Error { .. }
         | View::More { .. }
         | View::Delete { .. }
         | View::Confirm { .. }
@@ -726,7 +727,6 @@ fn view_out(v: &View) -> Option<Value> {
         }
         View::ExplainAsk { sel } => json!({"v": "explainask", "sel": sel}),
         View::Answer { scroll, .. } => json!({"v": "answer", "scroll": scroll}),
-        View::Error { line, hint } => json!({"v": "error", "line": line, "hint": hint}),
     })
 }
 
@@ -815,7 +815,6 @@ fn run_out(r: &Run) -> Value {
         "log": log,
         "ready": r.ready,
         "model": r.model,
-        "why": r.why,
         "pending_turn": r.pending_turn,
         "guessed_from": r.guessed_from,
     })
@@ -1007,10 +1006,6 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         }
         "explainask" => View::ExplainAsk { sel: o.num("sel")? },
         "answer" => View::Answer { scroll: o.num("scroll")? },
-        "error" => View::Error {
-            line: o.text("line")?,
-            hint: o.opt_text("hint")?,
-        },
         x => return Err(format!("an unknown view {x}")),
     };
     o.done()?;
@@ -1071,7 +1066,6 @@ fn run_in(v: Value) -> Result<Run, String> {
         log,
         ready: o.opt_text("ready")?,
         model: o.text("model")?,
-        why: o.text("why")?,
         pending_turn: o.flag("pending_turn")?,
         guessed_from: o.opt_num("guessed_from")?,
     };
@@ -1083,7 +1077,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 8 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file that begins with [`HIDE_HEAD`], for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1091,7 +1085,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 8 state file".into());
+        let version = HIDE_HEAD.trim_start_matches(|c: char| !c.is_ascii_digit());
+        return Err(format!("not a version {version} state file"));
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
@@ -1185,7 +1180,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     }
     // the question and the answer are drawn from the run
     match (&view, &run) {
-        (View::Question { sel, .. }, Some(r)) if *sel < r.options.len().max(1) => {}
+        (View::Question { sel, .. }, Some(r)) if *sel < r.options.len() + 2 => {}
         (View::Answer { .. }, Some(_)) => {}
         (View::Question { .. } | View::Answer { .. }, _) => return Err("a view with no run to show".into()),
         // a change is one more round of a write
