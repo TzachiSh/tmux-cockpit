@@ -23,6 +23,7 @@ use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
+use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -174,9 +175,9 @@ fn shown_dir(d: &str) -> String {
     if d.is_empty() { "?".into() } else { d }
 }
 
-/// Programs that take a bracketed paste as one block, with [`SSH_LIKE`]: the
+/// Programs that take a bracketed paste as one block, with [`claude_cmd`]'s and [`SSH_LIKE`]: the
 /// remote shell gets it. Anywhere else each line of a paste may run alone.
-const BRACKETED_OK: [&str; 8] = ["bash", "zsh", "fish", "claude", "node", "tmux", "vim", "nvim"];
+const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "nvim"];
 
 /// What a tap on a recorded hit rect does: the key the element stands for, or
 /// an entry chosen by its index (`Pick` also presses Enter on it).
@@ -3358,7 +3359,7 @@ impl App {
                         _ => ("Put it in anyway", "presses no Enter"),
                     };
                     let asks = if risk.is_some() { "Asks once more. " } else { "" };
-                    let place = if front.is_empty() || front == "claude" { "the pane" } else { front };
+                    let place = if front.is_empty() || claude_cmd(front) { "the pane" } else { front };
                     (name, format!("{asks}Puts the text in {place} and {enter}."))
                 }
                 View::Ask {
@@ -5400,7 +5401,7 @@ fn asked(q: &Query) -> String {
 }
 
 pub fn bracketed_ok(cmd: &str) -> bool {
-    BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
+    claude_cmd(cmd) || BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
 }
 
 /// Whether a paste of `n` lines into `cmd` may run each line: the question's rule, and a
