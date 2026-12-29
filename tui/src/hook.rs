@@ -396,17 +396,20 @@ fn status_line(payload: &[u8], out: &mut dyn Write) -> Result<(), Fault> {
     };
     let room = statusline::room(std::env::var("COLUMNS").ok().as_deref());
     if statusline::worker() {
-        say(out, &seen.line(room, statusline::mark(payload).as_deref()));
+        say(
+            out,
+            &seen.line(room, &statusline::Look::shipped(), statusline::mark(payload).as_deref()),
+        );
         return Ok(());
     }
     let done = env::read().map(|env| {
-        let Some(pane) = env.pane() else { return (false, Ok(())) };
-        let kept = seen.write(pane).map_or(Ok(()), |rl| keep(&env, pane, rl, time));
-        (true, kept)
+        let Some(pane) = env.pane() else { return (None, Ok(())) };
+        let (look, rl) = seen.write(pane);
+        (Some(look), rl.map_or(Ok(()), |rl| keep(&env, pane, rl, time)))
     });
-    let (drawn, kept) = done.unwrap_or_else(|why| (true, Err(why)));
-    if drawn {
-        say(out, &seen.line(room, None));
+    let (look, kept) = done.unwrap_or_else(|why| (Some(statusline::Look::shipped()), Err(why)));
+    if let Some(look) = look {
+        say(out, &seen.line(room, &look, None));
     }
     kept.map_err(Fault::from)
 }

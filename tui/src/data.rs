@@ -2232,6 +2232,11 @@ macro_rules! clean_option {
 }
 pub(crate) use clean_option;
 
+/// [`clean_option!`] of an option named at run time.
+pub(crate) fn clean_option_of(name: &str) -> String {
+    clean_option!("@").replace('@', name)
+}
+
 /// #2673: whether the pane's spent mark ([`SPENT`]) names the claude in `@cockpit_claude_pid`, as
 /// a tmux format, as a pid from an option is not trusted alone. A macro, so [`FIELDS`], a
 /// `concat!` const, holds it too, and [`SPENT_MINE`] is the same text.

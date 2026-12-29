@@ -196,11 +196,19 @@ JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pa
 context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
 ```
 
-Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. A bar is
-empty only at 0% and full only at 100%. A part the payload does not give is left out, as is a limit whose reset is past,
+Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. By
+the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
 cells to 6, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it, and then parts go from the end. The first stays.
+
+The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
+`@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
+`@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit used up is in `@thm_needs`. On a narrow pane a low
+limit stays longer than one that is not. The colours follow the terminal's light or dark as the board's do, and `NO_COLOR` takes
+them off. They go out as 256-colour codes, the nearest of each (`near` in `tui/src/theme.rs`): Claude Code turned 24-bit ones into
+less near ones in a run on 2026-12-29, and the red came out pink. The options ride in the verb's one tmux
+call. A background worker may ask no tmux, so its line has the shipped warning lines and no colour.
 
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer
