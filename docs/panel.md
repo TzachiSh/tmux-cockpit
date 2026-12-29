@@ -1561,6 +1561,8 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
+- **The name** is in the popup's border. A name too long for it, and one in a popup that names another
+  view, stands in the first row, cut in the middle.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
@@ -1625,10 +1627,10 @@ with the file, the pane and the client its own, never the
 viewer's. The viewer ends and the panel opens over the pane. With a panel open there already, it
 goes to that one and says so. See
 [Asking about code](#asking-about-code).
-`esc` clears the selection before the matches, and the help moved from `?` to
-`h` and `F1`. A tap and a release, then a press, a drag and a release, select
+`esc` clears the selection before the matches. A tap and a release, then a press,
+a drag and a release, select
 from the first line to the drag's end. Under the floor card or the help a tap
-does nothing, and `?` on an empty file, or one the viewer refused, is a note.
+does nothing, and `c` on an empty file, or one the viewer refused, is a note.
 
 ### The prompt basket
 
@@ -1639,7 +1641,7 @@ already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to a tmux buffer and the clipboard, as the panel's Copy does. A file
 whose whole path, folders included, holds a control, bidi, line separator or
 paragraph separator character, or is not UTF-8, is not copied, as the text
-would name another file or none, and the note says why. `?` refuses the same
+would name another file or none, and the note says why. `c` refuses the same
 paths. `tmux-open-path` names the pane as `COCKPIT_BASKET_PANE=<pane>` on the
 viewer's command alone; without it `a` is a note and `a add` is not on the
 footer.

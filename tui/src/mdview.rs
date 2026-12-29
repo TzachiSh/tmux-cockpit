@@ -256,7 +256,7 @@ pub enum Out {
     Close,
     /// `e`: the editor, at this source line
     Edit(usize),
-    /// `?` (#365): ask about source lines `.0` to `.1`, `.0 <= .1`
+    /// `c` (#365): ask about source lines `.0` to `.1`, `.0 <= .1`
     Ask(usize, usize),
     /// `a` (#365 child 5): add these source lines, or the whole file, to the
     /// pane's prompt basket; the run loop does it and the viewer stays
@@ -309,7 +309,7 @@ pub struct Screen {
     pub can_ask: bool,
     /// the launcher named the pane whose basket `a` adds to (`COCKPIT_BASKET_PANE`)
     pub can_add: bool,
-    /// the popup's border names the file, so no first row does
+    /// the popup's border names the file, so no first row does while it has the room
     pub named: bool,
 }
 
@@ -377,7 +377,7 @@ impl Screen {
         (a, end)
     }
 
-    /// Where `v` and a bare `?` start: the top row's line. A click starts its own
+    /// Where `v` and a bare `c` start: the top row's line. A click starts its own
     /// selection, so no clicked line outlives it (review-438).
     fn start_line(&self) -> usize {
         self.line()
@@ -721,7 +721,7 @@ impl Screen {
         }
         let g = if self.opts.ascii { Glyphs::ascii() } else { Glyphs::unicode() };
         let at = self.areas(area);
-        let code = match at.hint(&shell(self, &g, at.rows()), x, at.keys.y).as_deref() {
+        let code = match at.hint(&shell(self, &g, area, at.rows()), x, at.keys.y).as_deref() {
             Some("esc") => KeyCode::Esc,
             Some(k) if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
             _ => return Out::Stay,
@@ -730,7 +730,13 @@ impl Screen {
     }
 
     fn areas(&self, area: Rect) -> chrome::Areas {
-        chrome::areas(area, !self.named)
+        chrome::areas(area, self.titled(area))
+    }
+
+    /// Whether the first row names the file: the border names another view, or would cut the end of the name,
+    /// as tmux cuts nowhere else. 4 for its line and a space at each end.
+    fn titled(&self, area: Rect) -> bool {
+        !self.named || render::cols(&self.name) + 4 > usize::from(area.width)
     }
 }
 
@@ -863,11 +869,11 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     h
 }
 
-/// The frame with `room` rows for the file.
-fn shell<'a>(s: &'a Screen, g: &Glyphs, room: usize) -> chrome::Shell<'a> {
+/// The frame over `area`, with `room` rows for the file.
+fn shell<'a>(s: &'a Screen, g: &Glyphs, area: Rect, room: usize) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: (!s.named).then_some((s.name.as_str(), "")),
+        title: s.titled(area).then_some((s.name.as_str(), "")),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
@@ -913,7 +919,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let mut shell = shell(s, &th.g, room);
+    let mut shell = shell(s, &th.g, area, room);
     if s.field.is_some() || s.note.is_some() {
         shell.hints.clear();
         shell.count.clear();
