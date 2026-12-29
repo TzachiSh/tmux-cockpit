@@ -243,7 +243,8 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 Copy on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
-A drag over the panel's text copies it too, while Claude writes as well. See
+A drag over the panel's text marks whole lines and copies them when you let go, while Claude
+writes as well. The wheel scrolls a text that is longer than the panel. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## Saved prompts
@@ -528,8 +529,7 @@ it never picks anything. Keys keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-"Big buttons for touch" in Compose's More flips it until the panel closes. In PC
-mode a plain drag selects the panel's text, as in any pane.
+"Big buttons for touch" in Compose's More flips it until the panel closes.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1234,10 +1234,9 @@ Termux. `tablet` is the default on it. "Big buttons for touch" in Compose's More
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
 Why two modes and not one layout: a touch screen needs tall tiles and taps, and
-the tiles cost rows a keyboard user has no use for. PC mode leaves the mouse to tmux, so a drag
-selects.
+the tiles cost rows a keyboard user has no use for.
 
-In tablet mode:
+In both modes:
 
 - **Mouse capture** is `?1002h ?1006h`, as on every screen that takes the mouse:
   presses, releases, the wheel and drags, SGR encoded. Not `?1003h`: a report for
@@ -1249,13 +1248,21 @@ In tablet mode:
   on an unknown report) cannot trigger. tmux 3.8 asks the outer terminal for the
   mouse whenever the popup does, with `mouse` on or off, and hands the popup
   popup-relative coordinates.
-- **A tap is a bare left press.** The release, drags, the right button, motion,
-  and a press with Shift, Ctrl or Alt held (a click meant for the terminal) do
-  nothing, so a press and its release are one action.
+- **A drag marks and copies.** It begins on the text, not on a button, and marks whole rows
+  of what is on the screen. The release copies them as `y` in the markdown viewer does. A move of one
+  column along a row is a click that slipped and marks nothing. tmux sends a pane nothing of a drag
+  that left it, so cockpit.tmux's `MouseDragEnd1` keys write the release to the active floating
+  pane, wherever it came. The rows marked then are those the drag was on inside the panel.
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap
   leaves the window where it is.
+
+In tablet mode:
+
+- **A tap is a bare left press.** The right button, motion,
+  and a press with Shift, Ctrl or Alt held (a click meant for the terminal) do
+  nothing, and a release only ends a drag, so a press and its release are one action.
 - **What acts on the picked row needs it on the screen.** Every frame records whether it
   had all of that row, or its first lines when it is longer than the window. Of a long pick
   of words, the word picked last is enough. When it had

@@ -176,6 +176,17 @@ fn shown_dir(d: &str) -> String {
 /// remote shell gets it. Anywhere else each line of a paste may run alone.
 const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "nvim"];
 
+/// The left button went down on the text and is not up yet.
+pub struct Drag {
+    view: std::mem::Discriminant<View>,
+    /// The column and the row of the press.
+    from: (u16, u16),
+    /// The row it is on now, once it is a drag and no click that slipped.
+    to: Option<u16>,
+    /// The marked rows, as the last frame drew them.
+    text: String,
+}
+
 /// What a tap on a recorded hit rect does: the key the element stands for, or
 /// an entry chosen by its index (`Pick` also presses Enter on it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -730,7 +741,7 @@ pub struct App {
     pub tiny: bool,
     /// The last frame's columns and rows, once one is drawn.
     pub size: Option<(u16, u16)>,
-    /// Tablet presentation: mouse capture, tall tiles, tap buttons.
+    /// Tablet presentation: tall tiles, tap buttons.
     pub tablet: bool,
     /// Text for the event loop to copy.
     pub copy: Option<String>,
@@ -763,6 +774,9 @@ pub struct App {
     pub top: Cell<usize>,
     /// The view the wheel or a tap was on, and the first line on screen since then.
     wheeled: Option<(std::mem::Discriminant<View>, usize)>,
+    /// The rows of the last frame that hold the view's text: the first, and the one after the last.
+    pub text_rows: Cell<(u16, u16)>,
+    pub drag: Option<Drag>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
     /// How often a press only showed a row.
@@ -850,6 +864,8 @@ impl App {
             cells: RefCell::default(),
             top: Cell::default(),
             wheeled: None,
+            text_rows: Cell::new((0, 0)),
+            drag: None,
             seen: Cell::new(true),
             shows: 0,
             asks: 0,
@@ -1686,7 +1702,51 @@ impl App {
         self.copy = Some(text);
     }
 
-    /// What became of the text [`App::copy_out`] queued.
+    /// The left button went down at `at`, on no button.
+    pub fn pressed(&mut self, at: (u16, u16)) {
+        let (first, end) = self.text_rows.get();
+        self.drag = (first..end).contains(&at.1).then(|| Drag {
+            view: std::mem::discriminant(&self.view),
+            from: at,
+            to: None,
+            text: String::new(),
+        });
+    }
+
+    /// The mouse moved to `at` with the button down. One column along a row is a click that slipped.
+    pub fn dragged(&mut self, at: (u16, u16)) {
+        let (first, end) = self.text_rows.get();
+        if let Some(d) = &mut self.drag
+            && (d.to.is_some() || at.1 != d.from.1 || at.0.abs_diff(d.from.0) > 1)
+        {
+            d.to = Some(at.1.clamp(first, end.saturating_sub(1).max(first)));
+        }
+    }
+
+    /// The rows that a drag marks, while the view it began on is on the screen.
+    pub fn marked(&self) -> Option<std::ops::RangeInclusive<u16>> {
+        let d = self.drag.as_ref().filter(|d| d.view == std::mem::discriminant(&self.view))?;
+        let to = d.to?;
+        Some(d.from.1.min(to)..=d.from.1.max(to))
+    }
+
+    /// Keeps `text`, what the marked rows were just drawn with, for the end of the drag.
+    pub fn mark(&mut self, text: String) {
+        if let Some(d) = &mut self.drag {
+            d.text = text;
+        }
+    }
+
+    /// The button is up: the marked rows are copied.
+    pub fn drop_drag(&mut self) {
+        let on = self.marked().is_some();
+        let text = self.drag.take().filter(|_| on).map(|d| d.text);
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            self.copy = Some(t);
+        }
+    }
+
+    /// What became of the text [`App::copy_out`] or a drag queued.
     pub fn copied(&mut self, text: &str, how: Result<String, String>) {
         match how {
             Err(why) => self.say(Level::Warn, why),
