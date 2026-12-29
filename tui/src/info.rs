@@ -3,7 +3,7 @@
 //! board draws the same screen as an overlay over the selected tile. It is not
 //! a text-entry screen, so esc and q both close it.
 use crate::chrome;
-use crate::data::fmt_dur;
+use crate::data::{Label, fmt_dur};
 use crate::data::info::{BaseRead, Facts, gather};
 use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
