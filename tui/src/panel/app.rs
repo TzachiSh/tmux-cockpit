@@ -181,9 +181,12 @@ const BRACKETED_OK: [&str; 7] = ["bash", "zsh", "fish", "node", "tmux", "vim", "
 
 /// The left button went down on the text and is not up yet.
 pub struct Drag {
-    view: std::mem::Discriminant<View>,
-    /// Where the text was at the press.
+    /// The screen at the press.
+    screen: Seen,
+    /// Where its text was then.
     on: Rect,
+    /// What a click there does, unless the press came too soon after the screen did.
+    tap: Option<Tap>,
     /// The column and the row of the press.
     from: (u16, u16),
     /// The row it is on now, once it is a drag and no click that slipped.
@@ -1175,7 +1178,6 @@ impl App {
         let mut back = "back where you left it".to_string();
         let mut stale = None;
         if let Some(f) = &mut self.fill {
-            f.tablet = self.tablet;
             stale = f.stale(self.templates.as_deref());
         }
         let names = held(self).names();
@@ -1804,8 +1806,9 @@ impl App {
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
         self.drag = Some(Drag {
-            view: std::mem::discriminant(&self.view),
+            screen: self.shown(),
             on: b.on,
+            tap: None,
             from: at,
             to: None,
             text: String::new(),
@@ -1815,19 +1818,25 @@ impl App {
         true
     }
 
-    /// The left button went down at `at`, on no button.
-    pub fn pressed(&mut self, at: (u16, u16)) {
-        self.mark = None;
+    /// The left button went down at `at`, over what `tap` says. In the text it waits for the release, as
+    /// it may become a drag. A button acts at once.
+    pub fn pressed(&mut self, at: (u16, u16), tap: Option<Tap>, now: u64) {
+        (self.mark, self.drag) = (None, None);
         let on = self.text_at.get();
-        self.drag = (on.y..on.bottom()).contains(&at.1).then(|| Drag {
-            view: std::mem::discriminant(&self.view),
-            on,
-            from: at,
-            to: None,
-            text: String::new(),
-            letter: None,
-            far: false,
-        });
+        if (on.y..on.bottom()).contains(&at.1) {
+            self.drag = Some(Drag {
+                screen: self.shown(),
+                on,
+                tap: tap.filter(|_| self.wait.takes_tap()),
+                from: at,
+                to: None,
+                text: String::new(),
+                letter: None,
+                far: false,
+            });
+        } else if let Some(t) = tap {
+            self.tap(t, now);
+        }
     }
 
     /// The mouse moved to `at` with the button down. One column along a row is a click that slipped:
@@ -1866,10 +1875,10 @@ impl App {
         }
     }
 
-    /// The rows that a drag marks, while the view it began on is on the screen and its text is where it was:
-    /// they are rows of that layout, and a smaller window may not have them.
+    /// The rows that a drag marks, while the screen it began on is there and its text is where it was: they
+    /// are rows of that layout, and a smaller window may not have them.
     pub fn marked(&self) -> Option<std::ops::RangeInclusive<u16>> {
-        let same = |d: &&Drag| d.letter.is_none() && d.view == std::mem::discriminant(&self.view) && d.on == self.text_at.get();
+        let same = |d: &&Drag| d.letter.is_none() && d.screen == self.shown() && d.on == self.text_at.get();
         let d = self.drag.as_ref().filter(same)?;
         let to = d.to?;
         Some(d.from.1.min(to)..=d.from.1.max(to))
@@ -1882,18 +1891,18 @@ impl App {
         }
     }
 
-    /// The button is up: the marked rows are copied.
-    pub fn drop_drag(&mut self) {
-        if let Some((view, from, far)) = self.drag.as_ref().and_then(|d| Some((d.view, d.letter?, d.far))) {
-            self.drag = None;
-            if view != std::mem::discriminant(&self.view) {
-                return;
-            }
+    /// The button is up at `now`: the marked rows are copied, or it was a click.
+    pub fn released(&mut self, now: u64) {
+        let rows = self.marked().is_some();
+        let Some(d) = self.drag.take().filter(|d| d.screen == self.shown()) else {
+            return;
+        };
+        if let Some(from) = d.letter {
             let mut to = from;
             if let Some((text, _, r)) = self.marked_text() {
                 // at the end that the mouse was on
                 to = if r.start < from { r.start } else { r.end };
-                if far {
+                if d.far {
                     self.copy = Some(text[r].to_string());
                 }
             }
@@ -1902,12 +1911,10 @@ impl App {
                 *cur = to;
                 0
             });
-            return;
-        }
-        let on = self.marked().is_some();
-        let text = self.drag.take().filter(|_| on).map(|d| d.text);
-        if let Some(t) = text.filter(|t| !t.is_empty()) {
-            self.copy = Some(t);
+        } else if d.to.is_some() {
+            self.copy = Some(d.text).filter(|t| rows && !t.is_empty());
+        } else if let Some(t) = d.tap.filter(|_| d.on == self.text_at.get()) {
+            self.tap(t, now);
         }
     }
 
@@ -2542,8 +2549,7 @@ impl App {
     /// The template `id`, whose file holds `file`, to fill in for this pane.
     fn fill_in(&mut self, id: &Id, file: Result<String, String>) {
         match file.and_then(|file| Fill::new(id, file, &self.here())) {
-            Ok(mut f) => {
-                f.tablet = self.tablet;
+            Ok(f) => {
                 (self.run, self.last_step) = (None, None);
                 self.drop_asides();
                 self.view = match f.fixed() {
@@ -2727,11 +2733,7 @@ impl App {
         let pick = |sel: usize| (usize::from(sel < n), View::Reuse { sel, scroll: None });
         match k.code {
             KeyCode::Esc if asks => {
-                let how = if self.tablet {
-                    "tap that button again, or esc, to drop it, anything else stays"
-                } else {
-                    "esc again drops it, any other key stays"
-                };
+                let how = "go back again to drop it, anything else keeps it";
                 self.ask_first(About::Leave, format!("this is not saved: {how}"));
             }
             KeyCode::Esc => self.leave_reuse(),
@@ -2800,11 +2802,7 @@ impl App {
         };
         match k.code {
             KeyCode::Esc if asks => {
-                let how = if self.tablet {
-                    "tap that button again, or esc, to drop it, anything else stays"
-                } else {
-                    "esc again drops it, any other key stays"
-                };
+                let how = "go back again to drop it, anything else keeps it";
                 self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
             }
             KeyCode::Esc if fills => self.leave_fill(),
@@ -2963,7 +2961,7 @@ impl App {
 
     /// Saves the new template `f` when its name is free. Else [`View::Taken`] asks which one stays.
     fn save_new(&mut self, f: Form, yes: Option<&About>) {
-        match f.save(self.templates.as_deref(), yes, self.tablet) {
+        match f.save(self.templates.as_deref(), yes) {
             Act::Saved(said) => {
                 let (id, fills) = (f.id(), self.fills_next());
                 self.left_saved(&id, said);
@@ -3563,9 +3561,11 @@ impl App {
             Do::Stay => ("No, go back", "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
-                let how = if self.tablet { "A tap on \"For\"" } else { "Space" };
                 let what = self.saves_edit().unwrap_or_else(|| "Saves a new template.".into());
-                ("Save", format!("{what} {how} switches between every project and only this pane's."))
+                (
+                    "Save",
+                    format!("{what} Space or a click on \"For\" switches between every project and only this pane's."),
+                )
             }
             Do::Save if self.edits().is_some() => ("Save", self.saves_edit().unwrap_or_default()),
             Do::Save if self.fixed().is_some() => (
@@ -3587,11 +3587,7 @@ impl App {
                     }
                     _ => 1,
                 };
-                let how = if self.tablet {
-                    "Tap the first word and the last one."
-                } else {
-                    "Arrows move by word, Shift+arrows take more words."
-                };
+                let how = "Click the first word and the last one, or use the arrows, with Shift to take more words.";
                 let then = match n {
                     0 | 1 => "Then you give it a name.".into(),
                     n => format!("They are there {n} times, and each becomes this place. Then you name it."),
@@ -3637,10 +3633,9 @@ impl App {
                 "Take all out",
                 "Asks first, then empties the basket. The files themselves stay.".into(),
             ),
-            Do::Cancel if self.tablet => ("Cancel", "Stops the call, which may be paid already.".into()),
             Do::Cancel => (
                 "Cancel",
-                "Tab and then Enter cancels, and so does Esc. The call may be paid already.".into(),
+                "Stops the call, which may be paid already. With keys: Tab and then Enter, or Esc.".into(),
             ),
             Do::Retry => {
                 let qa = self.run.as_ref().is_some_and(|r| r.flow.is_qa());
@@ -3930,11 +3925,7 @@ impl App {
                 }
             }
             Do::Drop if self.boxes().is_some_and(Boxes::touched) => {
-                let how = if self.tablet {
-                    "tap that button again, or Enter, to drop it, anything else stays"
-                } else {
-                    "Enter again drops it, any other key stays"
-                };
+                let how = "press or click the button again to drop it, anything else stays";
                 self.ask_first(About::TakeBack, format!("what you typed is not kept yet: {how}"));
             }
             Do::Keep | Do::Drop => self.close_change(act == Do::Keep),
@@ -5430,11 +5421,7 @@ impl App {
             }
             // the transcript is paid-for calls with no way back: one esc only asks
             KeyCode::Esc => {
-                let again = if self.tablet {
-                    "tap discard it, or esc again, to drop this conversation"
-                } else {
-                    "esc again to discard this conversation"
-                };
+                let again = "go back again to drop this conversation, anything else keeps it";
                 // the question takes a body row: a view on the last line stays on it
                 let scroll = if scroll >= self.bottom { usize::MAX } else { scroll };
                 self.view = View::Answer { scroll };

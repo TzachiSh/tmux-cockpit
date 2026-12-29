@@ -3619,6 +3619,13 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
 is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+sleep 0.4   # a new screen takes no click for 300 ms
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
+kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%sM\033[<0;%sm' "$kby" "$kby")"
+until_cap "$KBO" o '*More for what you write*'
+is "a click on a button of the panel presses it, with no touch mode" "More for what you write" \
+    "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -o 'More for what you write')"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
