@@ -108,7 +108,7 @@ fn panel(args: &[String]) {
     }
 }
 
-/// #2900: a panel that leaves with no action (Esc in the box, q, ^C, a hangup) keeps all that it holds for the
+/// #2900: a panel that leaves with no action (Esc in the box, ^C, a hangup) keeps all that it holds for the
 /// next one, through cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
     let f = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty());

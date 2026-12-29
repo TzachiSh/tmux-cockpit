@@ -2,7 +2,7 @@
 //! which key is its yes. `App::handle` gives it to the next key before anything else, so any key
 //! but the yes, a paste, or a tap on a row ends it.
 use super::app::View;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use std::mem::Discriminant;
 
 /// What a yes does, with what it does it to as it was when asked.
@@ -24,11 +24,8 @@ pub enum About {
 
 impl About {
     fn yes(&self, k: KeyEvent) -> bool {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let is = |c| k.code == KeyCode::Char(c);
         match self {
-            About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
-            About::Leave => k.code == KeyCode::Esc,
+            About::Discard | About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
     }
