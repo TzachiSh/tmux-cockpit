@@ -527,7 +527,7 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
 fn clears(app: &App, text: Option<&str>) -> (&'static str, &'static str) {
     match text {
         Some(t) if !t.is_empty() => ("^U", "clear"),
-        Some(_) if !app.cleared.is_empty() => ("^Z", "bring back"),
+        Some(_) if app.brings_back() => ("^Z", "bring back"),
         _ => ("", ""),
     }
 }

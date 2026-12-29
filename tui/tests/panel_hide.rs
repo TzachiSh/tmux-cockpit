@@ -1540,4 +1540,23 @@ fn a_cleared_box_is_empty_and_comes_back() {
     (0..1500).for_each(|_| key(&mut a, KeyCode::Backspace));
     ctrl(&mut a, 'z');
     assert_eq!(a.draft, format!("new second{whole}"));
+    // another box has none of it
+    ctrl(&mut a, 'u');
+    a.view = View::Input {
+        kind: InputKind::Explain,
+        text: "why".into(),
+        cur: 0,
+        back: Box::new(View::Compose),
+    };
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 'u');
+    ctrl(&mut a, 'z');
+    ctrl(&mut a, 'z');
+    let View::Input { text, .. } = &a.view else {
+        panic!("{:?}", a.view)
+    };
+    assert_eq!(text, "why");
+    a.view = View::Compose;
+    ctrl(&mut a, 'z');
+    assert_eq!(a.draft, format!("new second{whole}"));
 }

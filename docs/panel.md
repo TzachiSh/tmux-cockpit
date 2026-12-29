@@ -545,8 +545,8 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
   delete the character and the word before it. Typing and a paste go in at the cursor.
 - `^U` clears the whole box, wherever the cursor is, and the key line shows it while there is text. `^Z`
   puts what was cleared last back at the cursor, then what was cleared before that. What you typed since
-  stays. When there is no room for all of it, nothing is put back and a note says so. A panel that
-  closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
+  stays. Each box has its own, so a prompt never lands in another box. When there is no room for all of
+  it, nothing is put back and a note says so. A panel or a form that closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
   stray combining mark takes the mark, and the cursor goes past both.
@@ -1211,7 +1211,8 @@ One paid call.
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
-  the help key stay, but with buttons on screen the hints of `Enter` and the arrows
+  the help key stay, but in a box with text or a cleared one `^U` or `^Z` stays before the help key, so at
+  44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^J` and `⇥` included,
@@ -1280,7 +1281,7 @@ In tablet mode:
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
   a fixed height.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: new line, next, keys, close), wrapped to more rows when narrow. Ranges and
+  `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **The button row** of a result stays at the bottom, over those buttons. A tap does
   what a button says. A paid one that is not lit takes two taps: the first lights it,
