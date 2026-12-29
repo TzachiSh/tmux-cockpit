@@ -10,8 +10,10 @@ The suite puts every tmux socket in a folder of its own, `/tmp/cs.<6>`, unless
 fails the run, so a block registers each server in `SOCKS` or `SOCKP`. The
 suite runs under its own `HOME` and drops the caller's XDG folders,
 `COCKPIT_LOG`, editors, `GIT_` names, `BASH_ENV` and cockpit switches.
-The tui runner gives each test binary its own `TMUX_TMPDIR` and unsets
-`TMUX`, `TMUX_PANE`, `TMUX_COCKPIT_DIR`, `COCKPIT_CLAUDE` and the log and cache variables.
+The tui runner gives each test binary its own `TMUX_TMPDIR` and an empty `HOME`,
+and unsets `TMUX`, `TMUX_PANE`, `TMUX_COCKPIT_DIR`, `CLAUDE_CONFIG_DIR`,
+`COCKPIT_CLAUDE`, `COCKPIT_LOG`, `COCKPIT_ACTION` and
+the XDG config, state, cache and data folders.
 
 ## The guard and its switch
 
@@ -25,6 +27,8 @@ it to 1 itself. On another target the row
 `this_run_is_behind_the_guard_where_one_was_asked_for` fails and names the
 lines to add. A runner of your own ends with
 `exec <checkout>/tui/tests/claude-guard/runner "$@"`. `cargo run` gets no guard.
+The runner knows cargo's tests by their folder and does not start a binary from
+one it does not know (#3206). When a new cargo moves them, add the folder there.
 
 Under `COCKPIT_TEST_TMUX_GUARD`, which `.cargo/config.toml` sets, the product
 runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing

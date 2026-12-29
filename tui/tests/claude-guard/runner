@@ -7,9 +7,10 @@
 # program it started. The product starts both by PATH (#973, #1000), sends a
 # failed one's stderr away and reads the failure as no answer, so the refusal
 # alone would pass: each start leaves a line in a file this script owns, read
-# once the binary has ended. Anything else is exec'd with its arguments, its
-# PATH and its pid as cargo gave them. One thing a shell cannot hand on: dash
-# drops an environment variable whose name is no shell name.
+# once the binary has ended. What `cargo run` starts is exec'd with its
+# arguments, its PATH and its pid as cargo gave them. One thing a shell cannot
+# hand on: dash drops an environment variable whose name is no shell name.
+# Any other binary is not started (#3206).
 # COCKPIT_TEST_CLAUDE_GUARD=0 lifts the guard, gh's half too, by hand
 # (docs/contributing/testing.md). The folder keeps its name from the claude half.
 me=claude-guard
@@ -19,14 +20,17 @@ guarded='claude gh'
 [ "${COCKPIT_TEST_CLAUDE_GUARD-}" != 0 ] || exec "$@"
 
 # What `cargo test` runs, by the folder the binary is in and its name: one in
-# deps/, which `cargo bench` runs too; an example built as a test,
-# examples/<name>-<16 hex>, where `cargo run --example` runs examples/<name>;
-# and a doctest, which cargo 1.92 hands to a runner and 1.88 does not. cargo
-# gives the whole path. A path given by hand from a folder of its own,
-# ./<name>, is read from that folder.
+# deps/, or in out/ from cargo 1.101 on, which `cargo bench` runs too; an example
+# built as a test, examples/<name>-<16 hex>, where `cargo run --example` runs
+# examples/<name>; and a doctest, which cargo 1.92 hands to a runner and 1.88
+# does not. cargo gives the whole path. A path given by hand from a folder of its
+# own, ./<name>, is read from that folder.
+# A folder this list does not know is a cargo that moved its tests. They ran with
+# no guard then, so that binary is refused until the list has the folder (#3206).
 h='[0-9a-f]'
 h=$h$h$h$h
 h=$h$h$h$h
+unknown=
 dir=${1%/*}
 case $1 in
     /*) ;;
@@ -34,9 +38,20 @@ case $1 in
     *) dir= ;;
 esac
 case ${dir##*/}/${1##*/} in
-    deps/* | examples/*-$h | rustdoctest*/rust_out) ;;
-    *) exec "$@" ;;
+    deps/* | out/* | examples/*-$h | rustdoctest*/rust_out) ;;
+    # `cargo run`: the product, and the examples by their source
+    */cockpit-tui) exec "$@" ;;
+    examples/*)
+        [ ! -f "${0%/*}/../../examples/${1##*/}.rs" ] || exec "$@"
+        unknown=1
+        ;;
+    *) unknown=1 ;;
 esac
+[ -z "$unknown" ] || {
+    echo "$me: error: not a folder of cargo's tests or of cargo run, the binary was not started binary=$1" >&2
+    echo "$me: a new cargo may have moved its tests: add the folder to ${0%/*}/runner (#3206)" >&2
+    exit 1
+}
 # `cargo bench` adds --bench, and the harness then runs no test unless --test
 # is there too.
 bench=
@@ -85,10 +100,17 @@ done
     exit 1
 }
 
-# None of the caller's tmux session either, nor its tui log or agents cache
+# An empty HOME, so no test reads, writes or deletes the person's own files: one
+# deleted their saved templates (#3206).
+mkdir -m 700 "$d/home" || {
+    echo "$me: error: cannot set the guard up, the binary was not started dir=$d" >&2
+    exit 1
+}
+
+# None of the caller's tmux session either, nor its tui log or XDG folders
 # (#1066): from inside tmux a test's plain tmux reached its server, its rigs'
-# sockets went beside that server, and rigs used the caller's COCKPIT_LOG,
-# XDG_CACHE_HOME and XDG_STATE_HOME where they meant the files under their HOME.
+# sockets went beside that server, and rigs used the caller's COCKPIT_LOG and
+# XDG folders where they meant the files under their HOME.
 # The binary gets a socket folder of its own, mode 700, made before it starts,
 # since tmux puts a socket in /tmp when TMUX_TMPDIR names no folder. It is in
 # /tmp, never in a caller's TMUX_TMPDIR or TMPDIR: a socket's path fails past
@@ -101,7 +123,11 @@ t=$(mktemp -d /tmp/ct.XXXXXX) || {
 # only, so a list that cannot be written fails nothing
 [ -z "${COCKPIT_TEST_CLEAN_RUN_CT_LIST-}" ] || printf '%s\n' "$t" 2>/dev/null >>"$COCKPIT_TEST_CLEAN_RUN_CT_LIST" ||
     echo "$me: warning: the clean-run list takes no line, the binary runs on list=$COCKPIT_TEST_CLEAN_RUN_CT_LIST" >&2
-unset TMUX TMUX_PANE TMUX_COCKPIT_DIR COCKPIT_LOG XDG_CACHE_HOME XDG_STATE_HOME
+unset TMUX TMUX_PANE TMUX_COCKPIT_DIR COCKPIT_LOG
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME
+# Nor a file or folder of the person's that the product takes before HOME's: Claude
+# Code's folder, and the file a popup writes its action or a kept panel to (#3206).
+unset CLAUDE_CONFIG_DIR COCKPIT_ACTION
 # The claude the board runs, past PATH (#1212): the refusing claude is first on PATH, and a
 # caller's COCKPIT_CLAUDE would be run in its place, unseen by the guard. tests/run.sh unsets
 # it for the same reason.
@@ -116,7 +142,7 @@ export TMUX_TMPDIR
 # next claude on PATH. Killed, this script leaves its folder, and the stub in it
 # keeps refusing (#973).
 trap - EXIT
-PATH=$d:${PATH-/bin:/usr/bin} COCKPIT_TEST_CLAUDE_GUARD_DIR=$d "$@"
+PATH=$d:${PATH-/bin:/usr/bin} HOME=$d/home COCKPIT_TEST_CLAUDE_GUARD_DIR=$d "$@"
 rc=$?
 
 if [ ! -f "$d/reached" ]; then
