@@ -4,7 +4,7 @@
 #                               opens it in a floating pane over the pane, or goes to the one that is
 #                               open for it (#3062): the panel key, the board and the viewer
 #   cockpit-panel -p <pane> -c <client> [--ask ...]     what that floating pane runs
-#   --ask                       the viewer's ? (#365): a question about lines a-b
+#   --ask                       the viewer's c (#365): a question about lines a-b
 # What is typed or answered is kept per pane as the panel ends, and the next run on the same
 # pane brings it back (#278, #2900).
 # The action comes back through a file, never $(…): ratatui paints on stdout.

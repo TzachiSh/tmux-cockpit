@@ -41,7 +41,7 @@ file and the answer to a private temp file for the paste.
   `/`, your home folder or a folder whose path looks like it holds a secret;
   up to USD 0.15 and 90 s per call). The box has a
   cursor: `←` `→`, `^←` `^→` by word, `Home` `End` (`^A` `^E`) and `Del`;
-  `⌫`, `^W` and `^U` delete before it.
+  `⌫` and `^W` delete before it, `^U` clears the box and `^Z` brings that back.
 - A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
@@ -542,8 +542,11 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 
 - `←` `→` move a character, `^←` `^→` a word, `Home` `End` (`^A` `^E`) to the
   line's start and end, `Del` deletes the character after it. `⌫` and `^W`
-  delete the character and the word before it, and `^U` everything before it,
-  as in readline. Typing and a paste go in at the cursor.
+  delete the character and the word before it. Typing and a paste go in at the cursor.
+- `^U` clears the whole box, wherever the cursor is, and the key line shows it while there is text. `^Z`
+  puts what was cleared last back at the cursor, then what was cleared before that. What you typed since
+  stays. Each box has its own, so a prompt never lands in another box. When there is no room for all of
+  it, nothing is put back and a note says so. A panel or a form that closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
   stray combining mark takes the mark, and the cursor goes past both.
@@ -1208,7 +1211,8 @@ One paid call.
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
-  the help key stay, but with buttons on screen the hints of `Enter` and the arrows
+  the help key stay, but in a box with text or a cleared one `^U` or `^Z` stays before the help key, so at
+  44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^J` and `⇥` included,
@@ -1286,7 +1290,7 @@ In tablet mode:
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
   a fixed height.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: new line, next, keys, close), wrapped to more rows when narrow. Ranges and
+  `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **The button row** of a result stays at the bottom, over those buttons. A tap does
   what a button says. A paid one that is not lit takes two taps: the first lights it,
@@ -1540,10 +1544,10 @@ or `ask <a> <b>` (#365), goes to stdout.
 | `n` `N` | the next and the previous match, round the end |
 | `v` | select lines from the top row's line. The move keys, `g` `G` and `n` `N` then move its end, and `v` again ends it |
 | a tap, a second tap | the first drops a selection's anchor, the second ends it there. A drag selects, a shift-click extends |
-| `?` | ask about the selection, or the top line: close with `ask <a> <b>` (#365) |
+| `c` | ask Claude about the selection, or the top line: close with `ask <a> <b>` (#365) |
 | `e` | close, and open the file in the editor at the selection's end, else the top row's source line |
 | `u` | show or hide link addresses (markdown) |
-| `h` `F1` | the keys |
+| `?` `F1` | the keys |
 | `q` `esc` `^C` | close; `esc` first clears the selection, then the matches, and `^C` closes from the find field too |
 
 - **What it draws.** Headings with their `#`s, paragraphs, emphasis, strong,
@@ -1570,10 +1574,12 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
+- **The name** is in the popup's border. A name too long for it, and one in a popup that names another
+  view, stands in the first row, cut in the middle.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
-  the frame. `e` still opens it in the editor. Control and bidi characters, and
+  the window. `e` still opens it in the editor. Control and bidi characters, and
   U+2028 and U+2029, are dropped from everything drawn, the title included, as
   `pick` drops them.
 - **NO_COLOR and ascii.** Without colour, inline code keeps its backticks and
@@ -1588,7 +1594,7 @@ file is shown whole as code, with no markdown read into it, so a `# comment`
 or a `*ptr` is drawn as written:
 
 ```
-╭ view-sample.rs ──────────────────────────────────────────────────────────────╮
+┌─ view-sample.rs ─────────────────────────────────────────────────────────────┐
 │  5 /// Counts each word, ignoring case. "# not a heading", *not emphasis*.   │
 │  6 pub fn count(text: &str) -> HashMap<String, usize> {                      │
 │  7     let mut out = HashMap::new();                                         │
@@ -1620,12 +1626,12 @@ or a `*ptr` is drawn as written:
 
 `v`, or a tap on a line, starts a line selection. The move keys (or a second
 tap, or a drag) set its other end. The selected rows carry `▎` in the frame's
-padding column, and the footer says which lines an ask would take
-(`6-12 · 7 lines`). The hints there are taps too. `?` closes the viewer with
+padding column, and the key line says which lines an ask would take
+(`6-12 · 7 lines`). The hints there are taps too. `c` closes the viewer with
 `ask <a> <b>`, the selection's lines (or the top line's), widened to the end of
 the last markdown block it touches with blank lines off the end. Only a launcher
-that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `? ask`
-offered: without it `?` leaves a note and the viewer stays, so a launcher that
+that routes that line sets `COCKPIT_VIEW_ASK=1`, and only then is `c ask`
+offered: without it `c` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
@@ -1634,10 +1640,10 @@ with the file, the pane and the client its own, never the
 viewer's. The viewer ends and the panel opens over the pane. With a panel open there already, it
 goes to that one and says so. See
 [Asking about code](#asking-about-code).
-`esc` clears the selection before the matches, and the help moved from `?` to
-`h` and `F1`. A tap and a release, then a press, a drag and a release, select
+`esc` clears the selection before the matches. A tap and a release, then a press,
+a drag and a release, select
 from the first line to the drag's end. Under the floor card or the help a tap
-does nothing, and `?` on an empty file, or one the viewer refused, is a note.
+does nothing, and `c` on an empty file, or one the viewer refused, is a note.
 
 ### The prompt basket
 
@@ -1648,7 +1654,7 @@ already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to a tmux buffer and the clipboard, as the panel's Copy does. A file
 whose whole path, folders included, holds a control, bidi, line separator or
 paragraph separator character, or is not UTF-8, is not copied, as the text
-would name another file or none, and the note says why. `?` refuses the same
+would name another file or none, and the note says why. `c` refuses the same
 paths. `tmux-open-path` names the pane as `COCKPIT_BASKET_PANE=<pane>` on the
 viewer's command alone; without it `a` is a note and `a add` is not on the
 footer.

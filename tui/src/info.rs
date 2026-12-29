@@ -9,10 +9,10 @@ use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
 /// The label column: `review dir` is the longest word, and a space after it.
@@ -26,6 +26,8 @@ pub struct Screen {
     pub top: usize,
     /// the `?` help's scroll offset while it is open
     pub help: Option<usize>,
+    /// the popup's border names the screen, so no first row does
+    named: bool,
 }
 
 pub enum Out {
@@ -39,7 +41,12 @@ impl Screen {
     }
 
     pub fn of(facts: Result<Facts, String>) -> Self {
-        Self { facts, top: 0, help: None }
+        Self {
+            facts,
+            top: 0,
+            help: None,
+            named: false,
+        }
     }
 }
 
@@ -126,103 +133,77 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("esc q", "close"),
         kv(&format!("{} j k", g.key_updown), "scroll"),
         kv("pgup pgdn", "a page"),
-        kv("?", "this help"),
+        kv("? F1", "this help"),
     ]
 }
 
-/// The body's first and last offsets: the card's border and the footer take three rows.
-fn room(area: Rect) -> usize {
-    (area.height as usize).saturating_sub(3)
-}
-
-fn inner_w(area: Rect) -> usize {
-    (area.width as usize).saturating_sub(4)
-}
-
-fn bottom(x: &Facts, g: &Glyphs, area: Rect) -> usize {
-    rows(x, g, inner_w(area)).len().saturating_sub(room(area))
+fn bottom(x: &Facts, g: &Glyphs, at: chrome::Areas) -> usize {
+    rows(x, g, at.cols()).len().saturating_sub(at.rows())
 }
 
 pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
-    if area.width < MIN_W || area.height < MIN_H {
-        chrome::floor(f, area, th, "info", "make the window larger or rotate", "esc or q closes");
+    if chrome::small(f, area, th, (MIN_W, MIN_H)) {
         return;
     }
-    let x = match &s.facts {
-        Ok(x) => x,
-        Err(e) => {
-            chrome::floor(f, area, th, "info", e, "esc or q closes");
-            return;
-        }
-    };
-    if let Some(top) = s.help {
+    if let (Some(top), Ok(_)) = (s.help, &s.facts) {
         chrome::help(f, area, th, &help_rows(&th.g), top);
         return;
     }
-    let [body, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let all = rows(x, &th.g, inner_w(area));
-    let room = room(area);
-    let top = s.top.min(all.len().saturating_sub(room));
-    let mut block = Block::new()
-        .borders(Borders::ALL)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(
-            // the pane by its label, never its id, which the first row keeps (#1407)
-            match &x.label {
-                Some(l) => format!(" info {} {} ", th.g.dot, l.spelled(th.g.dot)),
-                None => " info ".to_string(),
-            },
-            Style::new().fg(th.accent),
-        )));
-    let last = (top + room).min(all.len());
-    if all.len() > room {
-        let n = format!(" {}-{last} of {} ", top + 1, all.len());
-        block = block.title(Line::from(Span::styled(n, Style::new().fg(th.meta))).right_aligned());
-    }
-    let inner = block.inner(body);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
+    // the pane by its label, never its id, which the first row keeps (#1407)
+    let pane = match &s.facts {
+        Ok(Facts { label: Some(l), .. }) => format!("for {}", l.spelled(th.g.dot)),
+        _ => String::new(),
     };
-    f.render_widget(Clear, area);
-    f.render_widget(block, body);
-    let lines: Vec<Line> = all[top..last]
-        .iter()
-        .map(|(k, v)| {
-            let pad = " ".repeat(LABEL_W.saturating_sub(k.width()));
-            Line::from(vec![
-                Span::styled(format!("{k}{pad}"), Style::new().fg(th.label)),
-                Span::styled(v.clone(), Style::new().fg(th.value)),
-            ])
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), inner);
-    let hints = vec![
-        ("esc".to_string(), "close".to_string()),
-        (th.g.key_updown.to_string(), "scroll".to_string()),
-        ("?".to_string(), "keys".to_string()),
-    ];
-    f.render_widget(chrome::footer(th, hints, area.width as usize, 3), foot);
+    let at = chrome::areas(area, !s.named);
+    let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let mut hints = vec![kv("esc", "close")];
+    let (mut count, mut lines) = (String::new(), vec![]);
+    match &s.facts {
+        Err(e) => lines.extend(wrap(e, at.cols()).into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs)))),
+        Ok(x) => {
+            hints.insert(0, kv("?", "keys"));
+            let all = rows(x, &th.g, at.cols());
+            let top = s.top.min(all.len().saturating_sub(at.rows()));
+            let last = (top + at.rows()).min(all.len());
+            if all.len() > at.rows() {
+                hints.insert(0, kv(th.g.key_updown, "scroll"));
+                count = format!("{}-{last} of {}", top + 1, all.len());
+            }
+            lines.extend(all[top..last].iter().map(|(k, v)| {
+                let pad = " ".repeat(LABEL_W.saturating_sub(k.width()));
+                Line::from(vec![
+                    Span::styled(format!("{k}{pad}"), Style::new().fg(th.label)),
+                    Span::styled(v.clone(), Style::new().fg(th.value)),
+                ])
+            }));
+        }
+    }
+    let shell = chrome::Shell {
+        title: (!s.named).then_some(("Info", pane.as_str())),
+        hints,
+        count,
+    };
+    shell.draw(f, area, th);
+    f.render_widget(Paragraph::new(lines), at.body);
 }
 
 /// A key over `area`. The help takes any key but a scroll key as its close.
 pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     if let Some(t) = s.help {
-        let rows = (area.height as usize).saturating_sub(2);
+        let rows = chrome::help_room(area);
         s.help = chrome::scroll(code, t, help_rows(&th.g).len().saturating_sub(rows), rows);
         return Out::Stay;
     }
-    if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || area.width < MIN_W || area.height < MIN_H {
+    if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || chrome::too_small(area, (MIN_W, MIN_H)) {
         return Out::Close;
     }
     let Ok(x) = &s.facts else { return Out::Stay };
     match code {
         KeyCode::Char('?') | KeyCode::F(1) => s.help = Some(0),
         c => {
-            let b = bottom(x, &th.g, area);
-            if let Some(t) = chrome::scroll(c, s.top, b, room(area)) {
+            let at = chrome::areas(area, !s.named);
+            let b = bottom(x, &th.g, at);
+            if let Some(t) = chrome::scroll(c, s.top, b, at.rows()) {
                 s.top = t;
             }
         }
@@ -282,6 +263,7 @@ pub fn main(args: &[String]) -> i32 {
     }
     let th = Theme::load();
     let mut s = Screen::open(pane);
+    s.named = chrome::named();
     let mut term = match crate::backend::init(false, false) {
         Ok(t) => t,
         Err(e) => {

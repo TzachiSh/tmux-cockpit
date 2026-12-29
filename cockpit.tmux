@@ -436,9 +436,9 @@ unset -f takes
 
 Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
-# The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
+# The board, review, branch and info keys run scripts/key-popup by run-shell
 # -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
-# popup's script its words: the pane to every script but cockpit-board, cockpit-agents and cockpit-settings, and
+# popup's script its words: the pane to every script but cockpit-board and cockpit-settings, and
 # the client to cockpit-board and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
@@ -452,10 +452,6 @@ fi
 # through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
 # one that pressed, not the most recently active (#2630).
 tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' '#{E:@cockpit_at}'"
-# What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
-# on the pressing client (#2627).
-tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
 # tmux hands a drag's end to what is under the mouse, so text selected in a floating pane and
@@ -732,7 +728,7 @@ row() {
 }
 row 'Board of every agent'        w "$bk"
 row 'Panel for this pane'         f "$pk"
-rows+=('What is each agent doing?' t 'switch-client -T cockpit ; send-keys -K t')
+row 'What is each agent doing?'   t "$bk"
 rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit ; send-keys -K o')
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')

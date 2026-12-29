@@ -96,9 +96,9 @@ a terminal editor window next to the pane. The editor is `@cockpit_editor`, else
 file and starts in its folder. With none of them found the status line says so.
 
 `q` or `esc` in a viewer opened from the browser goes back to the browser, in the
-viewed file's folder with that file selected. Its footer says `q back`. `esc` in
+viewed file's folder with that file selected. Its key line says `esc back`. `esc` in
 the browser then closes the popup. `e` in the viewer ends the popup as before,
-with the editor open. `?` ends it too, and opens the ask panel over the pane. When the file's folder
+with the editor open. `c` ends it too, and opens the ask panel over the pane. When the file's folder
 is gone as the viewer closes, the
 browser comes back in the folder it started in. A `cockpit-tui` without
 `--select` still reopens the folder, on its first row.
@@ -382,8 +382,8 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 One menu for the cockpit and the window: `prefix + a` opens it centred, and
 tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
-opens it where you tapped. Every row has its letter on screen: the board `w`,
-the panel `f`, what each agent is doing `t`, browse folder `o` (the pane's folder
+opens it where you tapped. Every row has its letter on screen: the board `w`
+and `t`, the panel `f`, browse folder `o` (the pane's folder
 in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
 `M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
 `x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload

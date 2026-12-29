@@ -524,6 +524,21 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     (lines, hits)
 }
 
+/// The key that clears the box with the cursor, which holds `text`, or brings back what was cleared.
+fn clears(app: &App, text: Option<&str>) -> (&'static str, &'static str) {
+    match text {
+        Some(t) if !t.is_empty() => ("^U", "clear"),
+        Some(_) if app.brings_back() => ("^Z", "bring back"),
+        _ => ("", ""),
+    }
+}
+
+/// The text of the one-line box with the cursor.
+fn box_text(app: &App) -> Option<&str> {
+    let b = app.boxes().filter(|_| !app.on_whom())?;
+    Some(&b.all[b.on()?].text)
+}
+
 /// The footer of a screen with buttons (#3117): Enter first, then `keys` to move the light, then `own`.
 fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
     let (first, last) = ([("Enter", "press"), (keys, "move")], [("?", "keys"), ("esc", "back")]);
@@ -773,6 +788,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             };
             b.footer = pills(&[
                 ("Enter", "press"),
+                clears(app, Some(&app.draft)),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
                 ("F1", "keys"),
@@ -906,7 +922,12 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
-            b.footer = pills(&[("Enter", "press"), ("F1", "keys"), ("esc", "back, words are kept")]);
+            b.footer = pills(&[
+                ("Enter", "press"),
+                clears(app, Some(text)),
+                ("F1", "keys"),
+                ("esc", if w >= 76 { "back, words are kept" } else { "back" }),
+            ]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1173,6 +1194,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let switch = if app.on_whom() { "space" } else { "" };
             b.footer = pills(&[
                 ("Enter", "press"),
+                clears(app, box_text(app)),
                 (g.key_tab, "next"),
                 (switch, "switch"),
                 ("F1", "keys"),
@@ -1241,6 +1263,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.count = true;
             b.footer = pills(&[
                 ("Enter", "press"),
+                clears(app, box_text(app)),
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
@@ -1525,7 +1548,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         ],
         View::Input { back, .. } => vec![
             s(ret, "press the button"),
-            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+            s("^Z", "bring back what ^U deleted"),
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("Home End", "line start, end; ^A ^E too"),
             s("Del", "delete the char after"),
@@ -1605,7 +1629,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                     "the next box or button, or the one before",
                 ),
                 row[2].clone(),
-                s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+                s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+                s("^Z", "bring back what ^U deleted"),
                 s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
                 scroll,
                 s("F1", "this help"),
@@ -2289,7 +2314,8 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
         s(ret, "press the lit button: it writes the text"),
         s("^J", "new line, as Alt+Enter does"),
         s(g.key_tab, "the next button, then the rows under them"),
-        s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+        s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
+        s("^Z", "bring back what ^U deleted"),
         s(lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
         s(g.key_updown, "the row above, below"),
         s("Home End", "line start, end; ^A ^E too"),
