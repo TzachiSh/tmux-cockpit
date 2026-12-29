@@ -280,6 +280,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
 | panel | `a drag over the panel's text copies it, also when let go on the bar, and the window stays` | tests/run.sh, the block of the board's and the menu's kill |
 | panel | `Backspace deletes what a drag marked in the panel's box` | tests/run.sh, the same block |
+| panel | `a click on a button of the panel presses it, with no touch mode` | tests/run.sh, the same block |
 | panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `a_key_is_judged_by_when_it_came` | tui/src/panel/input.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/saved.rs |
@@ -289,6 +290,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
 | popups | `each_popup_fits_its_screen_and_the_users_size_is_its_most` | tui/src/fit.rs |
 | the Claude toolbar | `the_list_has_each_skill_and_server_once_in_the_order_of_first_use` | tui/src/used_list.rs |
+| the Claude toolbar | `a click on a link of the toolbar opens its list, and any other is the program's or the user's` | tests/run.sh |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
 | settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |

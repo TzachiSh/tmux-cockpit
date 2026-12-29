@@ -229,6 +229,11 @@ and in a fork, which have a new session id. A file that took no new name for 30 
 A typed skill needs the `UserPromptExpansion` hook. Until `install.sh --hooks` has run again, typed ones are missing from the number,
 and `install.sh --check` names the hook.
 
+Each limit is a link (OSC 8) to `cockpit:accounts`, and `skills` and `mcp` are links to `cockpit:used`, with their words underlined. tmux
+keeps the address as `#{mouse_hyperlink}`, and cockpit's root `MouseDown1Pane` presses the menu's `y` or `u` for that pane. Claude Code
+sets the links' ids itself, so only the address tells them apart. The verb draws them only while `@cockpit_links` is `on`, which a load sets when
+that key is cockpit's, and tmux's `mouse` is on.
+
 The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
 Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
 It says so when that session has ended, when `@cockpit_plugin_used` is not `on`, and when the file can't be read.
@@ -419,61 +424,42 @@ write lag plus the board's 1 s tick.
 Needs-input, error and done stay the hooks', and a pane bound to a background job keeps
 the poller's state.
 
-**No agent panes:** the header says ` board · 0 agents`, and under it this card
-sits centred. On a narrow board it wraps, never cuts.
-
-```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ no agent panes                                             │
-│                                                            │
-│ cockpit tracks a pane once an agent runs in it.            │
-│ start an agent in any pane and it shows up here.           │
-│                                                            │
-╰ q close ───────────────────────────────────────────────────╯
-```
+**No agent panes:** in place of the rows the board says
+`No agents yet. Start claude in any pane, and it shows up here.`
 
 **tmux not answering**, in two stages, never an instant blank screen. A read
-that fails, or none arriving for 3 s, keeps the last-known tiles and the header
-carries `· stale 34s`, counted from the last good read. A tmux call that does
+that fails, or none arriving for 3 s, keeps the last-known rows and the first row
+carries `stale 34s`, counted from the last good read. A tmux call that does
 not answer in 2 s (`TMUX_WAIT`) is killed and fails its read, so a tmux
 that is hung when a read starts fails it at 2 s, and the reader is free for the
 next one. The tile previews, which the same worker reads right after the panes,
 wait the same 2 s: a preview call past it is killed, its tiles show a
 failed capture for that read, and the worker is free for the next one. After
-30 s or three consecutive failures this card covers the grid. `^L` asks again.
+30 s or three consecutive failures these lines cover the last rows. `^L` asks again.
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
 <tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
 three times` when tmux's format time limit cut each of the read's three listings (#2718). After a
-cut listing the age line ends at the age, `last good read 34s ago.`, as tmux answered every
+cut listing the second line ends at the age, `The rows are from 34s ago.`, as tmux answered every
 read. A failed read leaves the board as it was: the last tiles, the folds, a confirm with its
 rows held, and an open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
-╭ board · stale 34s ─────────────────────────────────────────╮
-│                                                            │
-│ tmux did not answer list-panes in 2 s                      │
-│                                                            │
-│ last good read 34s ago · the server may have exited.       │
-│ the tiles below are from that read.                        │
-│                                                            │
-╰ ^L retry   q close ────────────────────────────────────────╯
+  tmux did not answer list-panes in 2 s
+  The rows are from 34s ago. The server may have exited.
+
+  ^L retry  ? keys  esc close
 ```
 
 When no read has worked since the board opened, there is no age and no tile
-to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
-tmux, or after 3 s if the read hangs elsewhere, and says only that, after the
+to vouch for. The lines come as soon as the first read fails, at 2 s for a hung
+tmux, or after 3 s if the read hangs elsewhere, and say only that, after the
 same cause:
 
 ```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ tmux list-panes failed: error connecting to <socket> (No   │
-│ such file or directory) · no read has worked yet.          │
-│                                                            │
-╰ ^L retry   q close ────────────────────────────────────────╯
+  tmux list-panes failed: error connecting to <socket> (No such file or directory)
+  No read has worked yet.
 ```
 
 **Run outside tmux** (`$TMUX` unset and no `COCKPIT_TMUX`): no TUI at all, one
@@ -488,11 +474,7 @@ cockpit-tui: no tmux server — run this from inside tmux, or set COCKPIT_TMUX
 black rectangle while `claude agents --json` takes its measured 380 ms.
 
 ```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ reading the fleet …                                        │
-│                                                            │
-╰ q close ───────────────────────────────────────────────────╯
+  Reading the agents…
 ```
 
 **No transcript for a pane:** the tile still renders, the preview is the
@@ -503,21 +485,10 @@ the word "unknown".
 once, for that tile only, and the errno goes to the log. One unreadable file
 must never take the screen.
 
-**Under the floor:** below 40 usable columns the board refuses to draw the
-tiles. Better than a row that lies about which agent it names. It draws the
-panel's floor card instead:
-
-```
-╭ board ─────────────────────╮
-│ make the window larger or  │
-│ rotate                     │
-│ esc or q closes            │
-╰────────────────────────────╯
-```
-
-Under 8 rows, where the width is fine, the card says `too short · make the
-window larger or rotate`. Under the card only `q`, `esc` and `^L` act. Any
-other key is dropped, since nobody can see what it would do.
+**Under the floor:** below 40 usable columns or 8 rows the board refuses to draw the
+rows. Better than a row that lies about which agent it names. It draws the card that all
+of cockpit's screens share: `Make the window larger or rotate`, and `esc close`. Under it
+only `q`, `esc` and `^L` act. Any other key is dropped, since nobody can see what it would do.
 
 **`a` on a tile that is not waiting on you:** one line in the footer row for
 2 s, replacing the key hints.

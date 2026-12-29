@@ -2,7 +2,8 @@
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
 use super::app::{
-    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
+    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
+    boundary, written,
 };
 use super::envelope::{Flow, OutType};
 use super::input::Input;
@@ -223,7 +224,7 @@ struct Body {
     more: bool,
     /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
     gives: usize,
-    /// Line ranges a tap selects or picks, in tablet mode.
+    /// Line ranges a tap selects or picks.
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
     cells: Vec<Cell>,
@@ -1330,8 +1331,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.head.push(styled(th.g.trunc("what do you want to know?", w), bold));
             b.head.extend(many(&what, w, "", meta));
             b.head.push(plain(""));
-            let words = "In your own words";
-            for (i, shown) in QUICK.iter().map(|q| q.0).chain([words]).enumerate() {
+            for (i, shown) in QUICK.iter().map(|q| q.0).chain([OWN_WORDS]).enumerate() {
                 let rows = crate::chrome::tile(th, i == *sel, i + 1, "", shown, "", tw);
                 let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
                 if i == *sel {
@@ -1783,7 +1783,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
 /// The `?` overlay over the whole panel. Returns the key count and rows, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
-    let (total, rows, _) = crate::chrome::help(f, area, th, &keys(app, &th.g), top);
+    let mut all = keys(app, &th.g);
+    all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
+    let (total, rows, _) = crate::chrome::help(f, area, th, &all, top);
     (total, rows)
 }
 
@@ -1822,9 +1824,10 @@ impl Page {
     /// answer does.
     fn under(&self, app: &App, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
         let text = self.body.head.len() + self.body.lines.len();
-        if let View::Question { sel, .. } = app.view {
-            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
-            return (on.unwrap_or_default(), vec![]);
+        // More and the kinds say it beside each row
+        if let View::Question { .. } | View::ExplainAsk { .. } = app.view {
+            let on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel));
+            return (on.map(|b| buttons::under(th, &b, w, text, room)).unwrap_or_default(), vec![]);
         }
         // the question stays right over its buttons, however long the text is, and leaves the text a row
         let mut asks = self.asks.clone();
@@ -1848,10 +1851,9 @@ impl Page {
 
 /// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
-/// while open), and the frame's hit map, which only tablet mode has.
+/// while open), and the frame's hit map.
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
-    let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
     // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
         small(f, area, app, th);
@@ -1874,7 +1876,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // tall tiles only while every row of the view fits: never a scroll they caused
     let text = page.body.head.len() + page.body.lines.len();
     let line = match app.view {
-        View::Question { .. } => page.under(app, th, w, all.saturating_sub(pads)).0.len(),
+        View::Question { .. } | View::ExplainAsk { .. } => page.under(app, th, w, all.saturating_sub(pads)).0.len(),
         _ => 0,
     };
     if app.tablet && text + line + pads > all {
@@ -2075,7 +2077,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         let (t, r) = overlay(f, area, app, th, top);
         app.text_at.set(area.inner(Margin::new(0, 1)));
         app.boxes_at.replace(vec![]);
-        return (t, r, anywhere(app.tablet));
+        return (t, r, vec![Hit { at: area, tap: esc }]);
     }
     let mut hits = vec![];
     for Cell {
@@ -2129,7 +2131,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     };
     hits.extend(place(top_hits, high));
     hits.extend(place(pad_hits, low));
-    hits.retain(|h| app.tablet && !h.at.is_empty());
+    hits.retain(|h| !h.at.is_empty());
     (total, room, hits)
 }
 
@@ -2168,24 +2170,19 @@ fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> St
     text.join("\n").trim_matches('\n').to_string()
 }
 
-/// A mouse event: a bare left press taps, or starts a drag on the text, whose end copies the rows it
-/// marked. The wheel scrolls. So one tap is one action; `now` feeds the tap guard.
+/// A mouse event: a bare left press taps, on the text at its release, or starts a drag there, whose end
+/// copies the rows it marked. The wheel scrolls. So one tap is one action; `now` feeds the tap guard.
 /// Shift, Ctrl or Alt held is no tap: a click meant for the terminal.
 pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) if m.modifiers.is_empty() => {
-            if app.box_pressed((m.column, m.row)) {
-                return;
-            }
-            if let Some(t) = hit(hits, m.column, m.row) {
-                app.drag = None;
-                app.tap(t, now);
-            } else {
-                app.pressed((m.column, m.row));
+            let at = (m.column, m.row);
+            if !app.box_pressed(at) {
+                app.pressed(at, hit(hits, m.column, m.row), now);
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => app.dragged((m.column, m.row)),
-        MouseEventKind::Up(MouseButton::Left) => app.drop_drag(),
+        MouseEventKind::Up(MouseButton::Left) => app.released(now),
         MouseEventKind::ScrollUp if !app.quit => app.wheel(true),
         MouseEventKind::ScrollDown if !app.quit => app.wheel(false),
         _ => {}

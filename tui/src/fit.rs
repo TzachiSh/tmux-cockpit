@@ -37,7 +37,7 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
     let list = pick::LEAST;
     Some(match screen {
-        "board" => (w.saturating_sub(8), part_h, (board::MIN_BOARD_W, board::MIN_BOARD_H)),
+        "board" => (w.saturating_sub(8), part_h, board::LEAST),
         // a diff, and the viewer that opens in the files' popup, are wider than a list
         "review" => (part_w.max(WIDTH), part_h, (1, 1)),
         "files" => (part_w.max(WIDTH), 26, list),

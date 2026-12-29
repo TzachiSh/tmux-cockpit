@@ -191,7 +191,7 @@ pub static ALL: [Setting; 74] = [
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. More in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
@@ -234,7 +234,7 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
-    colour("@thm_sel", "Selected row", "Behind the selected row of a list.", "#3a4252", SCREEN),
+    colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and the lines you select in the viewer.", "#3a4252", SCREEN),
     colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
@@ -246,7 +246,7 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
-    colour("@thm_sel_light", "Selected row, light", "The same on a light terminal.", "#c8d1df", SCREEN),
+    colour("@thm_sel_light", "Marked text, light", "The same on a light terminal.", "#c8d1df", SCREEN),
     colour("@thm_faint_light", "Lines, light", "The same on a light terminal.", "#7c828c", SCREEN),
 ];
 
