@@ -441,5 +441,12 @@ mod tests {
             line("Fable 5.2", &five, "106", None),
             "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
         );
+        // the week at 98% is under its line of 3% left
+        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", clock(60, 0).unwrap());
+        assert_eq!(line("Fable 5.2", &week.replace(":18", ":98"), "106", None), low + " · Fable 5.2\n");
+        let full = line("Fable 5.2", r#""context_window":{"used_percentage":80}"#, "106", None);
+        assert_eq!(full, "⚠ context ████████░░ /compact soon · Fable 5.2\n");
+        // the red of a used up limit is the nearest of the 256, not Claude Code's pink
+        assert_eq!(near(Theme::fixed().needs), Some(203));
     }
 }
