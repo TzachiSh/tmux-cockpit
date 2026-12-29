@@ -362,7 +362,8 @@ set -g @cockpit_popup_height   80%
 
 ## Popup size
 
-Each popup fits its screen and is centred, by one rule (`tui/src/fit.rs`, #3238). On a terminal under 100
+Each popup fits its screen and is centred, by one rule (`tui/src/fit.rs`, #3238). Its rows are those
+of the terminal without the status bar. On a terminal under 100
 columns each has the whole width. From 100 columns:
 
 | popup | columns | rows |
@@ -376,7 +377,7 @@ columns each has the whole width. From 100 columns:
 | sessions | 92 | one for each session and 5 more, at least 14 |
 | accounts | 92 | 14 |
 
-A popup leaves 4 rows of the terminal free, or none on one under 30 rows. The viewer over a pane covers that pane.
+A popup leaves 4 of those rows free, or none when there are under 30. The viewer over a pane covers that pane.
 
 Two options are the **most** that a popup takes, unset at first:
 

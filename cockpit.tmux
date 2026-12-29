@@ -439,8 +439,7 @@ Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 # The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
 # -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
 # popup's script its words: the pane to every script but cockpit-board, cockpit-agents and cockpit-settings, and
-# the client to cockpit-board and tmux-branch (#2566). A width or height of - is the size option's,
-# which the launcher reads then (#3114).
+# the client to cockpit-board and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
@@ -551,7 +550,6 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
 
-# The board is wider than the option's default: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:

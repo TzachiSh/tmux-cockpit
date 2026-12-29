@@ -540,7 +540,6 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   local n nneed rows=0 w h said screen=sessions
   SAY_TO=$client
   [ -z "$client" ] || DIE_RC=0
-  popup_client_size "$cw" "$ch" || die "cockpit: tm --popup $REPLY"
   case $mode in ''|--needs) ;; --layouts|--accounts) screen=${mode#--} ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
   if [ "$screen" = sessions ]; then
@@ -549,10 +548,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     num "$n" && num "$nneed" || die "cockpit: tm --popup could not count the sessions"
     rows=$n; [ "$mode" = --needs ] && [ "$nneed" -gt 0 ] && rows=$nneed
   fi
-  # A client under 14 lines gets a window, below.
-  if [ "$ch" -ge 14 ]; then
-    load_tui; popup_fit "$screen" "$cw" "$ch" "$rows" || die "cockpit: $REPLY"
-  fi
+  load_tui; popup_fit "$screen" "$sid" "$cw" "$ch" "$rows" || die "cockpit: $REPLY"
   # The four values go in with -e, outside the command: tmux puts each in the environment as
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, and popup_open).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
@@ -563,9 +559,9 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     --layouts) words+=(-r) title=' layout saves ' ;;
     --accounts) words+=(--accounts) title=' accounts ' ;;
   esac
-  # A client under 14 lines has no room for a popup and its border: a window of
-  # the client's session has it all.
-  if [ "$ch" -lt 14 ]; then
+  # Under 14 lines a list has no room in a popup and its border: a window of the client's
+  # session has no border.
+  if [ "$h" -lt 14 ]; then
     # new-window returns once the window is there and prints nothing without -P, so a failure
     # is its status, with tmux's words (#2552)
     said=$(tmux new-window -t "$sid:" -n "$screen" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||

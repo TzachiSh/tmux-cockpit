@@ -54,7 +54,7 @@ case ${script##*/} in
  or cockpit-settings, not $script"
        exit 0 ;;
 esac
-popup_fit "${script##*-}" "$cw" "$ch" || { say "cockpit: $REPLY"; exit 0; }
+popup_fit "${script##*-}" "$pane" "$cw" "$ch" || { say "cockpit: $REPLY"; exit 0; }
 tenv=()
 for e in "$@"; do tenv+=(-e "$e"); done
 popup_open "$client" "$pane" "$w" "$h" "$title" ${tenv[@]+"${tenv[@]}"} -- "${words[@]}" ||

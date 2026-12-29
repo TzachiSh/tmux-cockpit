@@ -1,15 +1,15 @@
 //! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN W H WIDTH HEIGHT [ROWS]` prints
-//! the columns and the rows of SCREEN's popup, its border counted, on a client of W by H. WIDTH and HEIGHT
-//! are `@cockpit_popup_width` and `_height` as they are, empty when unset, and ROWS the sessions that
-//! the sessions screen lists. A popup keeps its size from the opening, so this is asked once before it,
-//! by `popup_fit` in scripts/lib/tui.sh.
+//! the columns and the rows of SCREEN's popup, its border counted, on a client with W by H free, the
+//! status bar left out. WIDTH and HEIGHT are `@cockpit_popup_width` and `_height` as they are, empty when
+//! unset, and ROWS the sessions that the sessions screen lists. A popup keeps its size from the opening, so
+//! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
 
 use crate::{board, info, out, pick};
 
 /// Under it a popup has the whole width: a strip of a few columns beside it shows only cut letters.
 const WIDE_FROM: u32 = 100;
 const WIDTH: u32 = 92;
-/// From this height the client's own rows show over and under a popup.
+/// From this height the window's own rows show over and under a popup.
 const ROOM_FROM: u32 = 30;
 const ROOM: u32 = 4;
 /// tmux opens no popup under this, either way, and says nothing (tmux 3.8 popup.c:585-586).
@@ -51,7 +51,7 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
     })
 }
 
-/// The popup's columns and rows on a client of `w` by `h`. The user's options are its most, but never less than the screen
+/// The popup's columns and rows where `w` by `h` are free. The user's options are its most, but never less than the screen
 /// works in, so none of them leaves a phone with the "too small" card alone.
 pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> Result<(u32, u32), String> {
     let Some((wide, high, least)) = asked(screen, w, h, rows) else {
@@ -91,7 +91,7 @@ pub fn main(args: &[String]) -> i32 {
     let n = |v: &str| v.parse::<u16>().map(u32::from).ok();
     let (Some(w), Some(h), Some(rows)) = (n(w), n(h), n(rows)) else {
         out::err_line(format_args!(
-            "fit takes a client's columns and rows and a count, not {w}, {h} and {rows}"
+            "fit takes the free columns and rows and a count, not {w}, {h} and {rows}"
         ));
         return 1;
     };

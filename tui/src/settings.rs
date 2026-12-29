@@ -1106,7 +1106,7 @@ pub fn over_this_pane() -> Result<(), String> {
     let scripts = Path::new(&plugin).join("scripts");
     let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
     let mut popup = std::process::Command::new(scripts.join("key-popup"))
-        .args([client, &pane, w, h, "90%", "90%", " settings "])
+        .args([client, &pane, w, h, " settings "])
         .arg(scripts.join("cockpit-settings"))
         .arg(format!("COCKPIT_PANEL_MODE={mode}"))
         .stdin(std::process::Stdio::null())
