@@ -11,13 +11,12 @@
 # arguments, its PATH and its pid as cargo gave them. One thing a shell cannot
 # hand on: dash drops an environment variable whose name is no shell name.
 # Any other binary is not started (#3206).
-# COCKPIT_TEST_CLAUDE_GUARD=0 lifts the guard, gh's half too, by hand
-# (docs/contributing/testing.md). The folder keeps its name from the claude half.
+# COCKPIT_TEST_CLAUDE_GUARD=0 lifts the refusals, gh's too, by hand, and nothing
+# else (docs/contributing/testing.md). The folder keeps its name from the claude half.
 me=claude-guard
 # The programs refused, each by the name a test would start it by.
 guarded='claude gh'
 [ "$#" -gt 0 ] || { echo "$me: usage: runner <binary> [args...]" >&2; exit 2; }
-[ "${COCKPIT_TEST_CLAUDE_GUARD-}" != 0 ] || exec "$@"
 
 # What `cargo test` runs, by the folder the binary is in and its name: one in
 # deps/, or in out/ from cargo 1.101 on, which `cargo bench` runs too; an example
@@ -123,15 +122,19 @@ t=$(mktemp -d /tmp/ct.XXXXXX) || {
 # only, so a list that cannot be written fails nothing
 [ -z "${COCKPIT_TEST_CLEAN_RUN_CT_LIST-}" ] || printf '%s\n' "$t" 2>/dev/null >>"$COCKPIT_TEST_CLEAN_RUN_CT_LIST" ||
     echo "$me: warning: the clean-run list takes no line, the binary runs on list=$COCKPIT_TEST_CLEAN_RUN_CT_LIST" >&2
-unset TMUX TMUX_PANE TMUX_COCKPIT_DIR COCKPIT_LOG
+unset TMUX TMUX_PANE TMUX_COCKPIT_DIR
 unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME
-# Nor a file or folder of the person's that the product takes before HOME's: Claude
-# Code's folder, and the file a popup writes its action or a kept panel to (#3206).
-unset CLAUDE_CONFIG_DIR COCKPIT_ACTION
-# The claude the board runs, past PATH (#1212): the refusing claude is first on PATH, and a
-# caller's COCKPIT_CLAUDE would be run in its place, unseen by the guard. tests/run.sh unsets
-# it for the same reason.
-unset COCKPIT_CLAUDE
+# Nor Claude Code's folder, which the product takes before HOME's (#3206).
+unset CLAUDE_CONFIG_DIR
+# Nor any COCKPIT_ name but the tests' own switches: a caller's COCKPIT_TMUX can name
+# their server, COCKPIT_CLAUDE a claude that is not the refusing one (#1212),
+# COCKPIT_ACTION a file of theirs (#3206).
+for v in $(env | sed -n 's/^\(COCKPIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    case $v in
+        COCKPIT_TEST_* | COCKPIT_REQUIRE_TMUX | COCKPIT_WRITE_DOCS) ;;
+        *) unset "$v" ;;
+    esac
+done
 TMUX_TMPDIR=$t
 export TMUX_TMPDIR
 
@@ -142,7 +145,9 @@ export TMUX_TMPDIR
 # next claude on PATH. Killed, this script leaves its folder, and the stub in it
 # keeps refusing (#973).
 trap - EXIT
-PATH=$d:${PATH-/bin:/usr/bin} HOME=$d/home COCKPIT_TEST_CLAUDE_GUARD_DIR=$d "$@"
+path=${PATH-/bin:/usr/bin}
+[ "${COCKPIT_TEST_CLAUDE_GUARD-}" = 0 ] || path=$d:$path
+PATH=$path HOME=$d/home COCKPIT_TEST_CLAUDE_GUARD_DIR=$d "$@"
 rc=$?
 
 if [ ! -f "$d/reached" ]; then
@@ -181,7 +186,7 @@ rmdir "$t" 2>/dev/null || {
     echo "$me: error: the binary left a tmux socket binary=$1 dir=$t" >&2
     [ "$rc" -ne 0 ] || rc=1
 }
-rm -rf "$d"
+rm -rf "$d" || echo "$me: warning: the binary's folder was not removed binary=$1 dir=$d" >&2
 trap - HUP INT QUIT TERM
 
 # cargo names the signal a test binary died by. The shell hands that death on

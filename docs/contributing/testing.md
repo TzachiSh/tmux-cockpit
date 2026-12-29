@@ -12,8 +12,8 @@ suite runs under its own `HOME` and drops the caller's XDG folders,
 `COCKPIT_LOG`, editors, `GIT_` names, `BASH_ENV` and cockpit switches.
 The tui runner gives each test binary its own `TMUX_TMPDIR` and an empty `HOME`,
 and unsets `TMUX`, `TMUX_PANE`, `TMUX_COCKPIT_DIR`, `CLAUDE_CONFIG_DIR`,
-`COCKPIT_CLAUDE`, `COCKPIT_LOG`, `COCKPIT_ACTION` and
-the XDG config, state, cache and data folders.
+the XDG config, state, cache and data folders, and every `COCKPIT_` name but
+`COCKPIT_TEST_*`, `COCKPIT_REQUIRE_TMUX` and `COCKPIT_WRITE_DOCS`.
 
 ## The guard and its switch
 
@@ -22,8 +22,8 @@ on x86_64 and aarch64, gnu and musl. It puts a refusing `claude` and `gh`
 first on each test binary's `PATH` and fails a binary that started either.
 The fix is in the rig: `fake::rig_path` and `fake::rigs_gh` put its stub first.
 
-`COCKPIT_TEST_CLAUDE_GUARD=0` lifts the guard for both. `make tui-test` sets
-it to 1 itself. On another target the row
+`COCKPIT_TEST_CLAUDE_GUARD=0` lifts the guard for both and nothing else: `HOME`
+stays empty. `make tui-test` sets it to 1 itself. On another target the row
 `this_run_is_behind_the_guard_where_one_was_asked_for` fails and names the
 lines to add. A runner of your own ends with
 `exec <checkout>/tui/tests/claude-guard/runner "$@"`. `cargo run` gets no guard.
