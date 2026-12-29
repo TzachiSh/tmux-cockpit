@@ -726,7 +726,7 @@ pub struct App {
     /// The `?` overlay's first row while open, measured by [`App::fit`]: arrows
     /// scroll it, any other key only closes it.
     pub help: Option<usize>,
-    /// The last frame was under the panel's floor: only esc, q and ^C act.
+    /// The last frame was under the panel's floor: only esc and ^C act.
     pub tiny: bool,
     /// The last frame's columns and rows, once one is drawn.
     pub size: Option<(u16, u16)>,
@@ -1668,7 +1668,7 @@ impl App {
             (_, KeyCode::Char('c')) if ctrl => false,
             // all else is for the search. Elsewhere a digit names its own row
             (View::Saved, c) => c == KeyCode::Enter,
-            (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
+            (_, KeyCode::Char('j' | 'k' | '?' | '1'..='9')) if !ctrl => false,
             // about all of them, or none
             (View::Basket { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::TakeOut),
             (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
@@ -1774,33 +1774,15 @@ impl App {
             self.help = self.scrolled(k.code, top);
             return;
         }
-        // esc and q act as on the view under the card, so nothing is lost unasked;
-        // a key whose effect nobody can see is dropped, q typed into a box too
+        // esc acts as on the view under the card, so nothing is lost unasked;
+        // a key whose effect nobody can see is dropped
+        if self.tiny && k.code != KeyCode::Esc {
+            return;
+        }
         let boxed = matches!(
             self.view,
             View::Compose | View::Input { .. } | View::Saved | View::Fill | View::Change | View::Name
         );
-        if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
-            return;
-        }
-        // q does nothing where the panel asks, and on an answer is esc: a reflex q must not lose the answer.
-        // Words typed on after Tab reach the list of kinds, so no letter acts there
-        let typing = matches!(
-            self.view,
-            View::Compose
-                | View::Kinds { .. }
-                | View::Input { .. }
-                | View::Ask { .. }
-                | View::Answer { .. }
-                | View::Saved
-                | View::Fill
-                | View::Reuse { .. }
-                | View::Change
-                | View::Name
-        );
-        if !typing && k.code == KeyCode::Char('q') {
-            return self.exit();
-        }
         // `?` is text in a box, so F1 opens the overlay everywhere
         if k.code == KeyCode::F(1) || (!boxed && k.code == KeyCode::Char('?')) {
             self.help = Some(0);
@@ -2083,7 +2065,7 @@ impl App {
     /// The list of refs: ↑↓ move, the buttons take one or all out, and Esc is back to Compose.
     fn basket_key(&mut self, k: KeyEvent, sel: usize) {
         match k.code {
-            KeyCode::Esc | KeyCode::Char('q') => self.view = View::Compose,
+            KeyCode::Esc => self.view = View::Compose,
             KeyCode::Up | KeyCode::Char('k') => {
                 self.view = View::Basket {
                     sel: sel.saturating_sub(1),
@@ -4356,7 +4338,7 @@ impl App {
 
     /// Writes what the run wrote into the history (#2920). The event loop calls it once the frame
     /// with the text is drawn and before it reads a key, so a slow disk never holds the text back
-    /// and a quick `q` never loses the entry. True when it failed: the note that says so needs a
+    /// and a quick `^C` never loses the entry. True when it failed: the note that says so needs a
     /// frame.
     pub fn keep_written(&mut self) -> bool {
         let (Some(dir), Some(e)) = (&self.history, self.written.take()) else {
@@ -5068,7 +5050,6 @@ impl App {
     }
 
     fn answer_key(&mut self, k: KeyEvent, scroll: usize) {
-        let esc = matches!(k.code, KeyCode::Esc | KeyCode::Char('q'));
         if let Some(scroll) = self.scrolled(k.code, scroll) {
             return self.view = View::Answer { scroll };
         }
@@ -5076,12 +5057,12 @@ impl App {
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
                 self.row_key(k.code, View::Answer { scroll });
             }
-            // the transcript is paid-for calls with no way back: one esc or q only asks
-            _ if esc => {
+            // the transcript is paid-for calls with no way back: one esc only asks
+            KeyCode::Esc => {
                 let again = if self.tablet {
                     "tap discard it, or esc again, to drop this conversation"
                 } else {
-                    "esc or q again to discard this conversation"
+                    "esc again to discard this conversation"
                 };
                 // the question takes a body row: a view on the last line stays on it
                 let scroll = if scroll >= self.bottom { usize::MAX } else { scroll };

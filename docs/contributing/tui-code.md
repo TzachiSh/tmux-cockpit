@@ -13,8 +13,8 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
 - **Send no terminal queries**, and pin `crossterm = "=0.29.0"` exactly, never a
   caret range. crossterm #1104 (open): an unrecognised `CSI ? … $y` report
   wedges the parser and swallows all later input, and tmux emits exactly that
-  family around a popup. Keep `q` as an exit that does not route through Escape
-  parsing.
+  family around a popup. Keep an exit that does not route through Escape
+  parsing: `^C` in the panel, `q` on the other screens.
 - **No mouse on the board, and on the panel only in tablet mode,** which turns it
   off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
