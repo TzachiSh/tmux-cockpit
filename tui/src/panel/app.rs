@@ -1798,7 +1798,8 @@ impl App {
         });
     }
 
-    /// The mouse moved to `at` with the button down. One column along a row is a click that slipped.
+    /// The mouse moved to `at` with the button down. One column along a row is a click that slipped,
+    /// but in the box another letter is a drag.
     pub fn dragged(&mut self, at: (u16, u16)) {
         let Some(d) = &self.drag else { return };
         let moved = match d.letter {

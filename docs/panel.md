@@ -1262,7 +1262,7 @@ In both modes:
 - **A drag marks and copies.** It begins on the text, not on a button, and marks whole rows
   of what is on the screen. In the box it marks letters, as a range of the text (`App::mark`), so a
   scroll or another size does not move it. The release copies them as `y` in the markdown viewer does. A move of one
-  column along a row is a click that slipped and marks nothing. tmux sends a pane nothing of a drag
+  column along a row is a click that slipped and marks nothing, but in the box a move to the next letter marks. tmux sends a pane nothing of a drag
   that left it, so cockpit.tmux's `MouseDragEnd1` keys write the release to the panel. The rows
   marked then are those the drag was on inside it. Let go over a pane in copy mode, tmux runs that
   pane's own key, so nothing is copied and the marks stay until the next key, click or resize.
