@@ -119,12 +119,14 @@ write_preload() {             # <store> <preload-file>
 some_comments() { if [ "$1" = 1 ]; then printf '1 comment'; else printf '%s comments' "$1"; fi; }
 
 # The key of the row the human chose, from cockpit-tui's choose (#3238). With no answer, as when
-# the terminal is gone, it is the first row's, which changes nothing.
+# the terminal is gone, it is the first row's, which changes nothing, and the client is told.
 ask_key() {                   # <title> <fact> <question> <word for esc> <key> <answer> <note>...
     local k rc=0
     k=$("$COCKPIT_TUI_BIN" choose "$@") || rc=$?
-    [ "$rc" -ne 2 ] || say_to "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next, so nothing changed"
-    [ "$rc" -eq 0 ] || k=$5
+    if [ "$rc" -ne 0 ]; then
+        k=$5
+        say_to "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next (exit $rc), so nothing changed · review again to go on"
+    fi
     printf '%s' "$k"
 }
 

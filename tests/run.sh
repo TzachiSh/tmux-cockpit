@@ -2594,8 +2594,11 @@ RD9SHIM=$(mktmpd)
 printf '#!/bin/sh\n[ "$1" != run-shell ] || { echo >> "%s"; [ -s "%s" ] || { echo > "%s"; exit 0; }; }\nexec "%s" -L "%s" "$@"\n' \
     "$RD9SHIM/starts" "$RD9SHIM/lost" "$RD9SHIM/lost" "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
-feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
-    "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
+RD9C=$("$TMUX_REAL" -L "$RD9" new-window -d -P -F '#{pane_id}' -t t: \
+    "PATH=$(tq "$RD9SHIM:$RD9B:$PATH") FAKE_RD_DIR=$(tq "$RD9W") XDG_STATE_HOME=$(tq "$RD9S") \
+$(tq "$DIR/scripts/tmux-review") -p '$RD9P' -c rd9c; exec sleep 60")
+review_enter "$RD9" "$RD9C"
+review_key "$RD9" "$RD9C" d
 RD9ROOT=$(git -C "$RD9R" rev-parse --show-toplevel)
 if until_cap "$RD9" "$RD9P" '*RD9-MARKER*'; then ok "the review is delivered through run-shell"
 else

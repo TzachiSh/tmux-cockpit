@@ -4,8 +4,8 @@
 #   tmux-review -p pane_id -c client       review that pane, its lines said to
 #                                          that client (what r on a board row
 #                                          runs)
-#   tmux-review --loop <dir> <store>       the review: revdiff, then a one-key
-#                                          prompt; exits 20 (deliver), 21
+#   tmux-review --loop <dir> <store>       the review: revdiff, then what to do
+#                                          next; exits 20 (deliver), 21
 #                                          (approved), 127 (no revdiff), else
 #                                          leaves the batch pinned
 #   tmux-review --compose <store>          the composed review, ready to deliver

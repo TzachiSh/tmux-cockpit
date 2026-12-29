@@ -161,7 +161,8 @@ by after it edits again.
 When revdiff closes, the popup asks what now. Its first line names the base
 (`After the review since last review`), the next says how many comments are
 pinned, and each answer has a row. `Leave` is lit, `↑` and `↓` move, `Enter`
-takes the lit row, and each row has a key of its own:
+takes the lit row, and each row has a key of its own. A tap lights a row, and one
+more takes it:
 
 | key | when | what it does |
 |-----|------|--------------|

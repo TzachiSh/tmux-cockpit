@@ -9,7 +9,7 @@ use crate::panel::input::Input;
 use crate::panel::view::{Came, Pace, many, plain, styled};
 use crate::theme::{Glyphs, Theme};
 use crate::{backend, out, pick};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -36,6 +36,14 @@ struct Screen {
     lit: usize,
     /// The help's first row while it is open.
     help: Option<usize>,
+}
+
+/// What a frame shows. An Enter, a key of a row or a tap that was meant for another one answers nothing.
+#[derive(PartialEq)]
+enum Shown {
+    TooSmall,
+    Help,
+    Question,
 }
 
 fn parse(args: &[String]) -> Option<Screen> {
@@ -72,6 +80,43 @@ impl Screen {
         ks.extend(self.rows.iter().map(|r| (r.key.into(), r.text.clone())));
         ks.push(kv("esc q", &self.rows[0].text));
         ks
+    }
+
+    fn shown(&self, area: Rect) -> Shown {
+        match self.help {
+            _ if chrome::too_small(area, LEAST) => Shown::TooSmall,
+            Some(_) => Shown::Help,
+            None => Shown::Question,
+        }
+    }
+
+    /// Where the question and the rows go in `area`, and the lines before the first row.
+    fn lines(&self, area: Rect, th: &Theme) -> (Rect, Vec<Line<'static>>) {
+        let body = chrome::areas(area, true).body;
+        // the lit row's mark stands in the margin, so the rows' keys stand under the question
+        let at = Rect {
+            x: area.x,
+            width: body.right().saturating_sub(area.x),
+            ..body
+        };
+        let margin = " ".repeat(usize::from(body.x - area.x));
+        let mut lines = vec![];
+        if body.y == area.y + 1 {
+            lines.push(plain("")); // a low window has no empty row under its title
+        }
+        lines.extend(many(&self.question, usize::from(at.width), &margin, Style::new().fg(th.value)));
+        lines.push(plain(""));
+        (at, lines)
+    }
+
+    /// The row that a tap over `area` chooses: the first one on a row lights it, as an answer may not be undone.
+    fn tap(&mut self, th: &Theme, m: MouseEvent, area: Rect) -> Option<usize> {
+        let (at, before) = self.lines(area, th);
+        let y = usize::from(m.row).checked_sub(usize::from(at.y) + before.len())?;
+        if !at.contains((m.column, m.row).into()) || y >= self.rows.len() {
+            return None;
+        }
+        (std::mem::replace(&mut self.lit, y) == y).then_some(y)
     }
 
     /// The row that `k` chooses over `area`, once keys are taken.
@@ -111,7 +156,7 @@ impl Screen {
             return;
         }
         let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
-        let at = Shell {
+        Shell {
             title: Some((&self.title, &self.fact)),
             hints: vec![
                 kv("Enter", "choose"),
@@ -122,24 +167,12 @@ impl Screen {
             count: String::new(),
         }
         .draw(f, area, th);
-        let mut lines = vec![];
-        if at.body.y == area.y + 1 {
-            lines.push(plain("")); // a low window has no empty row under its title
-        }
-        // the lit row's mark stands in the margin, so the rows' keys stand under the question
-        let rows = Rect {
-            x: area.x,
-            width: at.body.right().saturating_sub(area.x),
-            ..at.body
-        };
-        let (margin, w) = (" ".repeat(usize::from(at.body.x - area.x)), usize::from(rows.width));
-        lines.extend(many(&self.question, w, &margin, Style::new().fg(th.value)));
-        lines.push(plain(""));
+        let (at, mut lines) = self.lines(area, th);
         let wide = self.rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
         for (i, r) in self.rows.iter().enumerate() {
-            lines.push(self.row(th, r, i == self.lit, wide, w));
+            lines.push(self.row(th, r, i == self.lit, wide, usize::from(at.width)));
         }
-        f.render_widget(Paragraph::new(lines), rows);
+        f.render_widget(Paragraph::new(lines), at);
     }
 
     fn row(&self, th: &Theme, r: &Row, lit: bool, wide: usize, w: usize) -> Line<'static> {
@@ -176,15 +209,26 @@ pub fn main(args: &[String]) -> i32 {
     let born = std::time::Instant::now();
     let ms = move || born.elapsed().as_millis() as u64;
     let (mut input, reader) = Input::start(ms);
-    // what an Enter must not answer unread: the question, or the help over it
-    let (mut wait, mut pace) = (Wait::<bool>::default(), Pace::default());
+    let (mut wait, mut pace) = (Wait::default(), Pace::default());
     let chosen = loop {
-        if let Err(e) = term.draw(|f| s.render(f, f.area(), &th)) {
-            break Err(e);
-        }
-        wait.frame(s.help.is_some(), ms(), TAP_GUARD_MS);
+        // as it was drawn: the window may have grown since, and what it shows then nobody has read
+        let area = match term.draw(|f| s.render(f, f.area(), &th)) {
+            Ok(drawn) => drawn.area,
+            Err(e) => break Err(e),
+        };
+        wait.frame(s.shown(area), ms(), TAP_GUARD_MS);
         let (at, k) = match input.next(&mut wait, None) {
             Ok(Some((at, Event::Key(k)))) if k.kind != KeyEventKind::Release => (at, k),
+            Ok(Some((at, Event::Mouse(m)))) => {
+                let down = m.kind == MouseEventKind::Down(MouseButton::Left);
+                if down && wait.takes_tap() && s.shown(area) == Shown::Question {
+                    wait.guard_taps(at); // the second half of a double tap chooses nothing
+                    if let Some(i) = s.tap(&th, m, area) {
+                        break Ok(s.rows[i].key);
+                    }
+                }
+                continue;
+            }
             Ok(_) => continue,
             Err(e) => break Err(e),
         };
@@ -202,7 +246,7 @@ pub fn main(args: &[String]) -> i32 {
         if !(alone && takes) {
             continue;
         }
-        if let Some(i) = s.key(&th.g, k, pick::screen(&term)) {
+        if let Some(i) = s.key(&th.g, k, area) {
             break Ok(s.rows[i].key);
         }
     };
