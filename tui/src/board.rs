@@ -4705,13 +4705,9 @@ fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     }
     for (i, r) in rows.iter().enumerate() {
         let lit = c.lit == (i == 1);
-        let (bar, st) = if lit {
-            (g.active, text.add_modifier(Modifier::BOLD))
-        } else {
-            (" ", text)
-        };
+        let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
         lines.push(Line::from(vec![
-            Span::styled(bar, Style::new().fg(th.accent)),
+            crate::chrome::lit(th, lit),
             Span::styled(format!(" {}", g.trunc_middle(r, tw.saturating_sub(2))), st),
         ]));
     }
