@@ -1298,7 +1298,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 let k = |c| Tap::Key(KeyEvent::from(c));
                 b.big = vec![("discard it".into(), k(KeyCode::Esc)), ("keep it".into(), k(KeyCode::Char('n')))];
             } else if armed {
-                b.footer = pills(&[("esc q", "again discards it"), ("any other key", "keeps it")]);
+                b.footer = pills(&[("esc", "again discards it"), ("any other key", "keeps it")]);
             }
             b.scroll = *scroll;
             b.count = true;
@@ -1494,7 +1494,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let (ret, bksp) = (g.key_enter, g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
     let move_ = s(&ud, "move");
-    let quit = s("q ^C", "close the panel");
+    let quit = s("^C", "close the panel");
     let help = s("? F1", "this help");
     let scroll = s("PgUp PgDn", "scroll a page");
     let all = match &app.view {
@@ -1511,7 +1511,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[2].clone(),
             help,
             s("esc", &format!("cancel, back to {}", named(app.busy_back.as_ref()))),
-            s("q ^C", "cancel and close the panel"),
+            s("^C", "cancel and close the panel"),
         ],
         View::Question { .. } => vec![
             move_,
@@ -1630,7 +1630,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to the text"),
             quit,
         ],
-        View::Basket { .. } => vec![move_, row[0].clone(), row[1].clone(), help, s("esc", "back to the box"), quit],
+        View::Basket { .. } => vec![
+            move_,
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
+            help,
+            s("esc", "back to the box"),
+            quit,
+        ],
         View::Saved => vec![
             s("a letter", "find: any text of a template or an earlier prompt"),
             s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
@@ -1666,7 +1674,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc q", "twice: drop it, back to the box"),
+            s("esc", "twice: drop it, back to the box"),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
