@@ -26,6 +26,7 @@ use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -189,7 +190,7 @@ pub enum Tap {
     Show(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputKind {
     Other,
     Explain,
@@ -197,6 +198,9 @@ pub enum InputKind {
     /// What should change in the text or the steps under it (#3123).
     Change,
 }
+
+/// What `^U` cleared in one box, for its `^Z`, each with the kind picked for it. The last is the newest.
+pub type Cleared = Vec<(String, OutType)>;
 
 /// The words of a one-line box that was left, and the question they answer, if they answer one.
 #[derive(Clone, Debug, PartialEq)]
@@ -667,6 +671,8 @@ pub struct App {
     pub timeout: Duration,
     pub busy_back: Option<View>,
     pub note: Option<Note>,
+    /// What `^U` cleared in Compose, and in each one-line box.
+    cleared: HashMap<Option<(InputKind, String)>, Cleared>,
     /// Counts [`App::say`] calls, so a key can tell a note it set from an old one.
     said: u64,
     pub action: Option<Action>,
@@ -830,6 +836,7 @@ impl App {
             timeout: Duration::ZERO,
             busy_back: None,
             note: None,
+            cleared: HashMap::new(),
             said: 0,
             action: None,
             hide_taken: false,
@@ -1788,6 +1795,12 @@ impl App {
             self.help = Some(0);
             return;
         }
+        if boxed && ctrl && k.code == KeyCode::Char('u') {
+            return self.clear_box(k);
+        }
+        if boxed && ctrl && k.code == KeyCode::Char('z') {
+            return self.bring_back();
+        }
         // the views that own text are moved out, never cloned: each handler puts its view back
         match &self.view {
             View::Compose => self.compose_key(k, ctrl),
@@ -1847,6 +1860,92 @@ impl App {
         }
     }
 
+    /// Runs `f` on the text and the cursor of the box on screen, on whether it takes more than one line, and on
+    /// what was cleared in it. `None` where no box takes text.
+    fn in_box(&mut self, f: impl FnOnce(&mut String, &mut usize, bool, &mut Cleared) -> usize) -> Option<usize> {
+        if self.on_whom() {
+            return None;
+        }
+        let own = self.cleared_of();
+        match &mut self.view {
+            View::Compose => {
+                self.lit = 0;
+                let kept = self.cleared.entry(own).or_default();
+                Some(f(&mut self.draft, &mut self.cur, true, kept))
+            }
+            View::Input { text, cur, .. } => Some(f(text, cur, false, self.cleared.entry(own).or_default())),
+            View::Saved => {
+                self.lit = 0;
+                // a search is typed again, so it is not kept
+                let find = self.saved.as_mut()?;
+                Some(find.typed(|text, cur| f(text, cur, false, &mut vec![])))
+            }
+            _ => Some(self.boxes_mut()?.with(|l| f(&mut l.text, &mut l.cur, false, &mut l.cleared))),
+        }
+    }
+
+    /// The box in [`App::cleared`]: a one-line box by what it asks, or Compose.
+    fn cleared_of(&self) -> Option<(InputKind, String)> {
+        match self.view {
+            View::Input { kind, .. } => Some((kind, self.about(kind))),
+            _ => None,
+        }
+    }
+
+    /// Whether `^Z` has something for the box on screen.
+    pub fn brings_back(&self) -> bool {
+        let own = match self.view {
+            View::Compose | View::Input { .. } => self.cleared.get(&self.cleared_of()),
+            _ => self.boxes().and_then(|b| Some(&b.all[b.on()?].cleared)),
+        };
+        own.is_some_and(|c| !c.is_empty())
+    }
+
+    /// `^U`, which [`edit`] does. The box keeps what it held for `^Z` (#3251).
+    fn clear_box(&mut self, k: KeyEvent) {
+        let (out, mut held) = (self.out, false);
+        self.in_box(|text, cur, multi, kept| {
+            held = !text.is_empty();
+            if held {
+                kept.push((text.clone(), out));
+            }
+            edit(text, cur, k, true, multi)
+        });
+        self.note = None;
+        if !held || self.view == View::Saved {
+            return;
+        }
+        if self.view == View::Compose {
+            // the kind goes with the text it was for
+            self.out = usual(&self.cap);
+        }
+        self.say(Level::Info, "cleared, ^Z brings it back");
+    }
+
+    /// `^Z`: what was cleared last in this box goes in at its cursor, whole or not at all. An empty box has
+    /// room for it, as it held it before.
+    fn bring_back(&mut self) {
+        let (mut alone, mut fits, mut back) = (false, true, None);
+        self.in_box(|text, cur, _, kept| {
+            let Some((was, _)) = kept.last() else { return 0 };
+            alone = text.is_empty();
+            fits = alone || text.chars().count() + was.chars().count() <= MAX_DRAFT;
+            if fits {
+                insert(text, cur, was);
+                back = kept.pop();
+            }
+            0
+        });
+        if let Some((_, out)) = back {
+            self.note = None;
+            self.out = if alone && self.view == View::Compose { out } else { self.out };
+        }
+        if !fits {
+            let why = format!("no room to bring it back: the box holds {MAX_DRAFT} characters");
+            self.say(Level::Warn, why);
+        }
+    }
+
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
@@ -1855,25 +1954,8 @@ impl App {
         if self.tiny || self.quit {
             return;
         }
-        if self.on_whom() {
+        let Some(dropped) = self.in_box(|text, cur, multi, _| put(text, cur, &pasted(s, multi))) else {
             return;
-        }
-        let dropped = match &mut self.view {
-            View::Compose => {
-                self.lit = 0;
-                put(&mut self.draft, &mut self.cur, &pasted(s, true))
-            }
-            View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
-            View::Saved => {
-                self.lit = 0;
-                let Some(l) = &mut self.saved else { return };
-                l.typed(|text, cur| put(text, cur, &pasted(s, false)))
-            }
-            View::Fill | View::Change | View::Name => match self.boxes_mut() {
-                Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
-                None => return,
-            },
-            _ => return,
         };
         self.cap_note(dropped);
         self.typed();
@@ -5174,8 +5256,8 @@ pub(crate) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, 
         KeyCode::Backspace => (prev(text, c), c),
         KeyCode::Delete => (c, next(text, c)),
         KeyCode::Char('w') if ctrl => (word_left(text, c), c),
-        // readline's ^U: the whole text before the cursor, not its line
-        KeyCode::Char('u') if ctrl => (0, c),
+        // the whole text, not only what is before the cursor as in readline (#3251)
+        KeyCode::Char('u') if ctrl => (0, text.len()),
         KeyCode::Char('j') if ctrl && multi => return put(text, cur, "\n"),
         KeyCode::Enter if multi => return put(text, cur, "\n"),
         KeyCode::Char(ch) if !ctrl => {
@@ -5251,16 +5333,21 @@ pub(crate) fn put(text: &mut String, cur: &mut usize, s: &str) -> usize {
             fits
         })
         .collect();
+    insert(text, cur, &kept);
+    s.chars().count() - kept.chars().count()
+}
+
+/// Inserts `s` at the cursor, which goes after it.
+fn insert(text: &mut String, cur: &mut usize, s: &str) {
     let c = boundary(text, *cur);
-    text.insert_str(c, &kept);
-    let after = c + kept.len();
+    text.insert_str(c, s);
+    let after = c + s.len();
     // a letter typed before a stray combining mark takes the mark: step past it
     *cur = if GraphemeCursor::new(after, text.len(), true).is_boundary(text, 0) == Ok(true) {
         after
     } else {
         next(text, after)
     };
-    s.chars().count() - kept.chars().count()
 }
 
 /// A bracketed paste, cleaned like the action file. Terminals send a pasted
