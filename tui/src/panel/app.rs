@@ -252,10 +252,10 @@ pub struct Aside {
 /// The last press of a mouse button in the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
-    /// None, or a key came after it: a release that got lost holds nothing for longer.
+    /// None, or a key came after its release.
     None,
     Down,
-    /// Released at this time.
+    /// Released at this time, or a key came then: a release that got lost holds nothing for long.
     Up(u64),
 }
 
@@ -264,6 +264,7 @@ impl Press {
         match e {
             Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(_)) => Self::Down,
             Event::Mouse(m) if matches!(m.kind, MouseEventKind::Up(_)) => Self::Up(ms),
+            Event::Key(_) | Event::Paste(_) if self == Self::Down => Self::Up(ms),
             Event::Key(_) | Event::Paste(_) => Self::None,
             _ => self,
         }

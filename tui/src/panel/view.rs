@@ -1854,6 +1854,8 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
     let page = measure(app, th, cols, tick, app.tablet, usize::MAX);
     let mut lines = page.body.lines.len();
     let typed: usize = page.body.typing.iter().filter(|t| !t.head).map(|t| t.rows.1 - t.rows.0).sum();
+    // the first box shows a hint while it is empty
+    let typed = typed.max(usize::from(app.view == View::Compose));
     if typed > 0 {
         // room for a few rows of words, then for a few more, so a letter seldom moves the window
         let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
@@ -2345,7 +2347,8 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
-        let sized = sizes(app, &th, tick, ms());
+        let now = ms();
+        let sized = sizes(app, &th, tick, now);
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
@@ -2382,7 +2385,7 @@ pub fn run(app: &mut App) -> bool {
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then(|| ms() + 100);
         // the size that a click put off
-        let later = app.press.again_until().filter(|t| *t > ms());
+        let later = app.press.again_until().filter(|t| *t > now);
         let tick = tick.into_iter().chain(later).min();
         let next = input.next(&mut app.wait, tick);
         // a drag whose release got lost is over, so a later one of another drag copies nothing
