@@ -2912,7 +2912,8 @@ impl App {
             }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => {
-                now = counted(self.counts.as_ref().map(|c| &c.0), "saved");
+                let n = self.counts.as_ref().map(|c| &c.0);
+                now = counted(n, if n == Some(&Ok(1)) { "template" } else { "templates" });
                 (
                     "Saved prompts",
                     "Opens the list, to use, change or delete one. Your words stay in the box.".into(),
