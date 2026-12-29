@@ -731,7 +731,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu -M -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -840,9 +840,10 @@ rows+=('Detach' d detach-client)
 rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
 rows+=('Kill session…' Q "$kill_sess")
-tmux bind-key -T cockpit m display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
+# -M: a tap on ≡ sends a key, and in a menu that a key opened tmux takes no mouse without it (#3238).
+tmux bind-key -T cockpit m display-menu -M -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
-    ckey menu "$menuk" display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+    ckey menu "$menuk" display-menu -M -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
 fi
 
 # The save to restore (#1691 task 4). tm offers it only on a server it starts itself, and tm <name>,
