@@ -8,6 +8,7 @@ use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::fill::Here;
+use cockpit_tui::panel::parse::Step;
 use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::reuse::Reuse;
 use cockpit_tui::panel::template::{Id, Owner};
@@ -314,6 +315,32 @@ fn replied(draft: &str, reply: &str) -> App {
     a
 }
 
+/// The panel that opens again after a step of `a` went holds what is kept for the next one: a panel that is
+/// killed before it opens loses nothing, and the step is marked in both. After a refused send it is not.
+fn comes_back(a: &App, at: &str) -> cockpit_tui::panel::action::Hidden {
+    let View::Steps { sel, .. } = a.view else {
+        panic!("{at}: {:?}", a.view)
+    };
+    let kept = left(a).unwrap_or_else(|| panic!("{at}: nothing is kept"));
+    let d = dir("back");
+    let p = put(&d, &hide_body(a, NOW).unwrap());
+    for (last, sent) in [("ok:paste", true), ("failed:the pane is gone", false)] {
+        let mut b = app("bash");
+        b.resumed(&p, last, NOW, &d.join("act"));
+        let View::Steps { done, .. } = &b.view else {
+            panic!("{at}: {:?}", b.view)
+        };
+        assert_eq!(done[sel], sent, "{at}, {last}");
+        let now = held(&b);
+        if sent {
+            assert_eq!((&now.view, &now.draft, now.text()), (&kept.view, &kept.draft, kept.text()), "{at}");
+        } else {
+            assert_eq!((&now.view, &now.draft, now.text()), (&a.view, &a.draft, held(a).text()), "{at}");
+        }
+    }
+    kept
+}
+
 /// #2900: a write that fails leaves its draft the person's unsent text; one whose text came back
 /// does not. The words are kept for the next panel both ways, until a text made from them goes to the pane.
 #[test]
@@ -331,9 +358,11 @@ fn a_failed_call_leaves_the_draft_unsent() {
     assert!(b.action.is_some() && left(&b).is_none(), "the text went to the pane");
     let mut c = replied("list the files", "<command lang=\"bash\">ls</command>");
     act(&mut c, Do::Put);
-    for (last, words) in [("failed:gone", "list the files"), ("ok", "")] {
+    for (last, words) in [("failed:gone", "list the files"), ("ok:paste", "")] {
         let mut d = app("bash");
-        d.resumed("bash".into(), c.resume.clone().expect("the steps come back"), last);
+        let dir = dir("step");
+        let p = put(&dir, &hide_body(&c, NOW).expect("the steps come back"));
+        d.resumed(&p, last, NOW, &dir.join("act"));
         assert_eq!(d.draft, words, "a step {last}");
     }
 }
@@ -940,6 +969,10 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                 }
                 assert!(a.action.is_some(), "{at}: {:?}", a.view);
                 sent += 1;
+                if name == "many steps" {
+                    comes_back(&a, &at);
+                    continue;
+                }
                 match older {
                     "" => assert!(left(&a).is_none(), "{at}"),
                     _ => draft_left(&a, older),
@@ -967,8 +1000,41 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             let mut b = fresh();
             b.unhide_in(read_hidden(&p, "%3", NOW).unwrap(), None);
             assert_eq!((&b.view, &b.draft, held(&b).text()), (&shown, &a.draft, k.text), "{at}");
+            // what a screen shows and `held` does not take is not in the picture
+            if shown == a.view {
+                (a.note, b.note) = (None, None);
+                // the line under a button is there only while it is lit
+                for lit in 0..b.buttons(&b.view).len().max(1) {
+                    (a.lit, b.lit) = (lit, lit);
+                    assert_eq!(screen(&b, 100), screen(&a, 100), "{at}");
+                }
+            }
+            if name == "an earlier text" {
+                key(&mut b, KeyCode::Esc);
+                assert_eq!(b.view, View::History, "{at}");
+            }
         }
     }
+    // steps of an earlier prompt, with older words in the box: neither takes the place of the other
+    let mut a = app("bash");
+    typ(&mut a, "older words");
+    let step = |cmd: &str| Step {
+        cmd: cmd.into(),
+        lang: "bash".into(),
+        note: String::new(),
+    };
+    a.view = View::Steps {
+        label: "Your commands in steps (bash)".into(),
+        items: vec![step("git status"), step("git diff")],
+        sel: 0,
+        done: vec![false; 2],
+    };
+    a.entry = Some(("/other".into(), None));
+    act(&mut a, Do::Put);
+    let h = comes_back(&a, "steps of an earlier prompt");
+    assert!(h.text().contains("older words") && h.text().contains("git diff"), "{}", h.text());
+    assert!(h.entry.is_some());
+
     // four screens with and without older words, two texts and three lists of steps
     assert_eq!(sent, 13, "each screen with \"Put in pane\" was sent from");
 
@@ -1017,7 +1083,10 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
             if name.starts_with("a draft") {
                 key(&mut a, KeyCode::Char('c'));
             }
-            let on = a.view.clone();
+            let mut on = a.view.clone();
+            if let (true, View::Steps { done, .. }) = (put_in, &mut on) {
+                done.fill(true);
+            }
             let h = if put_in {
                 match name {
                     "a question" => continue,
@@ -1033,6 +1102,9 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     _ => act(&mut a, Do::Put),
                 }
                 assert!(a.action.is_some(), "{at}: {:?}", a.view);
+                if name == "steps" {
+                    comes_back(&a, &at);
+                }
                 left(&a).unwrap_or_else(|| panic!("{at}: the words are lost"))
             } else {
                 ctrl(&mut a, 'c');

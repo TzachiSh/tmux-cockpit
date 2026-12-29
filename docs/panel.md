@@ -1440,7 +1440,7 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 10 of the panel's state file: a `cockpit-panel-state 10` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the History has the
-text of the run), `view`, `run` and `asides`, the words left in one-line boxes, each with the box's kind and
+text of the run), `view`, `run`, `entry` (the work folder and the repo of the History's entry the text is from, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
 the question it answers, or nothing. Four more
 keys are there only when they say something: `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
@@ -1449,12 +1449,9 @@ template that is filled in, its file's text, what the window had for its own pla
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run
-that wrote the steps too, and its size limit is the same. Each
-reader refuses the other's version. The read has version 1's rules (no
+It is read again after each step that goes to the pane too, by `--last ok:<verb>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
-it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
-strict: one body line, the pane must be the one opened on, at most 24 h old
+it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown, the model and the type
 known, a selection among the steps, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
