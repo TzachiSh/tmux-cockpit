@@ -43,8 +43,6 @@ client_say() {  # client_say TEXT
 # mode, "returned 1", and that mode takes the user's keys until q (#493, #2765).
 DIE_RC=1
 die() { client_say "$*"; if [ -n "${TM_POPUP:-}" ]; then popup_pause "$*"; else printf '%s\n' "$*" >&2; fi; exit "$DIE_RC"; }
-command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
-
 # tmux for a call that can start the server, with none of one Claude session's variables
 # (claude_unset_session in lib/claudeenv.sh, #1791). A server copies the environment that starts it
 # into its global environment, which every pane of every later session takes (tmux(1), "GLOBAL AND
@@ -64,7 +62,16 @@ tm_d=${BASH_SOURCE[0]}; case $tm_d in (*/*) ;; (*) tm_d=./$tm_d ;; esac
         case $t in (/*) tm_d=$t ;; (*) tm_d=${tm_d%/*}/$t ;; esac; done; printf %s "$tm_d")
 case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$tm_d/lib/fmt.sh" || die "cockpit: tm could not load lib/fmt.sh"
+. "$tm_d/lib/fmt.sh" || {
+  # die needs that file's esc_close, so this one line waits by itself
+  printf '%s\n' "cockpit: tm could not load $tm_d/lib/fmt.sh · run ./install.sh --check" >&2
+  if [ -n "${TM_POPUP:-}" ]; then
+    printf '\n%s' 'esc close' >&2
+    while IFS= read -rsn1 k && [ "$k" != $'\033' ]; do :; done
+  fi
+  exit 1
+}
+command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 # shellcheck source=lib/tmpdir.sh
 . "$tm_d/lib/tmpdir.sh" || die "cockpit: tm could not load lib/tmpdir.sh"
 # shellcheck source=lib/resurrect.sh
@@ -275,7 +282,7 @@ layouts() {
 # left of its allowance. ↵ or a row's digit writes `start <name>` and a writes `add`, and tm runs
 # that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
 # terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
-# for a key. The picker logs why a folder's login is unknown to the log lib/xdg.sh's tui_log
+# for esc. The picker logs why a folder's login is unknown to the log lib/xdg.sh's tui_log
 # names, as cockpit-board and cockpit-panel hand it theirs (#2017). With no state folder there
 # is none, and tm refuses in their words before the picker starts.
 accounts() {
