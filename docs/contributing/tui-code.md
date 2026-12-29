@@ -337,7 +337,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one. `init()` / `restore()` with the panel's bracketed paste and its mouse capture (`App::mouse`). `copy()`, the one copy: through tmux by `data::tmux_copy`, or OSC 52 outside it (#3012). `exit_on_hangup()`, the tty hangup watch. `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty, except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one. `init()` / `restore()` with the panel's bracketed paste and its mouse capture (`App::mouse`). `copy()`, the one copy: through tmux by `data::tmux_copy`, or OSC 52 outside it (#3012). `open_input()`, every screen's first look at its terminal, which starts the tty hangup watch first (#3223). `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty, except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `buttons` | the button row (#3117): the buttons with one lit and the line that says what it does, what it sends and what it costs, wrapped to the width, the keys that move the light, and `Wait`, which says when a loop's screen takes an Enter or a tap. The panel uses both |
@@ -409,7 +409,7 @@ crossterm reports as a resize to the same size, and that one asks for nothing.
 
 The waiter goes with the board on every exit path:
 
-- `q`, a panic and the tty hangup watch (`backend::exit_on_hangup`) remove the
+- `q`, a panic and the tty hangup watch (`backend::open_input`) remove the
   entry and wake the waiter with three `-S`: wake, latch, free, and tmux then
   holds nothing for the channel. A cleanup that lands between two waits, with
   no wake pending, goes latch, free, latch instead, and the latched bit stays

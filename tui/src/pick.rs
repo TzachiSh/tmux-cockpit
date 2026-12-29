@@ -677,12 +677,10 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
             return Err(2);
         }
     };
-    // crossterm caches a failed event-reader init forever: probe before the screen opens
-    if let Err(e) = event::poll(std::time::Duration::ZERO) {
+    if let Err(e) = backend::open_input(|| backend::restore(backend::Screen::Tty, false)) {
         crate::out::err_line(format_args!("cockpit-tui: {who}: no usable terminal: {e}"));
         return Err(2);
     }
-    backend::exit_on_hangup(|| backend::restore(backend::Screen::Tty, false));
     crate::panics::on_panic(|| backend::restore(backend::Screen::Tty, false));
     crossterm::terminal::enable_raw_mode()
         .and_then(|_| {
