@@ -2123,6 +2123,16 @@ const NEAR_MS: u64 = 10;
 /// soon after letters that came [`NEAR_MS`] apart still belongs to them.
 const SPLIT_MS: u64 = 200;
 
+/// Whether a key came with others, closer than a person types ([`Pace`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Came {
+    Alone,
+    /// It is the first of them.
+    First,
+    /// It came after one of them.
+    After,
+}
+
 /// When the last keys were read, to tell a paste that comes with no marks from typing.
 #[derive(Default)]
 pub struct Pace {
@@ -2132,9 +2142,11 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// Whether the key `k`, read at `now`, came with others. `beside`: one waits right before or after it.
-    pub fn near(&mut self, k: KeyCode, now: u64, beside: bool) -> bool {
-        let near = beside || now < self.key + NEAR_MS;
+    /// How the key `k`, read at `now`, came. `waited`: it was there before the last one was done. `more`:
+    /// one waits right after it.
+    pub fn came(&mut self, k: KeyCode, now: u64, waited: bool, more: bool) -> Came {
+        let after = waited || now < self.key + NEAR_MS;
+        let near = after || more;
         let late = k == KeyCode::Enter && now < self.burst + SPLIT_MS;
         match k {
             KeyCode::Enter => self.burst = 0,
@@ -2142,7 +2154,11 @@ impl Pace {
             _ => {}
         }
         self.key = now;
-        near || late
+        match (after || late, more) {
+            (true, _) => Came::After,
+            (_, true) => Came::First,
+            _ => Came::Alone,
+        }
     }
 }
 
@@ -2270,8 +2286,8 @@ pub fn run(app: &mut App) -> bool {
         match ev {
             Ok(Some(Event::Key(k))) => {
                 let now = ms();
-                let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
-                app.key_at(k, now, pace.near(k.code, now, waited || after));
+                let more = app.presses(k) && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
+                app.key_at(k, now, pace.came(k.code, now, waited, more));
                 keyed = true;
             }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
