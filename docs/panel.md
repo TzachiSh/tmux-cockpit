@@ -24,8 +24,9 @@ file and the answer to a private temp file for the paste.
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
   `Tab` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
-  - "Write something else" lists the other kinds by name. The one you pick
-    holds until its text comes back.
+  - "Write something else" lists the kinds: a prompt, a shell command and a message for a person.
+    Where Claude picks the kind, that is the first in the list. The one you pick holds until its
+    text comes back or the box is empty.
   - "Model" takes the next one on each `Enter`.
   - "File references" is there with refs in [the prompt basket](#the-prompt-basket).
   - "Big buttons for touch" is [tablet mode](#on-a-tablet).
@@ -223,7 +224,8 @@ entry written before the panel kept the window's name shows its project alone.
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
 - When you put or send it, the words in the box are
-  [kept](#what-a-closed-panel-keeps) for the next open.
+  [kept](#what-a-closed-panel-keeps) for the next open, unless "Edit it here" put them there and you
+  changed nothing.
 - Editing it can lose words in the box. The first `Enter` then says so, and `Enter` again goes on.
   Another key asks anew. It is the same on any result or steps, and for `c` on an answer. A text
   that this panel wrote from those very words does not ask. A filled [template](#templates) that
@@ -270,7 +272,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
-| `out` | the kind a write was asked for: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
+| `out` | the kind a write was asked for: `auto`, `prompt`, `command` or `text`, and in older entries also `steps`, `format` or `hint`. `null` for the others |
 | `request` | what you typed, the Explain question you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
 | `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
@@ -1345,7 +1347,8 @@ pane brings it back, for a day.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
-  a step too. Any other text leaves them kept, an earlier prompt too.
+  a step too. Any other text leaves them kept, an earlier prompt too. A text that
+  "Edit it here" put in the box and that you did not change is not kept then.
   When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or your words,
