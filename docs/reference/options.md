@@ -90,7 +90,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
-| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns. | on, off or auto | at once |
+| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns. | on, off or auto | at once |
 | `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once on the bar and the borders, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
@@ -98,8 +98,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
-| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. The settings screen has a height of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_width` | unset | **Popup width.** The most columns a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_height` | unset | **Popup height.** The most rows a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
@@ -221,11 +221,6 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days ([Layout saves](../layouts.md#layout-saves)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](../layouts.md#layout-saves)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab: old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
-
-The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
-on a 120-column terminal is an 84-column board, which is one tile column. The
-height is whatever `@cockpit_popup_height` gives, like every other cockpit
-popup.
 
 `@cockpit_board_wake` is how the state hooks wake the board: after a
 transition `agent-state` runs it with `run-shell -C`, in the tmux call it
@@ -362,29 +357,41 @@ set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
 set -g @cockpit_branch_key     b       # the branch popup; off disables
 set -g @cockpit_start_key      y       # the accounts picker; off disables
-set -g @cockpit_popup_width    70%
-set -g @cockpit_popup_height   70%
+set -g @cockpit_popup_width    80%     # the most a popup takes; unset, each fits its screen
+set -g @cockpit_popup_height   80%
 ```
 
 ## Popup size
 
-One pair of options sizes the popups (default `70%` × `70%`):
+Each popup fits its screen and is centred, by one rule (`tui/src/fit.rs`, #3238). Its rows are those
+of the terminal without the status bar. On a terminal under 100
+columns each has the whole width. From 100 columns:
+
+| popup | columns | rows |
+|---|---|---|
+| board | 8 fewer than the terminal | 70%, at least 20 |
+| review an agent asks for | 92, or 70% when that is more | 70%, at least 20 |
+| files, and the viewer in it | 92, or 70% when that is more | 26 |
+| settings | 92 | 34 |
+| branches, layout saves, the files of a clicked line | 92 | 26 |
+| info, the agents list | 92 | 20 |
+| sessions | 92 | one for each session and 5 more, at least 14 |
+| accounts | 92 | 14 |
+
+A popup leaves 4 of those rows free, or none when there are under 30. The viewer over a pane covers that pane.
+
+Two options are the **most** that a popup takes, unset at first:
 
 ```tmux
 set -g @cockpit_popup_width  60%
 set -g @cockpit_popup_height 50%
 ```
 
-Each is columns or rows from 3, or a share from 3% to 100%. With any other value no popup opens, and the
-status line says why. They are read each time a popup opens, so changing them needs no reload (#3114).
-
-The sessions screen (`prefix + s`) reads them as **ceilings**, not sizes: it
-shrinks to fit its sessions, at most 70% of the client on a desktop, 90% wide
-below 160 columns, and full width in touch mode. There each value is digits
-with at most one trailing `%`, read as decimal, so `010` is 10. Any other
-value is said on the status line, and the screen keeps its own size. When no
-popup opens after that, the one line that says why names the refused value
-first (#2589).
+Each is columns or rows from 3, or a share from 3% to 100%, in digits read as decimal, so `010` is 10. No
+popup gets smaller by them than its screen works in, so with 70% on a phone the board still shows its rows. With
+any other value no popup opens, and the status line says why. They are read each time a popup opens, so changing
+them needs no reload (#3114). The size comes from `cockpit-tui`: without one that runs no popup opens, and the status
+line says how to get it.
 
 ## Agent names
 
