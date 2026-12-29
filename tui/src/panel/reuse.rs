@@ -983,7 +983,7 @@ mod tests {
             folder: "/w/app".into(),
             ..Here::default()
         };
-        let mut r = Reuse::new(text, here, View::Home { sel: 0 }, true).by_hand().unwrap();
+        let mut r = Reuse::new(text, here, View::Compose, true).by_hand().unwrap();
         for (v, name) in [("/w/app", ""), ("3", "n"), ("app main", "both"), ("app", "one")] {
             let at = if v == "3" {
                 text.find("3 of")

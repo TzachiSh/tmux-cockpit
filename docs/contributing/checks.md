@@ -235,7 +235,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | Compose comes back with its draft, type and the model picked, or the option's when none was, and its cursor after a refused send | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back. When its pane has closed since, it goes to a tmux buffer | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
-| lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
+| lost work | A failed call leaves the draft unsent, and the words in the box are kept until a text made from them goes to the pane | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
 | lost work | A draft typed and never sent is lost only on a second key, on an answer and on a result that came back, and the next panel has it when another text goes to the pane | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes the newest entries or the one just written | `a_prune_keeps_the_newest_and_its_own` | tui/src/panel/history.rs |
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |

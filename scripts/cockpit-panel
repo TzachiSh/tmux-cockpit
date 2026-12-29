@@ -198,7 +198,7 @@ pane_gone() {
 # <from> <to>: moved whole, or <from> as it was and no <to> (#3008): between two disks mv copies, and
 # a full one leaves a cut copy
 move_whole() { mv -f -- "$1" "$2" 2>/dev/null || { rm -f -- "$2"; return 1; }; }
-# #2900: what the binary kept as it left: all of it with no action (Esc at Home, q, ^C, a hangup), or
+# #2900: what the binary kept as it left: all of it with no action (Esc in the box, q, ^C, a hangup), or
 # a draft beside an action on another text. Its hidden body goes to the pane's hidden slot, which the next panel
 # key brings back, and the text beside it goes. When the slot cannot take the body, or there is none, as another
 # panel holds the slot, or the pane is gone, so nothing can bring it back, the text is kept as an
@@ -219,7 +219,7 @@ keep_work() {
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1))
         mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
-            unsent_why[unsent_k]="a draft, a template or a conversation the panel could not keep for its next open"
+            unsent_why[unsent_k]="your words, a template or a conversation the panel could not keep for its next open"
     fi
 }
 panel_rm() {

@@ -3704,8 +3704,7 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
-    until_cap "$PN" "$PNB" '*will send*' || return 1
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" 1
+    until_cap "$PN" "$PNB" '*type what you want*' || return 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
     # an Enter that comes with other keys is a paste's line end
     until_cap "$PN" "$PNB" "*$2*" >/dev/null; sleep 0.2
@@ -4068,7 +4067,7 @@ PHENV="$PHENV XDG_CONFIG_HOME=$(tq "$PHD") COCKPIT_LOG=$(tq "$PHD/tui.log")"
 ph_open() {                   # <target>  -> PHB, the panel's pane, once it has drawn
     PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: \
         "$PHENV $(tq "$DIR/scripts/cockpit-panel") -p $1 -c ph-client")
-    until_cap "$PH" "$PHB" '*panel*'
+    until_cap "$PH" "$PHB" '* esc *'
 }
 ph_gone() {                   # <pane>
     until_out '' sh -c "'$TMUX_REAL' -L '$PH' list-panes -a -F '#{pane_id}' | grep -x '$1'"
@@ -4077,9 +4076,7 @@ ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
 PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.state"
 ph_open "$PHA"
-until_cap "$PH" "$PHB" '*will send*' || bad "the panel opens on Home" "will send" "$(ph_cap)"
-"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" 1
-until_cap "$PH" "$PHB" '*type what you want*'
+until_cap "$PH" "$PHB" '*type what you want*' || bad "the panel opens on its box" "type what you want" "$(ph_cap)"
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
 until_cap "$PH" "$PHB" '*keep this draft*'
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-c
