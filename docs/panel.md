@@ -120,7 +120,7 @@ file and the answer to a private temp file for the paste.
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
-- `esc` on an Explain's answer asks first, and the same key again goes
+- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
