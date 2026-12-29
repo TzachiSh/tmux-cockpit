@@ -133,8 +133,9 @@ impl Plugin for Session {
         let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
-            // #3064: a prompt on another branch than the description's says so once
-            Body::UserPromptSubmit(_) if me.is_none() && session::desc(&seen, &had).is_some() => {
+            // #3064: a prompt on another branch than the description's says so once. Only of a description
+            // a claude wrote: cockpit's own is made again at the next Stop
+            Body::UserPromptSubmit(_) if held == Desc::Given && session::desc(&seen, &had).is_some() => {
                 let moved = session::moved(&seen, &had);
                 remind = moved.map(|moved| crate::msg::Reminder { named, moved });
             }

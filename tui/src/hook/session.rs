@@ -259,12 +259,12 @@ pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name
     let named = named(seen, had);
     let name = if named == Named::No { "" } else { &had.role };
     let users = matches!(named, Named::User(_));
-    let give = || Retitle::give(sid, name).filter(|_| source != "clear");
+    // a name cockpit made is given to no session, whatever title the session has now
+    let give = || Retitle::give(sid, name).filter(|_| source != "clear" && named != Named::Cockpits);
     let go_on = || (from != sid && !kept.is_empty()).then(|| Retitle::keep(sid, kept.into()));
     let title = match title {
         // a /clear may say no title of a session that still has one
         Title::Unread => return go_on(),
-        Title::No if named == Named::Cockpits => return go_on(),
         Title::No => return give().or_else(go_on),
         Title::Is(t) => t,
     };
