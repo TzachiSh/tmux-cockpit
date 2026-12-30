@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Jump to the next pane whose agent is waiting on you, across every session.
+# Jump to the next pane whose agent is waiting for you, across every session.
 #   tmux-jump PANE CLIENT   the pane and the client the key was pressed in, both required
 set -u
 
@@ -66,7 +66,7 @@ blocked+=(${pending[@]+"${pending[@]}"})
 blocked+=(${review_pending[@]+"${review_pending[@]}"})
 
 if [ ${#blocked[@]} -eq 0 ]; then
-    say_to "$client" "cockpit: no agent needs you"
+    say_to "$client" "cockpit: no agent is waiting for you"
     exit 0
 fi
 

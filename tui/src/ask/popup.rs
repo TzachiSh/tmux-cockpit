@@ -219,8 +219,7 @@ impl Popup {
     /// A key over `area`. The help takes any key but a scroll key as its close.
     pub fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step {
         if let Some(t) = self.help {
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(code, t, help_rows(&th.g).len().saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(code, t, &help_rows(&th.g), area);
             return Step::Stay;
         }
         let small = chrome::too_small(area, (MIN_W, MIN_H));

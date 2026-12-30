@@ -153,15 +153,15 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
-| 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
-| 7 | Needs-you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
-| 7 | Needs-you is never hidden: a tab row that tmux cuts says that an agent past the cut waits | `#3101: where tmux cuts the tab row, its sign says` | tests/run.sh |
-| 7 | Needs-you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
-| 7 | Needs-you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and no row or digit moves while the board is open | `who_needs_you_is_on_top_and_no_row_moves` | tui/tests/board.rs |
-| 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
+| 7 | Waiting for you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
+| 7 | Waiting for you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
+| 7 | Waiting for you is never hidden: a tab row that tmux cuts says that an agent past the cut waits | `#3101: where tmux cuts the tab row, its sign says` | tests/run.sh |
+| 7 | Waiting for you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
+| 7 | Waiting for you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and no row or digit moves while the board is open | `who_waits_is_on_top_and_no_row_moves` | tui/tests/board.rs |
+| 7 | A claude stopped behind codex keeps its question, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_question_stays` | tui/tests/data.rs |
 | 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
-| 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
+| 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |

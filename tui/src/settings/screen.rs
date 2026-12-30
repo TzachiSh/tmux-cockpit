@@ -1340,7 +1340,7 @@ impl Screen {
         self.pick.below = (1 + text + feet.max(2)).min(room) as u16;
         self.pick.header = "\n".repeat(blank);
         self.pick.cursor = matches!(self.view, View::List);
-        self.pick.help_len = help(th).len();
+        self.pick.keys = chrome::pairs(&help(th));
         let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..) | Node::Part(..))).count();
         let all = self.all.len() + self.parts.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
@@ -1691,7 +1691,6 @@ impl Screen {
         let row = |i: usize, chosen: bool, w: usize| self.nodes.get(i).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
             hints: Some(hints.clone()),
-            help: Some(chrome::pairs(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
@@ -1972,16 +1971,17 @@ fn free(name: &str) -> String {
 fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
     vec![
         ("any key", "adds to the search"),
-        ("⌫  ^U", "delete a letter / clear the search"),
+        ("⌫  ^U", "delete a letter, clear the search"),
         (th.g.key_updown, "one row"),
         ("PgUp PgDn", "a page"),
-        ("Home End", "first / last"),
-        (th.g.key_right, "open a group / go into it / read all on a setting"),
-        (th.g.key_left, "close a group / go to the one around it / back"),
+        ("Home End", "the first, the last"),
+        (th.g.key_right, "open a group, go into it, or read all about a setting"),
+        (th.g.key_left, "close a group, go to the one around it, or go back"),
         (th.g.key_tab, "the next button"),
         ("Enter", "does what the lit button says"),
-        ("click, wheel", "choose a row, open or close a group / scroll"),
-        ("click again", "change the setting, or read all on it"),
+        ("click", "choose a row, open or close a group"),
+        ("wheel", "scroll"),
+        ("click again", "change the setting, or read all about it"),
         ("esc", "back, or close"),
     ]
 }

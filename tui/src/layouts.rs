@@ -333,13 +333,14 @@ impl View {
             r("", "move"),
             r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
             r("PgUp PgDn", "one page"),
-            r("Home End", "the newest / the oldest save"),
-            r("click  wheel", "select a row, click it again to restore it / scroll"),
+            r("Home End", "the newest save, the oldest"),
+            r("click", "choose a save; a second click restores it"),
+            r("wheel", "scroll"),
             r("", "act"),
             r("Enter", "restore the save, then open its first session"),
             r("s", "save the layout now"),
             r("", "leave"),
-            r("esc  q  ^C", "close, print nothing"),
+            r("esc  q  ^C", "close"),
             r("?  F1", "this help"),
         ]
     }
@@ -370,13 +371,13 @@ impl View {
 /// Syncs what depends on the selection, then draws.
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     v.pick.header = v.header();
+    v.pick.keys = v.help();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     let (text, failed) = v.preview(th, pw);
     (v.pick.preview, v.pick.failed) = (Some(text), failed);
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints()),
-        help: Some(v.help()),
         row: Some(&row),
         empty: Some("No saves yet. Press s to save the layout now.".into()),
         note: v.note.is_some() || v.warn.is_some(),

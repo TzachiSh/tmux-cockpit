@@ -82,8 +82,8 @@ worktree, which is what the `WorktreeCreate` hook above arranges for
 The board opens in a popup. `set -g @cockpit_review_window on` opens it as a
 real window (`new-window -n board`) instead.
 
-The order is that question's answer: who needs you
-first (see the board's own docs). A blocked pane is listed even with a clean
+The order is that question's answer: who waits for
+you first (see the board's own docs). A blocked pane is listed even with a clean
 tree. There is nothing to review there, only someone to unblock. The row has
 the agent's name and its session. Where agents work in one repo on different
 branches, it also says `⑂branch`, or `⑂@<short sha>` for a detached HEAD, which

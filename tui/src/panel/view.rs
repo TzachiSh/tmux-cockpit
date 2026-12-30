@@ -1742,7 +1742,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     all.into_iter().filter(|(k, _)| !k.is_empty()).collect()
 }
 
-/// The `?` overlay over the whole panel. Returns the key count and rows, for
+/// The `?` overlay over the whole panel. Returns the count of its lines and the rows shown, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
     let (total, rows, _) = crate::chrome::help(f, area, th, &help_rows(app, th), top);
@@ -2459,8 +2459,9 @@ pub fn run(app: &mut App) -> bool {
             }
         }
         // held in memory as it is after each event, written only by a hangup or the exit
-        super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
-        app.unhid_held();
+        if super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path))) {
+            app.unhid_held();
+        }
         app.uncover();
         if app.leaves() {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());

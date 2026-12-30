@@ -10,7 +10,7 @@
 use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
-use crate::data::{State, fmt_dur, plural};
+use crate::data::{State, WAITS_FOR_YOU, fmt_dur, plural};
 use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -18,7 +18,7 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -422,7 +422,7 @@ impl View {
         }
     }
 
-    /// The agents that need you, failed or run. None beside a note.
+    /// The agents that wait for you, failed or run. None beside a note.
     fn counts(&self) -> Vec<(State, usize)> {
         let many = |s| self.sess.iter().filter(|x| x.state() == Some(s)).count();
         let all = [State::NeedsInput, State::Error, State::Running].map(|s| (s, many(s)));
@@ -437,8 +437,8 @@ impl View {
         let n = plural(self.sess.len(), "session");
         let dot = self.g.dot;
         let says = match (self.needs, self.only) {
-            (true, true) => "needs you".to_string(),
-            (true, false) => format!("nothing needs you {dot} {n}"),
+            (true, true) => WAITS_FOR_YOU.to_string(),
+            (true, false) => format!("nothing is {WAITS_FOR_YOU} {dot} {n}"),
             _ => n,
         };
         if self.counts().is_empty() { says } else { format!("{says} {dot}") }
@@ -480,30 +480,27 @@ impl View {
         matches!(self.mode, Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. })
     }
 
-    /// The windows with their state, and the question a waiting one asks.
-    pub fn preview(&self, th: &Theme, width: usize) -> String {
-        let Some(s) = self.selected() else { return String::new() };
+    /// The windows with their state, and the question a waiting one asks. Then where the marks of the states are.
+    pub fn preview(&self, th: &Theme, width: usize) -> (String, Vec<(u16, u16, Color)>) {
+        let Some(s) = self.selected() else { return Default::default() };
+        let mut marks = vec![];
         let mut out = vec![format!("{} {} {}", pick::clean(&s.name), th.g.dot, plural(s.wins.len(), "window"))];
         for w in &s.wins {
+            let idx = w.idx.to_string();
             let (glyph, word) = if w.agents == 0 {
                 (" ", "no agent".to_string())
             } else {
-                let word = match w.state {
-                    State::NeedsInput => "needs you",
-                    State::Error => "error",
-                    State::Running => "running",
-                    State::Done => "done",
-                    State::Unknown => "idle",
-                };
-                (th.glyph(w.state).0, word.to_string())
+                let (glyph, c) = th.glyph(w.state);
+                marks.push((out.len() as u16, idx.width() as u16 + 2, c));
+                (glyph, board::state_word(w.state).to_string())
             };
             let current = if w.active { " (current)" } else { "" };
-            out.push(format!(" {} {glyph} {}{current} {word}", w.idx, pick::clean(&w.name)));
+            out.push(format!(" {idx} {glyph} {}{current} {word}", pick::clean(&w.name)));
             for l in wrap(&pick::clean(&w.ask), width.saturating_sub(6).max(8)).into_iter().take(3) {
                 out.push(format!("      {l}"));
             }
         }
-        out.join("\n")
+        (out.join("\n"), marks)
     }
 
     /// The footer's hints for the mode.
@@ -536,19 +533,19 @@ impl View {
         let g = &self.g;
         vec![
             r("", "type"),
-            r("any key", "adds to the search, j k q ? included"),
-            r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
+            r("any key", "adds to the search, also j k q and ?"),
+            r(&format!("{}  ^U", g.key_bksp), "delete a letter, clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
             r("1-9", "open the session with that number, while the search is empty"),
-            r("click", "select a row; click it again to open it"),
+            r("click", "choose a session; a second click opens it"),
             r("", "act"),
-            r("Enter", "open the session; with no match, create the typed name"),
-            r("alt-Enter", "create the typed name even when a row matches"),
-            r("^X", "kill the row; it asks first"),
-            r("F2", "rename the row; Enter confirms, esc goes back"),
+            r("Enter", "open the session; with none found, create one with the name you typed"),
+            r("alt-Enter", "create a session with the name you typed, also when one is found"),
+            r("^X", "kill the session; it asks first"),
+            r("F2", "rename the session; Enter keeps the new name, esc goes back"),
             r("", "leave"),
-            r("esc  ^C", "close, print nothing"),
+            r("esc  ^C", "close"),
             r("F1", "this help"),
         ]
     }
@@ -572,25 +569,24 @@ impl View {
             fmt_dur(wait.unwrap_or_else(|| s.age(self.now)))
         };
         let (na, nw) = (s.agents(), s.wins.len());
-        // wide first; the name needs 16 cells to afford the long counts, 10 the short.
+        // wide first; the name needs 14 cells to afford both counts, 10 the agents alone.
         // The "waiting " label takes 8 more on top of the wide tier, and widens every row's
         // age slot to keep the columns: a popup too narrow for it keeps the wide tier
         // without the label, so the label goes before the counts and the name shrink.
         // Your own session prints no age, so its wait asks for no label.
-        let wide = LEAD + 16 + 25;
+        let wide = LEAD + 14 + 28;
         let label = w >= wide + WAITING.len() && self.sess.iter().any(|x| x.since().is_some() && !self.mine(x));
         let slot = if label { WAITING.len() + 5 } else { 5 };
+        let ag = if na == 0 { th.g.dash.to_string() } else { plural(na, "agent") };
         let right = if w >= wide {
-            let ag = if na == 0 { th.g.dash.to_string() } else { plural(na, "agent") };
             let age = if label && wait.is_some() && !here {
                 format!("{WAITING}{age}")
             } else {
                 age
             };
-            format!("{ag:<9} {:<6} {att} {age:>slot$}", plural(nw, "win"))
-        } else if w >= LEAD + 10 + 16 {
-            let ag = if na == 0 { "-".to_string() } else { format!("{na}a") };
-            format!("{:<7} {att} {age:>5}", format!("{ag} {nw}w"))
+            format!("{ag:<9} {:<9} {att} {age:>slot$}", plural(nw, "window"))
+        } else if w >= LEAD + 10 + 18 {
+            format!("{ag:<9} {att} {age:>5}")
         } else {
             format!("{att} {age:>5}")
         };
@@ -617,7 +613,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
-    v.pick.help_len = v.help().len();
+    v.pick.keys = v.help();
     if let Some(a) = v.question().filter(|_| v.pick.help.is_none()) {
         let title = a.title();
         let shell = Shell {
@@ -644,11 +640,11 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     // after the header, whose rows the list gives up: a tap counts from the rows drawn here
     v.pick.clamp(area);
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
-    v.pick.preview = Some(v.preview(th, pw));
+    let (text, marks) = v.preview(th, pw);
+    (v.pick.preview, v.pick.marks) = (Some(text), marks);
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints(area)),
-        help: Some(v.help()),
         row: Some(&row),
         note: v.note.is_some(),
         counts: v.counts(),
