@@ -7,7 +7,7 @@ the tiles, the info screen and the board as the review queue.
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `↵` jumps to the agent you are on and closes the board. The popup's border
-names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
+names the open view: `Board`, `Keys` for the help, `Info`, or a kill's question, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `↵` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
@@ -660,8 +660,7 @@ three ignored, so no pane is left respawned with its `remain-on-exit` still set.
 other, logs the ones not tried, and the board does not come back.
 
 **The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
-the question (`kill pane api:2 · server?`, the pane by its label) and two
-rows, `No, go back` and `Kill server`. The no is lit, so an Enter that comes by itself
+the question and two rows, `No, go back` and, for a kill, `Kill server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
 750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
 answers no question and jumps to no pane, also when the board opens again after an action
@@ -682,12 +681,16 @@ the pane run at a time: after `esc` on a read that has not ended, `m` and `R` le
 `<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
 themselves after `y`.
 
-**What a kill ends.** A pane can hold more agents than the one in front: `^Z` stops one behind
-the shell, where a second can start. `x` reads the pane's process tree and names each such agent
-(#2978): `kill pane a:1 · api, and codex, stopped behind it?`, `and codex, in the background?`,
-`and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
-codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
-which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
+**What a kill ends.** The window's title asks, `Kill server?  api:2`. Under it stands what the agent does now,
+after its mark, then what is lost, in the warning colour: `This step stops. Unsent text is lost.`, or the second
+sentence alone when nothing runs. The board, the sessions and the menu ask with the same words (`kill.rs`, #3238).
+They don't promise that the agent can be resumed.
+A pane can hold more agents than the one in front: `^Z` stops one behind
+the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
+(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+`claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
+too: `It also runs top.` An agent that another agent runs is not named. When the tree cannot be read, or
+which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
 and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
 the pane ...` at once, so a slow read shows that the `y` was taken. There is no row then, and
 `esc` still takes the kill back. If the answer is another one it
@@ -1057,8 +1060,8 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
 line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
-other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the board's kill confirm and the panel's header
-read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
+other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the panel's header
+reads it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
 the exit says nothing about the pane. Exit 2 for a missing or malformed pane id, or a second

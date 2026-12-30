@@ -3,6 +3,7 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
+use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
@@ -763,7 +764,10 @@ fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
             out.push(Span::styled(" ", style));
         }
         let state = marks(&th.g).iter().position(|m| *m == word);
-        let c = state.map(|i| th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i]).1);
+        let c = state.map(|i| {
+            th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i])
+                .1
+        });
         out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }
     out

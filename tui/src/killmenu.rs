@@ -11,8 +11,8 @@
 //! kills at once.
 use crate::board::SHOWN_AFTER;
 use crate::data::{self, sessions};
-use crate::panel::prompts::fnv;
 use crate::kill::{self, Ask};
+use crate::panel::prompts::fnv;
 use crate::{choose, chrome, fit, pick};
 use ratatui::layout::Rect;
 use std::sync::mpsc;
@@ -40,7 +40,15 @@ fn room(say: &str, lost: &str, c: &Client) -> Result<Option<(u16, u16)>, String>
         let (w, h) = fit::fit("kill", (c.w.into(), c.free.into()), (&c.most.0, &c.most.1), rows.into())?;
         Ok::<_, String>((w as u16, h as u16))
     };
-    let shows = |(w, h): (u16, u16)| choose::fits(&g, say, lost, 2, Rect::new(0, 0, w.saturating_sub(BORDER), h.saturating_sub(BORDER)));
+    let shows = |(w, h): (u16, u16)| {
+        choose::fits(
+            &g,
+            say,
+            lost,
+            2,
+            Rect::new(0, 0, w.saturating_sub(BORDER), h.saturating_sub(BORDER)),
+        )
+    };
     let (w, _) = sized(0)?;
     let Some(rows) = (1..=c.free).find(|h| shows((w, *h))) else {
         return Ok(None);
@@ -61,7 +69,12 @@ fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16), frame: 
         format!("ASK_LOST={}", a.lost),
         format!("ASK_YES={}", a.yes),
     ];
-    let title = chrome::title(&crate::theme::Theme::load().g, usize::from(w).saturating_sub(6), &a.title(), &a.fact);
+    let title = chrome::title(
+        &crate::theme::Theme::load().g,
+        usize::from(w).saturating_sub(6),
+        &a.title(),
+        &a.fact,
+    );
     let (w, h) = (w.to_string(), h.to_string());
     let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h, "-T", &title];
     args.extend(frame.split_whitespace());
@@ -73,13 +86,16 @@ fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16), frame: 
     }
 }
 
-/// The question on one status line of `w` cells: a long name is cut first, then the end.
+/// The question on one status line of `w` cells: it says the most that has room beside a name cut to
+/// [`NAME_MIN`], and with no room for the least of it the end is cut.
 fn fitted(a: &Ask, again: bool, w: usize) -> String {
     let g = crate::theme::Theme::load().g;
     let head = format!("{}{}", if again { kill::CHANGED } else { "" }, a.verb);
-    let tail = format!("? {}", a.brief());
-    let tail = tail.trim_end();
     let room = w.saturating_sub(YN.len());
+    let least = head.width() + a.name.width().min(NAME_MIN);
+    let [all, less, min] = a.briefs().map(|b| format!("? {b}"));
+    let tail = [all, less].into_iter().find(|t| least + t.width() <= room).unwrap_or(min);
+    let tail = tail.trim_end();
     let name = g.trunc(&a.name, room.saturating_sub(head.width() + tail.width()).max(NAME_MIN));
     g.trunc(&format!("{head}{name}{tail}"), room) + YN
 }

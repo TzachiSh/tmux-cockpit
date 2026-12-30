@@ -13,7 +13,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <what a yes loses> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
+const USAGE: &str =
+    "usage: cockpit-tui choose <title> <fact> <question> <lost> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
 

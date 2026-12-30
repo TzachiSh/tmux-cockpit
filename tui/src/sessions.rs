@@ -11,6 +11,7 @@ use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
 use crate::data::{State, fmt_dur, plural};
+use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::theme::{Glyphs, Theme};

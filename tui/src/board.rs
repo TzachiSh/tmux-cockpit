@@ -1670,7 +1670,7 @@ pub fn state_word(s: State) -> &'static str {
 pub const NO_STATE: &str = "no known state";
 
 /// The state word of agent `p`: [`ENDED`], [`NO_STATE`] or [`state_word`]'s.
-fn pane_word(p: &Pane) -> &'static str {
+pub(crate) fn pane_word(p: &Pane) -> &'static str {
     match p.state {
         _ if p.ended => ENDED,
         State::Unknown if p.other => NO_STATE,

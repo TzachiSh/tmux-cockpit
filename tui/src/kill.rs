@@ -11,6 +11,7 @@ use crate::theme::Theme;
 const CANNOT_TELL: &str = "It may hold other agents, cockpit cannot tell.";
 /// Before a question that is not the one the yes was to.
 pub const CHANGED: &str = "This changed meanwhile: ";
+const UNSENT: &str = "Unsent text is lost.";
 const STOPS: &str = "What runs in it stops.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,6 +26,8 @@ pub struct Ask {
     /// What else closes, in sentences.
     ends: Vec<String>,
     pub lost: String,
+    /// How many agents close, where it is more than one or a session's.
+    least: String,
     /// The row of the yes.
     pub yes: String,
     pub seen: String,
@@ -41,10 +44,17 @@ impl Ask {
         all.map(String::as_str).collect::<Vec<_>>().join("\n")
     }
 
-    /// What a status line says after the question: what closes and what is lost.
-    pub fn brief(&self) -> String {
-        let all = self.ends.iter().chain([&self.lost]).filter(|s| !s.is_empty());
-        all.map(String::as_str).collect::<Vec<_>>().join(" ")
+    /// What a status line can say after the question, the longest first: all that closes and what is lost, the
+    /// agents' count or what cannot be told and the text that is lost, and the first of these alone.
+    pub fn briefs(&self) -> [String; 3] {
+        let ends = self.ends.iter().map(|s| if s.ends_with('.') { s.clone() } else { format!("{s}.") });
+        let ends: Vec<String> = ends.collect();
+        let text = if self.lost.ends_with(UNSENT) { UNSENT } else { &self.lost };
+        let unsure = ends.iter().find(|s| *s == CANNOT_TELL).cloned();
+        let least = unsure.unwrap_or_else(|| self.least.clone());
+        let join = |all: &[&str]| all.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        let first = if least.is_empty() { text } else { &least };
+        [join(&[&ends.join(" "), &self.lost]), join(&[&least, text]), first.to_string()]
     }
 }
 
@@ -57,12 +67,16 @@ fn lost(agents: usize, running: usize) -> String {
         (_, 1) => "Its step stops. ",
         _ => "Their steps stop. ",
     };
-    format!("{step}Unsent text is lost.")
+    format!("{step}{UNSENT}")
+}
+
+fn closes(agents: usize) -> String {
+    format!("{} {}", plural(agents, "agent"), if agents == 1 { "closes" } else { "close" })
 }
 
 /// "4 agents close, ● 1 is running", `states` with a mark each and `how` with none.
 fn count(th: &Theme, agents: usize, states: &[(State, usize, [&str; 2])], how: &[(usize, &str)]) -> String {
-    let mut say = format!("{} {}", plural(agents, "agent"), if agents == 1 { "closes" } else { "close" });
+    let mut say = closes(agents);
     for (s, n, words) in states.iter().filter(|(_, n, _)| *n > 0) {
         say += &format!(", {} {n} {}", th.glyph(*s).0, words[usize::from(*n > 1)]);
     }
@@ -127,7 +141,11 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
     };
     let mut a = Ask {
         verb,
-        fact: if panes == "own" { String::new() } else { format!("{}:{win}", pick::clean(session)) },
+        fact: if panes == "own" {
+            String::new()
+        } else {
+            format!("{}:{win}", pick::clean(session))
+        },
         yes: format!("{verb}{name}"),
         seen: format!("{verb}{name} {programs:?} {found:?}"),
         name,
@@ -145,7 +163,10 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
     let running = usize::from(front && lives.is_some_and(|p| p.state == State::Running));
     match lives {
         Some(p) if agents == 1 && front => {
-            a.does = format!("{} {}", th.glyph(p.state).0, crate::board::does(p));
+            let needs = p.state == State::NeedsInput;
+            let word = if needs { "needs you" } else { crate::board::pane_word(p) };
+            let does = Some(crate::board::does(p)).filter(|d| !d.is_empty());
+            a.does = format!("{} {}", th.glyph(p.state).0, does.unwrap_or_else(|| word.into()));
         }
         _ if agents == 1 && front => a.ends.push(format!("{} runs in it.", b.front.as_deref().unwrap_or("An agent"))),
         _ if agents > 1 => a.ends.push(count(&th, agents, &[(State::Running, running, RUNNING)], &[])),
@@ -161,6 +182,9 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
         a.ends.push(CANNOT_TELL.into());
     }
     a.lost = lost(agents, running);
+    if agents > 1 {
+        a.least = closes(agents) + ".";
+    }
     if agents == 0 && (found.is_err() || !programs.is_empty()) {
         a.lost = STOPS.into();
     }
@@ -220,6 +244,9 @@ pub fn session(s: &Sess, e: &Ends, elsewhere: bool) -> Ask {
         a.ends.push(format!("{} {stay} open in another session.", plural(e.kept, "window")));
     }
     a.lost = lost(e.agents, running);
+    if e.agents > 0 {
+        a.least = closes(e.agents) + ".";
+    }
     if e.agents == 0 && e.windows > 0 {
         a.lost = STOPS.into();
     }
