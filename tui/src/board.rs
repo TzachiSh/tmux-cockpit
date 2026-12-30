@@ -128,8 +128,8 @@ impl Reads {
 /// `@` in ascii: every other ascii glyph, `<` (review sent, enter) included, is taken.
 const PANE_MARK: (&str, &str) = ("◂", "@");
 
-fn pane_mark(g: &Glyphs) -> &'static str {
-    if g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }
+fn pane_mark(th: &Theme) -> Span<'static> {
+    Span::styled(if th.g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }, Style::new().fg(th.accent))
 }
 
 fn pane_num(id: &str) -> u64 {
@@ -287,7 +287,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
             Some(c) => (confirm_help_rows(c.all.is_some()), vec![]),
             None => (
                 help_rows(v.th, list, v.go),
-                legend(v.th, list).into_iter().map(|(_, color, _)| color).collect(),
+                legend(v.th, list).into_iter().map(|(mark, _)| mark.style).collect(),
             ),
         };
         return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
@@ -492,6 +492,10 @@ fn under_line(area: Rect, says: bool) -> Rect {
 /// Says that reads fail, with the age of the rows behind it.
 const NOT_UPDATED: &str = "not updated";
 
+fn not_updated(th: &Theme) -> Span<'static> {
+    Span::styled(NOT_UPDATED, Style::new().fg(th.error))
+}
+
 /// The line over the list, only when there is something to say: [`NOT_UPDATED`] while reads fail, why the agent view cannot
 /// poll (#1738), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
 /// fit drop whole, the filter first and the age last, as only it says that a read failed.
@@ -499,19 +503,22 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
     let sep = ", ";
     let w = usize::from(area.width);
-    // (drop rank, text, colour): the lowest rank goes first
+    // (drop rank, text, style): the lowest rank goes first
     let mut parts = vec![];
-    let stale = v.stale.filter(|_| !v.never).map(|s| format!("{NOT_UPDATED} for {}", fmt_dur(s)));
+    let stale = v
+        .stale
+        .filter(|_| !v.never)
+        .map(|s| format!("{} for {}", not_updated(th).content, fmt_dur(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((3, s, th.error));
+        parts.push((3, s, not_updated(th).style));
     }
     if !v.poll_err.is_empty() {
         let why = format!("{} agent view cannot poll: {}", th.g.error, v.poll_err);
-        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), th.needs));
+        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
-        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
+        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), Style::new().fg(th.value)));
     }
     while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
@@ -520,11 +527,11 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         parts.remove(k);
     }
     let mut spans = vec![];
-    for (i, (_, t, c)) in parts.into_iter().enumerate() {
+    for (i, (_, t, style)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep, Style::new().fg(th.meta)));
         }
-        spans.push(Span::styled(t, Style::new().fg(c)));
+        spans.push(Span::styled(t, style));
     }
     f.render_widget(Line::from(spans), area);
 }
@@ -776,7 +783,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         .border_style(Style::new().fg(border_c))
         .title(Line::from(top));
     if active {
-        block = block.title(Line::from(Span::styled(format!(" {} ", pane_mark(g)), Style::new().fg(th.accent))).right_aligned());
+        block = block.title(Line::from(vec![Span::raw(" "), pane_mark(th), Span::raw(" ")]).right_aligned());
     }
     // #1330 A2, #1600: the bottom border holds nothing else, so nothing above moves for it
     if let Some(foot) = tile_foot(p, th, (cell.width as usize).saturating_sub(4)) {
@@ -1148,61 +1155,72 @@ pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(
     }
     if let Some((prefix, key)) = go {
         out.push((String::new(), String::new()));
-        out.push(head(&format!("from anywhere, after {prefix}")));
+        out.push(head(&format!("from any pane, after {prefix}")));
         out.push((format!("{key} 2 5"), "open window 5 of session 2".into()));
         out.push((format!("{key} 2"), "open session 2".into()));
     }
     out.push((String::new(), String::new()));
     out.push(head(if list { "on a row" } else { "on a tile" }));
-    out.extend(legend(th, list).into_iter().map(|(k, _, v)| (k.to_string(), v.to_string())));
+    out.extend(
+        legend(th, list)
+            .into_iter()
+            .map(|(k, v)| (k.content.trim().to_string(), v.to_string())),
+    );
     out
 }
 
-/// What each mark of a row or a tile means, the last rows of [`help_rows`], in the color that it has there.
-fn legend(th: &Theme, list: bool) -> Vec<(&'static str, ratatui::style::Color, &'static str)> {
-    let g = &th.g;
-    let state = |s: State, says: &'static str| {
-        let (mark, color) = th.glyph(s);
-        (mark, color, says)
-    };
-    let review = |r: &str, says: &'static str| {
-        let (mark, color) = th.review_mark(r);
-        (mark, color, says)
-    };
+/// What each mark of a row or a tile means, the last rows of [`help_rows`]. Each mark comes from what draws it there, with
+/// its color.
+fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
+    let mark = |(mark, color): (&'static str, _)| Span::styled(mark, Style::new().fg(color));
+    let live = Pane::default();
     let mut all = vec![
-        state(State::NeedsInput, WAITS_FOR_YOU),
-        state(State::Error, "failed"),
-        state(State::Running, "running"),
-        state(State::Done, "done"),
-        state(State::Unknown, "idle"),
+        (mark(th.glyph(State::NeedsInput)), WAITS_FOR_YOU),
+        (mark(th.glyph(State::Error)), "failed"),
+        (mark(th.glyph(State::Running)), "running"),
+        (mark(th.glyph(State::Done)), "done"),
+        (mark(th.glyph(State::Unknown)), "idle"),
         (
-            g.ended,
-            th.meta,
+            mark(sub_glyph(th, &live, SubState::EndUnknown)),
             if list { "ended. For a subagent: it may still run" } else { "ended" },
         ),
-        review("pending", "changes for you to review"),
-        review("sent", "your review waits in its box for Enter"),
-        (g.panel, th.meta, "a panel is open. ? means that it asks you something"),
+        (mark(th.review_mark("pending")), "changes for you to review"),
+        (
+            mark(th.review_mark("sent")),
+            "it has your review. If it's still in its box, press Enter",
+        ),
     ];
+    let open = Pane {
+        panel: "open".into(),
+        ..Default::default()
+    };
+    all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     if list {
+        let one = Pane {
+            subs_n: 1,
+            ..Default::default()
+        };
+        let badge = badge(&one, th, usize::MAX, &Seen::default());
+        all.extend(badge.map(|b| (b, "its subagents: how many run and failed. s shows them")));
         all.extend([
-            (g.sub, th.running, "its subagents: how many run and failed. s shows them"),
-            (if g.ascii { SUB_STOP.1 } else { SUB_STOP.0 }, th.meta, "stopped by you"),
+            (mark(sub_glyph(th, &live, SubState::Stopped)), "stopped by you"),
             (
-                if g.ascii { SUB_IDLE.1 } else { SUB_IDLE.0 },
-                th.meta,
+                mark(sub_glyph(th, &live, SubState::Idle)),
                 "a teammate that waits for its next task",
             ),
         ]);
     }
-    all.push(("5m", th.meta, "for how long, such as waiting or running"));
+    all.push((age(300, th), "for how long, such as waiting or running"));
     if list {
-        all.push((DIRTY.trim(), th.meta, "has uncommitted changes"));
+        all.push((dirty_word(th), "done, with uncommitted changes"));
     }
     all.extend([
-        (g.active, th.accent, if list { "the row you are on" } else { "the tile you are on" }),
-        (pane_mark(g), th.accent, "the pane you came from"),
-        (NOT_UPDATED, th.error, "tmux does not answer, so what you see is old"),
+        (
+            chrome::lit(th, true),
+            if list { "the row you are on" } else { "the tile you are on" },
+        ),
+        (pane_mark(th), "the pane you came from"),
+        (not_updated(th), "tmux does not answer, so what you see is old"),
     ]);
     all
 }
@@ -2742,13 +2760,22 @@ fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec
         }
     }
     if dirty {
-        add(Span::styled(DIRTY, Style::new().fg(th.meta)));
+        add(dirty_word(th));
     }
     out
 }
 
 /// A done agent's changes that are not committed.
 const DIRTY: &str = " dirty";
+
+fn dirty_word(th: &Theme) -> Span<'static> {
+    Span::styled(DIRTY, Style::new().fg(th.meta))
+}
+
+/// How long the agent has been so, at the end of its row.
+fn age(secs: u64, th: &Theme) -> Span<'static> {
+    Span::styled(fmt_age(secs), Style::new().fg(th.meta))
+}
 /// The least a row's branch keeps.
 const BRANCH_MIN: usize = 6;
 
@@ -2924,9 +2951,10 @@ fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, 
     }
     // idle has no age worth reading: the word says it (6.1)
     if let Some(s) = p.since.filter(|_| p.state != State::Unknown) {
-        end.push(Span::styled(format!(" {}", fmt_age(s)), Style::new().fg(th.meta)));
+        end.push(Span::raw(" "));
+        end.push(age(s, th));
     }
-    end.push(Span::styled(if active { pane_mark(g) } else { " " }, Style::new().fg(th.accent)));
+    end.push(if active { pane_mark(th) } else { Span::raw(" ") });
     let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     let flex = w.saturating_sub(LEAD_W + width(&end));
     // the name comes before what is special, and that before the session
@@ -5766,14 +5794,13 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
     }
 }
 
-/// tmux's prefix in words and the key that opens a window by its numbers after it, where cockpit has bound one.
+/// tmux's prefix in words and the key that opens a window by its numbers after it. scripts/cockpit-board gives the key,
+/// as `cockpit_noted_key` finds it, and none where no key has it.
 fn by_number() -> Option<(String, String)> {
-    let said = crate::data::tmux(&["display-message", "-p", "#{prefix}\u{1f}#{@cockpit_go_bound}"])?;
-    let (prefix, key) = said.trim_end_matches('\n').split_once('\u{1f}')?;
-    if prefix.is_empty() || prefix == "None" || key.is_empty() {
-        return None;
-    }
-    Some((key_words(prefix), key_words(key)))
+    let key = std::env::var("COCKPIT_GO_KEY").ok().filter(|k| !k.is_empty())?;
+    let prefix = crate::data::tmux(&["display-message", "-p", "#{prefix}"])?;
+    let prefix = prefix.trim_end_matches('\n');
+    (!prefix.is_empty() && prefix != "None").then(|| (key_words(prefix), key_words(&key)))
 }
 
 /// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.

@@ -271,6 +271,8 @@ restart_all() {
 args=()
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's tui_glyphs.
 tui_glyphs
+# The key that opens a window by its numbers, which the board's help names. None noted: no such rows.
+go_key=$(cockpit_noted_key go @cockpit_go_bound)
 while :; do
     : > "$f" || exit 0
     # The binary creates its sidecars new and refuses a stale one: a kill's
@@ -280,7 +282,7 @@ while :; do
     # session's variables (claude_unset_session, #2096). A subshell sets the variables and
     # execs the binary by its path: as env's command, a path holding = is a setting (#1808).
     (   claude_unset_session
-        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG"
+        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_GO_KEY="$go_key"
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
