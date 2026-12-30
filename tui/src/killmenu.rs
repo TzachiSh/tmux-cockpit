@@ -73,7 +73,8 @@ fn asked(a: &Ask, say: &str, id: &str, client: &str, size: (u16, u16)) -> Result
         format!("ASK_YES={} {}", a.verb, a.what),
     ];
     let (w, h) = (size.0.to_string(), size.1.to_string());
-    let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h];
+    let title = format!(" {} ", a.verb);
+    let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h, "-T", &title];
     args.extend(env.iter().flat_map(|e| ["-e", e.as_str()]));
     args.extend(["-E", POPUP]);
     match data::tmux_waits(&args)? {
