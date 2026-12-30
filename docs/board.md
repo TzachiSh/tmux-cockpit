@@ -60,22 +60,22 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│▎ 1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
-│  2 ●  1 api · tests          Bash: cargo test --workspace                                  1m03s │
-│  3 ●  3 api · migrate        Edit src/db/migrate.rs                                          22s │
-│  4 ✓◆ 4 api · auth           Pushed PR #231, waiting on review                               12m │
+│▎ 1 ▲◆ 0 api · server         Ask  Do you want to run npm test?                             4m12s │
+│  2 ●  1 api · tests          Run  cargo test --workspace                                   1m03s │
+│  3 ●  3 api · migrate        Edit  migrate.rs                                                22s │
+│  4 ✓◆ 4 api · auth           Said  Pushed PR #231, waiting on review                         12m │
 │  ▾ infra ───────────────────────────────────────────────────────────────────────────── ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
-│  6 ●  1 infra · dns          Bash: dig +short api.internal                                    9s │
+│  5 ✕  0 infra · terraform    Failed  terraform plan: state lock held                       6m02s │
+│  6 ●  1 infra · dns          Run  dig +short api.internal                                     9s │
 │  7 ○  2 infra · k8s          idle                                                                │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  8 ▲  2 web · docs           plan ready: approve?                                            38s │
-│  9 ●  0 web · ui             Bash: pnpm test Board                                         3m40s◂│
-│    ✓◆ 1 web · checkout       Opened PR #88: card form a11y                                   25m │
+│  8 ▲  2 web · docs           Ask  plan ready: approve?                                       38s │
+│  9 ●  0 web · ui             Run  pnpm test Board                                          3m40s◂│
+│    ✓◆ 1 web · checkout       Said  Opened PR #88: card form a11y                             25m │
 │    ○  5 web · a11y           idle                                                                │
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│    ●  0 ml · train           Bash: python train.py --epochs 40                               41m │
-│    ✓  1 ml · eval            Wrote eval/test_report.md                                     2h05m │
+│    ●  0 ml · train           Run  python train.py --epochs 40                                41m │
+│    ✓  1 ml · eval            Said  Wrote eval/test_report.md                               2h05m │
 │                                                                                                  │
 │  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -103,7 +103,15 @@ only `stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
-age. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
+age. What it does stands as its kind and then the text itself (`data::words`, #3281), such as `Run  cargo test`. The
+kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill`, `Helper`, `Plan` or `Failed`, and
+`Tool` for the rest. A shell command shows its description as Claude wrote it, and without one the command, less the `cd`
+and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
+`failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
+`in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`.
+With two open calls of the same tool the hooks don't tell which one waits, so it says `a permission`. A `✕` shows
+`Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
+the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
@@ -135,12 +143,12 @@ folding never hides an agent waiting on you:
 
 ```
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
+│  1 ▲◆ 0 api · server         Ask  Do you want to run npm test?                             4m12s │
 │  …                                                                                               │
 │▎ ▸ infra ────────────────────────────────────────────────────────────────── 2 folded · ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
+│  5 ✕  0 infra · terraform    Failed  terraform plan: state lock held                       6m02s │
 │  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
-│  6 ▲  2 web · docs           plan ready: approve?                                            38s │
+│  6 ▲  2 web · docs           Ask  plan ready: approve?                                       38s │
 │  ▸ ml ──────────────────────────────────────────────────────────────────────── 2 folded · ●1 ✓1  │
 ```
 
@@ -178,12 +186,12 @@ the field is open, and its fold is kept for after. The matches are renumbered
 │  Find: test▏                                                                                     │
 │                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 api · server  Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
-│▎ 2 ●  1 api · tests   Bash: cargo test --workspace                 +42 -7 ⑂feat/rate-limit 1m03s │
+│  1 ▲◆ 0 api · server  Ask  Do you want to run npm test?            +42 -7 ⑂feat/rate-limit 4m12s │
+│▎ 2 ●  1 api · tests   Run  cargo test --workspace                  +42 -7 ⑂feat/rate-limit 1m03s │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 web · ui       Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
+│  3 ●  0 web · ui       Run  pnpm test Board                          +120 -33 ?2 new ⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 ml · eval        Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│  4 ✓  1 ml · eval        Said  Wrote eval/test_report.md                    +15 -4 ⑂exp-40 2h05m │
 │                                                                                                  │
 │  Enter keep  ↑↓ move  F1 keys  esc clear                                                 2 of 4  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -281,14 +289,14 @@ nothing and says `no room for its subagent tree` for 2 seconds:
 
 ```
 │  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
-│▎ 1 ▲  0 api · server       Do you want to run npm test?                            no repo 4m12s │
-│  2 ●  1 api · tests    Bash: cargo test --workspace                     ✦2·1✕ +42 -7 ⑂main 1m03s │
+│▎ 1 ▲  0 api · server       Ask  Do you want to run npm test?                       no repo 4m12s │
+│  2 ●  1 api · tests    Run  cargo test --workspace                      ✦2·1✕ +42 -7 ⑂main 1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
 │     ├ ✓ Explore         map callers                                                     9k 1m35s │
 │     ├ ✕ general-purpose fix lint in tui/src                                            842 1m08s │
 │     └ ● Plan            draft the migration plan                                      3.1k   45s │
-│  3 ●  3 api · migrate     Edit src/db/migrate.rs                                ✦1 no repo 1m03s │
+│  3 ●  3 api · migrate     Edit  migrate.rs                                      ✦1 no repo 1m03s │
 ```
 
 A tree line is `├` (`|-` in ascii), the subagent's state glyph, its type, its
@@ -339,13 +347,13 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 │  6 agents, 2 needs you, 1 error                                                                  │
 │                                                                                                  │
 │  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │
-│▎ 1 ▲◆ 0 server Do you want to … 4m12s  │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
-│  2 ●  1 tests  Bash: ca…rkspace 1m03s◂ │ asked  add a token-bucket rate limiter to the router    │
-│  3 ●  3 migra… Edit src…rate.rs   22s  │ said   I added the token-bucket limiter and wired it i… │
+│▎ 1 ▲◆ 0 server Ask  Do you wan… 4m12s  │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
+│  2 ●  1 tests  Run  cargo test… 1m03s◂ │ asked  add a token-bucket rate limiter to the router    │
+│  3 ●  3 migra… Edit  migrate.rs   22s  │ said   I added the token-bucket limiter and wired it i… │
 │  ▾ infra ──────────────────────── ✕1   │ needs  Do you want to run npm test?                     │
-│  4 ✕  0 terra… terraform plan:… 6m02s  │                                                         │
+│  4 ✕  0 terra… Failed  terrafo… 6m02s  │                                                         │
 │  ▾ web ─────────────────────── ▲1 ◌1   │ ── live · 13 lines ──────────────────────────────────── │
-│  5 ▲  2 docs   plan ready: app…   38s  │ ⏺ I added the token-bucket limiter and wired it into t› │
+│  5 ▲  2 docs   Ask  plan ready…   38s  │ ⏺ I added the token-bucket limiter and wired it into t› │
 │  6 ◌  0 ui     ended                   │                                                         │
 │                                        │ ⏺ Bash(npm test -- --runInBand)                         │
 │                                        │                                                         │
@@ -375,7 +383,7 @@ ended agent, and the age, which an idle agent does not have. Then five rows:
   sent`. The path is cut in its middle and goes first. No pane id: the info
   screen's first row and the log keep it (#1409).
 - `asked`, the newest human prompt; `said`, the agent's last text; `doing`, its
-  tool. On a `▲` the third row is `needs` and the question, in the needs role.
+  last step in the row's words. On a `▲` the third row is `needs` and the question, in the needs role.
   On a `✕` it is `error` and the error, and on an ended agent `doing ended`. Nothing to
   show reads `—`.
 - a blank row, then the rule `── live · N lines ──`.
@@ -444,7 +452,7 @@ area, not the terminal's.
  5 agents, 1 needs you
 
 ┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
-│permission: Bash(sudo openvpn --config               4m12s│┃Bash: shellcheck on cockpit.tmux and tests/run.sh      32s┃
+│permission: Bash(sudo openvpn --config               4m12s│┃Runs shellcheck on cockpit.tmux and tests/run.sh       32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log)  │┃While the suite and rig run: shellcheck on the two script…┃
 │Bash command                                              │┃$ make check                                              ┃
 │sudo openvpn --config /etc/openvpn/work.conf --daemon     │┃1001 assertions, 0 failures                               ┃

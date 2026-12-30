@@ -123,7 +123,7 @@ Field for field:
 id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
+subs_n, subs, ended, job, agent_name, doing_to, model, ctx: Option<u64>,
 role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>,
 other: bool
 ```
@@ -271,7 +271,7 @@ reading, and the log says so once. The weekly window is `ahead` when its
 used share is 15 points or more over the share of the week gone since its reset, both as of
 the reading, and never in the first 24 hours after it: claude-swap's rule
 (`src/claude_swap/pace.py`). The border draws a window
-at its line in the error colour and writes `ahead` after an ahead weekly window,
+at its line in the warning colour and writes `ahead` after an ahead weekly window,
 ` 7d 34% 3d ahead `. The board draws no time for it.
 The toolbar under Claude Code's text box says when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
@@ -317,9 +317,9 @@ Neither returns an empty string for a failure. A `None` from `preview` renders
 as one line, `capture failed`, never a blank tile: an empty preview and a dead
 pane are different facts and a blank tile tells you which one it is.
 
-**The transcript reader:** `data::transcript` (`file`, `doing`, `tail`) is a library
+**The transcript reader:** `data::transcript` (`file`, `doing`) is a library
 module the board and the info screen read in-process. There is no `transcript`
-subcommand and no shell shim. It is byte-identical to the jq reader it replaced,
+subcommand and no shell shim. It reads the rows as the jq reader it replaced did,
 with two changes: a row whose `message` is not an object is
 skipped where jq failed the whole read, and
 `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` prompts are dropped like the

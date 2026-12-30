@@ -221,7 +221,7 @@ impl Theme {
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
             State::NeedsInput => (self.g.needs, self.needs),
-            State::Error => (self.g.error, self.error),
+            State::Error => (self.g.error, self.needs),
             State::Running => (self.g.running, self.running),
             State::Done => (self.g.done, self.done),
             State::Unknown => (self.g.idle, self.meta),
@@ -514,8 +514,7 @@ impl Glyphs {
         format!("{}{}", self.ellipsis, tail(s, w - e))
     }
 
-    /// Middle truncation for the tool line: `Bash: shellcheck on cockpit.tmux
-    /// and tests/run.sh` loses its meaning from either end alone.
+    /// Middle truncation for a name or a branch, whose start and end both tell it from the others.
     pub fn trunc_middle(&self, s: &str, w: usize) -> String {
         let s = collapse_ws(s);
         if s.width() <= w {
