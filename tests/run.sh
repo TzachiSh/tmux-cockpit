@@ -5845,7 +5845,8 @@ printf 'set -g @cockpit_warn_5h 20\nset -g @cockpit_panel_mode tablet\nrun-shell
 # no real claude is asked about its mods
 mkdir "$SSD/bin"; printf '#!/bin/sh\nexit 1\n' > "$SSD/bin/claude"; chmod +x "$SSD/bin/claude"
 ss_start() {
-    HOME="$SSD" XDG_STATE_HOME="$SSD/state" PATH="$SSD/bin:$PATH" COCKPIT_NO_AUTOSTART=1 \
+    # with no colour the lit button has a mark, which a plain capture shows
+    NO_COLOR=1 HOME="$SSD" XDG_STATE_HOME="$SSD/state" PATH="$SSD/bin:$PATH" COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$SST" -f "$SSD/conf" -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
     until_out '?*' sst show -gqv @cockpit_menu_bound
 }

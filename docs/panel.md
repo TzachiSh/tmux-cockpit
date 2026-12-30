@@ -56,6 +56,19 @@ file and the answer to a private temp file for the paste.
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
     before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
+- **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
+  click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
+  at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
+  `Enter` does the lit one. The wheel over the lines scrolls them, as do `PgUp` and `PgDn` while a word of the row is lit.
+  - The first box, "Ask more", "Change it", Claude's questions and a result have the row.
+  - The lines are the text a call would send, wrapped, with its secrets hidden. Empty lines and Claude Code's own input
+    box are left out. A pane with no text has no row.
+  - A click on a word leaves the keys in the text box, or on the button or the answer that was lit.
+  - The box and the buttons keep their place in a low window. The rows to start from give theirs to the open lines, and
+    where not even the row fits it is left out.
+  - In tablet mode no button loses its box to the lines. Where both do not fit, the lines open on a screen of their own,
+    with one box under them that goes back. So do `Enter` and `Esc`, and a letter or a paste goes on in the text box.
+    Nothing there sends or pays. Where the row has no room, a small "last lines" at the bottom opens them.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
@@ -91,10 +104,11 @@ file and the answer to a private temp file for the paste.
   buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
-  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
-  the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
-  line under them, with 8 rows left for a longer text. With less, a button is one filled
-  row. The line under the row
+  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
+  lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
+  `▸`, and the others are in brackets. In
+  [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
+  line under them, with 8 rows left for a longer text. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
   Enter there, and "Send now" does, [at once](#before-a-text-goes-to-the-pane) in most cases. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
@@ -647,9 +661,9 @@ tree-sitter were turned down for the binary's size.
 - **Languages.** Shell (`sh` `bash` `zsh` `console` and kin), JSON, Rust,
   Python, JS/TS. Any other tag, or none, is plain, except a bare fence whose
   lines all start with `$ `, which is read as shell.
-- **Colours.** Existing roles only, no new `@thm_*` option: keyword `accent`,
-  string `done`, number `running`, comment and the fence line `meta`.
-  Everything else keeps the view's `value`.
+- **Colours.** The five `@thm_code_*` options, which the viewer reads too: text, keyword,
+  string, number and comment ([status-bar.md, "Colours"](status-bar.md#colours)). The fence
+  line is `meta`. What is outside a fence keeps the view's `value`.
 - **NO_COLOR and ascii.** Every role is `Reset`, so the block draws exactly as
   plain text, with no modifier standing in. The lexer prints no glyphs, so the
   ascii tier draws the same characters.
@@ -1234,7 +1248,7 @@ At 40x12 (a phone in portrait), Steps:
       $ git pull
  ▎2 Build again
       $ cargo build --release
- ▸ Put in pane      Send now
+   Put in pane      Send now
    Change it        More ▾
  Puts the text in Claude's box and
  comes back here. You press Enter there
@@ -1363,7 +1377,7 @@ Send 2 lines to bash? It runs each line
 at once.
 
 ╭───────────────╮   ╭─────────────────╮
-│ ▸ No, go back │   │  Yes, run them  │
+│   No, go back │   │  Yes, run them  │
 ╰───────────────╯   ╰─────────────────╯
 
 Nothing is sent.
