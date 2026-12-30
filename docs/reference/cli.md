@@ -117,8 +117,8 @@ from and the client that pressed the key in `COCKPIT_BRANCH_PANE` and
 | `alt-Enter` | `git switch -c <name>` from the filter text, after `git check-ref-format --branch` accepts it |
 | `esc` `^C` | cancels, prints nothing, exit 1 |
 
-Rows are local branches by most recent commit, then remote-only branches. `●` marks
-the current branch. `⑂` marks a branch checked out in another worktree: git refuses
+Rows are local branches by most recent commit, then remote-only branches. `(here)`
+stands beside the current branch. `⑂` marks a branch checked out in another worktree: git refuses
 to switch to it, so `Enter` selects the pane working in that tree, or opens a window there
 beside the pane the popup came from, and never `cd`s a pane. With no list of the panes, as tmux
 cut it at each of three reads or failed the call, `Enter` writes nothing and shows

@@ -3971,10 +3971,7 @@ impl App {
                 "Take all out",
                 "Asks first, then empties the basket. The files themselves stay.".into(),
             ),
-            Do::Cancel => (
-                "Cancel",
-                "Stops the call, which may be paid already. With keys: Tab and then Enter, or Esc.".into(),
-            ),
+            Do::Cancel => ("Cancel", "Stops the call, which may be paid already. With keys: esc.".into()),
             Do::Retry => {
                 let qa = self.run.as_ref().is_some_and(|r| r.flow.is_qa());
                 (
@@ -4189,11 +4186,14 @@ impl App {
         self.on_lit().map(|b| b.act)
     }
 
-    /// What Enter does now, for the key line: the lit button's name. The title says what is written, and
+    /// What Enter does now, for the key line: the lit button's name, or that it answers. The title says what is written, and
     /// a phone has room for the help key then.
     pub fn enter_does(&self) -> String {
         if let Some(word) = self.last.lit_word() {
             return word.to_lowercase();
+        }
+        if matches!(self.view, View::Question { .. }) {
+            return "answer".into();
         }
         let name = self.on_lit().map_or("", |b| if b.act == Do::Write { "write" } else { b.name });
         let mut rest = name.chars();

@@ -905,8 +905,8 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.count = true;
             b.footer = pills(&[
-                ("Enter", "answer"),
-                (&digits(rows.len()), "answer"),
+                ("Enter", &does),
+                (&digits(rows.len()), "pick"),
                 (g.key_updown, "move"),
                 help,
                 ("esc", "back"),
@@ -2101,7 +2101,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let cut_off = b.count && room > 0 && (top > 0 || last < total);
     if last_n > 0 && !b.footer.is_empty() {
-        b.footer.insert(1, ("^O".into(), "last lines".into()));
+        // after Enter and the numbers, so a short line drops it before them
+        let numbers = b.footer.get(1).is_some_and(|(k, _)| k.starts_with(|c: char| c.is_ascii_digit()));
+        b.footer.insert(1 + usize::from(numbers), ("^O".into(), "last lines".into()));
     }
     let shell = crate::chrome::Shell {
         title: heading,
