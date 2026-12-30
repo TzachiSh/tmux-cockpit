@@ -228,6 +228,13 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize) -> Row {
     }
 }
 
+impl Row {
+    /// The rows the buttons take with room for all, whichever of them is lit. None when they are no boxes at this width.
+    pub fn rows(&self) -> Option<usize> {
+        self.listed.as_ref().or(self.boxes.as_ref()).map(|b| b.rows)
+    }
+}
+
 /// The buttons `all`, measured as `m`, then what the lit one does, in a window with `room` rows for them and
 /// for a text of `text` rows. Returns the rows and where each button is.
 ///
