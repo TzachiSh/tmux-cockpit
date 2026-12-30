@@ -124,7 +124,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
-| `@cockpit_pool` | unset | **Switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
+| `@cockpit_pool` | unset | **Accounts to use.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
 | `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
 | `@cockpit_warn_7d` | `3` | **Warn at, week.** The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
 
