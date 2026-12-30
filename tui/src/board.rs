@@ -3027,11 +3027,14 @@ fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
 }
 
 /// The line at an edge of the list, for the rows `gone` that lie beyond it: `↓ 1 waiting for you · 2 more · ✓ 4 done`. Who
-/// waits comes first, so no cut takes it. `rest` are the agents under the done line, which are named when that line is beyond too.
+/// waits comes first, so no cut takes it. The done ones are named when their line is beyond too: those of `gone`, or
+/// `rest`, all of them, while they are hidden.
 fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: &Theme) -> Line<'static> {
     let line = gone.iter().any(|r| matches!(r, Row::Part(Part::Done)));
     let agents = gone.iter().filter_map(|r| if let Row::Agent(i) = r { Some(&ps[*i]) } else { None });
-    let (wait, more): (Vec<&Pane>, Vec<&Pane>) = agents.filter(|p| !line || p.part != Part::Done).partition(|p| needs(p));
+    let (its, others): (Vec<&Pane>, Vec<&Pane>) = agents.partition(|p| line && p.part == Part::Done);
+    let (wait, more): (Vec<&Pane>, Vec<&Pane>) = others.into_iter().partition(|p| needs(p));
+    let rest = if rest.is_empty() { its.as_slice() } else { rest };
     let mut spans = vec![Span::styled(format!(" {arrow} "), Style::new().fg(th.meta))];
     if !wait.is_empty() {
         spans.push(Span::styled(format!("{} waiting for you", wait.len()), Style::new().fg(th.needs)));
@@ -3045,7 +3048,7 @@ fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: 
         sep(&mut spans);
         spans.push(Span::styled(format!("{} more", more.len()), Style::new().fg(th.meta)));
     }
-    if line {
+    if !rest.is_empty() && line {
         sep(&mut spans);
         let used: usize = spans.iter().map(Span::width).sum();
         spans.extend(rest_words(rest, w.saturating_sub(used), th));
@@ -3140,7 +3143,13 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         let edge = |on| Constraint::Length(u16::from(on));
         let [above, list, below] = Layout::vertical([edge(more_up), Constraint::Min(0), edge(more_down)]).areas(inner);
         f.render_widget(Paragraph::new(lines), list);
-        let rest: Vec<&Pane> = kept.iter().map(|&i| &v.panes[i]).filter(|p| p.part == Part::Done).collect();
+        // those that show have rows of their own to count
+        let hidden = !(nav.open() || nav.filtering());
+        let rest: Vec<&Pane> = kept
+            .iter()
+            .map(|&i| &v.panes[i])
+            .filter(|p| hidden && p.part == Part::Done)
+            .collect();
         let (up, down) = if th.g.ascii { ("^", "v") } else { ("↑", "↓") };
         for (on, at, arrow, gone, hit) in [
             (more_up, above, up, &rows[..top], ABOVE),
