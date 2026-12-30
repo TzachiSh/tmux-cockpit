@@ -123,7 +123,8 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_code_comment` | `#6e738d` | `#9ca0b0` | a comment |
 
 The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
-takes its colours from the same sets, but may give a word another one of them. Some stand out less from the background than cockpit's other text does.
+takes its colours from the same sets, but may give a word another one of them. Some stand out less from
+the background than cockpit's other text does.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
