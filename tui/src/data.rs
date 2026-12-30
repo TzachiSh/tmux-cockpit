@@ -5494,7 +5494,7 @@ pub fn trunc(s: &str, n: usize) -> String {
     c[..n - 1].iter().collect::<String>() + "…"
 }
 
-/// Paths truncate left: `…/tmux-cockpit/review/14-…`.
+/// Paths truncate left: `…_.default-14-3048642062`.
 pub fn trunc_left(s: &str, n: usize) -> String {
     let c: Vec<char> = s.chars().collect();
     if c.len() <= n {

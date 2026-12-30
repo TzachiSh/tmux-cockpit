@@ -511,7 +511,9 @@ delta_mode() {                # <pane>
     # a repo git refuses (safe.directory) or cannot read, or a failed read, cannot tell: 2, which
     # keeps the mark (#1286, #2572).
     root=$(git_root "$dir") || return "$?"
-    sess=$(session_dir "$pane" "$root")
+    # no name for its folder: the base it chose is not known, so it cannot tell (#3357)
+    review_name "$pane" "$root" || { printf 'cockpit: %s\n' "$REPLY" >&2; return 2; }
+    sess=$REPLY
     mode=$(cat -- "$sess/comments.md.base" 2>/dev/null)
     export COCKPIT_REVIEW_BASE=${mode:-auto}
     local out

@@ -48,7 +48,7 @@ mod input;
 mod plan;
 pub(crate) mod plugin;
 pub(crate) mod plugins;
-mod review;
+pub(crate) mod review;
 mod session;
 mod statusline;
 pub mod subs;

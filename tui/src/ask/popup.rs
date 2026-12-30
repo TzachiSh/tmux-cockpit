@@ -14,6 +14,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
 
@@ -42,6 +43,8 @@ struct Laid {
     inner: Rect,
     /// the questions' names, each a tab. None for one question.
     tabs: Vec<Line<'static>>,
+    /// where each name stands in `inner`
+    names: Vec<Rect>,
     /// the question's head and its options, or its risks. The first column of each is the margin.
     lines: Vec<Line<'static>>,
     options: Vec<Opt>,
@@ -185,6 +188,10 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("↑ ↓ j k", "move, and scroll a long option"),
         kv("← → ⇥ ⇧⇥", "change question"),
         kv("i", "the risks of the answers"),
+        kv(
+            "click",
+            "move to an answer or show a question; a second click on the answer opens the pane",
+        ),
         kv("esc q", "back"),
         kv("? F1", "this help"),
     ]
@@ -230,21 +237,53 @@ impl Popup {
         if small || matches!(code, KeyCode::Esc | KeyCode::Char('q')) {
             return Step::Close;
         }
-        let s = self.step;
         match code {
             KeyCode::Enter => return Step::Jump,
             KeyCode::Char('?') | KeyCode::F(1) => self.help = Some(0),
             KeyCode::Char('i') => self.risks = Some(0),
-            KeyCode::Left | KeyCode::BackTab => self.step = s.saturating_sub(1),
-            KeyCode::Right | KeyCode::Tab => self.step = (s + 1).min(self.ask.questions.len().saturating_sub(1)),
+            KeyCode::Left | KeyCode::BackTab => self.go(self.step.saturating_sub(1)),
+            KeyCode::Right | KeyCode::Tab => self.go((self.step + 1).min(self.ask.questions.len().saturating_sub(1))),
             KeyCode::Up | KeyCode::Char('k') => self.mv(th, area, true),
             KeyCode::Down | KeyCode::Char('j') => self.mv(th, area, false),
             _ => {}
         }
-        if s != self.step {
+        Step::Stay
+    }
+
+    /// Shows question `step`.
+    fn go(&mut self, step: usize) {
+        if std::mem::replace(&mut self.step, step) != step {
             self.risks = self.risks.map(|_| 0);
         }
-        Step::Stay
+    }
+
+    /// A tap on row `i` over `area`, the tabs counted before the answers, as [`Popup::render`] adds them. One on a tab
+    /// shows its question. One on an answer moves the cursor there, and on the answer that has it does what Enter does: true.
+    pub fn tap(&mut self, th: &Theme, i: usize, area: Rect) -> bool {
+        let b = self.lay(th, area);
+        let Some(option) = i.checked_sub(b.names.len()) else {
+            self.go(i);
+            return false;
+        };
+        if option == self.cur[self.step] {
+            return true;
+        }
+        if option < b.options.len() {
+            self.light(th, area, option, b.top);
+        }
+        false
+    }
+
+    /// Moves the cursor to option `next`, and the first line on screen from `top` as far as brings it into view.
+    fn light(&mut self, th: &Theme, area: Rect, next: usize, top: usize) {
+        let s = self.step;
+        self.top[s] = top;
+        self.cur[s] = next;
+        // the option as it draws with the cursor on it: only then does its preview
+        // show, and the one left behind folds, which can leave top past the last one
+        // the lines allow, so the move starts from the top that lay draws (#2665)
+        let moved = self.lay(th, area);
+        self.top[s] = shown(moved.top, &moved.options[next].at, moved.rows);
     }
 
     /// ↑ (`up`) or ↓ over `area`. On a question: a line within the cursor's option while it runs
@@ -258,41 +297,33 @@ impl Popup {
             self.risks = Some(if up { t.saturating_sub(1) } else { t + 1 });
             return;
         }
-        let t = {
-            let c = self.cur[s];
-            // with no options the head is all there is to read
-            let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or(0..b.lines.len());
-            if up && at.start < t {
-                t - 1
-            } else if !up && at.end > t + b.rows {
-                t + 1
-            } else if up && c == 0 {
-                t.saturating_sub(1)
-            } else {
-                let next = if up { c - 1 } else { c + 1 };
-                if next < b.options.len() {
-                    self.top[s] = t;
-                    self.cur[s] = next;
-                    // the option as it draws with the cursor on it: only then does its preview
-                    // show, and the one left behind folds, which can leave t past the last top
-                    // the lines allow, so the move starts from the top that lay draws (#2665)
-                    let moved = self.lay(th, area);
-                    shown(moved.top, &moved.options[next].at, moved.rows)
-                } else {
-                    t
-                }
+        let c = self.cur[s];
+        // with no options the head is all there is to read
+        let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or(0..b.lines.len());
+        self.top[s] = if up && at.start < t {
+            t - 1
+        } else if !up && at.end > t + b.rows {
+            t + 1
+        } else if up && c == 0 {
+            t.saturating_sub(1)
+        } else {
+            let next = if up { c - 1 } else { c + 1 };
+            if next < b.options.len() {
+                return self.light(th, area, next, t);
             }
+            t
         };
-        self.top[s] = t;
     }
 
-    /// The questions' names, the one on screen lit. They wrap between names at `w`, and one wider than `w` is cut.
-    fn tabs(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
+    /// The questions' names, the one on screen lit, and where each stands in `inner`. They wrap between names at its
+    /// width, and one wider than that is cut.
+    fn tabs(&self, th: &Theme, inner: Rect) -> (Vec<Line<'static>>, Vec<Rect>) {
         if self.ask.questions.len() < 2 {
-            return vec![];
+            return (vec![], vec![]);
         }
         const APART: usize = 3;
-        let (mut out, mut spans, mut used) = (vec![], vec![], 0);
+        let w = usize::from(inner.width);
+        let (mut out, mut spans, mut used, mut names) = (vec![], vec![], 0, vec![]);
         for (i, q) in self.ask.questions.iter().enumerate() {
             let name = th.g.trunc(&clean(&q.header), w);
             if !spans.is_empty() && used + APART + name.width() > w {
@@ -303,6 +334,8 @@ impl Popup {
                 spans.push(Span::raw(" ".repeat(APART)));
                 used += APART;
             }
+            let at = Rect::new(inner.x + used as u16, inner.y + out.len() as u16, name.width() as u16, 1);
+            names.push(at.intersection(inner));
             used += name.width();
             let st = if i == self.step {
                 chrome::name(th, true)
@@ -312,7 +345,7 @@ impl Popup {
             spans.push(Span::styled(name, st));
         }
         out.push(Line::from(spans));
-        out
+        (out, names)
     }
 
     /// The question on screen, through the one question view, and the lines each option takes,
@@ -420,7 +453,7 @@ impl Popup {
     fn lay(&self, th: &Theme, area: Rect) -> Laid {
         let inner = chrome::room(area).body;
         let w = inner.width as usize;
-        let tabs = self.tabs(th, w);
+        let (tabs, names) = self.tabs(th, inner);
         // the tabs, then a blank row
         let rows = usize::from(inner.height).saturating_sub(if tabs.is_empty() { 0 } else { tabs.len() + 1 });
         let (stored, (lines, options)) = match self.risks {
@@ -461,6 +494,7 @@ impl Popup {
         Laid {
             inner,
             tabs,
+            names,
             lines,
             options,
             below,
@@ -511,7 +545,7 @@ impl Popup {
                 String::new()
             },
         };
-        let drawn = shell.draw(f, area, th);
+        let mut drawn = shell.draw(f, area, th);
         let n = b.tabs.len() as u16;
         let [tabs, _, rest] = Layout::vertical([Constraint::Length(n), Constraint::Length(n.min(1)), Constraint::Min(0)]).areas(b.inner);
         f.render_widget(Paragraph::new(b.tabs), tabs);
@@ -528,8 +562,22 @@ impl Popup {
             .filter(|o| (o.at.start + 1..o.at.end).contains(&b.top) && o.head < b.rows);
         let held = held.map_or(0..0, |o| o.at.start..o.at.start + o.head);
         let from = b.top + held.len();
-        let mut lines = b.lines[held].to_vec();
-        lines.extend(b.lines.iter().take(b.top + b.rows).skip(from).cloned());
+        let on: Vec<usize> = held.chain(from..last).collect();
+        for (i, at) in b.names.iter().enumerate() {
+            drawn.add(*at, chrome::Hit::Row(i));
+        }
+        let mut rows = DefaultHasher::new();
+        self.step.hash(&mut rows);
+        for (at, line) in rest.rows().zip(&on) {
+            let option = b.options.iter().position(|o| o.at.contains(line));
+            option.hash(&mut rows);
+            if let Some(i) = option {
+                drawn.add(at, chrome::Hit::Row(b.names.len() + i));
+            }
+        }
+        // a tap that opens or folds a preview moves the answers, and the second half of a double tap is not for those
+        drawn.list = Some(rows.finish());
+        let mut lines: Vec<Line> = on.iter().map(|&i| b.lines[i].clone()).collect();
         lines.resize(b.rows, Line::default());
         lines.extend(b.below);
         f.render_widget(Paragraph::new(lines), rest);

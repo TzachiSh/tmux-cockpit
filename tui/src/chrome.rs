@@ -83,7 +83,8 @@ pub enum Hit {
 #[derive(Default)]
 pub struct Drawn {
     parts: Vec<(Rect, Hit)>,
-    /// which rows its list has, those out of sight too, as a hash of their keys, or on the board where they are. None for a frame with no list.
+    /// which rows its list has, those out of sight too, as a hash of their keys, or on the board and in the
+    /// question window where they are. None for a frame with no list.
     pub list: Option<u64>,
 }
 
