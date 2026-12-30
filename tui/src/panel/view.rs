@@ -2144,8 +2144,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let act_y = inner.y + lines.len() as u16;
     lines.append(&mut acts);
     let (pads, pad_hits) = btn;
+    // the keys to tap take the empty row over the key line, so that it is over them
+    let down = u16::from(!pads.is_empty() && spare > 0);
     let low = Rect {
-        y: inner.y + inner.height.saturating_sub(pads.len() as u16),
+        y: inner.y + inner.height.saturating_sub(pads.len() as u16) + down,
         height: (pads.len() as u16).min(inner.height),
         ..inner
     };
