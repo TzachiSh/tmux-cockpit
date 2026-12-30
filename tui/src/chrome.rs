@@ -3,6 +3,7 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
+use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
@@ -303,9 +304,9 @@ pub fn popup() -> Option<String> {
 pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
     let name = g.trunc_middle(&crate::pick::clean(name), w);
     let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
-    let mut t = format!(" #{{@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
+    let mut t = format!(" #{{E:@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
-        t += &format!("{FACT_GAP}#{{@cockpit_popup_fact}}{}", fact.replace('#', "##"));
+        t += &format!("{FACT_GAP}#{{E:@cockpit_popup_fact}}{}", fact.replace('#', "##"));
     }
     t + " "
 }
@@ -744,6 +745,18 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
+/// `text` in lines of whole sentences, as many in one as `w` has room for.
+fn sentences(text: &str, w: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in text.split_inclusive(". ").map(str::trim_end) {
+        match out.last_mut().filter(|l| l.width() + 1 + s.width() <= w) {
+            Some(l) => *l += &format!(" {s}"),
+            None => out.push(s.into()),
+        }
+    }
+    out
+}
+
 /// The question's lines in `body`, no wider than text that reads well, each with its part: 0 the question, 1 what a
 /// yes to it loses, 2 what `say` has after its first new line.
 fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> {
@@ -752,8 +765,38 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
     for (part, text) in [first, lost, rest].into_iter().enumerate() {
         let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
         for l in text.split('\n').filter(|l| !l.is_empty()) {
-            out.extend(wrap(l, usize::from(body.width.min(86))).into_iter().map(|l| (part, l)));
+            let w = usize::from(body.width.min(86));
+            // what one agent does stands after its mark, and is cut to one row
+            if part == 0 && marks(g).iter().any(|m| l.split(' ').next() == Some(m)) {
+                out.push((part, g.trunc(l, w)));
+            } else if part == 1 {
+                out.extend(sentences(l, w).iter().flat_map(|l| wrap(l, w)).map(|l| (part, l)));
+            } else {
+                out.extend(wrap(l, w).into_iter().map(|l| (part, l)));
+            }
         }
+    }
+    out
+}
+
+/// The marks of an agent's state.
+fn marks(g: &Glyphs) -> [&'static str; 5] {
+    [g.needs, g.error, g.running, g.done, g.idle]
+}
+
+/// `l` in `style`, a state's mark in it in the state's own colour.
+fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    for (i, word) in l.split(' ').enumerate() {
+        if i > 0 {
+            out.push(Span::styled(" ", style));
+        }
+        let state = marks(&th.g).iter().position(|m| *m == word);
+        let c = state.map(|i| {
+            th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i])
+                .1
+        });
+        out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }
     out
 }
@@ -793,7 +836,11 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|(part, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), [text, Style::new().fg(th.error), dim][part]))
+        .map(|(part, l)| {
+            let mut row = vec![Span::raw(" ".repeat(margin))];
+            row.extend(marked(th, &l, [text, Style::new().fg(th.error), dim][part]));
+            Line::from(row)
+        })
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
