@@ -354,7 +354,10 @@ mod tests {
                 ("SendMessage", json!({"to": "Cart", "message": format!("use {key}")})),
                 (
                     "AskUserQuestion",
-                    json!({"questions": [{"question": format!("Is {key} right?"), "options": [{"label": format!("Not {key}")}, {"label": "Yes"}]}]}),
+                    json!({"questions": [{"question": format!("Is {key} right?"), "header": "Key", "options": [
+                        {"label": format!("Not {key}"), "description": ""},
+                        {"label": "Yes", "description": ""},
+                    ]}]}),
                 ),
             ] {
                 let said = json!({"type": "text", "text": format!("I use {key}")});
@@ -366,7 +369,9 @@ mod tests {
                 std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
                 let fa = super::super::read_facts(f.to_str().unwrap());
                 let info = super::super::transcript::doing(&f).unwrap();
-                let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
+                let asked = fa.question.map(|q| format!("{} | {}", q.text, q.choices.join(" | ")));
+                assert_eq!(asked.is_some(), name == ASK);
+                let board = format!("{} | {} | {} | {asked:?}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
                 for shown in [&board, &info] {
                     assert!(
                         !shown.contains("a1B2") && (key.contains('\n') || shown.contains("[hidden]")),
