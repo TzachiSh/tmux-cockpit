@@ -101,6 +101,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_popup_width` | unset | **Popup width.** The most columns a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_popup_height` | unset | **Popup height.** The most rows a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_corners` | `round` | **Corners.** The corners of popups and menus. Square is for a font without the round signs. | round or square | after a reload |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |

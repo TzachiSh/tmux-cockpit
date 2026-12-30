@@ -164,7 +164,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 75] = [
+pub static ALL: [Setting; 76] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -186,6 +186,7 @@ pub static ALL: [Setting; 75] = [
 
     row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
     row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
+    row("@cockpit_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),

@@ -593,15 +593,6 @@ set*\ @catppuccin_window_current_text\ *)
         esac
     fi
 
-    # -q: a server without the option, tmux master since 34cd5da4 (#1248), prints nothing and
-    # exits 0; only a failed connection fails the call.
-    if ! ask_tmux show -gqv popup-border-lines; then row skip popup-border "$NO_SRV"
-    elif [ -z "$REPLY" ]; then row skip popup-border 'no popup-border-lines in this tmux'
-    elif [ "$REPLY" = single ]; then
-        row warn popup-border single 'set -g popup-border-lines rounded'
-    else row ok popup-border "$REPLY"
-    fi
-
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
     # cockpit's own, which then finds those windows already there. Resurrect's own restore would
     # make the same windows. Cockpit saves and restores the layout itself, so the fix for both
