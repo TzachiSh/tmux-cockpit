@@ -117,12 +117,11 @@ own light or dark set:
   never shares yellow with running.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
-  whose key or click opened the popup): light when its terminal reports a
-  light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
+  whose key or click opened the popup): the light one when tmux draws that
+  client in it, by the terminal's own report (mode 2031 or DSR 996) or by its
+  answer to a background query (OSC 11), and the dark one otherwise.
   A popup that a hook or a script opens while you type on another client
-  follows that other client. A terminal that only answers a background query
-  (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
-  that background. A popup whose read of the theme options tmux does not
+  follows that other client. A popup whose read of the theme options tmux does not
   answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
 - A light terminal that tmux cannot detect needs `set -g theme light`, or
   `Light or dark` on the settings screen under `tmux` (#3183), and
