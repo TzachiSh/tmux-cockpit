@@ -3464,7 +3464,7 @@ ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-se
 "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
 until_cap "$JI" "$JC" '*abc*'
 # a 1 after the wait has ended, with the terminal's focus lost in between
-"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 2.5
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; sleep 1.1; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 1.5
 "$TMUX_REAL" -L "$JO" send-keys -t =o: 1; until_cap "$JI" "$JC" '*abc1*'
 is "prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's" \
    "$JC|abc1|one 1,two 2,four 4,new 3," \
