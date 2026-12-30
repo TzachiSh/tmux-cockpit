@@ -91,10 +91,11 @@ file and the answer to a private temp file for the paste.
   buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
-  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
-  the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
-  line under them, with 8 rows left for a longer text. With less, a button is one filled
-  row. The line under the row
+  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
+  lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
+  `▸`, and the others are in brackets. In
+  [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
+  line under them, with 8 rows left for a longer text. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
   Enter there, and "Send now" does, [at once](#before-a-text-goes-to-the-pane) in most cases. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
@@ -183,7 +184,8 @@ breaks a long key into rows. The panel looks for a key over such breaks in the
 screen, the earlier turns and an agent's own words, and hides it on each row
 (#3301). The first word of the row under a whole key can be hidden with it. A
 key with no name before it is missed there when its rest starts with a character
-that few keys have, such as `/`. Only a closing tag such as
+that few keys have, such as `/`, and so is one that a direction control splits
+too. Only a closing tag such as
 `</screen>` is escaped in what the panel sends: an opening tag stays as
 written, since it cannot end a section.
 
@@ -646,9 +648,9 @@ tree-sitter were turned down for the binary's size.
 - **Languages.** Shell (`sh` `bash` `zsh` `console` and kin), JSON, Rust,
   Python, JS/TS. Any other tag, or none, is plain, except a bare fence whose
   lines all start with `$ `, which is read as shell.
-- **Colours.** Existing roles only, no new `@thm_*` option: keyword `accent`,
-  string `done`, number `running`, comment and the fence line `meta`.
-  Everything else keeps the view's `value`.
+- **Colours.** The five `@thm_code_*` options, which the viewer reads too: text, keyword,
+  string, number and comment ([status-bar.md, "Colours"](status-bar.md#colours)). The fence
+  line is `meta`. What is outside a fence keeps the view's `value`.
 - **NO_COLOR and ascii.** Every role is `Reset`, so the block draws exactly as
   plain text, with no modifier standing in. The lexer prints no glyphs, so the
   ascii tier draws the same characters.
@@ -1233,7 +1235,7 @@ At 40x12 (a phone in portrait), Steps:
       $ git pull
  ▎2 Build again
       $ cargo build --release
- ▸ Put in pane      Send now
+   Put in pane      Send now
    Change it        More ▾
  Puts the text in Claude's box and
  comes back here. You press Enter there
@@ -1362,7 +1364,7 @@ Send 2 lines to bash? It runs each line
 at once.
 
 ╭───────────────╮   ╭─────────────────╮
-│ ▸ No, go back │   │  Yes, run them  │
+│   No, go back │   │  Yes, run them  │
 ╰───────────────╯   ╰─────────────────╯
 
 Nothing is sent.

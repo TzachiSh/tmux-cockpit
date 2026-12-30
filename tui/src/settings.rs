@@ -177,7 +177,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 78] = [
+pub static ALL: [Setting; 88] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -251,7 +251,12 @@ pub static ALL: [Setting; 78] = [
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and the lines you select in the viewer.", "#3a4252", SCREEN),
-    colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
+    colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
+    colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
+    colour("@thm_code_keyword", "Code: keywords", "A word of the language, as if or return.", "#c6a0f6", SCREEN),
+    colour("@thm_code_string", "Code: strings", "Text in quotes.", "#a6da95", SCREEN),
+    colour("@thm_code_number", "Code: numbers", "A number.", "#f5a97f", SCREEN),
+    colour("@thm_code_comment", "Code: comments", "A comment.", "#6e738d", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
@@ -265,6 +270,11 @@ pub static ALL: [Setting; 78] = [
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
     colour("@thm_sel_light", "Marked text, light", "The same on a light terminal.", "#c8d1df", SCREEN),
     colour("@thm_faint_light", "Lines, light", "The same on a light terminal.", "#7c828c", SCREEN),
+    colour("@thm_code_text_light", "Code: text, light", "The same on a light terminal.", "#4c4f69", SCREEN),
+    colour("@thm_code_keyword_light", "Code: keywords, light", "The same on a light terminal.", "#8839ef", SCREEN),
+    colour("@thm_code_string_light", "Code: strings, light", "The same on a light terminal.", "#40a02b", SCREEN),
+    colour("@thm_code_number_light", "Code: numbers, light", "The same on a light terminal.", "#fe640b", SCREEN),
+    colour("@thm_code_comment_light", "Code: comments, light", "The same on a light terminal.", "#6c6f85", SCREEN),
 ];
 
 /// The default of `option`, empty for one that is no setting.
