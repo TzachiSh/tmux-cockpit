@@ -19,10 +19,22 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
-/// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
-/// anything else can be.
-fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "⌫" | "bksp" | "Enter" | "←→" | "left/right")
+/// What a hint gives way by when a key line is too long, the lowest first: Enter's own act stays longest, then the
+/// key of the help, where all the others stand, then the way out.
+fn rank(k: &str) -> u8 {
+    match k {
+        "Enter" => 3,
+        "?" | "F1" => 2,
+        _ if k == "q" || k.starts_with("esc") => 1,
+        _ => 0,
+    }
+}
+
+/// Takes out the last hint of the lowest [`rank`].
+fn drop_one(ps: &mut Vec<(String, String)>) {
+    if let Some(i) = (0..ps.len()).rev().min_by_key(|&i| rank(&ps[i].0)) {
+        ps.remove(i);
+    }
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
@@ -31,18 +43,10 @@ fn width(ps: &[(String, String)], gap: usize) -> usize {
     2 + ps.iter().map(|(k, v)| k.width() + 1 + v.width()).sum::<usize>() + gap * n.saturating_sub(1)
 }
 
-/// The hints that fit `w`, whole, lowest priority (rightmost) dropped first:
-/// half a hint is unreadable. The help key goes before those of a row of buttons.
+/// The hints that fit `w`, whole: half a hint is unreadable.
 pub fn fit(mut ps: Vec<(String, String)>, w: usize, gap: usize) -> Vec<(String, String)> {
-    while width(&ps, gap) > w {
-        let Some(i) = ps
-            .iter()
-            .rposition(|(k, _)| !kept(k))
-            .or_else(|| ps.iter().rposition(|(k, _)| !k.starts_with("esc") && k != "q"))
-        else {
-            break;
-        };
-        ps.remove(i);
+    while ps.len() > 1 && width(&ps, gap) > w {
+        drop_one(&mut ps);
     }
     ps
 }
@@ -419,8 +423,7 @@ impl Shell<'_> {
         let mut ps = fit(self.hints.clone(), w + 2, GAP);
         // a phone's line has four at most, and the others stand in the help
         while w < usize::from(ROOMY.0) - 2 && ps.len() > 4 {
-            let Some(i) = ps.iter().rposition(|(k, _)| !kept(k)) else { break };
-            ps.remove(i);
+            drop_one(&mut ps);
         }
         let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
         (ps, if room { &self.count } else { "" })
