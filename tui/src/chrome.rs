@@ -249,16 +249,12 @@ impl Taps {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
-                let first = self.wait.takes_tap();
-                let pressed = matches!(m.kind, MouseEventKind::Down(_));
-                if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
-                    self.wait.guard_taps(self.ms());
-                }
-                if pressed && !self.asked.takes_tap() {
-                    self.asked.guard_taps(self.ms());
-                }
+                let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));
+                let press = matches!(m.kind, MouseEventKind::Down(_));
+                let first = press && self.wait.press(self.ms(), acts);
+                let on_row = press && self.asked.press(self.ms(), false);
                 match hit {
-                    Some(Hit::Row(i)) if self.asked.takes_tap() => Input::Row(i),
+                    Some(Hit::Row(i)) if on_row => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
                         Input::Key(k)
@@ -295,7 +291,7 @@ pub fn popup() -> Option<String> {
 /// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
 /// that is open. It reads the width only for a new one (tmux 3.8, `cmd_display_popup_exec`), so 0 makes that an
 /// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
-/// `popup_name` in scripts/lib/fmt.sh is the scripts' copy of this.
+/// A script calls it by [`border`].
 pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
     static SAID: Mutex<String> = Mutex::new(String::new());
     let Some(client) = popup() else { return };
@@ -317,6 +313,25 @@ pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
             crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
         }
         *last = title;
+    }
+}
+
+/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// popup it does nothing.
+pub fn border(args: &[String]) -> i32 {
+    let [name] = args else {
+        crate::out::err_line("usage: cockpit-tui border <name>");
+        return 2;
+    };
+    match crossterm::terminal::size() {
+        Ok((w, h)) => {
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            0
+        }
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: border: {e}"));
+            1
+        }
     }
 }
 
