@@ -2068,6 +2068,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let (last_rows, last_at) = app.last.draw(th, pane(app), w, left);
     let last_n = last_rows.len();
+    if last_n == 0 && (app.last.lit.is_some() || app.last_wants(w) > 0) {
+        app.last.gone();
+    }
     let text = if last_n > 0 { keep } else { page.text() };
     let (mut acts, act_at) = page.under(app, th, w, text, room - last_n);
     let Page {

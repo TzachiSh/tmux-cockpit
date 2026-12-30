@@ -1811,7 +1811,6 @@ impl App {
     fn alone_key(&mut self, k: KeyEvent) -> bool {
         let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match k.code {
-            KeyCode::Char('c') if ctrl => return false,
             KeyCode::Enter | KeyCode::Esc => self.last.close(),
             KeyCode::Char('o') if ctrl => self.last.close(),
             // a letter goes on with the text
@@ -1828,14 +1827,17 @@ impl App {
 
     /// A key for the row of the pane's last lines: ^O on every screen that has it, and those that go to its
     /// words, which come after the last button. False: it is for the view.
+    ///
+    /// While a word is lit only that word says what a key does, as the drawing does: a frame without the row takes
+    /// the light off it ([`Last::gone`]). So no Enter reaches a button that is not shown as lit.
     fn last_key(&mut self, k: KeyEvent) -> bool {
         if self.last.size() == Size::Alone {
             return self.alone_key(k);
         }
         // for a finger the lines open also where the row has no room
         let o = k.code == KeyCode::Char('o') && k.modifiers.contains(KeyModifiers::CONTROL);
-        if self.last.at.get().is_empty() && !(o && self.tablet && self.has_last() && self.last.total() > 0) {
-            self.last.lit = None;
+        let there = !self.last.at.get().is_empty() || o && self.tablet && self.has_last() && self.last.total() > 0;
+        if self.last.lit.is_none() && !there {
             return false;
         }
         let words = self.last.words().len();
@@ -1858,12 +1860,20 @@ impl App {
             (Some(_), KeyCode::PageUp | KeyCode::PageDown) => self.last.scroll(k.code == KeyCode::PageUp, self.last.page()),
             // [`App::lights`] asks whether a word was lit
             (Some(_), KeyCode::Char('1'..='9')) if matches!(self.view, View::Question { .. }) => return false,
-            _ => {
-                self.last.lit = None;
-                return false;
-            }
+            (None, _) => return false,
+            // these go on with the text, move, or go back
+            (_, KeyCode::Char(_)) if self.boxed() && !k.modifiers.contains(KeyModifiers::ALT) => return self.unlit(),
+            (_, KeyCode::Backspace | KeyCode::Delete) if self.boxed() => return self.unlit(),
+            (_, KeyCode::Up | KeyCode::Down | KeyCode::Home | KeyCode::End | KeyCode::Esc) => return self.unlit(),
+            _ => {}
         }
         true
+    }
+
+    /// The word is no longer lit, and the key is for the view.
+    fn unlit(&mut self) -> bool {
+        self.last.lit = None;
+        false
     }
 
     /// The wheel at `at`: over the pane's last lines it scrolls them.
@@ -2037,7 +2047,7 @@ impl App {
             self.window(self.top.get());
         }
         let Some(i) = self.letter_at(at, bare) else { return false };
-        (self.again, self.mark, self.undo) = (None, None, None);
+        (self.again, self.mark, self.undo, self.last.lit) = (None, None, None, None);
         // a button gives the box the keys back
         self.in_box(|_, _, _, _| 0);
         self.drag = Some(Drag {

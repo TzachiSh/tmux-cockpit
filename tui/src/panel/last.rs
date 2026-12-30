@@ -70,6 +70,11 @@ impl Last {
         });
     }
 
+    /// The frame has no room for the row: the lines are hidden, and the light goes back to the box or the answer.
+    pub fn gone(&self) {
+        self.turn.set(Some(Size::Closed));
+    }
+
     /// Keeps what the last frame made of the size. True: it is another one, and the next frame has no lit word.
     pub fn turned(&mut self) -> bool {
         self.fresh = false;
