@@ -203,7 +203,7 @@ too. Only a closing tag such as
 written, since it cannot end a section.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
-goes to that tile's pane and opens it there. It is a floating pane of its own (#3062), so tmux's
+opens that tile's pane with the panel over it. It is a floating pane of its own (#3062), so tmux's
 keys and clicks work while it is open:
 
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.

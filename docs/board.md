@@ -27,8 +27,8 @@ the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
 After `r` the board comes back on the same agent, and so it does after `R`, `m`, `o`, a cancelled `L` and `v`. When that agent
 is done by now, the done agents show on this board, and the choice kept for the next one stays as it is. A review leaves no note: the client's
-status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
-there (#3062). A failure
+status line says its outcome. `f` ends the board: it opens the pane, and the panel over it
+(#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the

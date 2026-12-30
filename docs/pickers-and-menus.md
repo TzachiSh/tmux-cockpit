@@ -355,7 +355,7 @@ the tree when no pane is there. An agent pane with no session id counts by its
 `@cockpit_dir`, else its launch dir, as in [review.md](review.md). The board's
 row may show its transcript's tree. It never `cd`s a pane. The header says
 `detached HEAD` when no branch is checked out. When git refuses a switch (a dirty
-tree, say), or the worktree to go to is gone, or needs a new window and can't be
+tree, say), or the worktree to open is gone, or needs a new window and can't be
 entered (#1796), the popup stays open: the first line is the `✕` note above the
 list, and the whole message takes the preview's place until the next key. With
 `submodule.recurse` set, the popup's switch leaves each submodule where it was: run
