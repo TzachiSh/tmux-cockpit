@@ -755,7 +755,8 @@ on top.
 whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
 `resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
 conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
-what a restore does with it, but none for a pane that is there as it was saved, then a line per window added elsewhere, made with fewer panes or
+what a restore does with it, but none for a pane of a window that is there,
+unless its Claude Code is missing or runs without a session id, then a line per window added elsewhere, made with fewer panes or
 not made, then the counts:
 
 ```
@@ -1114,8 +1115,8 @@ the board's `L` in the board's own popup.
 - **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
   from the save before it: the panes, else the windows, else the sessions, or `same size`. A
   save that cannot be read says so and has no change.
-- **The preview is what Enter would do.** It shows what made the save, its age, counts and change, then
-  `layout plan`'s lines for it on the live server, and last the file's name, which `tm -r` takes. One thread does the screen's layout work in
+- **The preview is what Enter would do.** It shows what made the save, its age, counts and change, the file's
+  name, which `tm -r` takes, then `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
   turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a

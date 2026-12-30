@@ -280,6 +280,8 @@ impl View {
             let than = if ch == SAME { "as" } else { "than" };
             out.push_str(&format!("{ch} {than} the save before\n"));
         }
+        // `tm -r` takes it, and a long plan would push it out of sight
+        out.push_str(&format!("{}\n", s.name));
         if s.counts.is_ok() {
             out.push('\n');
             match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {
@@ -296,8 +298,6 @@ impl View {
             let age = layout::age(self.now.saturating_sub(r.ms) / 1000);
             out.push_str(&format!("\n{d}{d} last restore, {age} ago {d}{d}\n{}", r.body, d = th.g.ndash));
         }
-        // `tm -r` takes it
-        out.push_str(&format!("\n\n{}", s.name));
         // pick draws a preview line in its width less the border and a column of pad; every part
         // is wrapped short of that by the continuation's indent, so none is cut
         let w = width.saturating_sub(2 + INDENT.len()).max(20);

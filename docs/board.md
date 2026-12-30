@@ -985,9 +985,9 @@ uncommitted), so the screen names what `prefix r` diffs against. The shell's
 `review_base` splits its ref rows on the US byte and the Rust one on a tab
 (`%09`), so on each side an empty upstream field keeps its place and
 `origin/HEAD` serves as the base when the branch has no upstream, ahead of a
-local `main` or `master`. The root reads as `tmux-review`'s does: a
+local `main` or `master`. The root reads as `tmux-review`'s does. A
 folder in no repo, where git exits 128 and no `.git` sits on the walk up to
-`GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
+`GIT_CEILING_DIRECTORIES`, has no `repo` row. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
 `git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
 commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha

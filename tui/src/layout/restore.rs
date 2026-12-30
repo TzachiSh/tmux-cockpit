@@ -1300,8 +1300,9 @@ fn layout_size(layout: &str) -> Option<(u32, u32)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
-/// One line per saved pane but those that are there as they were saved, which only the counts have, then a line per window added elsewhere, made with fewer panes or
-/// not made, then the counts.
+/// One line per saved pane, then a line per window added elsewhere, made with fewer panes or not made, then the
+/// counts. Only the counts have a pane of a window that is there, unless its Claude Code is missing or runs
+/// without a session id.
 pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
