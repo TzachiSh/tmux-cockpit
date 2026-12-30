@@ -595,9 +595,9 @@ mod tests {
         // a limit that is used up stays beside a full context
         assert_eq!(line("Fable 5.2", &used(99, 100), "42", None), "⚠ context 99% used · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
-        assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
+        assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthropic.cl…\n");
         // a worker's marker takes two columns of the room
-        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fabl…5.2\n");
+        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fable 5…\n");
         // a plan can have one limit alone
         let (week, five) = (half.replace("five_hour", "gone"), half.replace("seven_day", "gone"));
         assert_eq!(
