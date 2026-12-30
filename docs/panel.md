@@ -18,11 +18,11 @@ you send it. The panel itself writes its system prompt to a cache
 file and the answer to a private temp file for the paste.
 
 - **Compose** is the text box the panel opens on: type rough words, and `Enter` writes a prompt, command, steps,
-  text or hint from them. `^J` or `Alt+Enter` makes a new line, but not in an empty box. The line under the buttons
+  text or hint from them. `^J` or `alt-Enter` makes a new line, but not in an empty box. The line under the buttons
   says before that what goes out, to which model, and that it is one paid call, in fewer
   words where the window has little room. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
-  `Tab` goes to "More", which has the rest:
+  `⇥` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
   - "Write something else" lists the kinds: a prompt, a shell command and a message for a person.
     Where Claude picks the kind, that is the first in the list. The one you pick holds until its
@@ -46,11 +46,11 @@ file and the answer to a private temp file for the paste.
   one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
   before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. After such a new line an `Enter`
   writes only once 0.75 s went by without one, so one you hold presses nothing. Where no box takes
-  text, a line end or a letter that comes this close to another key presses nothing, a `Tab` or an
+  text, a line end or a letter that comes this close to another key presses nothing, a `⇥` or an
   arrow with it moves nothing, and a note says so. Over a slow link, keys you typed fast can come like
-  that too: wait a second and try again. A paste of only a `Tab` and a line end that arrives in two
-  parts looks like your own `Tab` and `Enter`, and still presses.
-- Under the buttons are the rows to start from. `Tab` goes on to them, `↑` `↓` move between them, and
+  that too: wait a second and try again. A paste of only a `⇥` and a line end that arrives in two
+  parts looks like your own `⇥` and `Enter`, and still presses.
+- Under the buttons are the rows to start from. `⇥` goes on to them, `↑` `↓` move between them, and
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
@@ -60,7 +60,7 @@ file and the answer to a private temp file for the paste.
     words you left in its box, and says what you asked. The panel keeps the newest one, also after "Put in pane".
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
-  at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
+  at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and
   `Enter` does the lit one. The wheel over the lines scrolls them, as do `PgUp` and `PgDn` while a word of the row is lit.
   - The first box, "Ask more", "Change it", Claude's questions and a result have the row.
   - The lines are the text a call would send, wrapped, with its secrets hidden. Empty lines and Claude Code's own input
@@ -69,14 +69,14 @@ file and the answer to a private temp file for the paste.
   - The box and the buttons keep their place in a low window. The rows to start from give theirs to the open lines, and
     where not even the row fits it is left out.
   - In tablet mode no button loses its box to the lines. Where both do not fit, the lines open on a screen of their own,
-    with one box under them that goes back. So do `Enter` and `Esc`, and a letter or a paste goes on in the text box.
+    with one box under them that goes back. So do `Enter` and `esc`, and a letter or a paste goes on in the text box.
     Nothing there sends or pays. Where the row has no room, a small "last lines" at the bottom opens them.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
 - **While Claude works** the screen shows your words, how long it has taken and when it stops
   by itself, and what was sent. Its one button is Cancel. It is not lit, so an `Enter` ends
-  no call: `Tab` lights it, and `Esc` cancels at once.
+  no call: `⇥` lights it, and `esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
   row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
   else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
@@ -91,7 +91,7 @@ file and the answer to a private temp file for the paste.
   anyway, leaving that point to Claude Code's options or a placeholder. The
   error shows only if it asks again.
 - **A call with no answer** says why and shows your words. "Try again" makes the same call
-  once more. "Change my words" goes back to the box, and `Esc` does the same. After a
+  once more. "Change my words" goes back to the box, and `esc` does the same. After a
   question it is "Back to the question". The lit one is what is likely to help: other
   words after a call that stopped at its budget or still asked, else the same ones again.
   Where no call can help, as with a wrong setting, "Go back" is the only button.
@@ -105,8 +105,8 @@ file and the answer to a private temp file for the paste.
   answer takes the last one's place, the questions are over or Claude asks another one instead, they go to a tmux
   buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words you left unfinished`. When tmux does not
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
-- A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
-  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
+- A result has a row of buttons with one lit. `⇥` or `→` lights the next one,
+  `⇧⇥` or `←` the one before, and `Enter` does the lit one. The
   lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
   `▸`, and the others are in brackets. In
   [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
@@ -141,7 +141,7 @@ file and the answer to a private temp file for the paste.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
   on an answer goes to the box, and "Back to the answer" there opens it again.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
-  `?` is text). `esc` steps back one screen, and the footer names where to:
+  `?` is text). `esc` steps back one screen, and `?` names where to:
   the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
 - To do something else, go to another pane or window: the panel stays open, and a
   call goes on. To close it, `^C` or `Esc` in the box. The words in the
@@ -286,7 +286,7 @@ row keeps the first columns that fit, and always the project of an earlier promp
   entry's request, questions, answers and text, or in the name of its project or its window. A pasted line
   goes in "Find" too and presses nothing.
 - `↑` `↓`, `PgUp` `PgDn`, `Home` and `End` pick a row. The buttons under the list are for
-  that row. `Tab` lights the next one, and `Enter` does the lit one.
+  that row. `⇥` lights the next one, and `Enter` does the lit one.
 - "Fill it in" opens the template [with its questions](#filling-in-a-template). One with no places
   [opens on its text](#a-template-with-no-places), with "Open it".
 - "Change" opens [the template's places](#changing-a-saved-template).
@@ -490,7 +490,7 @@ The text changes with each letter, and what you see is what goes out. No model i
   comes from: `this pane`, `the template's`, `typed` or `empty`. `kept` is what the window had
   when you began, such as the branch before a switch. The template's can be a path or a
   name of the project it was made in. In a narrow window the answer is under its question.
-- `Tab` and the arrows go through the boxes and then the buttons. `PgUp` and `PgDn` scroll a long text.
+- `⇥` and the arrows go through the boxes and then the buttons. `PgUp` and `PgDn` scroll a long text.
 - "Put in pane" and "Send now" do what they do for a written prompt, and `Enter` in a box
   presses the first. "More" has "Copy" and "Edit it here".
 - When a box is empty, the first press goes to it and names it, and the next one leaves it empty.
@@ -1608,7 +1608,7 @@ or `ask <a> <b>` (#365), goes to stdout.
 | `PgUp` `PgDn` `space` | a page |
 | `g` `G` `Home` `End` | the top, the end |
 | the wheel | three rows |
-| `/` | find: every key but `^C` is text until `↵` keeps the matches or `esc` drops them and goes back |
+| `/` | find: every key but `^C` is text until `Enter` keeps the matches or `esc` drops them and goes back |
 | `n` `N` | the next and the previous match, round the end |
 | `v` | select lines from the top row's line. The move keys, `g` `G` and `n` `N` then move its end, and `v` again ends it |
 | a tap, a second tap | the first drops a selection's anchor, the second ends it there. A drag selects, a shift-click extends |
