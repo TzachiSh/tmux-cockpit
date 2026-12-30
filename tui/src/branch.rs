@@ -499,7 +499,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     for (k, v) in &mut rows {
         match k.as_str() {
             "Enter" => *v = "switch to it, or open its worktree".into(),
-            "click" => *v = "choose a branch; a second click switches to it".into(),
+            "click" => *v = "choose a branch; a second click does what Enter does".into(),
             _ => {}
         }
     }

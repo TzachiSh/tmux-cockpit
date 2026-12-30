@@ -412,7 +412,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     );
     let edit = "open the file in the editor";
     rows.insert(at + 3, ("alt-e".into(), edit.into()));
-    let add = "add the file to the next prompt for this pane";
+    let add = "add the file to your next prompt from the panel";
     // after alt-c, as the footer has it (the lead's NIT on #557)
     let after_copy = rows.iter().position(|(k, _)| k == "alt-c").map_or(rows.len(), |i| i + 1);
     rows.insert(after_copy, ("alt-a".into(), add.into()));
