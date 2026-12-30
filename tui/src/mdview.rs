@@ -942,8 +942,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
             }
             f.render_widget(Span::styled(th.g.active, st), Rect::new(inner.x - 1, y, 1, 1));
             if th.sel != Color::Reset {
-                f.buffer_mut()
-                    .set_style(Rect::new(inner.x, y, inner.width, 1), Style::new().bg(th.sel));
+                crate::panel::view::marked(f.buffer_mut(), Rect::new(inner.x, y, inner.width, 1), th);
             }
         }
     }

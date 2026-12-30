@@ -262,7 +262,7 @@ pub static ALL: [Setting; 87] = [
     colour("@thm_code_keyword_light", "Code: keywords, light", "The same on a light terminal.", "#8839ef", SCREEN),
     colour("@thm_code_string_light", "Code: strings, light", "The same on a light terminal.", "#40a02b", SCREEN),
     colour("@thm_code_number_light", "Code: numbers, light", "The same on a light terminal.", "#fe640b", SCREEN),
-    colour("@thm_code_comment_light", "Code: comments, light", "The same on a light terminal.", "#9ca0b0", SCREEN),
+    colour("@thm_code_comment_light", "Code: comments, light", "The same on a light terminal.", "#6c6f85", SCREEN),
 ];
 
 /// The default of `option`, empty for one that is no setting.

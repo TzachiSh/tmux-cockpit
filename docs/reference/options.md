@@ -203,7 +203,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_code_keyword_light` | `#8839ef` | **Code: keywords, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_code_string_light` | `#40a02b` | **Code: strings, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_code_number_light` | `#fe640b` | **Code: numbers, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
-| `@thm_code_comment_light` | `#9ca0b0` | **Code: comments, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_comment_light` | `#6c6f85` | **Code: comments, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 
 <!-- /settings -->
 
