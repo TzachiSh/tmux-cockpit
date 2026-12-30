@@ -91,10 +91,11 @@ file and the answer to a private temp file for the paste.
   buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
-  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. Each is a box, and
-  the lit one is filled with `@thm_accent`. Boxes need room for themselves and the longest
-  line under them, with 8 rows left for a longer text. With less, a button is one filled
-  row. The line under the row
+  `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
+  lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
+  `▸`, and the others are in brackets. In
+  [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
+  line under them, with 8 rows left for a longer text. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
   Enter there, and "Send now" does, [at once](#before-a-text-goes-to-the-pane) in most cases. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
@@ -1234,7 +1235,7 @@ At 40x12 (a phone in portrait), Steps:
       $ git pull
  ▎2 Build again
       $ cargo build --release
- ▸ Put in pane      Send now
+   Put in pane      Send now
    Change it        More ▾
  Puts the text in Claude's box and
  comes back here. You press Enter there
@@ -1363,7 +1364,7 @@ Send 2 lines to bash? It runs each line
 at once.
 
 ╭───────────────╮   ╭─────────────────╮
-│ ▸ No, go back │   │  Yes, run them  │
+│   No, go back │   │  Yes, run them  │
 ╰───────────────╯   ╰─────────────────╯
 
 Nothing is sent.

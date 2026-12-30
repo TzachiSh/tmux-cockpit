@@ -27,6 +27,7 @@ hand:
 - Each load of the plugin reads it before any option, so a change in the file counts after `prefix R`. A line
   below `run-shell` in `tmux.conf` still wins.
 - A colour set by tmux alone, as with `tmux set -g @thm_bg`, reaches the bar and the borders at the next `prefix R`.
+  Only the current tab takes its `@thm_surface` at once.
 - A `set` or `reset` also gives every other saved value its place again, as a load does. A second tmux server
   gets the change at its next load.
 - Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
@@ -181,7 +182,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_sel` | `#3a4252` | **Marked text.** Behind the text you mark in the panel and the lines you select in the viewer. | #rrggbb | at the next opening of a screen |
-| `@thm_faint` | `#717885` | **Lines.** Frames, lines, small buttons, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
+| `@thm_faint` | `#717885` | **Lines.** Frames, lines, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
