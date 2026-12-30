@@ -56,6 +56,9 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         r.push(("dir", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
     }
     r.push(("root", x.root.clone()));
+    if let Some(b) = &x.branch {
+        r.push(("branch", b.clone()));
+    }
     let msg = if x.msg.is_empty() {
         String::new()
     } else {

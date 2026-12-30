@@ -68,12 +68,16 @@ fn board_state_is_read_strictly() {
         &p,
         &board::Saved {
             sel: Some("%2".into()),
+            done: true,
+            live: true,
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&real).unwrap(), "cockpit-board-state 1\nsel %1\n");
     assert!(!std::fs::symlink_metadata(&p).unwrap().file_type().is_symlink());
+    let back = board::read_state(&p).unwrap().unwrap();
+    assert!(back.done && back.live);
 }
 
 // ------------------------------------------------------- the list (step 3)
