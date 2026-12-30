@@ -3,7 +3,7 @@
 //! resumed. What the yes is about is [`Ask::seen`]: each caller reads the target again at the yes, and kills only
 //! while that is the same (#2978).
 use crate::data::sessions::{Ends, Sess};
-use crate::data::{self, Behind, Pane, State, plural};
+use crate::data::{self, Behind, State, plural};
 use crate::pick;
 use crate::theme::Theme;
 
@@ -104,9 +104,8 @@ fn behind(b: &Behind) -> Option<String> {
 }
 
 /// The question about pane `id`, and whether it holds no more than an idle shell, or a program that has ended.
-/// `shown` is its agent as the board shows it; the menu gives none, and it is read. `None` for a pane that is gone,
-/// `Err` why tmux could not say.
-pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, String> {
+/// `None` for a pane that is gone, `Err` why tmux could not say.
+pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
     let f = [
         "#{?#{E:@cockpit_own},own,#{E:@cockpit_panes}}",
         "#{pane_index}",
@@ -127,11 +126,13 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
     if index.is_empty() {
         return Ok(None);
     }
-    let read = if shown.is_none() { data::agent_doing(id) } else { None };
-    let agent = shown.or(read.as_ref());
+    let read = data::agent_doing(id);
+    let agent = read.as_ref().ok().and_then(Option::as_ref);
     let found = data::behind(pid, data::agentish(cmd), &mut None);
+    let programs = data::programs(pid, tty);
+    let untold = read.is_err() || found.is_err() || programs.is_err();
     // a tree that cannot be read names no program and is never idle, so the question comes
-    let (programs, idle) = data::programs(pid, tty).unwrap_or_default();
+    let (programs, idle) = programs.unwrap_or_default();
     let idle = idle && floating == "1" && found.as_ref().is_ok_and(|b| *b == Behind::default());
     let (verb, name) = match (panes, agent) {
         // [x] on the panel ends that pane alone (#3062)
@@ -158,7 +159,8 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
     }
     let th = Theme::load();
     let b = found.as_ref().cloned().unwrap_or_default();
-    let lives = agent.filter(|p| !p.ended);
+    // tmux still names a dead pane by the command it ran
+    let lives = agent.filter(|p| !p.ended && pid != data::DEAD);
     let front = b.front.is_some() || lives.is_some() && b.others.is_empty();
     let agents = b.others.len() + usize::from(front);
     let running = usize::from(front && lives.is_some_and(|p| p.state == State::Running));
@@ -171,7 +173,7 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
         }
         _ if agents == 1 && front => a.ends.push(format!("{} runs in it.", b.front.as_deref().unwrap_or("An agent"))),
         _ if agents > 1 => a.ends.push(count(&th, agents, &[(State::Running, running, RUNNING)], &[])),
-        _ if agents == 0 && agent.is_some() => a.ends.push("Its agent has ended.".into()),
+        _ if agents == 0 && agent.is_some() && !untold => a.ends.push("Its agent has ended.".into()),
         _ => {}
     }
     a.ends.extend(behind(&b));
@@ -179,14 +181,17 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
         let also = if agents > 0 { "also " } else { "" };
         a.ends.push(format!("It {also}runs {}.", programs.join(", ")));
     }
-    if found.is_err() {
+    if untold {
         a.ends.push(CANNOT_TELL.into());
     }
     a.lost = lost(agents, running);
+    if agents > 0 && read.is_err() {
+        a.lost = format!("{STOPS} {UNSENT}");
+    }
     if agents > 1 {
         a.least = closes(agents) + ".";
     }
-    if agents == 0 && (found.is_err() || !programs.is_empty()) {
+    if agents == 0 && (untold || !programs.is_empty()) {
         a.lost = STOPS.into();
     }
     if a.does.is_empty() && a.ends.is_empty() {

@@ -681,7 +681,7 @@ the pane run at a time: after `esc` on a read that has not ended, `m` and `R` le
 `<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
 themselves after `y`.
 
-**What a kill ends.** The window's title asks, `Kill server?  api:2`. Under it stands what the agent does now,
+**What a kill ends.** The window's title asks, `Kill server?  api:2`, with the name that the agent's row has, a job's too. Under it stands what the agent does now,
 after its mark, then what is lost, in the warning colour: `This step stops. Any unsent text is lost.`, or the second
 sentence alone when nothing runs. The board, the sessions and the menu ask with the same words (`kill.rs`, #3238).
 They don't promise that the agent can be resumed.
@@ -689,7 +689,7 @@ A pane can hold more agents than the one in front: `^Z` stops one behind
 the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
 (#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
 `claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
-too: `It also runs top.` An agent that another agent runs is not named. When the tree cannot be read, or
+too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
 which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
 and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
 the pane ...` at once, so a slow read shows that the `y` was taken. There is no row then, and

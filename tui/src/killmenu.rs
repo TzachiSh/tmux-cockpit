@@ -109,7 +109,7 @@ fn literal(s: &str) -> String {
 /// is gone, or why tmux could not say.
 fn read(pane: bool, id: &str) -> Result<Option<(Ask, bool)>, String> {
     if pane {
-        return kill::pane(id, None);
+        return kill::pane(id);
     }
     let Ok(all) = sessions::fetch() else {
         return Err("tmux gave no list of the sessions".into());

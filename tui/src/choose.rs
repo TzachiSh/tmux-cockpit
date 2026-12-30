@@ -149,7 +149,7 @@ impl Screen {
             title: Some((&self.title, &self.fact)),
             hints: if self.yes_no() {
                 let verb = self.rows[1].text.split(' ').next().unwrap_or_default().to_lowercase();
-                crate::board::confirm_hints(&th.g, &verb, Some(self.lit))
+                crate::board::confirm_hints(&th.g, &verb, &self.esc, Some(self.lit))
             } else {
                 vec![
                     kv("Enter", "choose"),

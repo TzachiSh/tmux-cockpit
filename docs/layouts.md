@@ -34,8 +34,8 @@ picker is open. The glyphs refresh every 2 s.
 
 In the picker: typing **filters**. `↵` opens the session, or creates the typed name when
 nothing matches; `alt-↵` creates it even when something does. `^X` asks before
-it kills, and names what you would lose (agents, windows, attached elsewhere):
-`y` kills, `↵` and `esc` go back. Your own session refuses (`tm -k <name>` still
+it kills, and names what you would lose (agents, windows, unsent text), and another
+terminal that the session is open on: `y` kills, `↵` and `esc` go back. Your own session refuses (`tm -k <name>` still
 kills anything, by name). `F2` renames. `1`-`9` open the session with that number while the filter is empty.
 The preview, when the popup is 60 columns or wider, shows the session's windows
 with their states and the question a waiting agent asks. After a kill or a rename

@@ -287,7 +287,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     }
     if let Some(c) = v.confirm {
         let rows = c.rows(area, &v.th.g);
-        let mut hints = confirm_hints(&v.th.g, c.yes, rows);
+        let mut hints = confirm_hints(&v.th.g, c.yes, "back", rows);
         if c.all.is_some() {
             // `y` could mean either: it is the agent's
             hints
@@ -296,7 +296,10 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
                 .for_each(|(_, v)| *v = "this agent".into());
         }
         let mut drawn = frame(f, area, v, hints, String::new());
-        let yes = format!("{} {}", c.verb(), c.target);
+        let yes = c
+            .kill
+            .as_ref()
+            .map_or_else(|| format!("{} {}", c.verb(), c.target), |k| k.yes.clone());
         let all = c.all.as_ref().map(|(s, who)| format!("{} {who} in {s}", c.verb()));
         let mut answers = vec![chrome::NO];
         answers.extend([Some(&yes), all.as_ref()].into_iter().flatten().map(|text| chrome::Answer {
@@ -3657,7 +3660,7 @@ pub static EXTRAS: &[Extra] = &[
 
 /// #2978: `x`'s question ([`crate::kill::pane`]).
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (a, _) = crate::kill::pane(&p.id, Some(p))?.ok_or("its pane is gone, kill not sent")?;
+    let (a, _) = crate::kill::pane(&p.id)?.ok_or("its pane is gone, kill not sent")?;
     Ok(Some(ConfirmAsk {
         text: a.say(),
         lost: a.lost.clone(),
@@ -4220,11 +4223,7 @@ impl Confirm {
             }],
             verb: e.verb,
             yes: e.label,
-            // #460: a bound pane with no name by its job, as its row names it
-            target: match (p.role.is_empty(), p.job.is_empty()) {
-                (true, false) => crate::pick::clean(&p.job),
-                _ => p.called(),
-            },
+            target: p.called(),
             lit: 0,
             all: None,
             ask: ask.text,
@@ -4462,13 +4461,13 @@ pub fn confirm_key(k: KeyEvent, rows: Option<usize>) -> Option<Answer> {
     }
 }
 
-/// The confirm's footer, those keys only (D19).
-pub fn confirm_hints(g: &Glyphs, yes: &str, rows: Option<usize>) -> Vec<(String, String)> {
+/// The confirm's footer, those keys only (D19): what the yes does, and the no.
+pub fn confirm_hints(g: &Glyphs, yes: &str, no: &str, rows: Option<usize>) -> Vec<(String, String)> {
     let mut ks = vec![];
     if let Some(lit) = rows {
-        ks = vec![("Enter", if lit > 0 { yes } else { "back" }), ("y", yes), (g.key_updown, "move")];
+        ks = vec![("Enter", if lit > 0 { yes } else { no }), ("y", yes), (g.key_updown, "move")];
     }
-    ks.extend([("?", "keys"), ("esc", "back")]);
+    ks.extend([("?", "keys"), ("esc", no)]);
     chrome::pairs(&ks)
 }
 
