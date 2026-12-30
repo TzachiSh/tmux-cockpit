@@ -25,13 +25,14 @@ The board renders and decides. It never acts. It writes one line,
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
-After `r` review the board comes back on the same pane. A review leaves no note: the client's
+After `r` the board comes back on the same agent, and so it does after `R`, `m`, `o`, a cancelled `L` and `v`. When that agent
+is done by now, the done agents show on this board, and the choice kept for the next one stays as it is. A review leaves no note: the client's
 status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
 there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
-board back once to show it (#2583). The last selection and a kept filter are kept in
+board back once to show it (#2583). The last selection, whether the done agents show, and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -68,14 +69,9 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 │  6 ●  1 dns · infra         Run  dig +short api.internal                                      9s │
 │  7 ●  0 train · ml          Run  python train.py --epochs 40                                 41m │
 │  8 ●  0 ui · web            Run  pnpm test Board                                           3m40s◂│
-│    ✓ 3 done (◆ 2 to review) · 2 idle                                                             │
-│  9 ✓◆ 4 auth · api          Said  Pushed PR #231, waiting on review                          12m │
-│    ✓  1 eval · ml           Said  Wrote eval/test_report.md                                2h05m │
-│    ✓◆ 1 checkout · web      Said  Opened PR #88: card form a11y                              25m │
-│    ○  2 k8s · infra         idle                                                                 │
-│    ○  5 a11y · web          idle                                                                 │
+│    ✓ 3 done (◆ 2 to review) · 2 idle                                                        Show │
 │                                                                                                  │
-│  Enter open  a answer  r review  f panel  i info  / find  x kill  ? keys  esc close    1 of 13   │
+│  Enter open  a answer  r review  d show done  f panel  i info  ? keys  esc close          1 of 8 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -134,21 +130,28 @@ the agents that wait for you, then the ones that failed. Each part is sorted by 
 window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
+The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
+row each, and hides them again. They get their digits when they show, after the ones above, so no other row
+changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to need you or to work comes in above the line. Find
+shows a match under the line whether they are hidden or not. It gets a digit when `↵` keeps the filter, as a digit in
+the field is text, and `esc` on it shows the done agents. A hidden agent's open subagent tree goes with it, and
+is open again when it shows.
+
 The order is set when the board opens (`board::sorted`). While it is open no row changes its place
 (`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
 above the done line, and so does one under that line that starts to need you or to work again. The counts
 in the first row are always true, and the done line counts only what stands under it. The next time the
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
-digits start from 1, and the selection stays on its agent.
+digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
+closed done line.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
 place is selected.
 
-**Digits and scrolling.** The first nine agents have the digits `1`-`9` when the board opens, and an agent keeps its
-digit while the board is open. One that comes in above the done line gets the digit after the
-highest one given so far, or none after 9, and one from under that line keeps the digit it has. The digit of an
-agent that is gone goes to nobody else until the board is sorted again. The right end of the
+**Digits and scrolling.** The first nine agents that show have the digits `1`-`9` when the board opens, and an agent keeps its
+digit while the board is open. One that comes in above the done line, and one under it the first time it shows, gets the digit after the
+highest one given so far, or none after 9. The digit of an agent that is gone goes to nobody else until the board is sorted again. The right end of the
 key line says which agent is selected, `3 of 13`.
 
 **Find.** `/` opens a field at the top of the list, and the list
@@ -498,6 +501,7 @@ Inside the board, the list (the default layout):
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles |
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
+| `d` | show or hide the agents that are done |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -554,7 +558,7 @@ and not the other.
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
-`r review`, `f panel`, `i info`, then `/ find` in the list,
+`r review`, `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
@@ -622,8 +626,8 @@ cockpit knows` (an idle claude with no session id, or bound to a job), `with typ
 draft mark of `1`), `that may run a background command`, `would lose part of its session`,
 `with a bill a restart can't make again`, `with flags cockpit can't pass on`, `in a sandbox` (#3037) and `unreadable`. The first unreadable one is
 named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
-has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
-filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. The
+has a line for each pane skipped for a reason. Panes that run no claude are not counted. The agents under a closed
+done line count too, as they are the idle ones (#3281). Under a filter `R` takes only the rows the filter keeps. The
 pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
@@ -791,16 +795,16 @@ whose hook counts none:
 
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
-plain `prefix w` opens on the same pane while it exists. A `--select %N` wins over
+plain `prefix w` opens on the same pane while it exists, or on the first row when that one is under a closed done line. A `--select %N` wins over
 the file. Without either, or when
 the pane is gone, the board opens on the first `▲`, else the client's pane,
 else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
 the head `cockpit-board-state 1`, then known `key value` lines: `sel %N` at
-most once, then at most one `filter <text>` line, the kept
+most once, then `done show` when the done agents show, then at most one `filter <text>` line, the kept
 find filter: at most 200 bytes, more than spaces, no control character. The
-head is required, and each of the `sel` and `filter` lines is
+head is required, and each of the `sel`, `done` and `filter` lines is
 optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
 saved still loads. A later layout change bumps the head. Anything else is a fresh board
 and a 5 s note
@@ -809,12 +813,13 @@ and a 5 s note
 ```
 cockpit-board-state 1
 sel %7
+done show
 filter test
 ```
 
 The design's first frame drawn from `board.state` before the first fetch is
 not built: it would need the fleet's rows in the file, and the file keeps the
-selection and the filter only. The reopened board shows the loading card for its first fetch.
+selection, the choice for the done agents and the filter only. The reopened board shows the loading card for its first fetch.
 
 ## The help
 
@@ -843,6 +848,7 @@ i         info for this pane
 
 view
 ?         this help
+d         show / hide the agents that are done
 v         tiles / list
 ^L        sort again
 q esc     close the board
