@@ -772,14 +772,13 @@ fi
 [ -n "$fsk" ] || tmux set-option -gu @cockpit_fs_hint     # off or refused: nothing reads it
 
 # --- the menu and the taps ---------------------------------------------------------
-# One menu: prefix a (centred), ≡ on the border and a right-click on the bar (at
-# the pointer). A row exists only if nothing on screen does that job: Browse
-# folder and Switch branch show when the border has no room for the path or the
-# branch. A row replays its action's key (send-keys -K), so a rebound key moves
-# its row and an off key drops it. ##: display-menu expands an item's command
-# once, so a quote in a path or name reaches the command as data. A key is quoted: a #, a
-# quote or a $ means something else there, and a row ending in ; cut the menu's bind-key
-# short, as an escape is spent before the row runs (#1152).
+# One menu: prefix a (centred) and ≡ on the border (at the pointer). A row exists only if nothing
+# on screen does that job: Browse folder and Switch branch show when the border has no room for
+# the path or the branch. A row replays its action's key (send-keys -K), so a rebound key moves
+# its row and an off key drops it. ##: display-menu expands an item's command once, so a quote in
+# a path or name reaches the command as data. A key is quoted: a #, a quote or a $ means something
+# else there, and a row ending in ; cut the menu's bind-key short, as an escape is spent before
+# the row runs (#1152).
 rows=()
 row() {
     local k=$3
@@ -1115,8 +1114,6 @@ tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
     "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window {
         if-shell -F '#{==:#{mouse_x},#{@cockpit_drag_end}}' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
-tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
-    'switch-client -T cockpit ; send-keys -K m'
 
 # Click a line of output to pick a path off it. The line travels in a pane option
 # (-F), since pane output is full of quotes that would tear a shell string apart.
