@@ -870,11 +870,6 @@ pub(super) fn of_in(o: &mut Obj) -> Result<Option<Of>, String> {
 pub(super) struct Obj(Map<String, Value>);
 
 impl Obj {
-    /// A key that is there only when it says something.
-    pub(super) fn may(&mut self, key: &str) -> Option<Value> {
-        self.0.remove(key)
-    }
-
     pub(super) fn of(v: Value) -> Result<Obj, String> {
         match v {
             Value::Object(m) => Ok(Obj(m)),
@@ -883,6 +878,10 @@ impl Obj {
     }
     pub(super) fn take(&mut self, k: &str) -> Result<Value, String> {
         self.0.remove(k).ok_or(format!("no {k}"))
+    }
+    /// `k` when it is there.
+    pub(super) fn may(&mut self, k: &str) -> Option<Value> {
+        self.0.remove(k)
     }
     pub(super) fn text(&mut self, k: &str) -> Result<String, String> {
         text(self.take(k)?).map_err(|e| format!("{k}: {e}"))

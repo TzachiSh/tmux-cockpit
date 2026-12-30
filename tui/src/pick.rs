@@ -443,6 +443,7 @@ impl Pick {
                 return self.copy_row();
             }
             KeyCode::F(1) => self.help = Some(0),
+            KeyCode::Char('?') if !self.filter => self.help = Some(0),
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
                 if let Some(s) = chrome::scroll(code, self.sel, last, self.room(area)) {
                     self.sel = s;
@@ -512,7 +513,7 @@ pub fn help_rows_for(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
         r(&format!("{}  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "a page"),
         r("Home End", "first / last"),
-        r("click", "select the row, Enter chooses it"),
+        r("click", "select a row; click it again to choose it"),
         r("wheel", "scroll"),
         r("", "choose"),
         r("Enter", "print this row's key, exit"),

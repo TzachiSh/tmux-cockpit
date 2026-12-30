@@ -516,8 +516,9 @@ text "Reuse it", which asks Claude nothing then, and "Add a place", which goes o
 keeps it as it keeps the rest.
 
 There is one. When you leave a second one unfinished, or the template's file changes or goes, the words of the first go
-to a tmux buffer, and a note names it. Changes to a text go when that text is no longer in the list, as when you delete it.
-None of them goes to a buffer then, as they hold the text, and a note says so.
+to a tmux buffer, and a note names it. Changes to an earlier prompt go when you delete that prompt or it is no longer among those kept, and
+changes to a template with no places when you delete it there. None of them goes to a buffer then, as they hold the text, and
+a note says so. When the panel can't tell that the text is gone, they stay.
 
 ### What a template holds
 
@@ -1274,7 +1275,7 @@ At 40x12 (a phone in portrait), Steps:
  Enter put in pane  ←→ move  esc back
 ```
 
-- **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
+- **Footers drop whole hints**, lowest priority first, never cut one, and a narrow one shows four at most. `esc` and
   the help key stay, but in a box `^U`, `^Z` or, with text marked, `⌫` stays before the help key, so at
   44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
@@ -1528,7 +1529,7 @@ when the view is its screen or the text of one with no places, and beside `reuse
 `past`, the last answer's conversation and the words left in its boxes; `unfinished`, the form that `Esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
