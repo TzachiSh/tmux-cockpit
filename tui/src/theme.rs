@@ -24,13 +24,25 @@ pub struct Theme {
     pub faint: Color,
     /// behind the text marked in the panel and the lines selected in the viewer (@thm_sel)
     pub sel: Color,
+    pub code: Code,
     pub g: Glyphs,
+}
+
+/// The colours of code in the viewer and the panel (@thm_code_*). They are Catppuccin's, Macchiato in the dark
+/// and Latte in the light, but for the light comment, which is darker. Some hold less than 4.5:1.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Code {
+    pub text: Color,
+    pub keyword: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
 }
 
 /// The @thm option of each field: the plugin's palette, shared with the status line. The light set is
 /// `<option>_light`, and [`crate::settings`] has both defaults. Must-read text is fg or dim, and dim
 /// holds 4.5:1 on bg; faint (3:1) is for what [`Theme::faint`] lists.
-const ROLES: [&str; 12] = [
+const ROLES: [&str; 17] = [
     "@thm_dim",     // label
     "@thm_fg",      // value
     "@thm_fg",      // quote
@@ -43,6 +55,11 @@ const ROLES: [&str; 12] = [
     "@thm_review",  // sky
     "@thm_faint",   // faint
     "@thm_sel",     // sel
+    "@thm_code_text",
+    "@thm_code_keyword",
+    "@thm_code_string",
+    "@thm_code_number",
+    "@thm_code_comment",
 ];
 
 /// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
@@ -140,7 +157,7 @@ impl Theme {
             };
         }
         let light = opts.lines().any(|l| l == "light=1");
-        let mut c = [Color::Reset; 12];
+        let mut c = [Color::Reset; ROLES.len()];
         for (i, opt) in ROLES.iter().enumerate() {
             let name = if light { format!("{opt}_light") } else { opt.to_string() };
             let set = opts.lines().find_map(|l| l.strip_prefix(&name)?.strip_prefix(' '));
@@ -155,7 +172,7 @@ impl Theme {
         }
     }
 
-    fn from_roles(c: [Color; 12]) -> Self {
+    fn from_roles(c: [Color; ROLES.len()]) -> Self {
         Self {
             label: c[0],
             value: c[1],
@@ -169,6 +186,13 @@ impl Theme {
             sky: c[9],
             faint: c[10],
             sel: c[11],
+            code: Code {
+                text: c[12],
+                keyword: c[13],
+                string: c[14],
+                number: c[15],
+                comment: c[16],
+            },
             g: Glyphs::unicode(),
         }
     }
@@ -176,7 +200,7 @@ impl Theme {
     /// The test fixture: the shipped defaults with no tmux read, so a snapshot
     /// never moves with the user's palette.
     pub fn fixed() -> Self {
-        let mut c = [Color::Reset; 12];
+        let mut c = [Color::Reset; ROLES.len()];
         for (i, opt) in ROLES.iter().enumerate() {
             c[i] = hex(crate::settings::default(opt)).unwrap_or(Color::Reset);
         }
@@ -186,7 +210,7 @@ impl Theme {
     /// NO_COLOR, honoured in-app: crossterm's own support emits an empty SGR that
     /// also drops bold, dim and reverse, which the colourless fallback relies on.
     pub fn no_color() -> Self {
-        Self::from_roles([Color::Reset; 12])
+        Self::from_roles([Color::Reset; ROLES.len()])
     }
 
     /// The lit button, filled with the accent colour. With no colour it is reversed.

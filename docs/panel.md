@@ -673,9 +673,9 @@ tree-sitter were turned down for the binary's size.
 - **Languages.** Shell (`sh` `bash` `zsh` `console` and kin), JSON, Rust,
   Python, JS/TS. Any other tag, or none, is plain, except a bare fence whose
   lines all start with `$ `, which is read as shell.
-- **Colours.** Existing roles only, no new `@thm_*` option: keyword `accent`,
-  string `done`, number `running`, comment and the fence line `meta`.
-  Everything else keeps the view's `value`.
+- **Colours.** The five `@thm_code_*` options, which the viewer reads too: text, keyword,
+  string, number and comment ([status-bar.md, "Colours"](status-bar.md#colours)). The fence
+  line is `meta`. What is outside a fence keeps the view's `value`.
 - **NO_COLOR and ascii.** Every role is `Reset`, so the block draws exactly as
   plain text, with no modifier standing in. The lexer prints no glyphs, so the
   ascii tier draws the same characters.

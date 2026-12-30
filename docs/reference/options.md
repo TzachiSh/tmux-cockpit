@@ -183,6 +183,11 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_sel` | `#3a4252` | **Marked text.** Behind the text you mark in the panel and the lines you select in the viewer. | #rrggbb | at the next opening of a screen |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
+| `@thm_code_text` | `#cad3f5` | **Code: text.** What is none of the others, in code that the viewer and the panel show. | #rrggbb | at the next opening of a screen |
+| `@thm_code_keyword` | `#c6a0f6` | **Code: keywords.** A word of the language, as if or return. | #rrggbb | at the next opening of a screen |
+| `@thm_code_string` | `#a6da95` | **Code: strings.** Text in quotes. | #rrggbb | at the next opening of a screen |
+| `@thm_code_number` | `#f5a97f` | **Code: numbers.** A number. | #rrggbb | at the next opening of a screen |
+| `@thm_code_comment` | `#6e738d` | **Code: comments.** A comment. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
@@ -196,6 +201,11 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_sel_light` | `#c8d1df` | **Marked text, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_text_light` | `#4c4f69` | **Code: text, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_keyword_light` | `#8839ef` | **Code: keywords, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_string_light` | `#40a02b` | **Code: strings, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_number_light` | `#fe640b` | **Code: numbers, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_code_comment_light` | `#6c6f85` | **Code: comments, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 
 <!-- /settings -->
 
