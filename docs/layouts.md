@@ -34,8 +34,8 @@ picker is open. The glyphs refresh every 2 s.
 
 In the picker: typing **filters**. `Enter` opens the session, or creates the typed name when
 nothing matches; `alt-Enter` creates it even when something does. `^X` asks before
-it kills, and names what you would lose (agents, windows, attached elsewhere):
-`y` kills, `Enter` and `esc` go back. Your own session refuses (`tm -k <name>` still
+it kills, and names what you would lose (agents, windows, unsent text), and another
+terminal that the session is open on: `y` kills, `Enter` and `esc` go back. Your own session refuses (`tm -k <name>` still
 kills anything, by name). `F2` renames. `1`-`9` open the session with that number while the filter is empty.
 The preview, when the popup is 60 columns or wider, shows the session's windows
 with their states and the question a waiting agent asks. After a kill or a rename
@@ -242,7 +242,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  Find: ▏
  5 sessions · ▲1 ✕1 ●1
 ▎1 ▲ api                  1a 2w       45s │ api · 2 windows
- 2 ✕ ops                  1a 1w        5s │ ▎0 ▲ claude needs you
+ 2 ✕ ops                  1a 1w        5s │  0 ▲ claude (current) needs you
  3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
  4   docs                 - 2w      4m12s │       tests?
  5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
@@ -277,7 +277,7 @@ preview.
 | `1`-`9` | open the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
 | `Enter` | open the selected session. With nothing matching, create the typed name |
 | `alt-Enter` | create the typed name even when a row matches |
-| `^X` | ask before a kill, in the list's place. The question names what dies (`Kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `no agent ends · 2 windows stay open in another session` (#3050). When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. When tmux gives no list it counts nothing and says `it may hold other agents, cockpit cannot tell`. Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in api ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
+| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ▲ 1 needs you, ● 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the search line becomes `New name: ` with the old name; `Enter` confirms, `esc` goes back |
 | click | select. Click the selected row again to open it (two taps, so a stray one never does) |
 | `F1`, `esc` `^C` | the keys, close |
@@ -755,7 +755,8 @@ on top.
 whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
 `resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
 conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
-what a restore does with it, then a line per window added elsewhere, made with fewer panes or
+what a restore does with it, but none for a pane of a window that is there,
+unless its Claude Code is missing or runs without a session id, then a line per window added elsewhere, made with fewer panes or
 not made, then the counts:
 
 ```
@@ -763,7 +764,6 @@ s:0.0  restore: shell in /a
 s:0.1  restore: claude 0b5e7c1a (/h/.claude-work) --add-dir /d in /b, without bypassPermissions, role "api" held by t:0.0, left off
 s:2.0  already running in %7: claude 1c2d3e4f, a shell in /b
 s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
-u:1.0  already there
 u:1.1  already there, no claude 2d3e4f50 in it
 t:3.0  restore: shell in /a
 t:4.0  restore: shell in /a
@@ -778,7 +778,7 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   makes. tmux refuses `list-panes -a` there, with `no current target`. `layout restore` plans
   so too, and makes them, every saved session with `new-session` (#1957).
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
-  there is not changed, and its panes are `already there`. A saved conversation that no pane
+  there is not changed, and only the counts have its panes. A saved conversation that no pane
   of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
@@ -1099,7 +1099,7 @@ the board's `L` in the board's own popup.
 
 ```
  4 saves
-▎10m manual  9 panes  12 panes fewer │ 1795964400000-manual.json · 10m ago
+▎10m manual  9 panes  12 panes fewer │ manual save · 10m ago
   1h manual  21 panes                │ 2 sessions, 5 windows, 9 panes (3
   2h manual  cannot be read          │   claude, 1 ssh)
   4h manual  21 panes                │ 12 panes fewer than the save before
@@ -1115,8 +1115,8 @@ the board's `L` in the board's own popup.
 - **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
   from the save before it: the panes, else the windows, else the sessions, or `same size`. A
   save that cannot be read says so and has no change.
-- **The preview is what Enter would do.** It shows the save's name, age, counts and change, then
-  `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+- **The preview is what Enter would do.** It shows what made the save, its age, counts and change, the file's
+  name, which `tm -r` takes, then `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
   turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a

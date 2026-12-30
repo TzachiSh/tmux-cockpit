@@ -7,7 +7,7 @@ the tiles, the info screen and the board as the review queue.
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `Enter` opens the agent you are on and closes the board. The popup's border
-names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
+names the open view: `Board`, `Keys` for the help, `Info`, or a kill's question, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `Enter` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
@@ -33,7 +33,7 @@ status line says its outcome. `f` ends the board: it opens the pane, and the pan
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
-board back once to show it (#2583). The last selection, whether the done agents show, and a kept filter are kept in
+board back once to show it (#2583). The last selection, whether the done agents show, whether the live side does, and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -52,9 +52,8 @@ The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
 
-The list alone, as a board under 96 columns draws it, shown here 100 columns
-wide: 13 agents, the first `▲` selected. At 96 columns and over the list shares the body with the
-[right pane](#the-right-pane).
+The list, shown here 100 columns
+wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-side) beside it at 96 columns and over.
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -101,7 +100,7 @@ A row is the selection mark, its digit, the state glyph, the pane's name and its
 kind and a text, what is special about it, the review mark and its age. The digit, the session, the kind and the age
 are dim. The age is in one unit, `22s`, `4m`, `6h` or `2d`, on a waiting agent too.
 
-**Two lines.** A list under 72 columns, as on a phone or beside the right pane, has two lines for an agent: the name
+**Two lines.** A list under 72 columns, as on a phone or beside the live side, has two lines for an agent: the name
 with all that stands at the end of a row, then the kind and the text. Both are one target for a click. An agent under
 the done line has one line there too, without its kind:
 
@@ -360,76 +359,62 @@ No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`
 only, so `Enter` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
 top of the list is never a tree line or an agent's second line: the viewport moves down to the next row.
 
-## The right pane
+## The live side
 
-At 96 columns and over (D1) the list takes the left of the body,
-`clamp(w/3 + 8, 40, 64)` wide: 40 at 96, 41 at 100, 48 at 120 and 64 at 180,
-which leaves the pane 116. The selected agent fills the right, at 100 columns:
+`w`, or a click on `w show live` in the key line, shows the selected agent's screen beside the list. `w` again, or a
+click on `Hide`, puts it away, and the list has the whole width. It is hidden at first, and what you chose is kept for
+the next board. It needs a window of 96 columns (D1). In a narrower one the key line does not offer `w`, and the key
+says why.
+
+The list then takes the left of the body, `clamp(w/3 + 8, 40, 64)` wide: 40 at 96, 41 at 100, 48 at 120 and 64 at 180,
+which leaves the live side 116. At 100 columns:
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
-│                                                                                                  │
-│ Needs you                              │ ▲◆ api:0 · api · server               needs you · 4m12s │
-│▎1 ▲ server · api               ◆ 4m    │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
-│     Ask  Do you want to run npm test?  │ asked  add a token-bucket rate limiter to the router    │
-│ 2 ▲ docs · web                  38s    │ said   I added the token-bucket limiter and wired it i… │
-│     Ask  plan ready: approve?          │ needs  Do you want to run npm test?                     │
+│ Needs you                              │ ▲◆ server · api:0 · needs you                        4m │
+│▎1 ▲ server · api               ◆ 4m    │ Live                                               Hide │
+│     Ask  Do you want to run npm test?  │ ─────────────────────────────────────────────────────── │
+│ 2 ▲ docs · web                  38s    │ ⏺ I added the token-bucket limiter and wired it into    │
+│     Ask  plan ready: approve?          │   the router.                                           │
 │ 3 ✕ terraform · infra            6m    │                                                         │
-│     Failed  terraform plan: state l…   │ ── live · 13 lines ──────────────────────────────────── │
-│ Running                                │ ⏺ I added the token-bucket limiter and wired it into t› │
-│ 4 ● tests · api                  1m◂   │                                                         │
-│     Run  cargo test --workspace        │ ⏺ Bash(npm test -- --runInBand)                         │
-│ 5 ● migrate · api               22s    │                                                         │
-│     Edit  migrate.rs                   │ Bash command                                            │
-│   1 ended                      Hide    │                                                         │
-│   ◌ ui · web    ended                  │ npm test -- --runInBand                                 │
-│                                        │ Run the API test suite serially                         │
-│                                        │                                                         │
+│     Failed  terraform plan: state l…   │ ⏺ Bash(npm test -- --runInBand)                         │
+│ Running                                │                                                         │
+│ 4 ● tests · api                  1m◂   │ Bash command                                            │
+│     Run  cargo test --workspace        │                                                         │
+│ 5 ● migrate · api               22s    │ npm test -- --runInBand                                 │
+│     Edit  migrate.rs                   │ Run the API test suite serially                         │
+│   1 ended                      Show    │                                                         │
 │                                        │ Do you want to proceed?                                 │
 │                                        │ ❯ 1. Yes                                                │
-│                                        │ 2. Yes, and don't ask again for npm test commands i›    │
+│                                        │ 2. Yes, and don't ask again for npm test commands in    │
+│                                        │    this folder                                          │
 │                                        │ 3. No, and tell Claude what to do differently (esc)     │
 │                                        │                                                         │
-│                                        │                                                         │
-│                                        │                                                         │
-│                                        │                                                         │
-│                                                                                                  │
-│  Enter open  a answer  r review  f panel  i info  / find  x kill  ? keys  esc close    1 of 6    │
+│  Enter open  a answer  w hide live  d show done  f panel  i info  ? keys  esc close       1 of 5 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-One line parts it from the list. Its first row is the list row's glyph and review mark, `session:window`
-and how the pane is named, cut in the middle. The right end holds the state, `needs you` on a `▲`, `ended` on an
-ended agent, and the age, which an idle agent does not have. Then five rows:
+One line parts it from the list. Its first row is the list row's glyph and review mark, the agent's name,
+`session:window` and the state, `needs you` on a `▲` and `ended` on an ended agent. The right end holds the age, which
+an idle agent does not have. The second row is `Live` with `Hide`, and a click anywhere on it hides the side. A rule
+follows. The path, what was asked and what the agent said stand in [the info screen](#the-info-screen), `i`.
 
-- where it runs: the path and `⑂branch`, then `◆ review pending` or `↵ review
-  sent`. The path is cut in its middle and goes first. No pane id: the info
-  screen's first row and the log keep it (#1409).
-- `asked`, the newest human prompt; `said`, the agent's last text; `doing`, its
-  last step in the row's words. On a `▲` the third row is `needs` and the question, in the needs role.
-  On a `✕` it is `error` and the error, and on an ended agent `doing ended`. Nothing to
-  show reads `—`.
-- a blank row, then the rule `── live · N lines ──`.
-
-The pane shows as many screen rows as the frame leaves the list, less seven for the rows above the
-screen. The worker captures that many.
+It shows as many screen rows as the frame leaves the list, less those three. The worker captures that many, and none
+while the side is hidden.
 
 The rest is the pane's screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
-kept, nothing wraps, and it is capped at 64 KB. The used part of the screen
+kept, and it is capped at 64 KB. The used part of the screen
 runs to the cursor's row or the last row with text, whichever is lower. Rows
 past it are never content, and a row of colour only counts as blank. A used
 part that fits the pane is drawn whole from the top, as the pane itself looks
 (a cleared terminal, a short shell). A taller one:
 
-- with the cursor shown (vim, less, a shell): tmux's third-down rule, clamped
-  to the used rows. tmux's `choose-tree` preview (`screen_write_preview` in
-  `screen-write.c`) puts the view's top at `cursor_y - rows / 3`, so the cursor
-  sits a third of the way down, and clamps it to the screen's height. Here it
-  is clamped to `[0, used - rows]`. tmux's horizontal pan is not taken: a long
-  line is clipped instead.
+- with the cursor shown (vim, less, a shell): the cursor sits a third of the way down, as in tmux's
+  `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
+  before the rows do.
 - with the cursor hidden (Claude Code, htop): the view ends at the last row
   with text, which keeps Claude Code's input box and the newest output in view.
 
@@ -442,29 +427,29 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
-A line cut at the pane's edge ends in `›` (`>` in ascii), measured per
-grapheme as it is drawn. Blanks a TUI pads its lines with are not a cut. A
-wide TUI still shows its left part only, marked. A tile's preview (`v`) is
-drawn by the same code (#354): a line cut at the tile's edge ends in the same
-mark, and a preview taller than the tile keeps its newest rows, the last on the
+A line too long for the side goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
+breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
+lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
+A border, from a frame line to a frame line, is always one row, also with a title in it.
+A tile's preview (`v`) does not wrap (#354): a line cut at the tile's edge ends in `›` (`>` in ascii), measured per
+grapheme as it is drawn, and a preview taller than the tile keeps its newest rows, the last on the
 tile's bottom row.
 A done, idle or ended agent's screen is dim, as its tile is. A capture that
 failed says `capture failed` in the error role, which is a gone pane. A blank
-screen is `live · blank`, and before the first capture of a newly selected
+screen says `The screen is empty.`, and before the first capture of a newly selected
 agent it is `reading the screen …`.
 
-Under a find with no match, the pane reads `The agent you pick shows here.`
+Under a find with no match, the live side reads `The agent you pick shows here.`
 
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
-thread, never at 95 columns or under. A new selection
+thread, and only while the live side shows. A new selection
 asks the worker at once rather than waiting for the next second.
 
 The list column draws what a board of its width would draw: a subagent tree
 (#313) and an ended row (#301) narrow by the list's
-width, not the board's. Under 96 columns the board is the list alone, byte for
-byte what it was.
+width, not the board's.
 
-Not built here: the panel docked in the right pane at 164 columns and over
+Not built here: the panel docked in the live side at 164 columns and over
 (D10); `f` still opens it full-area.
 
 ## The tiles (`v`)
@@ -543,6 +528,7 @@ Inside the board, the list (the default layout):
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
+| `w` | show or hide the [live side](#the-live-side), in a window of 96 columns or more |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -584,7 +570,7 @@ In the tiles (`v`):
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
-| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Any unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | sort again, off a new read |
@@ -599,7 +585,8 @@ and not the other.
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
-`r review`, `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
+`r review`, `w show live` or `w hide live` in a window of 96 columns or more,
+`d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
@@ -635,7 +622,7 @@ to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, o
 with a session id and no job (`board::restartable`), and has the claude that ran there at the
 key press, its pane's process, session id and own process (`data::claude_id`), as `.expect`, which `cockpit-board` passes
 as `resume restart --seen`. It always asks (`board::ask_before_resume`): `Restart <name> in session
-<session>?` and in the warning color `Unsent text is lost.`, then for a claude `Pane::busy`
+<session>?` and in the warning color `Any unsent text is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
 once after the key press through the restart's own `layout::resume_flags`. Three things are
@@ -701,8 +688,7 @@ three ignored, so no pane is left respawned with its `remain-on-exit` still set.
 other, logs the ones not tried, and the board does not come back.
 
 **The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
-the question (`kill pane api:2 · server?`, the pane by its label) and two
-rows, `No, go back` and `Kill server`. The no is lit, so an Enter that comes by itself
+the question and two rows, `No, go back` and, for a kill, `Kill server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
 750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
 answers no question and opens no pane, also when the board opens again after an action
@@ -723,12 +709,16 @@ the pane run at a time: after `esc` on a read that has not ended, `m` and `R` le
 `<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
 themselves after `y`.
 
-**What a kill ends.** A pane can hold more agents than the one in front: `^Z` stops one behind
-the shell, where a second can start. `x` reads the pane's process tree and names each such agent
-(#2978): `kill pane a:1 · api, and codex, stopped behind it?`, `and codex, in the background?`,
-`and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
-codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
-which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
+**What a kill ends.** The window's title asks, `Kill server?  api:2`, with the name that the agent's row has, a job's too. Under it stands what the agent does now,
+after its mark, then what is lost, in the warning colour: `This step stops. Any unsent text is lost.`, or the second
+sentence alone when nothing runs. The board, the sessions and the menu ask with the same words (`kill.rs`, #3238).
+They don't promise that the agent can be resumed.
+A pane can hold more agents than the one in front: `^Z` stops one behind
+the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
+(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+`claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
+too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
+which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
 and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
 the pane ...` at once, so a slow read shows that the `y` was taken. There is no row then, and
 `esc` still takes the kill back. If the answer is another one it
@@ -844,9 +834,9 @@ else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
 the head `cockpit-board-state 1`, then known `key value` lines: `sel %N` at
-most once, then `done show` when the done agents show, then at most one `filter <text>` line, the kept
+most once, then `done show` when the done agents show, then `live show` when the live side does, then at most one `filter <text>` line, the kept
 find filter: at most 200 bytes, more than spaces, no control character. The
-head is required, and each of the `sel`, `done` and `filter` lines is
+head is required, and each of the `sel`, `done`, `live` and `filter` lines is
 optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
 saved still loads. Anything else is a fresh board
 and a 5 s note
@@ -861,7 +851,7 @@ filter test
 
 The design's first frame drawn from `board.state` before the first fetch is
 not built: it would need the fleet's rows in the file, and the file keeps the
-selection, the choice for the done agents and the filter only. The reopened board shows the loading card for its first fetch.
+selection, the choices for the done agents and the live side, and the filter only. The reopened board shows the loading card for its first fetch.
 
 ## The help
 
@@ -971,23 +961,23 @@ no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 screen) and `data::info` (the facts). Both are in the module table, in
 [docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
-It shows, in this order: `pane`, `cwd`,
-`dir` (`@cockpit_dir`, and `missing` when the directory is gone), a second
-`dir` row `<dir>  (<source>)`, the work dir (#452) and its source as
-`workdir --source` names them (#1355), `root`,
+It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
+`set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
+as `<dir>  (<source>)`, the work dir (#452) and its source as
+`workdir --source` names them (#1355), `repo` (the git root), `branch` when HEAD is on one,
 `state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`base`, `session`, `title`, `tui` and the review dir with its pinned and
+`base` with 10 letters of its commit, `session`, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
 `review_base` splits its ref rows on the US byte and the Rust one on a tab
 (`%09`), so on each side an empty upstream field keeps its place and
 `origin/HEAD` serves as the base when the branch has no upstream, ahead of a
-local `main` or `master`. The root reads as `tmux-review`'s does: a
+local `main` or `master`. The root reads as `tmux-review`'s does. A
 folder in no repo, where git exits 128 and no `.git` sits on the walk up to
-`GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
+`GIT_CEILING_DIRECTORIES`, has no `repo` row. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
 `git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
 commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha
@@ -1021,7 +1011,7 @@ still ask `claude agents` for the transcript, by the board's own call and its 2.
 `doing  not known: claude agents failed` (#2323), and so does one when it cannot tell
 which of several agents in the pane is in front (#2969).
 For another agent in front of such a claude, or after it, the screen has no `doing`, `said`, `asked` or `/btw` row, and
-`state`, `session`, `title` and the work dir follow the board's row (#2976). `dir (@cockpit_dir)` still
+`state`, `session`, `title` and the work dir follow the board's row (#2976). `set to` still
 shows the option as it is.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
@@ -1099,8 +1089,8 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
 line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
-other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the board's kill confirm and the panel's header
-read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
+other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the panel's header
+reads it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
 the exit says nothing about the pane. Exit 2 for a missing or malformed pane id, or a second

@@ -132,11 +132,11 @@ some_comments() { if [ "$1" = 1 ]; then printf '1 comment'; else printf '%s comm
 
 # The key of the row the human chose, from cockpit-tui's choose (#3238). With no answer, as when
 # the terminal is gone, it is the first row's, which changes nothing, and the client is told.
-ask_key() {                   # <title> <fact> <question> <word for esc> <key> <answer> <note>...
+ask_key() {                   # <title> <fact> <question> <lost> <word for esc> <key> <answer> <note>...
     local k rc=0
     k=$("$COCKPIT_TUI_BIN" choose "$@") || rc=$?
     if [ "$rc" -ne 0 ]; then
-        k=$5
+        k=$6
         say_to "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next (exit $rc), so nothing changed · review again to go on"
     fi
     printf '%s' "$k"
@@ -284,7 +284,7 @@ review_loop() {
                     n=$(grep -c '^## ' -- "$store.rdin")
                     some=$(some_comments "$n")
                     choice=$(ask_key "No comments came back" "" \
-                        "You deleted them, or left with Q. Keep the $some you had pinned?" keep \
+                        "You deleted them, or left with Q. Keep the $some you had pinned?" "" keep \
                         n Keep "as before" y Unpin "$some")
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
@@ -318,7 +318,7 @@ review_loop() {
             esac
             if [ "$n" -gt 0 ]; then args+=(x "Discard…" "$some")
             else args+=(a Approve "marks it as reviewed"); fi
-            key=$(ask_key "After the review" "$label" "$msg" close "${args[@]}")
+            key=$(ask_key "After the review" "$label" "$msg" "" close "${args[@]}")
             case "$key" in
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
@@ -349,7 +349,7 @@ review_loop() {
                    fi
                    break ;;
                 x) [ "$n" -gt 0 ] || continue
-                   choice=$(ask_key "Discard the comments" "" "Discard $some? This can't be undone." back \
+                   choice=$(ask_key "Discard the comments" "" "Discard $some?" "This can't be undone." back \
                        n "No, go back" "" y Discard "$some")
                    [ "$choice" = y ] || continue
                    drop_store "$store"; exit 0 ;;

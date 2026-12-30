@@ -15,7 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-/// The label column: `review dir` is the longest word, and a space after it.
+/// The label column: `reviews in` is the longest word, and a space after it.
 const LABEL_W: usize = 11;
 /// Narrower than this the label column eats the value.
 pub const MIN_W: u16 = 40;
@@ -45,28 +45,29 @@ impl Screen {
 
 /// `label value` rows, a long value wrapped under its own column.
 pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
-    let dash = g.dash;
-    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd)), ("cwd", x.cwd.clone())];
+    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd)), ("folder", x.cwd.clone())];
     if let Some(d) = &x.dir {
         let note = if x.dir_missing { "@cockpit_dir, missing" } else { "@cockpit_dir" };
-        r.push(("dir", format!("{d}  ({note})")));
+        r.push(("set to", format!("{d}  ({note})")));
     }
     // #1355: the work dir the board uses (#452), named as `workdir --source` names it
     if !x.work.is_empty() {
-        r.push(("dir", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
+        r.push(("works in", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
     }
-    r.push(("root", x.root.clone()));
-    let msg = if x.msg.is_empty() {
-        String::new()
-    } else {
-        format!("  {} {}", g.dot, x.msg)
+    r.push(("repo", x.root.clone()));
+    if let Some(b) = &x.branch {
+        r.push(("branch", b.clone()));
+    }
+    // what is not there has no row
+    let joined = |parts: [&str; 2]| {
+        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(&format!("  {} ", g.dot))
     };
     let state = match x.state.as_str() {
         "" if x.other => crate::board::NO_STATE,
-        "" => dash,
         s => s,
     };
-    r.push(("state", format!("{state}{msg}")));
+    r.push(("state", joined([state, &x.msg])));
     if let Some((name, id)) = &x.job {
         r.push(("job", format!("{name}  (@cockpit_job {id})")));
     }
@@ -84,24 +85,23 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     if x.agent && !x.other {
         r.push(("ask it", "/btw <question> in the pane (answers while it works)".into()));
     }
-    let queued = if x.queued.is_empty() {
-        String::new()
-    } else {
-        format!("  {} queued: {}", g.dot, x.queued)
+    let queued = match x.queued.as_str() {
+        "" => String::new(),
+        q => format!("queued: {q}"),
     };
-    r.push(("review", format!("{}{queued}", if x.review.is_empty() { dash } else { &x.review })));
+    r.push(("review", joined([&x.review, &queued])));
     match &x.base {
-        BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
+        BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev.chars().take(10).collect::<String>()))),
         BaseRead::Failed => r.push(("base", "git could not read the review base".into())),
         BaseRead::TimedOut(wait) => r.push(("base", crate::data::gitsafe::timed_out(*wait))),
         BaseRead::WaitFailed(why) => r.push(("base", why.clone())),
         BaseRead::Absent => {}
     }
-    r.push(("session", if x.sid.is_empty() { dash.into() } else { x.sid.clone() }));
-    r.push(("title", if x.title.is_empty() { dash.into() } else { x.title.clone() }));
-    r.push(("tui", x.tui.clone()));
+    r.push(("session", x.sid.clone()));
+    r.push(("title", x.title.clone()));
+    r.push(("cockpit", x.tui.clone()));
     if let Some((d, pinned, delivered)) = &x.rev_dir {
-        r.push(("review dir", d.clone()));
+        r.push(("reviews in", d.clone()));
         r.push((
             "",
             format!(
@@ -112,7 +112,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     }
     let room = w.saturating_sub(LABEL_W).max(4);
     let mut out = vec![];
-    for (k, v) in r {
+    for (k, v) in r.into_iter().filter(|(_, v)| !v.is_empty()) {
         for (i, l) in wrap(&v, room).into_iter().enumerate() {
             out.push((if i == 0 { k.to_string() } else { String::new() }, l));
         }

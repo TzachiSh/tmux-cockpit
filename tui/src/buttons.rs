@@ -15,6 +15,11 @@ pub const TEXT: usize = 8;
 /// under X11's default, and tmux tells a repeat from a press by nothing else.
 const QUIET_MS: u64 = 750;
 
+/// The safe answer where the screen asks.
+pub const NO: &str = "No, go back";
+/// The button that leaves a screen that asks nothing.
+pub const BACK: &str = "Go back";
+
 pub struct Button<A> {
     pub act: A,
     pub name: &'static str,

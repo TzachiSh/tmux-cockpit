@@ -786,7 +786,7 @@ impl Reuse {
         };
         // as a whole or not at all, as it stays open after an `Err`
         let mut new = plan.clone();
-        if keep && (b.touched() || *fresh) {
+        if keep && (b.touched() || *fresh || !new.edits[*at].on) {
             new.correct(*at, b.text(0), b.text(1), b.text(2))?;
         }
         if !keep {

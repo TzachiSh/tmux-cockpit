@@ -323,11 +323,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     // the resumed claude marked its pane; everything is there
     let again = restore(&r);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
-    assert_eq!(
-        text(&again.stdout),
-        "alpha:0.0  already there\nw:0.0  already there\nw:1.0  already there\nw:1.1  already there\n\
-         restored 0 of 4 panes, 4 already there or running, 0 failed\n"
-    );
+    assert_eq!(text(&again.stdout), "restored 0 of 4 panes, 4 already there or running, 0 failed\n");
 
     // a folder gone since the save: that pane fails, its window with it, the rest is restored
     fresh(&mut r);
@@ -753,7 +749,7 @@ fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() 
         (
             Some(0),
             format!(
-                "alpha:0.0  already there\nw:0.0  already there, claude 0b5e7c1a runs in {id}\nw:0.1  already there\n\
+                "w:0.0  already there, claude 0b5e7c1a runs in {id}\n\
                  restored 0 of 3 panes, 3 already there or running, 0 failed\n"
             ),
             String::new()

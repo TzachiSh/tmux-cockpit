@@ -1300,8 +1300,9 @@ fn layout_size(layout: &str) -> Option<(u32, u32)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
-/// One line per saved pane, then a line per window added elsewhere, made with fewer panes or
-/// not made, then the counts.
+/// One line per saved pane, then a line per window added elsewhere, made with fewer panes or not made, then the
+/// counts. Only the counts have a pane of a window that is there, unless its Claude Code is missing or runs
+/// without a session id.
 pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
@@ -1358,9 +1359,8 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::There { missing } => {
                     there += 1;
-                    missing.as_ref().map_or("already there".into(), |id| {
-                        format!("already there, no claude {} in it", flag_word(id))
-                    })
+                    let Some(id) = missing else { continue };
+                    format!("already there, no claude {} in it", flag_word(id))
                 }
             };
             out.push_str(&format!("{}  {line}\n", place(&w.session, w.saved_index, pane.saved_index)));
