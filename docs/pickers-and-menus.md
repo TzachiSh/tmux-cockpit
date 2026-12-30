@@ -268,7 +268,7 @@ is the rows and stdout is the answer.
 | 10 | `alt-c` on a row, only with `--copy`, and its key is on stdout |
 
 A screen built on `pick` whose letters are commands sets `Pick.filter` off: it then has
-no search line, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+no search line, and letters, ⌫ and ^U type nothing, and `?` opens the keys (the saves picker, `s` saves).
 
 `--copy` adds `alt-c` and its hint. Without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with
@@ -298,7 +298,7 @@ command. Ctrl and Alt chords are not letters.
 | `↵` | print the selected row's key, exit 0 |
 | click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
-| `F1` | the keys, and any key but a scroll key closes it |
+| `F1` | the keys, and any key but a scroll key closes it. `?` too where nothing is typed. A narrow key line shows four keys at most, and the others stand here |
 | `esc` `^C` | close |
 
 The key is bytes: rows are split on `\n` and the first tab as bytes and the key is

@@ -316,7 +316,7 @@ impl View {
         if !self.saves.is_empty() {
             v.push(h("Enter", "restore"));
         }
-        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("F1", "keys"), h("esc", "close")]);
+        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("?", "keys"), h("esc", "close")]);
         v
     }
 
@@ -334,7 +334,7 @@ impl View {
             r("s", "save the layout now"),
             r("", "leave"),
             r("esc  q  ^C", "close, print nothing"),
-            r("F1", "this help"),
+            r("?  F1", "this help"),
         ]
     }
 
