@@ -2558,7 +2558,7 @@ ud 1 ""; udrc=$?
 is "the review popup says the diff could not be read, status 124 (no review opened)" \
    "cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
 # --request, the agent's way in: the popup's loop cannot read the diff, and the agent is told
-# so on stderr with status 1, not 0, which the skill reads as a review that pinned nothing.
+# so on stderr with status 1, not 0, which the skill reads as a review with no comments.
 "$TMUX_REAL" -L "$UD" -f /dev/null new-session -d -s t -c "$UDD/r" 'exec sleep 300' \
     >/dev/null 2>&1
 UDP=$("$TMUX_REAL" -L "$UD" display -p -t t '#{pane_id}')
