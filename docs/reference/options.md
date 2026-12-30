@@ -173,7 +173,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you, or that failed, and any error. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, and what tmux's search finds. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, a line that warns, and what tmux's search finds. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |

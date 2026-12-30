@@ -139,6 +139,7 @@ fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) -> chrome::Drawn {
         help: Some(help(&th.g)),
         row: Some(&row),
         empty: v.uses.is_empty().then(|| v.empty.clone()),
+        ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)
 }

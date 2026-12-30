@@ -243,19 +243,30 @@ popup_client_size() {         # <client width> <client height>
 # Whether the client has a light terminal, as Theme::load in tui/src/theme.rs decides it.
 THM_LIGHT='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
 
-# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR. One is empty
-# with NO_COLOR, when tmux does not answer, and when a role holds no #rrggbb.
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, or a name
+# or a number as tmux takes them. One is empty when its role holds none of these, and all are with NO_COLOR
+# and when tmux does not answer.
 thm_sgr() {                   # <role>...
-    local role fmt='' got c i=0
+    local role fmt='' got c n i
+    local -a all names=(black red green yellow blue magenta cyan white)
     SGR=()
     for role; do
-        SGR+=('') fmt+="#{?$THM_LIGHT,#{@thm_${role}_light},#{@thm_$role}} "
+        SGR+=('') fmt+="#{?$THM_LIGHT,#{@thm_${role}_light},#{@thm_$role}}|"
     done
     [ -z "${NO_COLOR:-}" ] && got=$(tmux display-message -p "$fmt" 2>/dev/null) || return 0
-    for c in $got; do
-        [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]] || return 0
-        printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
-        i=$((i + 1))
+    IFS='|' read -ra all <<< "$got"
+    for i in "${!SGR[@]}"; do
+        c=${all[i]:-}
+        if [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+            printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
+        elif [[ $c =~ ^colou?r([0-9]{1,3})$ ]]; then
+            SGR[i]=$'\033[38;5;'"${BASH_REMATCH[1]}m"
+        else
+            for n in "${!names[@]}"; do
+                [ "$c" != "${names[n]}" ] || SGR[i]=$'\033['"$((30 + n))m"
+                [ "$c" != "bright${names[n]}" ] || SGR[i]=$'\033['"$((90 + n))m"
+            done
+        fi
     done
 }
 
