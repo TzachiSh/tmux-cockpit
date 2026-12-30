@@ -310,11 +310,11 @@ esc_close() {                 # [text]
 # (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
 # its own with cockpit-tui border.
 # NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
-# dim. Its look is @cockpit_popup_frame, which the load writes.
+# dim. Its look is @cockpit_popup_frame and @cockpit_popup_name, which the load writes.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
-    -T " #[bold]$5#[nobold]${6:+  #[fg=themelightgrey]$6} ")
+    -T " #{@cockpit_popup_name}$5#[nobold]${6:+  #[fg=themelightgrey]$6} ")
   local said frame
   read -ra frame <<< "$(tmux show-option -gqv @cockpit_popup_frame)"
   args+=(${frame[@]+"${frame[@]}"})
