@@ -166,7 +166,7 @@ pub const QUICK: [(&str, &str); 4] = [
 /// The row under them, for a question of the person's own.
 pub const OWN_WORDS: &str = "In your own words";
 
-/// cockpit-panel puts back a state that is still there as it ends (#3008), so one that is done goes.
+/// The next panel opens on a kept file that is still there (#3008), so one that is done goes.
 fn drop_state(f: &Path) {
     if let Err(e) = std::fs::remove_file(f) {
         crate::out::err_line(format_args!("cockpit-tui: cannot delete {}: {e}", f.display()));
@@ -1228,37 +1228,32 @@ impl App {
         self.exit();
     }
 
-    /// The hidden panel `--resume <state> --last hidden` names, back where it was,
-    /// with the work folder cockpit-panel kept beside the state as `<state>.wd` (#1344);
-    /// or a note on why it was dropped. `now` is unix seconds, for the state's age.
-    pub fn unhide_file(&mut self, state: &Path, now: u64) {
-        let mut wd = state.as_os_str().to_owned();
-        wd.push(".wd");
-        let was = std::fs::read_to_string(&wd).ok();
-        let pane = self.pane.clone();
-        match super::action::read_hidden(state, &pane, now) {
+    /// The kept file `--resume <file> --last hidden` names, back where it was, with the work folder that the
+    /// panel was for (#1344); or a note on why it was dropped. Its text then goes beside `action`, where
+    /// cockpit-panel keeps each unsent.* as the panel closes. `now` is unix seconds, for the state's age.
+    pub fn unhide_file(&mut self, file: &Path, now: u64, action: &Path) {
+        let (read, was, text) = super::action::read_kept(file, &self.pane, now);
+        match read {
             Ok(mut h) => {
                 // what it holds has its own pane with it or is for none, so new words are for the pane of now
-                if was.is_none() {
+                if was.is_empty() {
                     h.cmd.clone_from(&self.cap.cmd);
                 }
-                self.unhide_in(h, was.as_deref());
-                self.unhid.push(state.into());
+                self.unhide_in(h, Some(was.as_str()).filter(|w| !w.is_empty()));
+                self.unhid.push(file.into());
             }
             Err(e) => {
-                let f = state.display();
+                let f = file.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
-                // cockpit-panel keeps each unsent.* as the panel closes
-                let mut text = state.as_os_str().to_owned();
-                text.push(".text");
-                let kept = std::fs::rename(&text, state.with_file_name("unsent.0")).is_ok();
-                let kept = if kept {
-                    "; its text goes to a tmux buffer as this panel closes"
-                } else {
-                    ""
-                };
+                let mut kept = "";
+                if !text.is_empty() {
+                    if let Err(no) = super::action::fresh(&action.with_file_name("unsent.0"), &text) {
+                        return self.say(Level::Warn, format!("the kept work can't be opened: {e}; it stays in {f}: {no}"));
+                    }
+                    kept = "; its text goes to a tmux buffer as this panel closes";
+                }
                 self.say(Level::Warn, format!("the kept work was dropped: {e}{kept}"));
-                drop_state(state);
+                drop_state(file);
             }
         }
     }

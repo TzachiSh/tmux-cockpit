@@ -2453,8 +2453,9 @@ pub fn run(app: &mut App) -> bool {
             }
         }
         // held in memory as it is after each event, written only by a hangup or the exit
-        super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
-        app.unhid_held();
+        if super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path))) {
+            app.unhid_held();
+        }
         app.uncover();
         if app.leaves() {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());

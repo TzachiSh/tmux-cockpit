@@ -68,7 +68,8 @@ fn panel(args: &[String]) {
     a.beside = ["COCKPIT_PANEL_WD", "COCKPIT_PANEL_CLAUDE"].map(|k| std::env::var(k).unwrap_or_default());
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
-        a.unhide_file(std::path::Path::new(f), unix_now());
+        let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
+        a.unhide_file(std::path::Path::new(f), unix_now(), std::path::Path::new(&held));
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();

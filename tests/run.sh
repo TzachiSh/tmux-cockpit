@@ -3951,7 +3951,7 @@ until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_comman
 pn_refuse >/dev/null
 is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
-# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
+# A closed panel's kept file has the claude it was opened on, as it has the folder.
 PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
@@ -3960,9 +3960,9 @@ until_cap "$PN" "$PNB" '*One paid call*' >/dev/null
 until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
 pn_gone "$PNB"
-PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
-until_out '?*' ls -- "$PNH" >/dev/null ||
-    bad "#2875: a closed panel keeps the claude beside the hidden panel's state" "a .claude file" "none"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.kept"
+until_out '*[0-9]/*' sed -n 3p "$PNH" >/dev/null ||
+    bad "#2875: a closed panel keeps the claude in its file" "<pid>/<session>" "$(sed -n 3p "$PNH")"
 pn_set @cockpit_dir "$PNF2"
 PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
@@ -4221,7 +4221,7 @@ ph_gone() {                   # <pane>
 }
 ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
 PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
-PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.state"
+PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.kept"
 ph_open "$PHA"
 until_cap "$PH" "$PHB" '*type what you want*' || bad "the panel opens on its box" "type what you want" "$(ph_cap)"
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
@@ -4238,7 +4238,7 @@ else
     bad "the next run on the pane brings the draft back, in Compose" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
-is "the run that took the state owns it: the file is gone" "" "$([ -e "$PHF" ] && echo there)"
+is "the run that holds the words deletes the file" "" "$([ -e "$PHF" ] && echo there)"
 # #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4266,7 +4266,7 @@ is "#3062: two presses open one panel, floating over its pane, keys act on that 
     "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
         -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
 PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
-# it has the draft, so the state is there again only once this panel put it back
+# it holds the draft and has deleted the file, so a file there after this is the one it wrote as it closed
 until_cap "$PH" "$PHB" '*keep this draft*'
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
@@ -4277,9 +4277,9 @@ PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
 ph_open "$PHB"
 until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
-is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and its files go" "keep this draft" \
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
-        xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "$PHF" "${PHF%.state}.text" 2>/dev/null)"
+        xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "${PHF%/*}")"
 unset -f ph_open ph_new ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi
