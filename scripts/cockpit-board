@@ -294,7 +294,7 @@ while :; do
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || exit 0                 # nothing chosen: the ordinary q
     bad=
-    # #2671: restart alone takes more targets, each a pane id, as R on a header names several
+    # #2671: restart alone takes more targets, each a pane id, as R for a session names several
     more=()
     [ -z "$rest" ] || { [ "$verb" = restart ] && read -ra more <<< "$rest"; } || bad=1
     for t in ${more[@]+"${more[@]}"}; do is_pane "$t" || bad=1; done

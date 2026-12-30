@@ -924,17 +924,18 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                     note: String::new(),
                     mark: " ".to_string(),
                     badge: best.then(|| "(Claude suggests this)".to_string()),
-                    meta: vec![],
+                    fact: None,
+                    warning: None,
                     bar: vec![],
                     bar_full: 0,
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
+            let (head, options) = crate::chrome::question(th, &r.question, &rows, *sel, w, tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
-            for (i, rows) in options.into_iter().enumerate() {
-                let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
+            for (i, option) in options.into_iter().enumerate() {
+                let t = push_entry(&mut b, th, tall, i == *sel, option.lines, w, Tap::Pick(i));
                 if i == *sel {
                     b.sel = Some(t);
                 }

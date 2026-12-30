@@ -827,13 +827,17 @@ frame() {                     # <popup or menu>
     printf '%s' "${look# }"
 }
 tmux set-option -g @cockpit_popup_frame "$(frame popup)"
-# The name in the border: bold, in the text's colour, or in the border's where that is the user's.
-name_style() { case $1 in *-S*) printf '#[fg=themewhite]#[bold]' ;; *) printf '#[bold]' ;; esac; }    # <flags>
-tmux set-option -g @cockpit_popup_name "$(name_style "$(frame popup)")"
+# In the border the name is bold in the text's colour, and the fact dim. On a border colour that is not cockpit's
+# both have that one.
+title_style() { case $1 in *-S*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;; *) name='#[bold]' fact='' ;; esac; }
+title_style "$(frame popup)"
+tmux set-option -g @cockpit_popup_name "$name"
+tmux set-option -g @cockpit_popup_fact "$fact"
 read -ra menu_frame <<< "$(frame menu)"
 tmux set-option -g @cockpit_menu_frame "${menu_frame[*]-}"
-menu_name=$(name_style "${menu_frame[*]-}")
-tmux set-option -g @cockpit_menu_name "$menu_name"
+title_style "${menu_frame[*]-}"
+tmux set-option -g @cockpit_menu_name "$name"
+tmux set-option -g @cockpit_menu_fact "$fact"
 
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).
@@ -857,7 +861,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #[fg=themelightgrey]##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
     set -gu @cockpit_move_tap
 }
 EOF
@@ -971,9 +975,9 @@ rows+=('Kill session…' Q "$kill_sess")
 # row, for Enter and the arrows. ≡ sends the key m, and its menu has the mouse, by -M (#3238).
 taps=("${rows[@]}")
 [ -z "$mk" ] || taps[moves]="set -g @cockpit_move_tap -M ; ${rows[moves]}"
-tmux bind-key -T cockpit m display-menu -M -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T "#[align=centre] $menu_name#{session_name} " -x M -y M "${taps[@]}"
+tmux bind-key -T cockpit m display-menu -M -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T '#[align=centre] #{@cockpit_menu_name}#{session_name} ' -x M -y M "${taps[@]}"
 if [ -n "$menuk" ]; then
-    ckey menu "$menuk" display-menu -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T "#[align=centre] $menu_name#{session_name} " -x C -y C "${rows[@]}"
+    ckey menu "$menuk" display-menu -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T '#[align=centre] #{@cockpit_menu_name}#{session_name} ' -x C -y C "${rows[@]}"
 fi
 
 # The save to restore (#1691 task 4). tm offers it only on a server it starts itself, and tm <name>,
