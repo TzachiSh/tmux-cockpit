@@ -83,7 +83,8 @@ wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-s
 The board is drawn in the frame that all of cockpit's screens share: one border, the rows, and the key line. The border
 says `Board` and then how many are waiting for you, how many failed and how many run, all of the board's agents counted.
 In a window of its own no popup border stands around it, so its first row says the same. Where the counts do not fit,
-those that run drop first and then those that failed, never a cut word.
+those that run drop first, then those that failed, then those that wait, never a cut word. The border says so too where
+the window is too small for the board.
 
 One line stands above the list, only when there is something to say: `not updated for 12s` while reads fail, why the agent view cannot
 poll, and a filter that is kept, as `Find: test`. In a window of 30 rows or more it stands in the empty row there, so

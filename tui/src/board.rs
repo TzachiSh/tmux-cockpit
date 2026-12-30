@@ -275,6 +275,8 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         ..*v
     };
     if let Some(card) = chrome::small(f, area, v.th, LEAST) {
+        // who waits matters most where nothing else shows
+        chrome::name_border(&v.th.g, area, BOARD, &counts(v, area.width.saturating_sub(4)));
         return card;
     }
     if let Some(top) = v.help {
@@ -452,7 +454,7 @@ fn counts(v: &View, w: u16) -> String {
         .map(|(n, word)| format!("{n} {word}"))
         .collect();
     let sep = format!(" {} ", v.th.g.dot);
-    while says.len() > 1 && BOARD.len() + 2 + says.join(&sep).width() > usize::from(w) {
+    while !says.is_empty() && BOARD.len() + 2 + says.join(&sep).width() > usize::from(w) {
         says.pop();
     }
     says.join(&sep)
