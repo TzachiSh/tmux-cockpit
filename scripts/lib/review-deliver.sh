@@ -160,9 +160,15 @@ deliver() {                   # <client> <pane> <store> [root]
     # file of the user's, as printf overwrites it. The X run ends the template,
     # so the ?????? glob below finds the older ones.
     if [ "$bytes" -gt 2048 ]; then
-        local runtime file why
+        local runtime file why key
+        # the server too, as another one's pane can have this number (#3357)
+        review_name "$pane" || {
+            say_to "$client" "cockpit: $REPLY, refusing to deliver$(keep_hint "$pane" "$store")"
+            return 1
+        }
+        key=$REPLY
         runtime=${XDG_RUNTIME_DIR:-/tmp}
-        own_tmpfile file "$runtime/tmux-cockpit-review-${pane#%}-XXXXXX" || {
+        own_tmpfile file "$runtime/tmux-cockpit-review-$key-XXXXXX" || {
             why="own_tmpfile: $own_tmpfile_why"
             say_to "$client" "cockpit: could not create the review file ($why), refusing to deliver$(
                 keep_hint "$pane" "$store")"
@@ -174,7 +180,7 @@ deliver() {                   # <client> <pane> <store> [root]
         # as own_tmpfile resolved it: through a link in $runtime's path the new
         # file's name would differ from $file, and it would count as an older one.
         local f i; local -a by=()
-        for f in "${file%/*}/tmux-cockpit-review-${pane#%}-"??????; do
+        for f in "${file%/*}/tmux-cockpit-review-$key-"??????; do
             [ "$f" != "$file" ] && [ -f "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue
             for ((i = ${#by[@]}; i > 0; i--)); do [ "$f" -nt "${by[i-1]}" ] || break; by[i]=${by[i-1]}; done
             by[i]=$f

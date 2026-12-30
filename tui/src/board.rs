@@ -6133,8 +6133,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 dirty = true;
-                note = note.filter(|n| n.ttl.is_some());
-                let lit = if list {
+                // as with a key, a failure note waits behind the question window, which does not show it
+                note = note.filter(|n| overlay.is_some() || n.ttl.is_some());
+                let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
+                    popup.tap(&th, i, screen(here))
+                } else if list {
                     nav.tap(i, &panes, room)
                 } else {
                     std::mem::replace(&mut sel, i) == i
