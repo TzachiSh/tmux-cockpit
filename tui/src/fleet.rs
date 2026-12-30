@@ -1216,9 +1216,8 @@ enum Start {
 /// account. A claude with no cockpit hooks never records it itself. The allowance and the spent mark
 /// were the old account's. Twice, as [`twice_q`](crate::data::twice_q) says.
 fn moved_to(pane: &str, set: Option<&str>) -> Vec<String> {
-    let dir = set.map(|d| crate::branch::semi_esc(d.to_string()));
     let sets = [
-        ("@cockpit_cfg", dir.as_deref()),
+        ("@cockpit_cfg", set),
         ("@cockpit_cfg_unseen", None),
         ("@panestate_rl", None),
         (crate::data::SPENT, None),
