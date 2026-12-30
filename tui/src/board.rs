@@ -2807,7 +2807,7 @@ fn place_of(p: &Pane) -> (String, String) {
 /// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session is cut
 /// first, and goes where it has no room.
 fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
-    let name = row_name(p, g);
+    let name = p.full_label().name(g);
     let head = format!("{name} {} ", g.dot);
     let whole = format!("{head}{}", session(p));
     if whole.width() <= w {
@@ -2816,15 +2816,6 @@ fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
     match w.saturating_sub(head.width()) {
         SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
         _ => g.trunc(&name, w),
-    }
-}
-
-/// An agent's name, and the background job it is bound to.
-fn row_name(p: &Pane, g: &Glyphs) -> String {
-    match (p.role.is_empty(), p.job.is_empty()) {
-        (_, true) => p.called(),
-        (true, false) => format!("{} {}", g.arrow, p.job),
-        (false, false) => format!("{} {} {} {}", p.role, g.dot, g.arrow, p.job),
     }
 }
 
@@ -3426,7 +3417,7 @@ fn who_line(p: &Pane, word: String, w: usize, style: Style, th: &Theme) -> Line<
     let (rv, rv_c) = th.review_mark(&p.review);
     let word = format!(" {} {word}", g.dot);
     let room = w.saturating_sub([gl, rv, &word].iter().map(|t| t.width()).sum::<usize>() + 1);
-    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
+    let (name, wher) = (p.full_label().name(g), crate::pick::clean(&p.wher));
     let left = room.saturating_sub(name.width() + 3);
     let wher = match left >= SESSION_MIN.min(wher.width()) {
         true => format!(" {} {}", g.dot, g.trunc(&wher, left)),

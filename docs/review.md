@@ -141,16 +141,16 @@ The review is revdiff on the tree, untracked files included, against the base in
 force (see `b` below). revdiff's own keys apply there, and `?` lists them: you
 comment on a line, a whole hunk (put the word `hunk` in the comment) or a whole
 file (`A`), `q` quits and keeps what you wrote, `Q` quits without it, and
-the pinned set stays unless you unpin it at the question below. Comments
-pinned in an earlier round are loaded into it, so it shows what is already
-pinned. When revdiff exits 10 (comments are left), what it wrote replaces the
-pinned set, so deleting some of them unpins those. revdiff exits 0 both when
-you delete every pinned comment and press `q` and on `Q`, and it cannot say
-which, so when comments were pinned the popup asks whether to keep them.
-`Keep` is lit, `y` unpins them all, and both go on to the question below. With
-nothing pinned, exit 0 asks nothing. `x` at the question below unpins them all too. Any other exit ends the
+the comments you had stay unless you delete them at the question below. Comments
+kept from an earlier round are loaded into it, so it shows what you
+have. When revdiff exits 10 (comments are left), what it wrote replaces the
+comments you had, so those you deleted there are gone. revdiff exits 0 both when
+you delete every kept comment and press `q` and on `Q`, and it cannot say
+which, so when there were comments the popup asks whether to keep them.
+`Keep` is lit, `y` deletes them all, and both go on to the question below. With
+no comments before, exit 0 asks nothing. `x` at the question below discards them all too. Any other exit ends the
 review with `cockpit: revdiff exited N: <its first stderr line>`, and the
-pinned set stays.
+comments you had stay.
 
 Each comment is stored with the line it points at quoted: the quote it already
 had for that anchor, else the line as the tree has it now (for a `-` line, as the
@@ -159,18 +159,18 @@ by after it edits again.
 
 When revdiff closes, the popup asks what now. Its first line names the base
 (`After the review since last review`), the next says how many comments are
-pinned, and each answer has a row. `Leave` is lit, `↑` and `↓` move, `Enter`
+not sent yet, and each answer has a row. `Leave` is lit, `↑` and `↓` move, `Enter`
 takes the lit row, and each row has a key of its own. A tap lights a row, and one
 more takes it:
 
 | key | when | what it does |
 |-----|------|--------------|
-| `l`, `q`, `Esc` | always | leave, and the pinned comments stay |
-| `d` | comments are pinned | deliver the batch to the agent's pane, which the row names |
-| `a` | nothing is pinned | approve what you just read (below) |
+| `l`, `q`, `Esc` | always | leave, and the comments stay |
+| `d` | there are comments | deliver the batch to the agent's pane, which the row names |
+| `a` | there are no comments | approve what you just read (below) |
 | `r` | always | open revdiff again, on the tree as it is now |
 | `b` | another base holds | switch to the next base and open revdiff again against it |
-| `x` | comments are pinned | discard them, after one more question, where `No, go back` is lit |
+| `x` | there are comments | discard them, after one more question, where `No, go back` is lit |
 
 Any other key does nothing, nor does one from the table outside its "when", or
 one that was typed or pasted before the question could be read. `?` or `F1`
@@ -178,10 +178,10 @@ lists the keys. Leaving keeps the comments on disk:
 `prefix + r` and `r` on that pane pick the review up where you left it and say
 `cockpit: 2 comments from your last review, not sent yet`. A review opened on a tree that does not
 differ from its base never starts revdiff: it ends with
-`cockpit: no uncommitted changes in <dir>`, and drops any comments pinned for
+`cockpit: no uncommitted changes in <dir>`, and drops any comments kept for
 that tree. A diff that cannot be read at all (no private temp dir, or a blob git
 cannot read) is not a clean tree: the review ends with
-`cockpit: could not read the diff in <dir>`, keeps the pinned comments, and an
+`cockpit: could not read the diff in <dir>`, keeps the comments, and an
 agent's `tmux-review --request` gets `no review opened` and that reason, status
 1. A git read that fails ends the same way, never read as an answer: a review
 base it cannot read with `could not read the review base in <dir>` (in
@@ -229,7 +229,7 @@ shows no untracked files at all. If it is tracked or committed on the branch,
 revdiff may diff it in full (at startup if it is first, or when selected), so
 revdiff is not started: the popup says
 `cockpit: no review: a big tracked file's name starts or ends with whitespace`
-and closes with any pinned comments kept. An agent's `--request`
+and closes with any comments kept. An agent's `--request`
 then exits 1 with that reason on stderr, not the 0 of a finished review. Put
 core dumps in `.gitignore`, as git's own templates do, and the review never
 sees them at all.
@@ -271,8 +271,8 @@ name (#2895). An editor you open from
 revdiff gets the same guarded git first on its PATH: it runs no hooks, and its git calls have
 cockpit's short time limits.
 
-`a` is offered only with nothing
-pinned, since approving a batch nobody sent would throw it away: deliver it with
+`a` is offered only with no
+comments left, since approving a batch nobody sent would throw it away: deliver it with
 `d` or discard it with `x` first. Before the repo's first commit there is
 nothing to approve against, and `a` says so.
 
@@ -399,8 +399,8 @@ for the by-hand re-delivery.
 What this deliberately does **not** do, and why:
 
 - **Nothing approves by default.** Closing revdiff never approves, and Enter
-  at the prompt leaves. Approval is its own key, `a`, offered only when nothing
-  is pinned, after you have been through the diff in revdiff.
+  at the prompt leaves. Approval is its own key, `a`, offered only when no
+  comment is left, after you have been through the diff in revdiff.
 - **Never sends Esc to the agent, never auto-submits.** Esc kills whatever
   the agent is mid-tool on, destroying in-flight work. Typed text plus a
   human's own Enter lands at the next turn boundary instead
@@ -412,7 +412,7 @@ What this deliberately does **not** do, and why:
   (`comments.md.base`), revdiff's history, the batches already delivered
   (`delivered.md`). It exists so a dropped SSH client,
   which tears down a client-owned popup, cannot take a twenty-comment review
-  with it: `prefix + r` on the same pane resumes it, pinned comments and all.
+  with it: `prefix + r` on the same pane resumes it, comments and all.
   It lives until `a` approves the review or you discard it with `x`. `x` drops
   the comments, and the directory goes with them unless an earlier batch's
   `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
@@ -458,5 +458,5 @@ else. `tmux-review -h` lists each exit code of `--request`, and the skill
 says what the agent does on each.
 
 You can also leave a requested review for later: `l` at the prompt keeps the
-comments pinned and `--request` returns 0, so the agent carries on with nothing
+comments and `--request` returns 0, so the agent carries on with nothing
 in hand. Running `/cockpit-review` again resumes exactly those comments.

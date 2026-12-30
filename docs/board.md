@@ -206,7 +206,7 @@ as fit under the done line, and the selected agent too where there is room for b
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `error`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case, and in the state word from the start of one of its words. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so

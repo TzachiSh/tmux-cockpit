@@ -125,13 +125,12 @@ fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> 
     r.push(("cockpit", x.tui[usize::from(script)].clone()));
     if let Some((d, unsent, delivered)) = &x.rev_dir {
         r.push(("reviews in", d.clone()));
-        r.push((
-            "",
-            format!(
-                "{unsent} not sent {} {delivered} delivered {} an approved review removes them",
-                g.dot, g.dot
-            ),
-        ));
+        let mut says = format!("{unsent} not sent {} {delivered} delivered", g.dot);
+        // the review offers Approve only with none left to send
+        if *unsent == 0 {
+            says += &format!(" {} an approved review removes them", g.dot);
+        }
+        r.push(("", says));
     }
     let room = w.saturating_sub(LABEL_W).max(4);
     let mut out = vec![];
@@ -170,7 +169,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
     }
     // the pane by its name and place, never its id (#1407)
     let at = chrome::room(area);
-    let pane = label(s).map_or_else(String::new, |l| l.short(th.g.dot));
+    let pane = label(s).map_or_else(String::new, |l| l.short(&th.g));
     let of = format!("for {pane}");
     let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
