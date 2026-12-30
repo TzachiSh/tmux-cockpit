@@ -779,15 +779,17 @@ restore 4 of 8 panes, 1 fail, 3 already there or running
   so too, and makes them, every saved session with `new-session` (#1957).
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
   there is not changed, and only the counts have its panes. A saved conversation that no pane
-  of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
+  runs now is named, `no claude <id8> in it`, or `missing: claude <id8>` when the window has no pane
+  left for it. One that a pane of another window runs, as after `join-pane`, is
+  `already there, claude <id8> runs in %7`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
 - **A window that is there with fewer panes** has each saved pane compared with a live pane of its
   own (#3337): a claude by its session, then the others by folder and what they run, by folder, and
   last in their order. A saved pane that is left over is `missing: shell in /b`. A line for the
   window says once what to do, `is open, so no pane is added: split it in the folder of a missing
-  one`, and the counts line has how many, as in
-  `restored 0 of 3 panes, 2 missing`. The exit code counts none of them as failed. When a pane
+  one`, or `is open at 1, so ...` when its number is not the saved one, and the counts line has how
+  many, as in `restored 0 of 3 panes, 2 missing`. The exit code counts none of them as failed. When a pane
   changed its folder since the save, the number is right, but the line can name the pane that is
   still there.
 - **A claude whose pane holds no session id yet**, as one a restore started before its
@@ -806,11 +808,11 @@ restore 4 of 8 panes, 1 fail, 3 already there or running
 - **A window tmux names whose Claude panes saved a session id** matches the live window of its
   session that runs one of those conversations, wherever its index is now: with
   `renumber-windows` on, closing a window moves every later one down (#2453). One of its
-  conversations is enough, and the others are `no claude <id8> in it`. When they run in two live
+  conversations is enough, and the others are named as above. When they run in two live
   windows, which one it is cannot be told: its panes fail, saying so, and no window is made.
 - **A window tmux names whose conversations no live window runs** had its Claude Code exit. It
   is the live window at its saved index when no Claude Code runs in that one, and its panes are
-  `no claude <id8> in it`. When another Claude Code runs there, with a session id or none yet,
+  named as above. When another Claude Code runs there, with a session id or none yet,
   that window is another one, and this one is added. So is one whose conversation runs in a live
   window another saved window matched, as a pane joined to it: its Claude Code did not exit.
 - **A window tmux names with no saved session id**, as one with no Claude pane or with a Claude

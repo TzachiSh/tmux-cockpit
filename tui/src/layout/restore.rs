@@ -77,8 +77,8 @@ pub(super) enum PaneFate {
     /// In a window that is there; `missing` is the session id (8 chars) of its Claude Code that
     /// the live window does not hold.
     There { missing: Option<String> },
-    /// In a window that is there, its Claude Code, session id `id` (8 chars), run by the claude
-    /// of live pane `at`, by its argv: its pane holds no session id yet ([`super::unmarked`], #2859).
+    /// In a window that is there, its Claude Code, session id `id` (8 chars), run by the claude of live pane
+    /// `at`: by its argv, as its pane holds no session id yet ([`super::unmarked`], #2859), or in another window.
     Resumed { id: String, at: String },
     /// In a window that is there and has fewer panes now. A restore changes no such window, so it is not made (#3337).
     Gone,
@@ -178,9 +178,9 @@ fn split(at: &[u32]) -> String {
 }
 
 /// The panes of `win`, a window that is there at `index`, each compared with a live pane of its own: one
-/// whose Claude Code a live pane runs by its argv alone is [`PaneFate::Resumed`] ([`super::unmarked`],
-/// #2859), and one whose Claude Code no live pane runs is `missing`. A saved pane that is left when each live
-/// pane has one is [`PaneFate::Gone`] (#3337).
+/// whose Claude Code a live pane runs by its argv alone, or a pane of another window runs, is
+/// [`PaneFate::Resumed`] ([`super::conversation`], #2859), and one whose Claude Code no live pane runs is
+/// `missing`. A saved pane that is left when each live pane has one is [`PaneFate::Gone`] (#3337).
 fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
     let mut free: Vec<&LayoutPane> = live.iter().filter(|p| p.session == win.session && p.window == index).collect();
     let mut left: Vec<&mut PanePlan> = Vec::new();
@@ -193,10 +193,11 @@ fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
         let runs = |l: &&LayoutPane| l.claude_session.as_ref() == Some(id);
         if let Some(at) = free.iter().position(runs) {
             free.remove(at);
-        } else if let Some(at) = free.iter().position(|l| super::unmarked(l) == Some(id.as_str())) {
+        } else if let Some(l) = free.iter().copied().chain(live).find(|l| super::conversation(l) == Some(id)) {
+            free.retain(|f| f.id != l.id);
             p.fate = PaneFate::Resumed {
                 id: short(id).to_string(),
-                at: free.remove(at).id.clone(),
+                at: l.id.clone(),
             };
         } else {
             p.fate = PaneFate::There {
@@ -1397,9 +1398,17 @@ fn lines(p: &Plan, done: bool) -> String {
             out.push_str(&format!("{}  {line}\n", place(&w.session, w.saved_index, pane.saved_index)));
         }
         let at = format!("{}:{}", flag_word(&w.session), w.saved_index);
-        if w.panes.iter().any(|p| p.fate == PaneFate::Gone) {
+        if let WindowFate::There { index } = w.fate
+            && w.panes.iter().any(|p| p.fate == PaneFate::Gone)
+        {
+            // a window can have another number than in the save, and the user splits the one it has now
+            let now = if index == w.saved_index {
+                String::new()
+            } else {
+                format!(" at {index}")
+            };
             notes.push_str(&format!(
-                "{at}    is open, so no pane is added: split it in the folder of a missing one\n"
+                "{at}    is open{now}, so no pane is added: split it in the folder of a missing one\n"
             ));
         }
         if let WindowFate::Add { index, held_by, .. } = &w.fate {
