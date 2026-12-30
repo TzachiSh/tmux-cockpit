@@ -839,7 +839,7 @@ impl Own {
 ///   of its own too, but its write and take-back, the poller's own
 ///   ([`crate::poll`]), carry no -q yet (#2774). The config dir's clauses and
 ///   `@cockpit_cfg_unseen` have no test of their own: each sets or unsets with -q at every hook;
-/// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
+/// - the config dir recorded and `@cockpit_cfg_any` set, or unset
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
@@ -902,7 +902,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
     c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
     match config {
         Config::Dir(d) => {
-            c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", &semi_esc(d.clone())]));
+            c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", d]));
             c.extend(w(&["set-option", "-gq", "@cockpit_cfg_any", "1"]));
         }
         Config::None => c.extend(w(&["set-option", "-pqu", "-t", pane, "@cockpit_cfg"])),

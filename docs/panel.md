@@ -57,7 +57,7 @@ file and the answer to a private temp file for the paste.
     before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
   - "Back to the answer" comes first, once you left an answer. It opens that conversation again, with the
-    words you left in its box, and says what you asked. The panel keeps one, until you leave a newer answer.
+    words you left in its box, and says what you asked. The panel keeps the newest one, also after "Put in pane".
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
@@ -1468,6 +1468,9 @@ pane brings it back, for a day.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
+  An answer keeps the program, the folder and the claude that it was for, and so do the answers to a template
+  that `Esc` left. Only a text that goes out from them is checked against that. A panel that kept nothing else
+  is for the pane as it is now, so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
   `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
@@ -1505,19 +1508,20 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 14 of the panel's state file: a `cockpit-panel-state 14` line,
+It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
 the question it answers, or nothing. Seven more
 keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
-changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
-the name, when the view is one of theirs; `fill`, the
+changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, what is typed in an open one and for
+the name, and in `left`, if any, the words left in the others, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from;
 `past`, the last answer's conversation and the words left in its boxes; `unfinished`, the form that `Esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template that `Esc` left.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old

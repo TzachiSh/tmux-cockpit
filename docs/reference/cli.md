@@ -369,8 +369,8 @@ claude is in front of its terminal (its process group is the terminal's foregrou
 up to four times within half a second, as a hook may take the terminal for an instant), and
 the panel pastes whatever the pane's folder is by then: a working claude moves its folder with
 each `cd`. Otherwise it pastes nothing, and the reason is one of
-`its claude started a new session since the panel opened, as /clear does`,
-`it no longer runs the claude its hooks named when the panel opened`,
+`its claude started a new session since this was written, as /clear does`,
+`it no longer runs the claude its hooks named when this was written`,
 `its claude's process cannot be read or has no terminal of its own, so cockpit cannot tell what is in front of it`, or
 `another program is in front of its claude, as a shell after ^Z or a program the claude opened`. So a `/clear` in that
 claude refuses the send. The test runs within 3 s, and one past that pastes nothing and says so.

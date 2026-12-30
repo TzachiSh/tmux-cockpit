@@ -260,6 +260,18 @@ pub struct Past {
     pub asides: Vec<Aside>,
 }
 
+impl Past {
+    /// A `run` that is over is the last answer when it has one, with the words left in its boxes. Returns the
+    /// words of an older one, which has no box any more.
+    pub fn renew(past: &mut Option<Self>, run: Option<Run>, asides: &mut Vec<Aside>) -> Vec<Aside> {
+        let Some(run) = run.filter(|r| r.flow.is_qa() && r.answered()) else {
+            return vec![];
+        };
+        let asides = asides.extract_if(.., |a| a.kind != InputKind::Explain).collect();
+        past.replace(Self { run, asides }).map_or(vec![], |old| old.asides)
+    }
+}
+
 /// The last press of a mouse button in the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
@@ -518,6 +530,16 @@ pub struct Run {
     pub pending_turn: bool,
     /// The rounds before a best guess or a change, so a cancelled one can be undone.
     pub guessed_from: Option<usize>,
+    /// The pane that its answer and prompt are for, none before there is an answer.
+    pub of: Option<Of>,
+}
+
+/// The pane that a text is for, as it was then. The text goes there only while it is still so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Of {
+    pub cmd: String,
+    /// Its work folder and the claude in it, as cockpit-panel read them ([`App::beside`]).
+    pub beside: [String; 2],
 }
 
 impl Run {
@@ -631,9 +653,9 @@ pub enum Do {
     Touch,
     /// The settings, over the panel.
     Settings,
-    /// The rows under the box: the saved prompts, and the questions about the screen.
     /// Back to the last answer.
     Reopen,
+    /// The rows under the box: the saved prompts, and the questions about the screen.
     Saved,
     Ask,
     /// Opens the picked saved prompt: a template to fill in, any other as its text.
@@ -818,10 +840,12 @@ pub struct App {
     /// paste lands (`<action>.basket`).
     pub sent_basket: Option<String>,
     /// Where esc in Compose goes when an answer's "Edit it here" opened it (#365, owner's D3):
-    /// the answer, its thread kept. A write or a fix from there ends it.
+    /// the answer, its thread kept. After a write or a fix from there it is the last answer.
     pub compose_back: Option<View>,
     /// The last answer that is not on screen any more, which the box leads back to.
     pub past: Option<Past>,
+    /// The work folder and the claude that this panel is for, from cockpit-panel.
+    pub beside: [String; 2],
     /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
     /// nothing the person typed. A template's text with typed answers is not kept here.
     filled: String,
@@ -977,6 +1001,7 @@ impl App {
             loads: false,
             compose_back: None,
             past: None,
+            beside: Default::default(),
             filled: String::new(),
             again: None,
             saved: None,
@@ -1212,7 +1237,11 @@ impl App {
         let was = std::fs::read_to_string(&wd).ok();
         let pane = self.pane.clone();
         match super::action::read_hidden(state, &pane, now) {
-            Ok(h) => {
+            Ok(mut h) => {
+                // what it holds has its own pane with it or is for none, so new words are for the pane of now
+                if was.is_none() {
+                    h.cmd.clone_from(&self.cap.cmd);
+                }
                 self.unhide_in(h, was.as_deref());
                 self.unhid.push(state.into());
             }
@@ -1262,6 +1291,11 @@ impl App {
                 r.model = route(&r.flow, first).model;
             }
         }
+        let of = self.of();
+        let past = self.past.iter_mut().map(|p| &mut p.run);
+        for r in self.run.iter_mut().chain(past).filter(|r| r.answered()) {
+            r.of.get_or_insert_with(|| of.clone());
+        }
         self.kept = h.kept;
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
@@ -1295,6 +1329,24 @@ impl App {
         }
         let warn = moved || dropped || left.is_some() || stale.is_some();
         self.say(if warn { Level::Warn } else { Level::Info }, back);
+    }
+
+    /// The pane that this panel is for.
+    fn of(&self) -> Of {
+        Of {
+            cmd: self.cap.cmd.clone(),
+            beside: self.beside.clone(),
+        }
+    }
+
+    /// The pane that the text on screen is for, when it is an answer's or of a template whose answers Esc
+    /// left. Any other is for the panel's.
+    pub fn of_text(&self) -> Option<&Of> {
+        match under(&self.view) {
+            View::Answer { .. } => self.run.as_ref()?.of.as_ref(),
+            View::Fill => self.fill.as_ref()?.of.as_ref(),
+            _ => None,
+        }
     }
 
     pub fn screen_lines(&self) -> usize {
@@ -2889,7 +2941,8 @@ impl App {
     fn leave_fill(&mut self) {
         let f = self.fill.take();
         let id = f.as_ref().map(|f| Key::Template(f.id().clone()));
-        if let Some(f) = f.filter(|f| f.boxes.touched()) {
+        if let Some(mut f) = f.filter(|f| f.boxes.touched()) {
+            f.of.get_or_insert_with(|| self.of());
             self.put_aside(Unfinished::Answers(f));
         }
         self.open_saved(id.as_ref());
@@ -4644,7 +4697,7 @@ impl App {
 
     fn write(&mut self) {
         if self.need_draft() {
-            // a write is a run of its own: the thread behind a draft made from an answer ends here
+            // a write is a run of its own: the answer behind a draft made from it is the last answer now
             self.compose_back = None;
             let flow = self.write_flow();
             self.start(flow, vec![], vec![], ROUNDS_WRITE, View::Compose);
@@ -4686,6 +4739,7 @@ impl App {
             model,
             pending_turn: false,
             guessed_from: None,
+            of: None,
         });
         self.busy(back);
     }
@@ -5373,6 +5427,7 @@ impl App {
     }
 
     fn answer(&mut self, raw: String, text: String, ready: Option<String>) {
+        let of = self.of();
         if let Some(r) = self.run.as_mut() {
             r.turns.push(Turn {
                 role: Role::Assistant,
@@ -5380,6 +5435,10 @@ impl App {
             });
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
+            // an answer with no prompt leaves an older one on the button, for the pane that one was for
+            if ready.is_some() || r.ready.is_none() {
+                r.of = Some(of);
+            }
         }
         // a prompt a later answer offers again as it was is kept once
         let offered = ready.filter(|t| self.run.as_ref().is_some_and(|r| r.ready.as_ref() != Some(t)));
@@ -5665,14 +5724,9 @@ impl App {
     /// The run is over. One with an answer stays as the last answer, with the words left in its boxes, in
     /// the place of an older one.
     fn end_run(&mut self) {
-        let Some(run) = self.run.take().filter(|r| r.flow.is_qa() && r.answered()) else {
-            return self.drop_asides();
-        };
-        let asides = self.asides.extract_if(.., |a| a.kind != InputKind::Explain).collect();
+        let old = Past::renew(&mut self.past, self.run.take(), &mut self.asides);
         self.drop_asides();
-        if let Some(old) = self.past.replace(Past { run, asides }) {
-            self.let_out(old.asides.into_iter().map(|a| a.text).collect());
-        }
+        self.let_out(old.into_iter().map(|a| a.text).collect());
     }
 
     /// The last answer is on screen again, at its end.
