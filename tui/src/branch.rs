@@ -15,7 +15,7 @@ use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -97,11 +97,11 @@ fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         }
         None => (th.g.trunc_middle(&name, room), String::new()),
     };
-    let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+    let meta = Style::new().fg(th.meta);
     let gap = " ".repeat(w.saturating_sub(name.width() + held.width() + age.width()));
     Line::from(vec![
         Span::styled(marks, meta),
-        Span::styled(name, if sel { value.add_modifier(Modifier::BOLD) } else { value }),
+        Span::styled(name, chrome::name(th, sel)),
         Span::styled(format!("{held}{gap}{age}"), meta),
     ])
 }
@@ -516,6 +516,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::D
         } else {
             format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
         }),
+        ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)
 }

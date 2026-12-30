@@ -609,15 +609,10 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     let title_w = inner_w.saturating_sub(fixed + wher.width() + sep.width() + 1);
 
     let title_c = if dimmed(p) { th.meta } else { th.value };
-    // the selection is ▎ plus reverse, so it survives NO_COLOR (D17)
-    let num_st = if focused {
-        Style::new().fg(th.accent).add_modifier(Modifier::REVERSED)
-    } else {
-        Style::new().fg(th.meta)
-    };
     let mut top = vec![
-        Span::styled(if focused { g.active } else { " " }, Style::new().fg(th.accent)),
-        Span::styled(n, num_st),
+        // the selection is the mark, the name and the thick border, so it survives NO_COLOR (D17)
+        chrome::lit(th, focused),
+        Span::styled(n, Style::new().fg(th.meta)),
         Span::raw(" "),
         Span::styled(
             gl,
@@ -632,7 +627,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     top.push(Span::styled(wher, Style::new().fg(th.meta)));
     if title_w > 0 {
         top.push(Span::styled(sep, Style::new().fg(th.faint)));
-        top.push(Span::styled(shown_label(p, g, title_w), Style::new().fg(title_c)));
+        top.extend(label_spans(shown_label(p, g, title_w), focused, Style::new().fg(title_c), th));
         top.push(Span::raw(" "));
     }
 
@@ -2389,18 +2384,16 @@ fn win_w(ps: &[Pane]) -> usize {
     ps.iter().map(|p| window(p).width()).max().unwrap_or(1).max(1)
 }
 
-/// The selected row's text: bold, and fg, never the dim role (#3238). Under NO_COLOR, where every
-/// role is Reset, it is reverse video, which reads with no colour at all.
-fn band(st: Style, sel: bool, th: &Theme) -> Style {
-    if !sel {
-        return st;
-    }
-    // Reset, the default colour, is NO_COLOR's every role
-    if th.sel == Default::default() {
-        st.fg(th.value).add_modifier(Modifier::REVERSED)
-    } else {
-        st.fg(th.value).add_modifier(Modifier::BOLD)
-    }
+/// An agent's label, its name before the first separator and the rest dim. The name is the lit row's or tile's as in
+/// every list ([`chrome::name`]), else in `style`.
+fn label_spans(label: String, sel: bool, style: Style, th: &Theme) -> [Span<'static>; 2] {
+    let at = label.find(&format!(" {} ", th.g.dot)).unwrap_or(label.len());
+    let (name, rest) = label.split_at(at);
+    let style = if sel { chrome::name(th, true) } else { style };
+    [
+        Span::styled(name.to_string(), style),
+        Span::styled(rest.to_string(), Style::new().fg(th.meta)),
+    ]
 }
 
 /// #3062: the pane's open panel, and its call: running, answered, back with a question, or failed.
@@ -2462,49 +2455,33 @@ fn agent_row(p: &Pane, sel: bool, active: bool, ww: usize, lw: usize, w: usize, 
         _ => th.meta,
     };
     let text_c = if dimmed(p) { th.quote } else { th.value };
-    // #301: the whole row, the name too; DIM besides the colour, off the band (D17)
-    let (name_c, dim) = if p.ended && !sel {
+    // #301: the whole row, the name too; DIM besides the colour (D17)
+    let (name_c, dim) = if p.ended {
         (th.quote, Modifier::DIM)
     } else {
         (th.value, Modifier::empty())
     };
-    let num = format!("{:1}", digit(p));
+    let bold = if urgent(p) { Modifier::BOLD } else { Modifier::empty() };
     let mut spans = vec![
-        Span::styled(if sel { g.active } else { " " }, Style::new().fg(th.accent)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(num, band(Style::new().fg(th.meta), sel, th)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(
-            gl,
-            band(
-                Style::new()
-                    .fg(gl_c)
-                    .add_modifier(if urgent(p) { Modifier::BOLD } else { Modifier::empty() }),
-                sel,
-                th,
-            ),
-        ),
-        Span::styled(rv, band(Style::new().fg(rv_c), sel, th)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(
-            format!("{:>ww$} ", g.trunc(window(p), ww)),
-            band(Style::new().fg(th.label), sel, th),
-        ),
-        Span::styled(pad(label, name_w + 1), band(Style::new().fg(name_c).add_modifier(dim), sel, th)),
-        Span::styled(pad(msg, msg_w), band(Style::new().fg(text_c).add_modifier(dim), sel, th)),
+        chrome::lit(th, sel),
+        Span::styled(format!(" {:1} ", digit(p)), Style::new().fg(th.meta)),
+        Span::styled(gl, Style::new().fg(gl_c).add_modifier(bold)),
+        Span::styled(rv, Style::new().fg(rv_c)),
+        Span::styled(format!(" {:>ww$} ", g.trunc(window(p), ww)), Style::new().fg(th.label)),
     ];
-    spans.extend(extra.into_iter().map(|s| {
-        let st = band(s.style, sel, th);
-        s.style(st)
-    }));
+    spans.extend(label_spans(
+        pad(label, name_w + 1),
+        sel,
+        Style::new().fg(name_c).add_modifier(dim),
+        th,
+    ));
+    spans.push(Span::styled(pad(msg, msg_w), Style::new().fg(text_c).add_modifier(dim)));
+    spans.extend(extra);
     spans.push(Span::styled(
         format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)),
-        band(Style::new().fg(rail_c), sel, th),
+        Style::new().fg(rail_c),
     ));
-    spans.push(Span::styled(
-        if active { pane_mark(g) } else { " " },
-        band(Style::new().fg(th.accent), sel, th),
-    ));
+    spans.push(Span::styled(if active { pane_mark(g) } else { " " }, Style::new().fg(th.accent)));
     Line::from(spans)
 }
 

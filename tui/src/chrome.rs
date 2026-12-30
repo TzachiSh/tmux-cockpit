@@ -3,7 +3,6 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
-use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
@@ -415,9 +414,8 @@ impl Shell<'_> {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
             let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
-            let bold = Style::new().fg(th.value).add_modifier(Modifier::BOLD);
             f.render_widget(
-                Line::from(vec![Span::styled(name, bold), Span::raw(" "), Span::styled(fact, dim)]),
+                Line::from(vec![Span::styled(name, heading(th)), Span::raw(" "), Span::styled(fact, dim)]),
                 at.first,
             );
         }
@@ -439,9 +437,19 @@ impl Shell<'_> {
 /// The mark of the lit row, or a blank. It stands in the column left of the text, and the row's name is bold.
 pub fn lit(th: &Theme, on: bool) -> Span<'static> {
     if on {
-        Span::styled(th.g.active, Style::new().fg(th.accent))
+        Span::styled(th.g.active, name(th, true))
     } else {
         Span::raw(" ")
+    }
+}
+
+/// The name of a row, an answer or a word to choose: blue and bold when it is the lit one. What stands beside it
+/// looks the same on every row.
+pub fn name(th: &Theme, lit: bool) -> Style {
+    if lit {
+        Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(th.value)
     }
 }
 
@@ -460,19 +468,6 @@ pub fn said(th: &Theme, text: &str, rest: Color) -> Style {
         _ => rest,
     };
     Style::new().fg(colour)
-}
-
-/// [`said`] for a line that may count agents too: a mark with its count behind it, as in "✕1", has the mark's colour.
-pub fn counted(th: &Theme, text: &str, rest: Color) -> Line<'static> {
-    let states = [State::NeedsInput, State::Error, State::Running].map(|s| th.glyph(s));
-    let count = |w: &str, mark: &str| w.trim_end().strip_prefix(mark).is_some_and(|n| n.parse::<usize>().is_ok());
-    let spans = text
-        .split_inclusive(' ')
-        .map(|w| match states.iter().find(|(mark, _)| count(w, mark)) {
-            Some((_, colour)) => Span::styled(w.to_string(), Style::new().fg(*colour)),
-            None => Span::raw(w.to_string()),
-        });
-    Line::from(spans.collect::<Vec<_>>()).style(said(th, text, rest))
 }
 
 /// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.
@@ -636,11 +631,7 @@ pub fn lead(th: &Theme, sel: bool, n: usize, mark: &str) -> String {
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
 /// a description only where it fits whole or ends in an ellipsis.
 pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str, w: usize) -> Vec<Line<'static>> {
-    let st = if sel {
-        Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(th.value)
-    };
+    let st = name(th, sel);
     let lead = lead(th, sel, n, mark);
     let pad = " ".repeat(lead.width());
     // the description is a gloss on the name: under 50 columns it would be cut to nothing useful
@@ -770,19 +761,18 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
         let lit = lit == Some(i);
-        let bold = |s: Style| if lit { text.add_modifier(Modifier::BOLD) } else { s };
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
-        let name = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let name = g.trunc(&name, room);
+        let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
+        let says = g.trunc(&says, room);
         let mut row = vec![
             self::lit(th, lit),
-            Span::styled(format!("{}{key}{name}", " ".repeat(margin.saturating_sub(1))), bold(text)),
+            Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),
         ];
         if !r.note.is_empty() {
-            let gap = wide.saturating_sub(name.width()) + 3;
-            let note = g.trunc(r.note, room.saturating_sub(name.width() + gap));
-            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(dim)));
+            let gap = wide.saturating_sub(says.width()) + 3;
+            let note = g.trunc(r.note, room.saturating_sub(says.width() + gap));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), dim));
         }
         if let Some(row) = at.rows().nth(lines.len()) {
             drawn.add(row, Hit::Answer(i));

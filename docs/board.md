@@ -115,8 +115,7 @@ claude lends it no state, text, title, session, subagents or account (#2976). On
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
 tmux's active pane. The selection is
-`▎` and bold text in the value colour. Under
-`NO_COLOR` the row is reverse video, so the selection still shows. The name of a session, a branch and
+`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of a session, a branch and
 a worktree that has no room is cut in its middle, as two of them often differ only at the end.
 
 **How a pane is named.** A row of the list has the name and the session, `Builder · shop`. The tile and the live
@@ -466,7 +465,7 @@ area, not the terminal's.
 
 Tile 1 is blocked: red border and the question in place of the doing line;
 the footer says `a answer` while it is selected. Tile 2 is the selection: the
-thick border, `▎` and its number in reverse video, so it still shows under
+thick border, `▎` and its name in bold, both blue, so it still shows under
 `NO_COLOR`. It is also tmux's active pane, the `◂` (`@` in the ascii tier) at
 its top-right end. The `◆` after its state glyph is a pending review. The right
 rail is exactly 5 columns of elapsed duration. A 6-column duration would be

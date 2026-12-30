@@ -10,7 +10,7 @@ use crate::theme::{Glyphs, Theme};
 use crate::{backend, board, data, out, store};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -92,16 +92,15 @@ impl View {
 
     fn line(&self, i: usize, lit: bool, w: usize, th: &Theme) -> Line<'static> {
         let u = &self.uses[i];
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let who = if u.by == "you" { "you" } else { "Claude" };
         let end = format!("{who} {} {}", th.g.dot, age(self.now.saturating_sub(u.at)));
         let room = w.saturating_sub(KIND_W + end.width() + 1);
         let name = th.g.trunc_middle(&u.name, room);
         let pad = " ".repeat(room.saturating_sub(name.width()) + 1);
-        let name_style = if lit { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(format!("{:<KIND_W$}", u.kind), meta),
-            Span::styled(name, name_style),
+            Span::styled(name, chrome::name(th, lit)),
             Span::raw(pad),
             Span::styled(end, meta),
         ])
@@ -140,6 +139,7 @@ fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) -> chrome::Drawn {
         help: Some(help(&th.g)),
         row: Some(&row),
         empty: v.uses.is_empty().then(|| v.empty.clone()),
+        ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)
 }
