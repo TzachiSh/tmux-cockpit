@@ -1466,9 +1466,11 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
     (name.into(), None)
 }
 
-/// What esc does on the view, in the key line's word.
+/// What esc does on the view, in the key line's word. Over the view may lie the pane's last lines, which it closes
+/// first.
 fn esc_does(app: &App) -> &'static str {
     match app.view {
+        _ if app.last.size() == Size::Alone => "back",
         View::Compose if app.compose_back.is_none() => "close",
         View::Busy => "cancel",
         _ => "back",

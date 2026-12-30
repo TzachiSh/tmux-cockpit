@@ -581,7 +581,7 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 - `←` `→` move a character, `^←` `^→` a word, `Home` `End` (`^A` `^E`) to the
   line's start and end, `Del` deletes the character after it. `⌫` and `^W`
   delete the character and the word before it. Typing and a paste go in at the cursor.
-- `^U` clears the whole box, wherever the cursor is, and the key line shows it while there is text. `^Z`
+- `^U` clears the whole box, wherever the cursor is, and the key line shows it while there is text and room. `^Z`
   puts what was cleared last back at the cursor, then what was cleared before that. What you typed since
   stays. Each box has its own, so a prompt never lands in another box. When there is no room for all of
   it, nothing is put back and a note says so. A panel or a form that closes forgets it. The find line of the saved prompts is cleared the same way, and not brought back.
@@ -589,7 +589,7 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
   first or last row on the screen the text scrolls a row for each move of the mouse, not while it is still.
   The release copies what is marked and puts the cursor at its end. `⌫`, `Del` and `^W` then
   delete it, and what you type or paste takes its place. `^Z` brings it back at the cursor, and what you
-  typed over it stays. The note and the key line name `^Z` while you go on typing, until another key or a click. A key that
+  typed over it stays. The note, and the key line where it has room, name `^Z` while you go on typing, until another key or a click. A key that
   sends or moves ends the mark and leaves the text, and so does a click.
   A click puts the cursor where it is. What you delete in the find line of the saved prompts does not come back.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
@@ -1186,7 +1186,7 @@ Explain shows it (`panel::look`):
   the limit allows, is drawn there when it lands: the panel's loop wakes every
   100 ms while a collect is under way, so it appears with no key pressed.
 - **Seen.** Last-seen is written once a frame has drawn the answer at its top
-  with the list on it, never earlier: not under the size-floor card or the
+  with the list on it, never earlier: not under the "too small" card or the
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
   as it was, and a second question shows the same list with no new git or gh
   call. It takes the head and the time the collect started. With commits left
@@ -1274,13 +1274,12 @@ At 40x12 (a phone in portrait), Steps:
  Puts the text in Claude's box and
  comes back here. You press Enter there
  to send it.
- Enter put in pane  ←→ move  esc back
+ Enter put in pane  ? keys  esc back
 ```
 
-- **Footers drop whole hints**, lowest priority first, never cut one, and a narrow one shows four at most. `esc` and
-  the help key stay, but in a box `^U`, `^Z` or, with text marked, `⌫` stays before the help key, so at
-  44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
-  stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
+- **Footers drop whole hints**, never cut one, and a narrow one shows four at most. The hints go from the end,
+  but `esc` after all the others, then the help key, and `Enter` stays. So a hint that has no room, as
+  `^U clear` at 44 columns, always has its key in the help. `esc` names where it goes: `box`, `draft`,
   `answer`, `back`, `cancel` or `close`.
 - **`?` lists every key of the view on screen**, `^J` and `⇥` included,
   and each `esc` row says where it leads, so the way back to the box reads off the
@@ -1720,7 +1719,7 @@ goes to that one and says so. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches. A tap and a release, then a press,
 a drag and a release, select
-from the first line to the drag's end. Under the floor card or the help a tap
+from the first line to the drag's end. Under the "too small" card or the help a tap
 does nothing, and `c` on an empty file, or one the viewer refused, is a note.
 
 ### The prompt basket

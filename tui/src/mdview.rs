@@ -660,7 +660,7 @@ impl Screen {
     /// second ends it (two taps, the phone's way), a drag moves its end, and a
     /// shift-click extends it.
     pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        // only what is drawn takes a tap: not the rows under the floor card or the help
+        // only what is drawn takes a tap: not the rows under the "too small" card or the help
         if self.help.is_some() || chrome::too_small(area, LEAST) {
             return;
         }
