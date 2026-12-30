@@ -18,10 +18,10 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{Event, KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Margin, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -431,11 +431,19 @@ fn digits(n: usize) -> String {
     }
 }
 
+/// The hints that have a key and say what it does.
 fn pills(xs: &[(&str, &str)]) -> Vec<(String, String)> {
     xs.iter()
-        .filter(|(k, _)| !k.is_empty())
+        .filter(|(k, does)| !k.is_empty() && !does.is_empty())
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
+}
+
+/// An empty row under what the head has. The frame has the one under the title.
+fn gap(b: &mut Body) {
+    if !b.head.is_empty() {
+        b.head.push(plain(""));
+    }
 }
 
 /// Appends a tile, returning its line range for [`Body::sel`].
@@ -470,14 +478,6 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
     let r = push_tile(b, rows);
     b.taps.push((r, tap));
     r
-}
-
-/// The key a footer hint names, as a tap; its last word, so `↵ y` is `y`. A digit's answer and the lit button of
-/// `Enter press` have a place of their own to tap.
-fn tap_of(g: &Glyphs, k: &str) -> Option<Tap> {
-    let t = k.rsplit(' ').next().filter(|t| *t != "Enter")?;
-    let key = crate::chrome::pressed(g, t).filter(|k| !matches!(k.code, KeyCode::Char('0'..='9')))?;
-    Some(Tap::Key(key))
 }
 
 fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
@@ -531,7 +531,9 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     let mut row: Vec<Span<'static>> = vec![];
     let mut x = 0;
     for (k, v) in &b.footer {
-        let Some(tap) = tap_of(&th.g, k) else { continue };
+        // a digit's answer and what Enter does have a place of their own to tap
+        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
+        let Some(tap) = key.map(Tap::Key) else { continue };
         let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
         let cw = chip.width();
         if x > 0 && x + 1 + cw > w {
@@ -574,8 +576,8 @@ fn box_text(app: &App) -> Option<&str> {
 }
 
 /// The footer of a screen with buttons (#3117): Enter first, then `keys` to move the light, then `own`.
-fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
-    let (first, last) = ([("Enter", "press"), (keys, "move")], [("?", "keys"), ("esc", "back")]);
+fn row_hints(does: &str, keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
+    let (first, last) = ([("Enter", does), (keys, "move")], [("?", "keys"), ("esc", "back")]);
     pills(&[&first, own, &last].concat())
 }
 
@@ -796,6 +798,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
     let run = app.run.as_ref();
     let back = app.leave_to().to_string();
     let help = ("?", "keys");
+    let does = app.enter_does();
     match &app.view {
         View::Compose => {
             let n = app.draft.chars().count();
@@ -823,7 +826,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 None => "close",
             };
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, Some(&app.draft)),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
@@ -841,7 +844,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
+            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
         View::Busy => {
             let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
@@ -942,25 +945,24 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
-                InputKind::Other => format!("your answer: {}", run.map_or("", |r| r.question.as_str())),
-                InputKind::Explain => "what do you want to know about this screen?".into(),
+                InputKind::Other => run.map_or_else(String::new, |r| r.question.clone()),
                 // the first question of an ask names what it is about (#365)
                 InputKind::FollowUp => match run.map(|r| (&r.flow, r.log.is_empty())) {
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
-                    _ => "your follow-up question".into(),
+                    _ => String::new(),
                 },
-                InputKind::Change => String::new(),
+                InputKind::Explain | InputKind::Change => String::new(),
             };
             if !title.is_empty() {
                 b.head.extend(many(&title, w, "", label));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
             b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, Some(text)),
                 ("F1", "keys"),
                 ("esc", if w >= 76 { "back, words are kept" } else { "back" }),
@@ -984,7 +986,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             if let Some(x) = app.line_warning(text) {
                 b.head.extend(many(&tiered(g, &x), w, "", Style::new().fg(th.error)));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = coded(th, text, w, value);
             if app.fixed().is_some() {
                 b.lines.push(plain(""));
@@ -992,14 +994,14 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.scroll = *scroll;
             b.count = true;
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
                 let run = "Run it yourself in a terminal: this pane runs Claude, not a shell.";
                 b.head.extend(many(run, w, "", value));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             for (i, s) in items.iter().enumerate() {
                 let at = b.lines.len();
                 let note = if s.note.is_empty() { "(run this)" } else { s.note.as_str() };
@@ -1034,7 +1036,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.count = true;
             let ud = if items.len() > 1 { g.key_updown } else { "" };
-            b.footer = row_hints(g.key_sides, &[(ud, "pick a step")]);
+            b.footer = row_hints(&does, g.key_sides, &[(ud, "pick a step")]);
         }
         View::More { sel, back } => {
             let name = |x: &Button<Do>| {
@@ -1058,13 +1060,9 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), line(x))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
             choices(&mut b, th, &rows, *sel, w, tall, true);
-            b.footer = row_hints(g.key_updown, &[]);
+            b.footer = row_hints(&does, g.key_updown, &[]);
         }
         View::Basket { sel } => {
-            let n = app.basket.len();
-            let what = format!("the prompt basket {d} {n} ref{}", if n == 1 { "" } else { "s" });
-            b.head.push(styled(th.g.trunc(&what, w), bold));
-            b.head.push(plain(""));
             if app.basket.is_empty() {
                 b.lines.push(styled(th.g.trunc("empty: the viewer's a adds a ref", w), meta));
             }
@@ -1078,7 +1076,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.footer = if app.basket.is_empty() {
                 pills(&[help, ("esc", "back")])
             } else {
-                row_hints(g.key_sides, &[(g.key_updown, "pick one")])
+                row_hints(&does, g.key_sides, &[(g.key_updown, "pick one")])
             };
         }
         View::Saved => {
@@ -1088,13 +1086,14 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let (mut rows, at) = typed(g, text, cur, room, value, cursor_style(th));
             let mut line = rows.swap_remove(at);
             line.spans.insert(0, Span::styled(find, label));
-            let row = b.head.len() + 1;
+            gap(&mut b);
+            let row = b.head.len();
             b.typing.push(Typing {
                 head: true,
                 first: at,
                 ..Typing::new(0, (row, row + 1), find.len(), room)
             });
-            b.head = [b.head, vec![plain(""), line, plain("")]].concat();
+            b.head.extend([line, plain("")]);
             for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
                 b.lines.push(line);
                 let Some(row) = row else { continue };
@@ -1106,7 +1105,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.count = true;
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, None),
                 (g.key_tab, "next"),
                 (g.key_updown, "pick a prompt"),
@@ -1118,17 +1117,17 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let Some((_, text)) = app.saved.as_ref().and_then(List::reading) else {
                 return b;
             };
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = read(app, &text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[("Enter", "press"), (g.key_updown, "scroll"), help, ("esc", "back")]);
+            b.footer = pills(&[("Enter", &does), (g.key_updown, "scroll"), help, ("esc", "back")]);
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
-            b.head.push(plain(""));
+            gap(&mut b);
             changes(&mut b, app, th, plan, *sel, w);
             b.count = true;
             let (ud, back) = match plan.edits.get(*sel) {
@@ -1137,16 +1136,16 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 None => ("", ""),
             };
             let space = if back.is_empty() { "" } else { "space" };
-            b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
+            b.footer = row_hints(&does, g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
         View::Words { from, to, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
             let p = Picks::new(plan, g.place);
-            b.head.push(plain(""));
+            gap(&mut b);
             b.head.extend(many("Which words change from use to use?", w, "", label));
-            b.head.push(plain(""));
+            gap(&mut b);
             let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
             let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
             // both ends of a pick are on screen when there is room, the end the keys are on in any case
@@ -1162,6 +1161,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.cells.clone_from(&cells);
             *app.cells.borrow_mut() = cells;
             b.footer = row_hints(
+                &does,
                 "",
                 &[
                     (&format!("{}{}", g.key_sides, g.key_updown), "a word"),
@@ -1170,16 +1170,16 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             );
         }
         View::Delete { what, scroll, .. } => {
-            b.head.push(plain(""));
+            gap(&mut b);
             let ask = match &what.key {
                 Key::Template(id) => format!("Delete the template {}?", id.title()),
                 Key::Entry(_) => "Delete this earlier prompt?".into(),
             };
             b.head.extend(many(&ask, w, "", heading));
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = read(app, &what.text, w, value);
             (b.scroll, b.count) = (*scroll, true);
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1189,18 +1189,18 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             };
             let old = Form::read(id, there).map_or("cannot be read".into(), |f| format!("has {}", places(f.rows().len())));
             let new = app.reuse.as_ref().and_then(Reuse::plan).map_or(0, |p| p.form().rows().len());
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = many(
                 &format!("The saved {} {old}. The new one has {}.", id.name, places(new)),
                 w,
                 "",
                 value,
             );
-            b.footer = row_hints(g.key_sides, &[]);
+            b.footer = row_hints(&does, g.key_sides, &[]);
         }
         View::Change | View::Name => {
             let Some(all) = app.boxes() else { return b };
-            b.head.push(plain(""));
+            gap(&mut b);
             if let Some(e) = app.reuse.as_ref().filter(|_| app.view == View::Change).and_then(Reuse::edit) {
                 if e.saved.is_none() {
                     let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1242,7 +1242,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             let switch = if app.on_whom() { "space" } else { "" };
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 (switch, "switch"),
@@ -1259,7 +1259,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             if !f.about().is_empty() {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             let (now, no_folder) = (app.here(), app.pane_folder().err());
             let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i, &now)).collect();
             let ask = f.boxes.all.iter().map(|l| l.label.width()).max().unwrap_or(0) + 2;
@@ -1315,7 +1315,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.lines.extend(many(&text, w, "  ", value));
             b.count = true;
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
@@ -1328,9 +1328,8 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 Some(s) => format!("Claude Code here {}", s.text()),
                 None => format!("{} {d} {}", app.cap.name, app.cap.cmd),
             };
-            b.head.push(styled(th.g.trunc("what do you want to know?", w), bold));
             b.head.extend(many(&what, w, "", meta));
-            b.head.push(plain(""));
+            gap(&mut b);
             for (i, shown) in QUICK.iter().map(|q| q.0).chain([OWN_WORDS]).enumerate() {
                 let rows = crate::chrome::tile(th, i == *sel, i + 1, "", shown, "", tw);
                 let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
@@ -1339,7 +1338,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             let n = digits(QUICK.len() + 1);
-            b.footer = pills(&[(&n, "pick"), (g.key_enter, "ask"), help, ("esc", "back")]);
+            b.footer = pills(&[(&n, "pick"), ("Enter", "ask"), help, ("esc", "back")]);
         }
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
@@ -1363,7 +1362,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 b.lines.push(styled("A prompt you can use", heading));
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
             }
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
             let armed = asked(&About::Discard);
             if armed && app.tablet {
                 // the esc chip becomes keep it in place, so a second tap on back keeps;
@@ -1396,12 +1395,12 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
                 b.lines.push(plain(""));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines.extend(many(&text, w, "  ", value));
             b.scroll = *scroll;
             b.count = true;
             b.more = true;
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Error { line, hint, .. } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
@@ -1411,37 +1410,10 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.lines.push(plain(""));
             b.lines.extend(own(app, g, run.map_or("", |r| r.words()), w, meta));
             b.more = true;
-            b.footer = row_hints(g.key_sides, &[]);
+            b.footer = row_hints(&does, g.key_sides, &[]);
         }
     }
     b
-}
-
-/// The left title and the "N-M of T" indicator in `w` columns: the title gives
-/// way first, then the arrows; the count is never cut, only dropped whole.
-fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (String, Option<String>) {
-    // " panel · s:1 ": cut shorter, the title no longer says which pane it acts on
-    const TITLE_MIN: usize = 12;
-    let fit = |room: usize| {
-        if room < 3 {
-            String::new()
-        } else {
-            format!(" {} ", th.g.trunc(title, room - 2))
-        }
-    };
-    let Some((full, bare)) = ind.filter(|_| w >= 18) else {
-        return (fit(w), None);
-    };
-    for i in [&full, &bare] {
-        let room = w.saturating_sub(i.width() + 1);
-        if room >= TITLE_MIN {
-            return (fit(room), Some(i.clone()));
-        }
-    }
-    if bare.width() <= w {
-        return (fit(w.saturating_sub(bare.width() + 1)), Some(bare));
-    }
-    (fit(w), None)
 }
 
 /// What a write of this kind makes, after "write".
@@ -1449,90 +1421,111 @@ fn what(out: OutType) -> &'static str {
     KINDS.iter().find(|k| k.out == out).map_or("", |k| k.what)
 }
 
-/// The title of a view that says what it writes or wrote (#3108). The others name the pane alone.
-fn heads(app: &App, th: &Theme) -> Option<String> {
-    let rule = th.g.round.horizontal_top.repeat(2);
-    let what = match &app.view {
-        View::Compose => format!("Write {}", what(app.out)),
-        View::Kinds { .. } => "Write something else".into(),
-        View::Input {
-            kind: InputKind::Change, ..
-        } => "What should change?".into(),
-        View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
-        View::More { back, .. } if **back == View::Compose => "More for what you write".into(),
-        View::More { .. } => "More for this text".into(),
-        View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
+/// The title of the view: its name, and a short fact or the pane it is for.
+pub(super) fn title(app: &App, th: &Theme) -> (String, String) {
+    let (name, fact) = heads(app, th);
+    let fact = fact.unwrap_or_else(|| whom(app, th));
+    let name = if app.closed { format!("Closed {} {name}", th.g.dot) } else { name };
+    (name, fact)
+}
+
+/// The pane by its label, never its id (#1407).
+fn whom(app: &App, th: &Theme) -> String {
+    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
+    let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
+    format!("for {} ({runs})", pane.as_deref().unwrap_or("this pane"))
+}
+
+/// A view's name and its fact, None for the pane.
+fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
+    let s = |name: &str, fact: &str| (name.to_string(), Some(fact.to_string()));
+    let edits = app.edits().map(|id| id.name.as_str());
+    let form = |fact: &str| s(edits.unwrap_or("Make it reusable"), fact);
+    let name = match &app.view {
+        View::Compose => return (format!("Write {}", what(app.out)), None),
+        View::Kinds { .. } => "Write something else",
+        View::Input { kind, .. } => match kind {
+            InputKind::Change => "What should change?",
+            InputKind::Other => "Your answer",
+            InputKind::Explain => "What do you want to know?",
+            InputKind::FollowUp => "Your question",
+        },
+        View::ExplainAsk { .. } => "What do you want to know?",
+        View::Answer { .. } => "Answer",
+        View::Basket { .. } => {
+            let n = app.basket.len();
+            return s("Prompt basket", &format!("{n} ref{}", if n == 1 { "" } else { "s" }));
+        }
+        View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step",
+        View::More { back, .. } if **back == View::Compose => "More for what you write",
+        View::More { .. } => "More for this text",
+        View::Busy if app.asks_reuse() => return s("Make it reusable", "Claude is looking for what changes"),
         // the name in the title is the file's, also when another one is typed
         View::Busy => match app.run.as_ref().map(|r| &r.flow) {
-            Some(Flow::Write { out, .. }) => format!("Writing {}", what(*out)),
-            Some(Flow::Fix { .. }) => "Fixing your spelling".into(),
-            Some(Flow::Ask(_)) => "Reading the code".into(),
-            Some(f) if app.explores(f) => "Reading the folder".into(),
-            _ => "Reading the screen".into(),
+            Some(Flow::Write { out, .. }) => return (format!("Writing {}", what(*out)), None),
+            Some(Flow::Fix { .. }) => "Fixing your spelling",
+            Some(Flow::Ask(_)) => "Reading the code",
+            Some(f) if app.explores(f) => "Reading the folder",
+            _ => "Reading the screen",
         },
         View::Question { .. } => {
-            let r = app.run.as_ref()?;
+            let Some(r) = app.run.as_ref() else {
+                return ("Claude asks".into(), None);
+            };
             let at = r.rounds - r.ahead.len().min(r.rounds);
-            return Some(format!("Claude asks {rule} {at} of at most {} questions", r.max));
+            return s("Claude asks", &format!("{at} of at most {}", r.max));
         }
-        View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
-        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => return Some("No answer".into()),
-        View::Error { .. } => return Some(format!("No answer {rule} your words are kept")),
-        View::Reuse { .. } if app.edits().is_some() => return Some(format!("{} {rule} change the template", app.edits()?.name)),
-        View::Change if app.edits().is_some() => return Some(format!("{} {rule} one place", app.edits()?.name)),
-        View::Name if app.edits().is_some() => return Some(format!("{} {rule} save it", app.edits()?.name)),
-        View::Words { .. } if app.edits().is_some() => return Some(format!("{} {rule} add a place", app.edits()?.name)),
-        View::Taken { id, .. } if app.edits() == Some(id) => return Some(format!("{} {rule} changed meanwhile", id.name)),
-        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => {
-            return Some(format!("Make it reusable {rule} check the changes"));
-        }
-        View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
-        View::Change => return Some(format!("Make it reusable {rule} one change")),
-        View::Name => return Some(format!("Make it reusable {rule} name it")),
-        View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
-        View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
+        View::Error { cure: Cure::Elsewhere, .. } => "No call was made",
+        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => "No answer",
+        View::Error { .. } => return s("No answer", "your words are kept"),
+        View::Reuse { .. } if edits.is_some() => return form("change the template"),
+        View::Change if edits.is_some() => return form("one place"),
+        View::Name if edits.is_some() => return form("save it"),
+        View::Taken { id, .. } if app.edits() == Some(id) => return form("changed meanwhile"),
+        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => return form("check the changes"),
+        View::Reuse { .. } => return form("nothing to fill in"),
+        View::Change => return form("one change"),
+        View::Name => return form("name it"),
+        View::Words { .. } => return form("add a place"),
+        View::Taken { id, .. } => return s("Make it reusable", &format!("{} is there already", id.name)),
         View::Fill => {
-            let f = app.fill.as_ref()?;
+            let Some(f) = app.fill.as_ref() else {
+                return ("Fill it in".into(), None);
+            };
             let n = f.rows().len();
-            return Some(format!(
-                "{} {rule} fill in {n} answer{}",
-                f.id().name,
-                if n == 1 { "" } else { "s" }
-            ));
+            let fact = format!("fill in {n} answer{}", if n == 1 { "" } else { "s" });
+            return s(&f.id().name, &fact);
         }
         View::Ask { what, .. } => match what {
-            Asked::Goes(_) => "Your text".into(),
-            Asked::Lines { send: true, .. } => return Some(format!("Send it {rule} to {}?", app.cap.cmd)),
-            Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
-            Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
-            Asked::Words => return Some("Your words".into()),
-            Asked::NoRefs => return Some("File references".into()),
+            Asked::Goes(_) => "Your text",
+            Asked::Lines { send: true, .. } => return s("Send it", &format!("to {}?", app.cap.cmd)),
+            Asked::Lines { .. } => return s("Put it in", &format!("{}?", app.cap.cmd)),
+            Asked::Refused { .. } | Asked::Anyway { .. } => return s("Not sent", "your text is kept"),
+            Asked::Words => "Your words",
+            Asked::NoRefs => "File references",
         },
         View::Delete { what, .. } => {
             let name = match &what.key {
                 Key::Template(id) => &id.name,
                 Key::Entry(_) => "Earlier prompt",
             };
-            return Some(format!("{name} {rule} delete it?"));
+            return s(name, "delete it?");
         }
-        View::Saved => "Saved prompts".into(),
-        View::Entry { .. } => return Some(format!("What you asked {rule} {}", app.saved.as_ref()?.reading()?.0)),
-        View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
-        View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
-            return Some(format!("{label} {rule} you picked this kind"));
+        View::Saved => "Saved prompts",
+        View::Entry { .. } => {
+            let from = app.saved.as_ref().and_then(|l| l.reading()).map(|e| e.0.to_string());
+            return ("What you asked".into(), from);
         }
+        View::Result { label, .. } if app.fixed().is_some() => return s(label, "a template with no places"),
+        View::Result { label, .. } | View::Steps { label, .. } if app.picked() => return s(label, "you picked this kind"),
         View::Result { label, .. } | View::Steps { label, .. } => match &app.entry {
             Some((_, _, Some(from))) if app.run.is_none() => {
-                format!("{label} {rule} from {}", th.g.trunc_middle(from, NAME_MAX))
+                return s(label, &format!("from {}, {}", th.g.trunc_middle(from, NAME_MAX), whom(app, th)));
             }
-            _ => label.clone(),
+            _ => label,
         },
-        _ => return None,
     };
-    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
-    let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    let to = if app.view == View::Saved { "use one in" } else { "for" };
-    Some(format!("{what} {rule} {to} {} ({runs})", pane.as_deref().unwrap_or("this pane")))
+    (name.into(), None)
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
@@ -1861,10 +1854,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         app.boxes_at.replace(vec![]);
         return (0, 0, vec![]);
     }
-    let d = th.g.dot;
-    // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
-    let w = area.width as usize;
-    let all = (area.height as usize).saturating_sub(2);
+    let (name, fact) = title(app, th);
+    let heading = (!app.named).then_some((name.as_str(), fact.as_str()));
+    let at = crate::chrome::areas(area, heading.is_some());
+    let (inner, w, all) = (at.body, at.cols(), at.rows());
     let mut page = measure(app, th, w, tick, app.tablet, usize::MAX);
     let mut most = usize::MAX;
     if page.body.longest > all {
@@ -1965,50 +1958,20 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // of a pick of words that is longer than the window, the end the keys are on
     let end = |s: usize, e: usize| e - s > last - top && follows.2.is_some_and(|c| (top..last).contains(&c));
     app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e) || end(s, e)));
-    // the board's "N-M of T" (board.rs header), arrows only where it can go
-    let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
-        let bare = format!(" {}-{last} of {total} ", top + 1);
-        let mut full = bare.clone();
-        if top > 0 {
-            full.push_str(&format!("{}{top} ", th.g.up));
-        }
-        if last < total {
-            full.push_str(&format!("{}{} ", th.g.down, total - last));
-        }
-        (full, bare)
-    });
-    // the pane by its label, never its id (#1407)
-    let name = app
-        .cap
-        .label
-        .as_ref()
-        .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
-    let own = heads(app, th);
-    let lead = if own.is_some() {
-        th.g.round.horizontal_top.repeat(2)
-    } else {
-        String::new()
-    };
-    let name = own.unwrap_or(name);
-    let name = if app.closed { format!("closed {d} {name}") } else { name };
-    let (title, ind) = titles(th, &name, ind, w.saturating_sub(lead.width()));
-    let mut block = Block::new()
-        .borders(Borders::TOP | Borders::BOTTOM)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(vec![Span::raw(lead), Span::styled(title, Style::new().fg(th.accent))]));
     if !act_at.is_empty() && total <= room {
         b.footer.retain(|(_, v)| v != "scroll");
     }
-    if !app.tablet {
-        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
-        block = block.title_bottom(foot);
-    }
-    if let Some(n) = ind {
-        block = block.title(Line::from(Span::styled(n, Style::new().fg(th.meta))).right_aligned());
-    }
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    let cut_off = b.count && room > 0 && (top > 0 || last < total);
+    let shell = crate::chrome::Shell {
+        title: heading,
+        hints: if app.tablet { vec![] } else { std::mem::take(&mut b.footer) },
+        count: if cut_off {
+            format!("{}-{last} of {total}", top + 1)
+        } else {
+            String::new()
+        },
+    };
+    let hints = shell.draw(f, area, th);
     let (tops, top_hits) = up;
     let high = Rect {
         height: (tops.len() as u16).min(inner.height),
@@ -2075,11 +2038,12 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     f.render_widget(Paragraph::new(pads), low);
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
-        app.text_at.set(area.inner(Margin::new(0, 1)));
+        app.text_at.set(crate::chrome::help_text(area));
         app.boxes_at.replace(vec![]);
         return (t, r, vec![Hit { at: area, tap: esc }]);
     }
-    let mut hits = vec![];
+    let key = |(at, k)| Hit { at, tap: Tap::Key(k) };
+    let mut hits: Vec<Hit> = hints.keys().map(key).collect();
     for Cell {
         word,
         row,
@@ -2150,8 +2114,7 @@ fn marks(th: &Theme) -> Style {
 }
 
 /// Marks the rows of a drag on the frame just drawn, and returns their text.
-fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
-    let area = buf.area;
+fn mark(buf: &mut Buffer, area: Rect, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
     let mut text = vec![];
     for y in rows {
         let (mut x, mut line) = (area.x, String::new());
@@ -2286,6 +2249,7 @@ pub fn run(app: &mut App) -> bool {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
+    let mut heading = Default::default();
     let mut pace = Pace::default();
     let (mut input, reader) = Input::start(ms);
     // a key that came before this was meant for the screen before
@@ -2312,6 +2276,12 @@ pub fn run(app: &mut App) -> bool {
         if crate::push::pane_closed() {
             app.pane_closed();
         }
+        if app.named && heading != title(app, &th) {
+            heading = title(app, &th);
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Title(heading.0.clone(), heading.1.clone()));
+            }
+        }
         // held in memory as it is after each event, written only by a hangup or the exit
         super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
         app.unhid_held();
@@ -2332,7 +2302,7 @@ pub fn run(app: &mut App) -> bool {
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
             if let Some(rows) = app.marked() {
-                app.mark(mark(f.buffer_mut(), rows, &th));
+                app.mark(mark(f.buffer_mut(), app.text_at.get(), rows, &th));
             }
         });
         // before the disk is written, which may be slow: the screen can be read from here on

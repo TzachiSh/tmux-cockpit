@@ -376,7 +376,7 @@ columns each has the whole width. From 100 columns:
 | board | 8 fewer than the terminal | 70%, at least 20 |
 | review an agent asks for | 92, or 70% when that is more | 70%, at least 20 |
 | files, and the viewer in it | 92, or 70% when that is more | 26 |
-| settings | 92 | 34 |
+| settings | 92, or 152 where 160 are free | 34, or 24 at 152 columns |
 | branches, layout saves, the files of a clicked line | 92 | 26 |
 | info | 92 | 20 |
 | sessions | 92 | one for each session and 5 more, at least 14 |
