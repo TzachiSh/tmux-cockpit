@@ -16,7 +16,6 @@ done_store() {                # <store>
     if [ -f "$st" ] && [ ! -L "$st" ] && [ -s "$st" ]; then
         cat -- "$st" >> "$d/delivered.md" || return 1
     fi
-    rm -rf -- "$d/history"
     rm -f -- "$st" "$st.rdin" "$st.rdout" "$st.base"
     rmdir -- "$d" 2>/dev/null
     return 0
@@ -27,7 +26,6 @@ done_store() {                # <store>
 clear_sess() {                # <sess dir>
     local s=$1
     [ -d "$s" ] && [ ! -L "$s" ] || return 0
-    rm -rf -- "$s/history"
     rm -f -- "$s/comments.md" "$s/comments.md.rdin" "$s/comments.md.rdout" \
              "$s/comments.md.base" "$s/delivered.md" "$s/rc"
     rmdir -- "$s" 2>/dev/null
