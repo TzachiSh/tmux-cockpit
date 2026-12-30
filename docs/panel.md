@@ -1242,7 +1242,7 @@ paste are dropped: nobody can see what they would do. An open `?` closes.
 
 The panel has the frame of cockpit's other screens (`chrome::Shell`) and draws no border: tmux draws the
 pane's. The title is in that border, the view's name in bold and then the pane or a short fact. The panel writes both to
-its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
+its own pane as `@cockpit_panel_title`, `@cockpit_panel_fact` and `@cockpit_panel_end`, the part of the fact that a cut keeps. With `@cockpit_statusbar off` the border is your own,
 so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
 The pane has the background and the text colour of cockpit's popups: `@thm_window` and `@thm_fg`. With
 `@cockpit_statusbar off` they are the light or the dark ones of the terminal that opened it, and so is its border while

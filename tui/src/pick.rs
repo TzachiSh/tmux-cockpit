@@ -70,6 +70,8 @@ pub struct Pick {
     /// The view's name, and a short fact after it.
     title: String,
     pub fact: String,
+    /// what the fact is: a folder, unless the view says that it is a name
+    pub kind: chrome::Kind,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
     pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
@@ -326,6 +328,7 @@ impl Pick {
             help: None,
             title: clean(&o.title),
             fact: clean(&o.fact),
+            kind: |s| chrome::Fact::Place(s),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -363,9 +366,9 @@ impl Pick {
 
     /// The frame's title. In a list with a search the fact is for a popup's border alone, as the line under the
     /// search says it too.
-    pub fn titled(&self) -> Option<(&str, &str)> {
+    pub fn titled(&self) -> Option<(&str, chrome::Fact<'_>)> {
         let said = !self.filter || chrome::popup().is_some();
-        Some((&self.title, if said { self.fact.as_str() } else { "" }))
+        Some((&self.title, (self.kind)(if said { &self.fact } else { "" })))
     }
 
     /// The row lit of those shown, as "3 of 12".

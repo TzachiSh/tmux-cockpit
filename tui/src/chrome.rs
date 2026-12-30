@@ -305,11 +305,49 @@ pub fn popup() -> Option<String> {
     std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
 }
 
-/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells. The fact may be a folder,
-/// so it keeps both ends.
-pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
+/// How a screen that holds its fact says what it is.
+pub type Kind = fn(&str) -> Fact<'_>;
+
+/// The dim part of a title, by how it is cut where it is too long.
+#[derive(Clone, Copy, Debug)]
+pub enum Fact<'a> {
+    /// A name or some words, which are known by their start. The end that [`ends`] finds stays.
+    Name(&'a str),
+    /// A folder or a branch, which keeps both ends.
+    Place(&'a str),
+}
+
+impl Fact<'_> {
+    pub const NONE: Fact<'static> = Fact::Name("");
+
+    fn cut(self, g: &Glyphs, w: usize) -> String {
+        let text = match self {
+            Fact::Place(s) => return g.trunc_middle(&crate::pick::clean(s), w),
+            Fact::Name(s) => crate::pick::clean(s),
+        };
+        match ends(&text) {
+            (name, end) if text.width() > w && end.width() < w => g.trunc(name, w - end.width()) + end,
+            _ => g.trunc(&text, w),
+        }
+    }
+}
+
+/// The most cells of an end that stays. The panel's border has 12 or more for its fact (`@cockpit_panel_dim`).
+const END_MAX: usize = 10;
+
+/// `text` of a [`Fact::Name`] and its end that a cut keeps: a window's number, as in `shop:0`, or the program that
+/// runs in a pane, as in `for build (zsh)`. The end is empty when there is none, or a long one.
+pub fn ends(text: &str) -> (&str, &str) {
+    let window = text.rfind(':').filter(|i| text[i + 1..].parse::<u32>().is_ok());
+    let program = || text.rfind(" (").filter(|_| text.ends_with(')'));
+    let at = window.or_else(program).filter(|&i| text[i..].width() <= END_MAX);
+    text.split_at(at.unwrap_or(text.len()))
+}
+
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+pub fn title(g: &Glyphs, w: usize, name: &str, fact: Fact<'_>) -> String {
     let name = g.trunc(&crate::pick::clean(name), w);
-    let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
+    let fact = fact.cut(g, w.saturating_sub(name.width() + FACT_GAP.len()));
     let mut t = format!(" #{{E:@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
         t += &format!("{FACT_GAP}#{{E:@cockpit_popup_fact}}{}", fact.replace('#', "##"));
@@ -335,7 +373,7 @@ pub fn border_missed() -> bool {
 /// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
 /// A script calls it by [`border`]. Each title is written once: a tmux that hangs would hold every frame, so one that did
 /// not land waits for [`border_missed`].
-pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
+pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: Fact<'_>) {
     let Some(client) = popup() else { return };
     // the border's line and a space stand at each end
     let t = title(g, usize::from(area.width).saturating_sub(4), name, fact);
@@ -352,14 +390,14 @@ pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
     }
 }
 
-/// `cockpit-tui border <name> [<fact>]`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// `cockpit-tui border <name> [<place>]`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
 /// popup it does nothing.
 pub fn border(args: &[String]) -> i32 {
     let (name, fact) = match args {
-        [name] => (name, ""),
-        [name, fact] => (name, fact.as_str()),
+        [name] => (name, Fact::NONE),
+        [name, place] => (name, Fact::Place(place)),
         _ => {
-            crate::out::err_line("usage: cockpit-tui border <name> [<fact>]");
+            crate::out::err_line("usage: cockpit-tui border <name> [<place>]");
             return 2;
         }
     };
@@ -379,7 +417,7 @@ pub fn border(args: &[String]) -> i32 {
 /// or the terminal has one around it. `title` is the view's name and a short fact, which a popup's border says. None
 /// is no name and no first row.
 pub struct Shell<'a> {
-    pub title: Option<(&'a str, &'a str)>,
+    pub title: Option<(&'a str, Fact<'a>)>,
     /// the keys, in the order Enter, other actions, move, help, esc
     pub hints: Vec<(String, String)>,
     /// what is on the screen of what there is, as "1-13 of 21"; "" when all of it is
@@ -466,7 +504,7 @@ impl Shell<'_> {
         if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
             let name = th.g.trunc(name, w);
-            let fact = th.g.trunc_middle(fact, w.saturating_sub(name.width() + FACT_GAP.len()));
+            let fact = fact.cut(&th.g, w.saturating_sub(name.width() + FACT_GAP.len()));
             f.render_widget(
                 Line::from(vec![Span::styled(name, heading(th)), Span::raw(FACT_GAP), Span::styled(fact, dim)]),
                 at.first,
@@ -617,7 +655,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
         count = format!("{}-{last} of {total}", top + 1);
     }
     let shell = Shell {
-        title: Some(("Keys", "")),
+        title: Some(("Keys", Fact::NONE)),
         hints,
         count,
     };

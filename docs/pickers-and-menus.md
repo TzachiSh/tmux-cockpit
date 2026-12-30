@@ -284,8 +284,8 @@ The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--t
 popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
 `3 of 12`. A path too long for its row is cut in the middle.
 On every screen the names of agents, sessions, accounts, templates, skills and MCP servers are cut at the
-end, and branches, models and paths keep both ends. So do a setting's value and the dim part of a title, as they
-may be a path. The one exception is the branch in a pane's border, which is cut at its end.
+end, and branches, models and paths keep both ends. So does a setting's value, as it
+may be a path. The dim part of a title goes by [what it is](#the-frame-of-popups-and-menus). The one exception is the branch in a pane's border, which is cut at its end.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
@@ -377,7 +377,8 @@ its own, so it never takes over the click that selects a window.
 ## The frame of popups and menus
 
 Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
-in the text's colour, and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+in the text's colour, and after it a dim fact, such as the folder. A name that is too long is cut at its end, and a window's number
+or a program after it stays, as in `public-api-with-a-limit…:0` and `for build-of-the-sh… (zsh)`. A folder or a branch is cut in the middle. `@cockpit_popup_corners square` makes the corners square. On tmux
 next-3.9 a popup is a pane, whose corners tmux draws square.
 
 What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`

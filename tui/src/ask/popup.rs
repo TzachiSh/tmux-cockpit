@@ -537,7 +537,7 @@ impl Popup {
         }
         let last = (b.top + b.rows).min(b.lines.len());
         let shell = chrome::Shell {
-            title: Some((&of, &from)),
+            title: Some((&of, chrome::Fact::Name(&from))),
             hints: chrome::pairs(&hints),
             count: if b.lines.len() > b.rows {
                 format!("{}-{last} of {}", b.top + 1, b.lines.len())

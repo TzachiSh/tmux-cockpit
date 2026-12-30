@@ -194,6 +194,7 @@ impl View {
         };
         let mut pick = Pick::new(rows, &opts, None);
         pick.filter = false;
+        pick.kind = |s| chrome::Fact::Name(s);
         // the rows have numbers
         pick.count = Some(String::new());
         pick.keys = help(&g);

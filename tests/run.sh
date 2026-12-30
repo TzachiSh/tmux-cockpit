@@ -2351,6 +2351,59 @@ unset RASNAP RAREFS; unset -f ra_shell ra_snap ra_refs
 "$TMUX_REAL" -L "$RA" kill-server >/dev/null 2>&1
 fi
 
+echo "== tmux-review: a kept comment goes only by the human's own answer or a delivery (#3363) =="
+if need_tmux "review keeps"; then :; else
+KC="cockpit-kept-$$"; SOCKS="$SOCKS $KC"; KCT=$(mktmpd); mkdir "$KCT/r" "$KCT/w"; fake_revdiff "$KCT/b"
+( cd "$KCT/r" && git init -q -b main . && for f in 'a "1].txt' b.txt; do printf 'a\nb\nc\n' > "$f"; done &&
+  git add -A && git -c user.name=t -c user.email=t@e commit -qm i && printf 'a\nB2\nC3\n' > b.txt ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$KC" -f /dev/null new-session -d -s t -x 100 -y 40 -c "$KCT/r" 'exec -a claude bash' >/dev/null 2>&1
+"$TMUX_REAL" -L "$KC" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+KCP=$("$TMUX_REAL" -L "$KC" list-panes -t t: -F '#{pane_id}')
+KCS=$(TMUX="$SOCKDIR/$KC,0,0" XDG_STATE_HOME="$KCT/s" "$COCKPIT_TUI_BIN" review-name "$KCP" "$KCT/r")
+mkdir -p "$KCS"
+printf '## %s (+)\n> %s\n%s\n\n' 'a "1].txt:2' 'B quoted' 'on a file with no changes' b.txt:2 B2 'was so' \
+    b.txt:3 C3 'the user deletes it' > "$KCS/comments.md"
+# 1: one comment cannot be shown, one is edited, one deleted. 2: words of another version, and
+# nothing comes back. Then no changes are left, so revdiff is not started a third time.
+printf 'warning: --annotations: file "a \\"1].txt" not in diff, dropping annotation\n' > "$KCT/w/err.1"
+printf '## b.txt:2 (+)\nis now so\n' > "$KCT/w/out.1"; echo 10 > "$KCT/w/rc.1"
+echo 'some comments have no place here' > "$KCT/w/err.2"
+# r until the pane shows <pattern>: the question takes no key that comes too soon after it is drawn
+kc_again() {
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r; sleep 1
+        # shellcheck disable=SC2254  # $1 is meant as a glob
+        case "$("$TMUX_REAL" -L "$KC" capture-pane -p -J -t "$KCW")" in $1) return 0 ;; esac
+    done
+    return 1
+}
+KCW=$("$TMUX_REAL" -L "$KC" new-window -d -t t: -P -F '#{pane_id}' 'exec bash'); pane_runs "$KC" "$KCW" bash bash
+"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
+XDG_STATE_HOME=$(printf '%q' "$KCT/s") '$DIR/scripts/tmux-review' -p $KCP -c kcc" Enter
+until_cap "$KC" "$KCW" "*2 comments, not sent yet*1 of them wasn't shown*"
+is "a comment that revdiff could not show stays with its quote, an edited one is there once, a deleted one goes" \
+    '## b.txt:2 (+)|> B2|is now so||## a "1].txt:2 (+)|> B quoted|on a file with no changes||' \
+    "$(tr '\n' '|' < "$KCS/comments.md")"
+kc_again '*2 comments, not sent yet*did not come back*' &&
+    ok "a line of revdiff's that is not known keeps every comment" ||
+    bad "a line of revdiff's that is not known keeps every comment" "2 comments, said" \
+        "$("$TMUX_REAL" -L "$KC" capture-pane -p -t "$KCW")"
+git -C "$KCT/r" -c user.name=t -c user.email=t@e commit -qam all
+kc_again '*2 comments, not sent yet*no changes now*' &&
+    is "with no changes left the question comes at once, with the comments" "2 2" \
+        "$(cat "$KCT/w/n") $(grep -c '^## ' "$KCS/comments.md")" ||
+    bad "with no changes left the question comes at once, with the comments" "2 comments, no changes now" \
+        "$("$TMUX_REAL" -L "$KC" capture-pane -p -t "$KCW")"
+review_key "$KC" "$KCW" d
+until_file "$KCS/delivered.md" '*is now so*B quoted*on a file with no changes*' &&
+    until_cap "$KC" "$KCP" '*is now so*B quoted*on a file with no changes*' &&
+    ok "a delivery hands over both, the one that was not shown with its quote" ||
+    bad "a delivery hands over both, the one that was not shown with its quote" "both in the pane and in delivered.md" \
+        "$("$TMUX_REAL" -L "$KC" capture-pane -p -t "$KCP"; cat "$KCS/delivered.md" 2>/dev/null)"
+"$TMUX_REAL" -L "$KC" kill-server >/dev/null 2>&1; rm -rf "$KCT"; unset -f kc_again
+fi
+
 echo "== repo git config cannot run commands through a review =="
 GH=$(mktmpd); GHM="$GH/marker"
 # The marker is the whole signal, so a plant never reads stdin (#214): git hands
