@@ -3580,7 +3580,10 @@ is "the [x] of a floating pane closes that idle shell at once, and no other pane
 KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
     "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell?*No, go back*'; echo $?) \
-$("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+$("$TMUX_REAL" -L "$KB" list-panes -t two -f '#{!:#{E:@cockpit_own}}' -F '#{pane_id}' | xargs)"
+sleep 0.9; "$TMUX_REAL" -L "$KBO" send-keys -t o n   # tmux next-3.9 has the question in a pane, the active one
+kb_asked() { "$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -c 'No, go back'; }
+until_out 0 kb_asked; unset -f kb_asked
 # #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
 kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
 "$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
@@ -3601,7 +3604,6 @@ is "a window has its agent's name, one named by hand keeps its own, and so does 
     "$kbs $("$TMUX_REAL" -L "$KB" show -gv automatic-rename-format)"
 unset -f kb_wins
 # #3238: the panel takes the mouse itself, and tmux tells a pane nothing of a drag that left it.
-"$TMUX_REAL" -L "$KBO" send-keys -t o n   # the question about KBF is still open
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBF"
 "$TMUX_REAL" -L "$KB" run-shell "XDG_STATE_HOME=$(tq "$KBD/state") XDG_CONFIG_HOME=$(tq "$KBD") \
     XDG_CACHE_HOME=$(tq "$KBD") $(tq "$DIR/scripts/cockpit-panel") --open -p $KBX -c x >/dev/null 2>&1"
