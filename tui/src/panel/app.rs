@@ -512,6 +512,27 @@ pub struct Run {
     pub guessed_from: Option<usize>,
 }
 
+/// What a call costs, in short and as a sentence.
+type Cost = (&'static str, &'static str);
+const COST: Cost = ("1 paid call", "One paid call.");
+/// The same where Claude may ask with no questions left, as the panel then asks once more by itself.
+const COST_TWO: Cost = ("1 or 2 paid calls", "One paid call, or two if Claude still asks.");
+
+/// What a button that opens a box says.
+const FREE: &str = "Opens a box. Nothing is sent yet.";
+
+/// `n` secrets that a call hides, for the short line. None to hide is not said.
+fn hides(n: usize) -> Option<String> {
+    (n > 0).then(|| format!("{} hidden", saved::count(n, "secret")))
+}
+
+/// The line under a paid button: the model, the cost and what else is worth a word.
+fn short(model: &str, cost: Cost, more: impl IntoIterator<Item = String>) -> String {
+    let (first, rest) = model.split_at(model.chars().next().map_or(0, char::len_utf8));
+    let model = first.to_uppercase() + rest;
+    [model, cost.0.into()].into_iter().chain(more).collect::<Vec<_>>().join(" · ")
+}
+
 impl Run {
     /// The question on screen as `(k, n)`: the k-th of the n its reply asked.
     pub fn place(&self) -> (usize, usize) {
@@ -521,23 +542,19 @@ impl Run {
 
     /// What the next call costs, with a guess when it is one. A write that asks with no questions left
     /// makes one more by itself, once ([`App::write_now`]).
-    pub fn cost(&self, guess: bool) -> &'static str {
+    fn cost(&self, guess: bool) -> Cost {
         let told = self.turns.last().is_some_and(|t| t.text.ends_with(WRITE_NOW));
         let last = guess || self.rounds >= self.max;
         if last && !told && matches!(self.flow, Flow::Write { .. }) {
-            buttons::COST_TWO
+            COST_TWO
         } else {
-            buttons::COST
+            COST
         }
     }
 
     /// What the call of a change costs: it takes one of the questions that are left.
-    pub fn cost_of_change(&self) -> &'static str {
-        if self.rounds + 1 >= self.max {
-            buttons::COST_TWO
-        } else {
-            buttons::COST
-        }
+    fn cost_of_change(&self) -> Cost {
+        if self.rounds + 1 >= self.max { COST_TWO } else { COST }
     }
 
     /// The question on screen and those of its batch still to come, in words.
@@ -1444,7 +1461,7 @@ impl App {
             return false;
         }
         (self.lit, self.again) = (i, None);
-        let told = tap.is_none() && all.get(i).map(|b| &b.short) == all.get(lit).map(|b| &b.short);
+        let told = tap.is_none() && all.get(i).map(|b| &b.line) == all.get(lit).map(|b| &b.line);
         let only = !told && all.get(i).is_some_and(|b| b.twice);
         if let Some(now) = tap.filter(|_| only) {
             self.wait.guard_taps(now);
@@ -3382,37 +3399,29 @@ impl App {
     /// What the run's next call sends and costs, as [`App::costs_of`] says it.
     fn costs(&self, own: &str, model: &str) -> (String, String) {
         let run = self.run.as_ref();
-        run.map(|r| {
-            let (line, few) = self.costs_of(&r.flow, &r.turns, own, model);
-            let cost = |s: String| s.replace(buttons::COST, r.cost(false));
-            (cost(line), cost(few))
-        })
-        .unwrap_or_default()
+        run.map(|r| self.costs_of(&r.flow, &r.turns, own, model, r.cost(false)))
+            .unwrap_or_default()
     }
 
     /// The same for a change of the text on screen.
     fn change_costs(&self) -> (String, String) {
         let Some(r) = &self.run else { return Default::default() };
-        let (line, few) = self.costs_of(&r.flow, &r.turns, "your words, this text", &r.model);
-        let cost = |s: String| s.replace(buttons::COST, r.cost_of_change());
-        (cost(line), cost(few))
+        self.costs_of(&r.flow, &r.turns, "your words, this text", &r.model, r.cost_of_change())
     }
 
     /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
-    /// button that starts it: whole, and in few words.
-    fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str) -> (String, String) {
-        let mut few = vec!["words"];
+    /// button that starts it: its line, and the whole sentence.
+    fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str, cost: Cost) -> (String, String) {
+        let mut more = vec![];
         let mut sent = vec![own.to_string()];
         if flow.sends_screen() {
             let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
             let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
             sent.push(format!("this pane's screen ({lines}, {hidden} hidden)"));
-            few.push("screen");
         }
         // git may still be reading it, and the call waits for it
         if flow.sends_repo() && self.cap.repo.try_get().is_none_or(|r| !r.is_empty()) {
             sent.push("the git state".into());
-            few.push("git state");
         }
         let old = turns.iter().filter(|t| t.text.starts_with(CHANGE)).count();
         match old {
@@ -3422,7 +3431,6 @@ impl App {
         }
         let refs = self.write_refs(flow);
         if !refs.is_empty() {
-            few.push("file references");
             let mut names: Vec<_> = refs.iter().take(3).map(|r| crate::pick::clean(&r.text)).collect();
             if refs.len() > 3 {
                 names.push(format!("{} more", refs.len() - 3));
@@ -3443,29 +3451,32 @@ impl App {
             _ if self.explores(flow) => " It may read the project's files.".into(),
             _ => String::new(),
         };
-        let may = match flow {
-            Flow::Ask(_) => " Reads files, web.",
-            _ if reads.is_empty() => "",
-            _ => " Reads files.",
-        };
-        (
-            format!("Sends {what} to {model}.{reads} {}", buttons::COST),
-            format!("Sends {} to {model}.{may} {}", few.join(", "), buttons::COST),
-        )
+        match flow {
+            Flow::Ask(_) => more.push(format!("at most ${:.2} · may read files and the web", super::ask::BUDGET_USD)),
+            _ if reads.is_empty() => {}
+            _ => more.push("may read files".into()),
+        }
+        if !refs.is_empty() {
+            more.push(saved::count(refs.len(), "file name"));
+        }
+        if flow.sends_screen() {
+            more.extend(hides(self.screen_hidden));
+        }
+        (short(model, cost, more), format!("Sends {what} to {model}.{reads} {}", cost.1))
     }
 
     /// What a first question about the screen sends and costs.
     fn explain_costs(&self, own: &str) -> (String, String) {
         let flow = Flow::Explain;
         let model = route(&flow, self.chosen()).model;
-        self.costs_of(&flow, &[], own, &model)
+        self.costs_of(&flow, &[], own, &model, COST)
     }
 
     fn button(&self, act: Do, view: &View) -> Button<Do> {
         let steps = matches!(view, View::Steps { .. });
-        let (mut few, mut now) = (String::new(), String::new());
-        let mut paid = |(line, short): (String, String)| {
-            few = short;
+        let (mut whole, mut now) = (String::new(), String::new());
+        let mut paid = |(line, says): (String, String)| {
+            whole = says;
             line
         };
         let (name, line): (&'static str, String) = match act {
@@ -3473,16 +3484,13 @@ impl App {
                 let flow = self.write_flow();
                 (
                     self.kind().verb,
-                    paid(self.costs_of(&flow, &[], "your words", &self.write_route().model)),
+                    paid(self.costs_of(&flow, &[], "your words", &self.write_route().model, COST)),
                 )
             }
             Do::Fix => {
                 let flow = Flow::Fix { draft: self.draft.clone() };
                 let model = route(&flow, self.chosen()).model;
-                (
-                    "Fix my spelling only",
-                    format!("No new words. {}", paid(self.costs_of(&flow, &[], "your words", &model))),
-                )
+                ("Fix my spelling only", paid(self.costs_of(&flow, &[], "your words", &model, COST)))
             }
             Do::AsIs => {
                 let place = if self.on_claude() { "Claude's box" } else { "the pane" };
@@ -3549,10 +3557,10 @@ impl App {
                 "What you asked",
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
-            Do::Ask => {
-                now = "what is happening here, and what to do next".into();
-                ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())
-            }
+            Do::Ask => (
+                "Ask about this screen",
+                "What is happening here, and what to do next. Your words stay in the box.".into(),
+            ),
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -3582,15 +3590,20 @@ impl App {
             Do::Prompt => ("Write it as a prompt", paid(self.costs("your words", &self.write_route().model))),
             Do::Again if matches!(view, View::Reuse { .. }) => (
                 "Try again",
-                format!(
-                    "Replaces these changes. Sends the same text to {} again. One paid call.",
-                    self.reuse_model()
-                ),
+                paid((
+                    short(&self.reuse_model(), COST, []),
+                    format!(
+                        "Replaces these changes. Sends the same text to {} again. {}",
+                        self.reuse_model(),
+                        COST.1
+                    ),
+                )),
             ),
             Do::Again => ("Write it again", paid(self.costs("your words", self.asks()))),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
-                ("Change it", format!("{asks} {}", self.change_costs().0))
+                let (line, says) = self.change_costs();
+                ("Change it", paid((line, format!("{asks} {says}"))))
             }
             Do::Edit if matches!(view, View::Answer { .. }) && self.run.as_ref().is_some_and(|r| r.ready.is_none()) => (
                 "Edit it here",
@@ -3601,10 +3614,7 @@ impl App {
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
             Do::Reuse => {
-                let hidden = match reuse::hidden(&acted(view)) {
-                    1 => "1 secret".into(),
-                    n => format!("{n} secrets"),
-                };
+                let hidden = reuse::hidden(&acted(view));
                 let here = self.written_in();
                 let own: Vec<_> = here.all().iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
                 let what = match own.as_slice() {
@@ -3612,15 +3622,18 @@ impl App {
                     [one] => format!("this text and its {one}"),
                     [all @ .., last] => format!("this text, its {} and {last}", all.join(", ")),
                 };
-                let line = format!(
-                    "Sends {what} to {}, {hidden} hidden. You check each change. One paid call.",
-                    self.reuse_model()
+                let model = self.reuse_model();
+                let mut says = format!(
+                    "Sends {what} to {model}, {} hidden. You check each change. {}",
+                    saved::count(hidden, "secret"),
+                    COST.1
                 );
-                if self.fixed().is_some() {
-                    ("Make reusable", format!("{line} The saved one stays as it is."))
-                } else {
-                    ("Reuse it", line)
+                let fixed = self.fixed().is_some();
+                if fixed {
+                    says.push_str(" The saved one stays as it is.");
                 }
+                let name = if fixed { "Make reusable" } else { "Reuse it" };
+                (name, paid((short(&model, COST, hides(hidden)), says)))
             }
             Do::Name if self.edits().is_some() => ("Next: save it", "You can give it another name there. Nothing is sent.".into()),
             Do::Name if self.reuse.as_ref().is_some_and(Reuse::changes) => {
@@ -3772,10 +3785,7 @@ impl App {
             Do::Answer(i) => ("", paid(self.answer_line(i))),
             Do::Quick(i) => match QUICK.get(i) {
                 Some((name, _)) => (name, paid(self.explain_costs("this question"))),
-                None => {
-                    let free = buttons::FREE;
-                    (OWN_WORDS, paid((format!("Opens a box for your question. {free}"), free.into())))
-                }
+                None => (OWN_WORDS, FREE.into()),
             },
             Do::This(i) => (self.kinds()[i].name, "It holds for one text.".into()),
             Do::Say => {
@@ -3800,10 +3810,7 @@ impl App {
                     }
                 }
             }
-            Do::Follow => {
-                let free = buttons::FREE;
-                ("Ask more", paid((format!("Opens a box for your question. {free}"), free.into())))
-            }
+            Do::Follow => ("Ask more", FREE.into()),
             Do::TakeOut => (
                 "Take it out",
                 "Takes the picked one out of the basket. The file itself stays.".into(),
@@ -3855,7 +3862,7 @@ impl App {
             name,
             now,
             line,
-            short: few,
+            whole,
             twice,
             opens,
             // a finger needs a button's height
@@ -4014,7 +4021,7 @@ impl App {
     }
 
     /// The button that Enter presses now, on a row or in More.
-    fn on_lit(&self) -> Option<Button<Do>> {
+    pub fn on_lit(&self) -> Option<Button<Do>> {
         if self.last.lit.is_some() {
             return None;
         }
@@ -5370,7 +5377,7 @@ impl App {
         self.run.as_ref().is_some_and(of)
     }
 
-    /// What row `i` of the question on screen does and costs, whole and in few words.
+    /// The line of row `i` of the question on screen, and the whole sentence of a paid one.
     fn answer_line(&self, i: usize) -> (String, String) {
         let Some(r) = &self.run else { return Default::default() };
         let guess = i > r.options.len();
@@ -5380,8 +5387,7 @@ impl App {
             _ => format!("Claude decides {}. Sends that", r.left()),
         };
         if i == r.options.len() {
-            let free = buttons::FREE;
-            return (format!("Opens a box for your answer. {free}"), free.into());
+            return (FREE.into(), String::new());
         }
         self.answers_with(&own, guess)
     }
@@ -5390,10 +5396,10 @@ impl App {
     fn answers_with(&self, own: &str, guess: bool) -> (String, String) {
         let Some(r) = &self.run else { return Default::default() };
         if guess || r.ahead.is_empty() {
-            return (format!("{own} to {}. {}", r.model, r.cost(guess)), r.cost(guess).into());
+            let cost = r.cost(guess);
+            return (short(&r.model, cost, []), format!("{own} to {}. {}", r.model, cost.1));
         }
-        let free = buttons::FREE;
-        (format!("Answers this question. {free} {} more to go.", r.ahead.len()), free.into())
+        (format!("Nothing is sent yet. {} more to go.", r.ahead.len()), String::new())
     }
 
     /// Whether Esc on a question goes to one before it.
@@ -5653,13 +5659,10 @@ impl App {
 
 /// What the row of the saved prompts says it has.
 fn counted((templates, earlier): &Counts) -> String {
-    let one = |n: &Result<usize, String>, what: &str| match n {
-        Ok(n) => saved::count(*n, what),
-        Err(_) => format!("{what}s that cannot be read"),
-    };
     match (templates, earlier) {
         (Ok(0), Ok(0)) => "none yet".into(),
-        (t, e) => format!("{}, {}", one(t, "template"), one(e, "earlier prompt")),
+        (Ok(t), Ok(e)) => (t + e).to_string(),
+        _ => "some cannot be read".into(),
     }
 }
 

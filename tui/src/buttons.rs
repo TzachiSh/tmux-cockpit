@@ -15,22 +15,14 @@ pub const TEXT: usize = 8;
 /// under X11's default, and tmux tells a repeat from a press by nothing else.
 const QUIET_MS: u64 = 750;
 
-/// The last words of a paid button's line.
-pub const COST: &str = "One paid call.";
-/// The same where Claude may ask with no questions left, as the panel then asks once more by itself.
-pub const COST_TWO: &str = "One paid call, or two if Claude still asks.";
-
-/// The same for an answer that waits for the others of its batch.
-pub const FREE: &str = "Nothing is sent yet.";
-
 pub struct Button<A> {
     pub act: A,
     pub name: &'static str,
     /// What it is set to now, for a setting in a list.
     pub now: String,
     pub line: String,
-    /// The same in few words, for a window with no room for all of `line`. Empty: `line` is cut.
-    pub short: String,
+    /// The whole sentence where `line` says it in short, for the help card. Else empty.
+    pub whole: String,
     /// It pays, or something may run at once: a tap on it while it is not lit only lights it, so its line
     /// is read first, and a low window keeps that line.
     pub twice: bool,
@@ -204,13 +196,25 @@ pub struct Row {
     whole: Option<Shape>,
 }
 
-/// The rows of a list of `n` buttons: an empty one and its heading are over it.
+/// The rows of a list of `n` buttons, with an empty one over it.
 fn list_rows(n: usize) -> usize {
-    if n > 0 { n + 2 } else { 0 }
+    if n > 0 { n + 1 } else { 0 }
 }
 
 fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
-    many(&b.line, w, "", Style::new().fg(th.meta))
+    many(&b.line.replace('·', th.g.dot), w, "", Style::new().fg(th.meta))
+}
+
+/// The first `room` rows of `said`, whose last one then says that there is more.
+fn cut(th: &Theme, said: &mut Vec<Line<'static>>, w: usize, room: usize) {
+    if said.len() > room {
+        said.truncate(room);
+        if let Some(l) = said.last_mut() {
+            l.spans.push(Span::raw(th.g.ellipsis));
+            let t: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
+            *l = Line::styled(th.g.trunc(&t, w), l.spans[0].style);
+        }
+    }
 }
 
 /// What the buttons `all` take at the width `w`. [`place`] puts them into a window. `touch`: they are boxes, for a finger.
@@ -263,7 +267,7 @@ impl Row {
 /// All of it stands under the text when it fits there, of which [`TEXT`] rows are enough. With less
 /// room a box becomes a button of one row. Then the empty rows go first, then the line is cut, then
 /// the buttons away from the lit one: the lit one and a row of its line stay from two rows on. A paid
-/// button's line comes before the other buttons, and a line that ends with the cost keeps it.
+/// button's line comes before the other buttons.
 ///
 /// Those that are rows are a list under the line when all of it fits, and buttons like the others
 /// when it does not, so the lit one is on the screen at every size.
@@ -328,57 +332,34 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
         rows.push(Line::default());
     }
     let most = most.max(rows.len() + 1);
-    let room = most - rows.len();
-    if said.len() > room && !on.short.is_empty() {
-        said = many(&on.short, w, "", Style::new().fg(th.meta));
-    }
-    let cost = [COST, COST_TWO].into_iter().find(|c| on.line.ends_with(c));
-    if let Some(cost) = cost.filter(|_| said.len() > room) {
-        let cost = many(&format!("{} {cost}", th.g.ellipsis), w, "", Style::new().fg(th.meta));
-        said.truncate(room.saturating_sub(cost.len()));
-        said.extend(cost);
-    } else if said.len() > room {
-        said.truncate(room);
-        if let Some(l) = said.last_mut() {
-            l.spans.push(Span::raw(th.g.ellipsis));
-            let t: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
-            *l = Line::styled(th.g.trunc(&t, w), l.spans[0].style);
-        }
-    }
+    cut(th, &mut said, w, most - rows.len());
     let end = rows.len() + long;
     rows.extend(said);
     if list {
         rows.resize(end + 1, Line::default());
-        rows.push(Line::styled("Or start from", Style::new().fg(th.label)));
         let name = names[own..].iter().map(|n| n.width()).max().unwrap_or(0);
         for (i, b) in all.iter().enumerate().skip(own) {
-            let (mark, st, note) = if i == lit {
-                (th.lit_mark(), th.lit(), th.lit())
-            } else {
-                (" ", Style::new().fg(th.value), Style::new().fg(th.meta))
-            };
+            let (mark, st) = th.row(i == lit);
             let head = format!("{mark} {:<name$}   ", names[i]);
-            let left = w.saturating_sub(head.width());
-            // of a note with no room only its count is left
-            let count = |s: &str| s.split(' ').next().filter(|n| n.parse::<usize>().is_ok()).unwrap_or("").to_string();
-            let now = if b.now.width() > left { count(&b.now) } else { b.now.clone() };
-            let now = th.g.trunc(&format!("{now:<left$}"), left);
+            let now = th.g.trunc(&b.now, w.saturating_sub(head.width()));
             at.push((Rect::new(0, rows.len() as u16, w as u16, 1), i));
-            rows.push(Line::from(vec![Span::styled(head, st), Span::styled(now, note)]));
+            rows.push(Line::from(vec![
+                Span::styled(head, st),
+                Span::styled(now, Style::new().fg(th.meta)),
+            ]));
         }
     }
     (rows, at)
 }
 
 /// What `on` does, for a screen whose buttons are rows of its text: it is on the screen when they
-/// scroll, and in few words where the whole would take more than a third of a small window.
+/// scroll, and takes at most a third of a small window.
 pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) -> Vec<Line<'static>> {
-    let line = |t: &str| many(t, w, "", Style::new().fg(th.meta));
-    let mut said = line(&on.line);
+    let mut said = said(th, on, w);
     if text + said.len() < room {
         said.insert(0, Line::default());
-    } else if said.len() > room / 3 {
-        said = line(&on.short);
+    } else {
+        cut(th, &mut said, w, (room / 3).max(1));
     }
     said
 }

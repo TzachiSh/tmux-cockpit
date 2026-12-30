@@ -108,13 +108,16 @@ impl Drawn {
 
     /// Draws a hint in `at`, as much as fits, and says how wide it is.
     fn hint(&mut self, f: &mut Frame, at: Rect, th: &Theme, k: &str, v: &str) -> u16 {
-        let text = format!("{k} {v}");
+        let text = Line::from(vec![
+            Span::styled(k.to_string(), Style::new().fg(th.accent)),
+            Span::styled(format!(" {v}"), Style::new().fg(th.meta)),
+        ]);
         let wide = text.width() as u16;
         let at = Rect {
             width: at.width.min(wide),
             ..at
         };
-        f.render_widget(Line::styled(text, Style::new().fg(th.meta)), at);
+        f.render_widget(text, at);
         if let Some(k) = pressed(&th.g, k) {
             self.add(at, Hit::Key(k));
         }
@@ -294,13 +297,13 @@ pub struct Shell<'a> {
 
 /// The parts of `area`, with a first row when `titled`.
 pub fn areas(area: Rect, titled: bool) -> Areas {
-    areas_with(area, titled, area.height >= ROOMY.1)
+    let roomy = area.height >= ROOMY.1;
+    areas_with(area, titled, (roomy, roomy))
 }
 
-/// [`areas`] of a screen that says itself whether it has room for the empty rows.
-pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
+/// [`areas`] of a screen that says itself whether it has room for the empty rows, under the title and over the key line.
+pub fn areas_with(area: Rect, titled: bool, (under, over): (bool, bool)) -> Areas {
     let side = if area.width < ROOMY.0 { 1 } else { 2 };
-    let gap = u16::from(roomy);
     let inner = Rect {
         x: area.x + side.min(area.width),
         width: area.width.saturating_sub(2 * side),
@@ -308,9 +311,9 @@ pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
     };
     let [first, _, body, _, keys] = Layout::vertical([
         Constraint::Length(u16::from(titled)),
-        Constraint::Length(gap),
+        Constraint::Length(under.into()),
         Constraint::Min(0),
-        Constraint::Length(gap),
+        Constraint::Length(over.into()),
         Constraint::Length(1),
     ])
     .areas(inner);
