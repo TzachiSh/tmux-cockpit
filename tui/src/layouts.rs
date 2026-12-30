@@ -269,7 +269,7 @@ impl View {
         let Some(s) = self.selected() else { return Default::default() };
         let mut failed = 0..0;
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let mut out = format!("{} save {} {age} ago\n", s.trigger, th.g.dot);
+        let mut out = format!("{} {} {age} ago\n", s.why[1], th.g.dot);
         out.push_str(&match &s.counts {
             Ok(n) => layout::summary_of(n),
             Err(why) => format!("cannot be read: {why}"),
@@ -329,7 +329,7 @@ impl View {
     pub fn help(&self) -> Vec<(String, String)> {
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
-        vec![
+        let mut rows = vec![
             r("", "move"),
             r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
             r("PgUp PgDn", "one page"),
@@ -342,14 +342,17 @@ impl View {
             r("", "leave"),
             r("esc  q  ^C", "close"),
             r("?  F1", "this help"),
-        ]
+            r("", "why there is a save"),
+        ];
+        rows.extend(layout::whys().map(|[word, full]| r(word, full)));
+        rows
     }
 
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
         let meta = Style::new().fg(th.meta);
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let lead = format!("{age:>3} {:<7}", s.trigger);
+        let lead = format!("{age:>3} {:<7}", s.why[0]);
         let (what, ch) = match &s.counts {
             Ok(n) => (plural(n[2], "pane"), change(&s.counts, self.saves.get(i + 1).map(|b| &b.counts))),
             Err(_) => ("cannot be read".to_string(), String::new()),
