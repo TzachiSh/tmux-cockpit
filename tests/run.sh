@@ -5347,7 +5347,7 @@ fi
 
 echo "== tm sessions picker: tm re-checks the id and the name before it acts (#245) =="
 # A stand-in picker writes the action and, when asked, renames the session
-# between the print and tm's act: the window a person's ^X ^X can lose.
+# between the print and tm's act: the time between a person's ^X and y and the kill.
 if need_tmux "tm re-check"; then :; else
 sv_server c; SVD=$(mktmpd); sv_stub "$SVD"
 # svrun <env words...> -- run tm against the stub
