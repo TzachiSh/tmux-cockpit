@@ -13,13 +13,14 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
+const USAGE: &str =
+    "usage: cockpit-tui choose <title> <fact> <question> <lost> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
 
 /// Whether `area` shows the whole question and its `n` rows.
-pub fn fits(g: &Glyphs, question: &str, n: usize, area: Rect) -> bool {
-    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, "", n, chrome::room(area).body)
+pub fn fits(g: &Glyphs, question: &str, lost: &str, n: usize, area: Rect) -> bool {
+    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, lost, n, chrome::room(area).body)
 }
 
 struct Row {
@@ -32,6 +33,7 @@ struct Screen {
     title: String,
     fact: String,
     question: String,
+    lost: String,
     esc: String,
     rows: Vec<Row>,
     lit: usize,
@@ -48,7 +50,7 @@ enum Shown {
 }
 
 fn parse(args: &[String]) -> Option<Screen> {
-    let [title, fact, question, esc, rows @ ..] = args else {
+    let [title, fact, question, lost, esc, rows @ ..] = args else {
         return None;
     };
     let (rows, rest) = rows.as_chunks::<3>();
@@ -66,7 +68,8 @@ fn parse(args: &[String]) -> Option<Screen> {
     (rest.is_empty() && !rows.is_empty()).then(|| Screen {
         title: pick::clean(title),
         fact: pick::clean(fact),
-        question: pick::clean(question),
+        question: question.split('\n').map(pick::clean).collect::<Vec<_>>().join("\n"),
+        lost: pick::clean(lost),
         esc: pick::clean(esc),
         rows,
         lit: 0,
@@ -85,7 +88,7 @@ impl Screen {
 
     /// Whether the window has no room for the question with its rows.
     fn too_small(&self, g: &Glyphs, area: Rect) -> bool {
-        !fits(g, &self.question, self.rows.len(), area)
+        !fits(g, &self.question, &self.lost, self.rows.len(), area)
     }
 
     fn shown(&self, g: &Glyphs, area: Rect) -> Shown {
@@ -94,6 +97,11 @@ impl Screen {
             Some(_) => Shown::Help,
             None => Shown::Question,
         }
+    }
+
+    /// A question with a yes and a no has the board's look and key line, and no letters on its rows.
+    fn yes_no(&self) -> bool {
+        self.rows.iter().map(|r| r.key).eq(['n', 'y'])
     }
 
     /// The row that a tap on it chooses: the first one lights it, as an answer may not be undone.
@@ -139,12 +147,17 @@ impl Screen {
         let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut drawn = Shell {
             title: Some((&self.title, &self.fact)),
-            hints: vec![
-                kv("Enter", "choose"),
-                kv(th.g.key_updown, "move"),
-                kv("?", "keys"),
-                kv("esc", &self.esc),
-            ],
+            hints: if self.yes_no() {
+                let verb = self.rows[1].text.split(' ').next().unwrap_or_default().to_lowercase();
+                crate::board::confirm_hints(&th.g, &verb, &self.esc, Some(self.lit))
+            } else {
+                vec![
+                    kv("Enter", "choose"),
+                    kv(th.g.key_updown, "move"),
+                    kv("?", "keys"),
+                    kv("esc", &self.esc),
+                ]
+            },
             count: String::new(),
         }
         .draw(f, area, th);
@@ -152,7 +165,7 @@ impl Screen {
             .rows
             .iter()
             .map(|r| Answer {
-                key: Some(r.key),
+                key: Some(r.key).filter(|_| !self.yes_no()),
                 text: &r.text,
                 note: &r.note,
             })
@@ -160,7 +173,7 @@ impl Screen {
         let body = chrome::room(area).body;
         let ask = chrome::Choice {
             say: &self.question,
-            lost: "",
+            lost: &self.lost,
             rows: &rows,
             lit: Some(self.lit),
         };
@@ -199,7 +212,11 @@ pub fn main(args: &[String]) -> i32 {
                 if down && wait.press(at, true) {
                     let chosen = match drawn.at(&m) {
                         Some(Hit::Answer(i)) => s.tap(i),
-                        Some(Hit::Key(k)) => s.key(&th.g, k, area),
+                        // a tap on the hint of a row lights the row first, as one on the row does
+                        Some(Hit::Key(k)) => match s.rows.iter().position(|r| k.code == KeyCode::Char(r.key)) {
+                            Some(i) => s.tap(i),
+                            None => s.key(&th.g, k, area),
+                        },
                         Some(Hit::Row(_)) | None => None,
                     };
                     if let Some(i) = chosen {

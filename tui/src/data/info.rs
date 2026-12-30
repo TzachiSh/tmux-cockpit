@@ -450,7 +450,10 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             }
         }
     };
-    x.root = clean(&root);
+    // a folder in no repo has no `repo` row
+    if !no_repo {
+        x.root = clean(&root);
+    }
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() && !no_repo {
         x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {

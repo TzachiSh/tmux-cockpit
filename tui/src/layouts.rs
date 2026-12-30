@@ -84,6 +84,9 @@ fn rows(v: &[Listed]) -> Vec<pick::Row> {
         .collect()
 }
 
+/// What [`change`] says of two saves with as many panes, windows and sessions.
+const SAME: &str = "same size";
+
 /// How save `new` differs from the save before it, `old`: its panes, else its windows, else its
 /// sessions, or `same size`. Nothing when either cannot be read, or there is none before it.
 pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], String>>) -> String {
@@ -95,7 +98,7 @@ pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], 
             return format!("{} {word}", plural(a.abs_diff(b), one));
         }
     }
-    "same size".into()
+    SAME.into()
 }
 
 impl View {
@@ -266,7 +269,7 @@ impl View {
         let Some(s) = self.selected() else { return Default::default() };
         let mut failed = 0..0;
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let mut out = format!("{} {} {age} ago\n", s.name, th.g.dot);
+        let mut out = format!("{} save {} {age} ago\n", s.trigger, th.g.dot);
         out.push_str(&match &s.counts {
             Ok(n) => layout::summary_of(n),
             Err(why) => format!("cannot be read: {why}"),
@@ -274,8 +277,11 @@ impl View {
         out.push('\n');
         let ch = change(&s.counts, self.before(&s.name).map(|b| &b.counts));
         if !ch.is_empty() {
-            out.push_str(&format!("{ch} than the save before\n"));
+            let than = if ch == SAME { "as" } else { "than" };
+            out.push_str(&format!("{ch} {than} the save before\n"));
         }
+        // `tm -r` takes it, and a long plan would push it out of sight
+        out.push_str(&format!("{}\n", s.name));
         if s.counts.is_ok() {
             out.push('\n');
             match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {

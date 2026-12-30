@@ -4002,11 +4002,11 @@ impl App {
                     } else {
                         "Back to your text, which is kept there."
                     };
-                    ("Go back", format!("{to} Nothing is sent."))
+                    (buttons::BACK, format!("{to} Nothing is sent."))
                 }
-                View::Ask { what: Asked::Words, .. } => ("No, go back", "Your words stay in the box.".into()),
-                View::Ask { what: Asked::NoRefs, .. } => ("No, go back", "They all stay.".into()),
-                _ => ("No, go back", "Nothing is sent.".into()),
+                View::Ask { what: Asked::Words, .. } => (buttons::NO, "Your words stay in the box.".into()),
+                View::Ask { what: Asked::NoRefs, .. } => (buttons::NO, "They all stay.".into()),
+                _ => (buttons::NO, "Nothing is sent.".into()),
             },
             Do::Yes => match view {
                 View::Ask {
@@ -4033,7 +4033,7 @@ impl App {
                 View::Ask { what: Asked::NoRefs, .. } => ("Yes, take them out", "The files themselves stay.".into()),
                 _ => ("Yes, put it in", "Puts the text in the pane and presses no Enter.".into()),
             },
-            Do::Stay => ("No, go back", "Nothing is deleted.".into()),
+            Do::Stay => (buttons::NO, "Nothing is deleted.".into()),
             Do::Gone => ("Yes, delete it", "It is gone then, and can't be brought back.".into()),
             Do::Save if self.on_whom() => {
                 let what = self.saves_edit().unwrap_or_else(|| "Saves a new template.".into());
@@ -4123,7 +4123,7 @@ impl App {
             Do::Return => {
                 let back = self.busy_back.as_ref();
                 let name = match back {
-                    _ if matches!(view, View::Error { cure: Cure::Elsewhere, .. }) => "Go back",
+                    _ if matches!(view, View::Error { cure: Cure::Elsewhere, .. }) => buttons::BACK,
                     None
                     | Some(
                         View::Compose
@@ -4136,7 +4136,7 @@ impl App {
                     }) => "Change my answer",
                     Some(View::Input { .. }) => "Change my question",
                     Some(View::Question { .. }) => "Back to the question",
-                    _ => "Go back",
+                    _ => buttons::BACK,
                 };
                 (name, format!("Goes back to {}. Nothing is sent.", super::view::named(back)))
             }

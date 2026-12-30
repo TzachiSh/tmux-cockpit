@@ -28,6 +28,7 @@ pub mod fleet;
 pub mod highlight;
 pub mod hook;
 pub mod info;
+pub mod kill;
 pub mod killmenu;
 pub mod mdview;
 pub mod name;

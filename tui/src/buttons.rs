@@ -23,6 +23,11 @@ pub const COST_TWO: &str = "One paid call, or two if Claude still asks.";
 /// The same for an answer that waits for the others of its batch.
 pub const FREE: &str = "Nothing is sent yet.";
 
+/// The safe answer where the screen asks.
+pub const NO: &str = "No, go back";
+/// The button that leaves a screen that asks nothing.
+pub const BACK: &str = "Go back";
+
 pub struct Button<A> {
     pub act: A,
     pub name: &'static str,
