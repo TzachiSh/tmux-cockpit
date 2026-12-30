@@ -126,7 +126,7 @@ runs that pane's binding instead and nothing is copied.
 The panel takes the mouse itself, so these keys write it the release
 (`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
 With the panel in front, a drag let go on a tab stays in its window. A tab click that
-tmux took for a drag's end (#21) switches at its release, which a real drag has not.
+tmux took for a drag's end (#21) opens the tab at its release, which a real drag has not.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.
