@@ -92,7 +92,8 @@ file and the answer to a private temp file for the paste.
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
-  lit one is filled with `@thm_accent`, and the others are plain words, in brackets with no colour. In
+  lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
+  `▸`, and the others are in brackets. In
   [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
   line under them, with 8 rows left for a longer text. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
@@ -1228,7 +1229,7 @@ At 40x12 (a phone in portrait), Steps:
       $ git pull
  ▎2 Build again
       $ cargo build --release
- ▸ Put in pane      Send now
+   Put in pane      Send now
    Change it        More ▾
  Puts the text in Claude's box and
  comes back here. You press Enter there
@@ -1357,7 +1358,7 @@ Send 2 lines to bash? It runs each line
 at once.
 
 ╭───────────────╮   ╭─────────────────╮
-│ ▸ No, go back │   │  Yes, run them  │
+│   No, go back │   │  Yes, run them  │
 ╰───────────────╯   ╰─────────────────╯
 
 Nothing is sent.

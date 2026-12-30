@@ -209,6 +209,11 @@ impl Theme {
         st.add_modifier(Modifier::BOLD)
     }
 
+    /// What stands before the lit button's name. The fill says it is lit, and with no colour this does too.
+    pub fn lit_mark(&self) -> &'static str {
+        if self.accent == Color::Reset { self.g.lit } else { " " }
+    }
+
     /// Per-state glyph and colour, on an urgency ramp.
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
