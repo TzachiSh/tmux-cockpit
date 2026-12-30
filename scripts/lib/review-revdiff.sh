@@ -45,12 +45,13 @@ drop_store() {
 }
 
 # cockpit's colours for revdiff, in COLOURS as NAME=value: the light set or the dark one, as
-# Theme::load in theme.rs picks it. They go in as revdiff's environment, which its own config file
+# tmux draws the client (@cockpit_light). They go in as revdiff's environment, which its own config file
 # and theme win over, and one that is set there already stays. The diff's own colours are revdiff's: its
 # default ones on a dark terminal, and on a light one those of its light theme, catppuccin-latte, as
 # revdiff 1.13.0 prints them with --dump-theme.
 revdiff_colours() {
-    local pair name fmt="#{?$THM_LIGHT,1,0} " got
+    local light='#{E:@cockpit_light}'
+    local pair name fmt="#{?$light,1,0} " got
     local -a names=() values
     COLOURS=()
     for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
@@ -58,7 +59,7 @@ revdiff_colours() {
         name=REVDIFF_COLOR_${pair%%:*}
         [ -z "${!name:-}" ] || continue
         names+=("$name")
-        fmt+="#{?$THM_LIGHT,#{@thm_${pair#*:}_light},#{@thm_${pair#*:}}} "
+        fmt+="#{?$light,#{@thm_${pair#*:}_light},#{@thm_${pair#*:}}} "
     done
     got=$(tmux display-message -p ${REVIEW_CLIENT:+-c "$REVIEW_CLIENT"} "$fmt") || return 0
     read -ra values <<< "$got"
@@ -242,6 +243,7 @@ review_loop() {
     fi
     revdiff_colours
     while :; do
+        "$COCKPIT_TUI_BIN" border "${REVIEW_TITLE:-Review · $(folder_title "$dir")}" || :   # revdiff can't
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
         # review. The reason goes where --request prints it, the scratch as l's.
