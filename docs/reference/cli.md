@@ -240,8 +240,8 @@ runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `esc` hint and help
 say `back` instead of `close`.
 
 A program that `popup_open` starts in a popup gets the client's name as `COCKPIT_POPUP_CLIENT`. Each screen then
-writes the name of its open view into the popup's border, the name bold and a fact dim, as `Settings` or `Info  for claude`, and draws no
-first row with it (#3238). The board's first row has only the counts there.
+writes the name of its open view into the popup's border, the name bold and a fact dim, as `Settings` or `Board  2 waiting for you`, and draws no
+first row with it (#3238).
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the
