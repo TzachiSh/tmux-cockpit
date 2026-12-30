@@ -1,6 +1,8 @@
 //! Secrets blanked before a screen leaves the box. Hand-matched so the crate
 //! takes no regex dependency; each matcher mirrors one of type-panel's patterns.
 use super::{boundary_at, boundary_before, ci, skip_ws};
+use std::ops::Range;
+use unicode_width::UnicodeWidthStr;
 
 pub const HIDDEN: &str = "[hidden]";
 
@@ -64,6 +66,141 @@ pub fn redact_clean(text: &str) -> (String, usize) {
     let (clean, _) = redact(&super::action::sanitize(&absorb(&raw)));
     let added = added(&raw, &clean);
     (clean, n + added)
+}
+
+/// [`redact_clean`] for text that may come from a terminal (#3301). A program that wraps its own text breaks a long
+/// key into rows, with an indent before each, and no matcher reads on over that. So each key is looked for over the
+/// breaks too, then in the rows as they are. It is hidden on each of its rows, and is one secret in the count.
+pub fn redact_rows(text: &str) -> (String, usize) {
+    let mut rows: Vec<String> = text.split('\n').map(String::from).collect();
+    let mut gone: Vec<(usize, Range<usize>)> = vec![];
+    let mut n = 0;
+    for i in 0..rows.len() {
+        // a value under its name, `Bearer` or `token:`, may be broken itself
+        for key in [false, true].into_iter().flat_map(|under| broken(&rows[i..], under)) {
+            let key: Vec<_> = key.into_iter().map(|(row, at)| (i + row, at)).collect();
+            let met = |k: &(usize, Range<usize>)| gone.iter().any(|g| g.0 == k.0 && g.1.start < k.1.end && k.1.start < g.1.end);
+            n += usize::from(!key.iter().any(met));
+            gone.extend(key);
+        }
+    }
+    // from the last one, so the others keep their places
+    gone.sort_by_key(|(row, at)| (*row, at.start));
+    gone.dedup_by(|b, a| {
+        let same = a.0 == b.0 && b.1.start < a.1.end;
+        a.1.end = if same { a.1.end.max(b.1.end) } else { a.1.end };
+        same
+    });
+    for (row, at) in gone.into_iter().rev() {
+        rows[row].replace_range(at, HIDDEN);
+    }
+    let (clean, more) = redact_clean(&rows.join("\n"));
+    (clean, n + more)
+}
+
+/// The most rows that one key is looked for in: 1,800 characters of it on the narrowest panel.
+const ROWS: usize = 64;
+
+/// The keys that start in the first of `rows` and go on in the next, each as its part of every row it is on.
+///
+/// A broken word fills its row, so the row under it reaches no further, and a row between two is that word alone
+/// and ends where the first does. It asks for no width: a pane may have had another one when the rows were drawn.
+/// The first word of the row under a whole key can be hidden with it, as nothing tells the two apart.
+///
+/// `under`: the first row ends in whole words, so its line break stays.
+fn broken(rows: &[String], under: bool) -> Vec<Vec<(usize, Range<usize>)>> {
+    // what can be on either side of a break in a key. A `/` starts the path of a list more often
+    let ends = |b: u8| tok(b) || b".+=/".contains(&b);
+    let starts = |b: u8| ends(b) && b != b'/';
+    let (mut all, mut parts): (String, Vec<(usize, Range<usize>)>) = (String::new(), vec![]);
+    let mut edge = 0;
+    for pair in rows.windows(2).take(ROWS) {
+        let (up, low) = inside(&pair[0], &pair[1]);
+        let (a, b) = (&pair[0][up.clone()], &pair[1][low.clone()]);
+        let end = |row: &str, at: &Range<usize>| row[..at.end].width();
+        let (to, next) = (end(&pair[0], &up), end(&pair[1], &low));
+        if under && parts.is_empty() {
+            if a.is_empty() || b.is_empty() {
+                break;
+            }
+            (all, edge) = (format!("{a}\n{b}"), next);
+            parts = vec![(0, up), (a.len() + 1, low)];
+            continue;
+        }
+        let whole = under && parts.len() == 2 || !a.contains(char::is_whitespace);
+        let goes_on = parts.is_empty() || to == edge && whole;
+        if !goes_on || next > to || !a.bytes().last().is_some_and(ends) || !b.bytes().next().is_some_and(starts) {
+            break;
+        }
+        if parts.is_empty() {
+            edge = to;
+            all.push_str(a);
+            parts.push((0, up));
+        }
+        let from = all.len();
+        all.push_str(b);
+        parts.push((from, low));
+    }
+    if parts.is_empty() {
+        return vec![];
+    }
+    let first = parts[1].0;
+    let mut keys: Vec<Range<usize>> = vec![];
+    // a private key's block is found over its lines as it is
+    for (_, m) in PASSES.iter().filter(|(_, m)| !std::ptr::fn_addr_eq(*m, pem as Matcher)) {
+        let mut i = 0;
+        while i < first {
+            match m(&all, i) {
+                Some((keep, end)) => {
+                    if end > first {
+                        keys.push(keep..end);
+                    }
+                    i = end.max(i + 1);
+                }
+                None => i += 1,
+            }
+            while !all.is_char_boundary(i) {
+                i += 1;
+            }
+        }
+    }
+    keys.sort_by_key(|k| k.start);
+    keys.dedup_by(|b, a| {
+        let same = b.start < a.end;
+        a.end = if same { a.end.max(b.end) } else { a.end };
+        same
+    });
+    let on = |k: &Range<usize>| -> Vec<(usize, Range<usize>)> {
+        let part = |(row, (from, at)): (usize, &(usize, Range<usize>))| {
+            let (s, e) = (k.start.max(*from), k.end.min(from + at.len()));
+            (s < e).then(|| (row, at.start + s - from..at.start + e - from))
+        };
+        parts.iter().enumerate().filter_map(part).collect()
+    };
+    keys.iter().map(on).collect()
+}
+
+/// What two rows hold, each without the blanks around it and without the line of a box or a quote that both have at
+/// the same side.
+fn inside(up: &str, low: &str) -> (Range<usize>, Range<usize>) {
+    let bar = |c: &char| "│┃|▌▎▏".contains(*c);
+    let text = |s: &str, at: Range<usize>| {
+        let t = &s[at.clone()];
+        let from = at.start + t.len() - t.trim_start().len();
+        from..from + t.trim().len()
+    };
+    let (mut a, mut b) = (text(up, 0..up.len()), text(low, 0..low.len()));
+    let left = up[a.clone()].chars().next().filter(bar);
+    if left.is_some() && left == low[b.clone()].chars().next() {
+        let n = left.map_or(0, char::len_utf8);
+        (a, b) = (text(up, a.start + n..a.end), text(low, b.start + n..b.end));
+    }
+    let right = up[a.clone()].chars().next_back().filter(bar);
+    if right.is_some() && right == low[b.clone()].chars().next_back() {
+        let n = right.map_or(0, char::len_utf8);
+        (a, b) = (text(up, a.start..a.end - n), text(low, b.start..b.end - n));
+    }
+    (a, b)
 }
 
 /// The raw text with the tail of each split key dropped: after a [`HIDDEN`]
@@ -297,7 +434,7 @@ fn flag(s: &str, i: usize) -> Option<(usize, usize)> {
     word.then(|| value(s, keep))?
 }
 
-/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret.
+/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret or already hidden.
 fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
     let (from, to) = match s[keep..].chars().next() {
         // a quoted value: inside its quotes, whole
@@ -308,5 +445,5 @@ fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
             (keep, keep + len)
         }
     };
-    (s[from..to].chars().count() >= 4).then_some((from, to))
+    (s[from..to].chars().count() >= 4 && s[from..to] != *HIDDEN).then_some((from, to))
 }
