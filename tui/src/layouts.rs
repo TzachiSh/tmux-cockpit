@@ -373,6 +373,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         help: Some(v.help()),
         row: Some(&row),
         empty: Some("No saves yet. Press s to save the layout now.".into()),
+        note: v.note.is_some() || v.warn.is_some(),
         ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)

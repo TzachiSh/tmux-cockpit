@@ -11,7 +11,7 @@ use crate::chrome::{self, Hit};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
-use crate::theme::Theme;
+use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -329,6 +329,16 @@ fn cell(th: &Theme, text: &str, w: usize) -> String {
 fn whole_text() -> Button<Act> {
     let line = "Shows all of its text. Nothing here changes it.";
     button(Act::Show(View::Whole), "Show whole", line.into())
+}
+
+/// The mark of a group: open or folded.
+fn fold_mark(g: &Glyphs, open: bool) -> &'static str {
+    match (open, g.ascii) {
+        (true, false) => "▾",
+        (true, true) => "v",
+        (false, false) => "▸",
+        (false, true) => ">",
+    }
 }
 
 fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
@@ -1391,7 +1401,7 @@ impl Screen {
                     false => chrome::heading(th),
                 };
                 let count = format!(" {}", holds.len());
-                let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
+                let name = format!(" {} {}", fold_mark(&th.g, open), g.name);
                 let to = if says.is_empty() { w } else { 1 + name_cells(w) };
                 let name = th.g.trunc(&name, to.saturating_sub(1 + 2 * depth + count.width()));
                 let gap = to.saturating_sub(2 * depth + name.width() + count.width());

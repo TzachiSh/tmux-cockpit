@@ -240,9 +240,9 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, or a name
-# or a number as tmux takes them. One is empty when its role holds none of these, and all are with NO_COLOR
-# and when tmux does not answer.
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, colour0 to
+# colour255, and the 16 names from black to brightwhite. One is empty when its role holds anything else, and all
+# are with NO_COLOR and when tmux does not answer.
 thm_sgr() {                   # <role>...
     local role fmt='' got c n i
     local -a all names=(black red green yellow blue magenta cyan white)
@@ -295,7 +295,7 @@ esc_close() {                 # [text]
         done <<< "$1"
         printf '\033[0m'
     fi
-    printf '\n%sesc%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
+    printf '\n%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break

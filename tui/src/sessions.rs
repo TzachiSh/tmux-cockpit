@@ -366,7 +366,7 @@ impl View {
         let Mode::Armed { id, lit, sure, .. } = &mut self.mode else {
             return Step::Continue;
         };
-        match board::confirm_key(k, rows) {
+        match board::confirm_key(k, rows.map(usize::from)) {
             // a tap on the yes of the key line lights the row first, as one on the row does
             Some(Answer::Yes) if tapped && !*lit => *lit = true,
             Some(Answer::Yes) => {
@@ -374,7 +374,7 @@ impl View {
                 self.look += 1;
                 return Step::Look(self.look, id.clone());
             }
-            Some(Answer::Light(yes)) => *lit = yes,
+            Some(Answer::Move(yes)) => *lit = yes,
             Some(Answer::Back) => self.mode = Mode::Normal,
             Some(Answer::Help) => self.pick.help = Some(0),
             Some(Answer::Close) => return Step::Cancel,
@@ -455,7 +455,7 @@ impl View {
         let (Mode::Armed { lit, .. }, Some((say, _))) = (&self.mode, self.question()) else {
             return None;
         };
-        let there = !self.reading() && chrome::choice_fits(&self.g, &say, 2, self.pick.frame(area).body);
+        let there = !self.reading() && chrome::choice_fits(&self.g, &say, "", 2, self.pick.frame(area).body);
         there.then_some(*lit)
     }
 
@@ -513,7 +513,7 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = "Enter";
         match &self.mode {
-            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area)),
+            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area).map(usize::from)),
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]
@@ -532,7 +532,7 @@ impl View {
 
     pub fn help(&self) -> Vec<(String, String)> {
         if matches!(self.mode, Mode::Armed { .. }) {
-            return board::confirm_help_rows();
+            return board::confirm_help_rows(false);
         }
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
@@ -660,6 +660,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         let lit = v.rows(area).map(usize::from);
         let ask = chrome::Choice {
             say: &say,
+            lost: "",
             rows: &[chrome::NO, yes],
             lit,
         };
@@ -676,6 +677,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         hints: Some(v.hints(area)),
         help: Some(v.help()),
         row: Some(&row),
+        note: v.note.is_some(),
         counts: v.counts(),
         empty: Some(if v.pick.query.is_empty() {
             "No sessions yet. Type a name, and Enter creates it.".into()

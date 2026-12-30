@@ -2,7 +2,7 @@
 //! the session sniff. No test here sets a variable of its own; panel_env.rs
 //! does. The binary takes one fixed environment instead (#957).
 
-use cockpit_tui::panel::redact::redact;
+use cockpit_tui::panel::redact::{redact, redact_rows};
 
 fn hid(s: &str) -> String {
     redact(s).0
@@ -57,6 +57,55 @@ fn each_token_shape_is_hidden() {
             let out = hid(&format!("run {flag} {text}"));
             assert!(secret.split(' ').all(|w| !out.contains(w)), "{flag} {text}: {out}");
         }
+    }
+    // a program breaks a long key into rows of its own, in a box, a quote or behind an indent (#3301)
+    for (text, alone) in cases {
+        let (head, tail) = alone.split_once("[hidden]").unwrap();
+        let key = &text[head.len()..text.len() - tail.len()];
+        // one of them is a key only behind a `:`
+        if hid(key) == key {
+            continue;
+        }
+        for (first, (left, right)) in (1..key.len()).flat_map(|n| [("", ""), ("     ", ""), ("│ ", " │")].map(|f| (n, f))) {
+            let (a, mut rest) = key.split_at(first);
+            let (mut rows, w) = (vec![format!("see {a}")], first + 4);
+            while !rest.is_empty() {
+                let (row, more) = rest.split_at(rest.len().min(w));
+                (rows, rest) = ([rows, vec![row.into()]].concat(), more);
+            }
+            let drawn: Vec<String> = rows.iter().map(|r| format!("{left}{r:<w$}{right}")).collect();
+            let (out, n) = redact_rows(&drawn.join("\n"));
+            let part = |r: &str| format!("{left}{}[hidden]", if r.starts_with("see ") { "see " } else { "" });
+            let whole = out.lines().zip(&rows).all(|(l, r)| l.starts_with(&part(r)));
+            assert!(whole && n == 1, "{drawn:?}: {n} {out}");
+        }
+    }
+    // a long value under its name
+    let under = redact_rows("Authorization: Bearer\n  abcdefghijklmnopqrstu\n  vwxyz0123456789 end");
+    assert_eq!(under, ("Authorization: Bearer\n  [hidden]\n  [hidden] end".into(), 1));
+    for (rows, want, n) in [
+        ("password: abcd!\n  $efgh:ij\n", "password: [hidden]\n  [hidden]\n", 1),
+        // the row under a whole key can have one of its own, found by a name or a start
+        ("token: abcdefgh1234\nsecret: hunter22", "token: [hidden]\n[hidden] [hidden]", 2),
+        (
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefgh1\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefgh2",
+            "[hidden]\n[hidden]",
+            2,
+        ),
+        (
+            "API_KEY=sk-ant-api03-abcdefghijklmnop\n-----BEGIN RSA PRIVATE KEY-----\nMIIx\nabc",
+            "API_KEY=[hidden]\n[hidden]",
+            2,
+        ),
+    ] {
+        assert_eq!(redact_rows(rows), (want.into(), n));
+    }
+    for list in [
+        "src/a.rs\n  src/bb.rs\n",
+        "0123456789abcdef\nabc1234 Fix it\ndef5678\n",
+        "│ one two │\n│ three   │",
+    ] {
+        assert_eq!(redact_rows(list), (list.into(), 0));
     }
 }
 

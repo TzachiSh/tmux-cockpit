@@ -270,7 +270,6 @@ pub struct Glyphs {
     pub plain: border::Set<'static>,
     pub thick: border::Set<'static>,
     pub round: border::Set<'static>,
-    pub star: &'static str,
     pub warn: &'static str,
     pub arrow: &'static str,
     pub ndash: &'static str,
@@ -279,7 +278,7 @@ pub struct Glyphs {
     pub bar_fill: &'static str,
     pub bar_half: &'static str,
     pub bar_track: &'static str,
-    /// A quantity bar's cells (the ask popup, #1505): `eighths[k]` is a cell holding k
+    /// A quantity bar's cells (the question window, #1505): `eighths[k]` is a cell holding k
     /// eighths, so `eighths[8]` is a whole one. The ascii tier draws whole cells only.
     pub eighths: [&'static str; 9],
     /// The text box's cursor, one cell wide in both tiers.
@@ -391,7 +390,6 @@ impl Glyphs {
             plain: border::PLAIN,
             thick: border::THICK,
             round: border::ROUNDED,
-            star: "★",
             warn: "⚠",
             arrow: "→",
             ndash: "–",
@@ -462,7 +460,6 @@ impl Glyphs {
             plain: ASCII_PLAIN,
             thick: ASCII_THICK,
             round: ASCII_PLAIN,
-            star: "*",
             warn: "!",
             arrow: "->",
             ndash: "-",
