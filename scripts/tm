@@ -123,8 +123,8 @@ tm — tmux session launcher.
   tm -h            this help
 With no tmux session running, tm offers the newest save, past exit saves that lost panes:
 ↵ or y restores it.
-In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
-^X kills, after a question · F2 renames · 1-9 go to that session while the filter is empty · F1 keys · esc close
+In the picker: ↵ opens · alt-↵ creates the typed name even when rows match ·
+^X kills, after a question · F2 renames · 1-9 open that session while the filter is empty · F1 keys · esc close
 USAGE
 }
 
@@ -404,7 +404,7 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
   # Read first, so a stop leaves no line waiting in the option.
   in_client; client=$?
   [ "$client" != 2 ] || die "cockpit: could not read whether tm runs in a tmux client: tmux cut" \
-    "each of three answers, so it did not go to the session"
+    "each of three answers, so it did not open the session"
   # Chained after the attach, so not through dmsg. As the load hint does (#1216), the line
   # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
   # no shell variable sits on a display-message line (#1096).
@@ -493,7 +493,7 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     [ "$rc" != 1 ] || die "cockpit: made session '$name' but could not read the session list:" \
       "tmux did not answer, or the session has closed"
     [ "$rc" != 2 ] || die "cockpit: made session '$name' but could not read the session list" \
-      "to go to it; it is in the picker"
+      "to open it; it is in the picker"
     [ -n "$id" ] ||
       die "cockpit: tmux made a session but lists none named '$name'; look in the picker"
   fi

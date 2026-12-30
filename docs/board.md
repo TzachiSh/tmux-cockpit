@@ -1,13 +1,13 @@
 # Using the board
 
-This page is how to use the board, `prefix + w`: open it, read a row, jump to an agent,
+This page is how to use the board, `prefix + w`: open it, read a row, open an agent,
 the tiles, the info screen and the board as the review queue.
 
 `prefix + w` opens every agent pane in a list grouped by tmux session: the
 state glyph, what the agent is doing and how long it has been doing it. The
 sessions holding a blocked agent sort first, and a folded session still shows
 its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` jumps to the agent you are on and closes the board. The popup's border
+`↵` opens the agent you are on and closes the board. The popup's border
 names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `↵` keeps the filter and `esc` clears it.
 
@@ -77,7 +77,7 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 │    ●  0 ml · train           Run  python train.py --epochs 40                                41m │
 │    ✓  1 ml · eval            Said  Wrote eval/test_report.md                               2h05m │
 │                                                                                                  │
-│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
+│  Enter open  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -371,7 +371,7 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 │                                        │                                                         │
 │                                        │                                                         │
 │                                                                                                  │
-│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
+│  Enter open  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -480,7 +480,7 @@ area, not the terminal's.
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 
-  Enter jump  a ask  r review  f panel  i info  ? keys  esc close                                              2 of 5
+  Enter open  a ask  r review  f panel  i info  ? keys  esc close                                              2 of 5
 ```
 
 Tile 1 is blocked: red border and the question in place of the doing line;
@@ -515,11 +515,11 @@ Inside the board, the list (the default layout):
 | `s` | open or close the selected agent's subagent tree. On a header, every tree in that session. See [Subagents](#the-board) |
 | `⇥` `⇧⇥` | next / previous agent, skipping headers, wrapping |
 | `n` `p` | next / previous session header, wrapping |
-| `1`-`9` | the Nth agent row on screen. Selects, does not jump. A row in a folded group unfolds it |
+| `1`-`9` | the Nth agent row on screen. Selects, does not open it. A row in a folded group unfolds it |
 | `g` `G` | first / last row |
 | `u` | the next `▲` agent, wrapping. It unfolds its group |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
-| `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
+| `↵` | open the selected pane, close the board. On a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
 | `L` | as in the tiles. A header takes it too, and the board comes back to its first agent |
 | `R` | on a header, restart every idle claude of that session, one at a time, after one question (see Extra actions, #2671) |
@@ -552,15 +552,15 @@ In the tiles (`v`):
 | `h` `l` `←` `→` | focus one tile left / right |
 | `j` `k` `↑` `↓` | focus one tile up / down |
 | `⇥` `⇧⇥` | next / previous tile in reading order |
-| `1`-`9` | select tile N on this page. Selects, does not jump |
+| `1`-`9` | select tile N on this page. Selects, does not open it |
 | `g` `G` | first / last tile |
 | `u` | the next needs-input tile, mirroring `prefix u` |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful, only when rows are hidden |
-| `↵` | jump to the selected pane, close the board |
+| `↵` | open the selected pane, close the board |
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
+| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `▲`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
@@ -579,7 +579,7 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `?` and `esc` always stay. On an agent: `Enter jump`, `a answer` or `a ask`,
+shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. On a list
@@ -684,7 +684,7 @@ the question (`kill pane api:2 · server?`, the pane by its label) and two
 rows, `No, go back` and `Kill api:2 · server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
 750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
-answers no question and jumps to no pane, also when the board opens again after an action
+answers no question and opens no pane, also when the board opens again after an action
 (`buttons::Wait`). A key with Alt answers nothing, as an Esc and an Enter that come together read as one. The confirm owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
 close the board. Every other key does nothing, a digit included. For `x`, `m` and `R` (`reads`, #2880) the question opens at the key press and a
@@ -722,7 +722,7 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
 **Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
-what `Enter` does there: it goes to the agent, or folds the session. A click on a line of a
+what `Enter` does there: it opens the agent, or folds the session. A click on a line of a
 subagent tree is one on its agent. A click on a hint of the key line presses its key. The wheel scrolls
 the list by three rows and the tiles by one, and the selection stays on screen.
 
@@ -871,7 +871,7 @@ l →       unfold, or enter an open group
 =         unfold all
 
 act on the selected agent
-↵         jump to this pane; on a header, fold / unfold
+↵         open this pane; on a header, fold / unfold
 a         answer / ask this agent
 r         review its diff
 f         panel for this pane

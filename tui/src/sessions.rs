@@ -518,7 +518,7 @@ impl View {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]
             }
             Mode::Normal => {
-                let mut v = vec![h(e, "switch")];
+                let mut v = vec![h(e, "open")];
                 if self.carry {
                     v.push(h("^X", "kill"));
                     v.push(h("F2", "rename"));
@@ -541,10 +541,10 @@ impl View {
             r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
-            r("1-9", "switch to the session with that number, while the search is empty"),
-            r("click", "select a row; click it again to switch"),
+            r("1-9", "open the session with that number, while the search is empty"),
+            r("click", "select a row; click it again to open it"),
             r("", "act"),
-            r("Enter", "switch to the row; with no match, create the typed name"),
+            r("Enter", "open the session; with no match, create the typed name"),
             r("alt-Enter", "create the typed name even when a row matches"),
             r("^X", "kill the row; it asks first"),
             r("F2", "rename the row; Enter confirms, esc goes back"),

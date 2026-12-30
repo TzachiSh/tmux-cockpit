@@ -435,7 +435,7 @@ if [ -z "$(keyopt @cockpit_go_key)" ]; then
     for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
     if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
     elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
-    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it goes to no session; the next load tries again"
+    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
     fi
 fi
 now+=(go "$gk")

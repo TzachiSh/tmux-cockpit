@@ -1125,19 +1125,19 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "↵",
-        desc: "jump to this pane, close the board",
+        desc: "open this pane, close the board",
         grp: Grp::Act,
         acts: &[Act::Jump],
-        hint: "jump",
+        hint: "open",
         head: "",
         on: On::Tiles,
     },
     Key {
         keys: "↵",
-        desc: "jump to this pane; on a header, fold / unfold",
+        desc: "open this pane; on a header, fold / unfold",
         grp: Grp::Act,
         acts: &[Act::Jump],
-        hint: "jump",
+        hint: "open",
         head: "",
         on: On::List,
     },
@@ -6070,7 +6070,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 AskGo::NotWaiting => {
                     let msg = format!(
-                        "{} is not waiting on you {} {} jumps there, /btw asks it while it works",
+                        "{} is not waiting on you {} {} opens it, /btw asks it while it works",
                         p.wher, th.g.dot, th.g.enter
                     );
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));

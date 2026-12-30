@@ -329,7 +329,7 @@ impl View {
             r("Home End", "the newest / the oldest save"),
             r("click  wheel", "select a row, click it again to restore it / scroll"),
             r("", "act"),
-            r("Enter", "restore the save, then go to its first session"),
+            r("Enter", "restore the save, then open its first session"),
             r("s", "save the layout now"),
             r("", "leave"),
             r("esc  q  ^C", "close, print nothing"),

@@ -14,7 +14,7 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | key | does |
 |-----|------|
 | `prefix a` | the menu below. Every row has its letter on screen. |
-| `prefix u` | jump to the pane that needs you; again for the next one. |
+| `prefix u` | open the pane that needs you; again for the next one. |
 | `prefix 0` | then a session's number, then a window's number: `prefix 0 2 5` is window 5 of session 2. The window's number may be left out. Only where `base-index` is not 0. |
 | `prefix r` | the board: every agent, blocked ones first; `r` on a row reviews its diff. |
 | `prefix i` | one screen about this pane: cwd, git root, state, review. |
