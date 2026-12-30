@@ -6,7 +6,6 @@
 //! the screen is drawn there too: stdout is the answer, and `$(...)` would swallow
 //! a UI drawn on it.
 use crate::backend::{self, WideCellBackend};
-use crate::buttons::TAP_GUARD_MS;
 use crate::chrome::{self, Areas, Drawn, Hit, Input, Shell, Taps};
 use crate::data::State;
 use crate::theme::{Glyphs, Theme};
@@ -20,7 +19,6 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
 use std::ops::Range;
-use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// Below this, in columns and rows, a list shows the card in its place.
@@ -67,9 +65,9 @@ pub struct Pick {
     pub sel: usize,
     pub top: usize,
     pub help: Option<usize>,
-    /// The view's name, drawn when the border around it does not say it.
+    /// The view's name, and a short fact after it.
     title: String,
-    named: bool,
+    pub fact: String,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
     pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
@@ -94,9 +92,6 @@ pub struct Pick {
     pub beside: bool,
     /// Whether the keys go to the search line. A caller with a box of its own below sets it off meanwhile.
     pub cursor: bool,
-    /// The rows shown at the last [`Self::clamp`], as a hash of their keys, and when they last became others.
-    seen: Option<u64>,
-    changed: Option<Instant>,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -325,7 +320,7 @@ impl Pick {
             top: 0,
             help: None,
             title: clean(&o.title),
-            named: chrome::named(),
+            fact: String::new(),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -338,8 +333,6 @@ impl Pick {
             beside: false,
             cursor: true,
             failed: 0..0,
-            seen: None,
-            changed: None,
         }
     }
 
@@ -359,12 +352,13 @@ impl Pick {
 
     /// The parts of the frame around this list.
     pub fn frame(&self, area: Rect) -> Areas {
-        chrome::areas(area, !self.named)
+        chrome::room(area)
     }
 
-    /// The title that the frame draws, when the border does not say it.
+    /// The frame's title. The fact is for a popup's border alone, as the line under the search says it too.
     pub fn titled(&self) -> Option<(&str, &str)> {
-        (!self.named).then_some((self.title.as_str(), ""))
+        let fact = chrome::popup().map_or("", |_| self.fact.as_str());
+        Some((&self.title, fact))
     }
 
     /// The row lit of those shown, as "3 of 12".
@@ -383,11 +377,6 @@ impl Pick {
 
     /// Keeps the selection on a row and the window around it. A screen calls it before each draw.
     pub fn clamp(&mut self, area: Rect) {
-        let mut rows = DefaultHasher::new();
-        self.shown.iter().for_each(|&i| self.rows[i].key.hash(&mut rows));
-        if self.seen.replace(rows.finish()).is_some_and(|was| Some(was) != self.seen) {
-            self.changed = Some(Instant::now());
-        }
         let room = self.room(area).max(1);
         self.sel = self.sel.min(self.shown.len().saturating_sub(1));
         self.top = self.top.min(self.shown.len().saturating_sub(room));
@@ -479,18 +468,9 @@ impl Pick {
         Outcome::Continue
     }
 
-    /// Rows that have just become others take no tap, as the hints: the second half of a double tap is not meant
-    /// for them.
-    pub fn takes_tap(&self) -> bool {
-        self.changed.is_none_or(|at| at.elapsed() >= Duration::from_millis(TAP_GUARD_MS))
-    }
-
     /// A tap on row `i` of those shown lights it, and one on the lit row chooses it: true. So a stray tap never
     /// chooses, and what a row does is read first.
     pub fn tap(&mut self, i: usize) -> bool {
-        if !self.takes_tap() {
-            return false;
-        }
         std::mem::replace(&mut self.sel, i.min(self.shown.len().saturating_sub(1))) == i
     }
 
@@ -644,6 +624,9 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
 fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut Drawn) {
     let value = Style::new().fg(th.value);
     let w = usize::from(r.width).saturating_sub(1);
+    let mut rows = DefaultHasher::new();
+    p.shown.iter().for_each(|&i| p.rows[i].key.hash(&mut rows));
+    drawn.list = Some(rows.finish());
     if p.shown.is_empty() {
         let own = || format!("Nothing matches \"{}\". ^U clears the search.", p.query);
         let said = chrome::wrap(&look.empty.clone().unwrap_or_else(own), w.max(1));

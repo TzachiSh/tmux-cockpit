@@ -1199,6 +1199,8 @@ The panel has the frame of cockpit's other screens (`chrome::Shell`) and draws n
 pane's. The title is in that border, the view's name in bold and then the pane or a short fact. The panel writes both to
 its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
 so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
+The pane has the background and the text colour of tmux's popups: `@thm_window` and `@thm_fg`, or your own theme's with
+`@cockpit_statusbar off`.
 
 **The panel is as high as its text** and stands in the middle of the window. From 100 columns it is 92 wide, else as wide
 as the window. It has at least 14 rows. In a window of 30 rows or more, 4 rows stay free around it, and it has an empty
@@ -1600,8 +1602,8 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
-- **The name** is in the popup's border. A name too long for it, and one in a popup that names another
-  view, stands in the first row, cut in the middle.
+- **The name** is in the popup's border, also in the files' popup and the path picker's. A name too long for it
+  is cut in the middle. In a window it is the first row.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in

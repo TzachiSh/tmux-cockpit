@@ -161,6 +161,7 @@ impl Files {
         p.shown = pick::filter(&p.rows, "");
         p.sel = select.and_then(|k| p.shown.iter().position(|&i| p.rows[i].key == k)).unwrap_or(0);
         p.top = 0;
+        p.fact = pick::clean(&self.dir.file_name().unwrap_or(OsStr::new("/")).to_string_lossy());
         p.clamp(area);
     }
 

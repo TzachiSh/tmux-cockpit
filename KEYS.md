@@ -15,6 +15,7 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 |-----|------|
 | `prefix a` | the menu below. Every row has its letter on screen. |
 | `prefix u` | jump to the pane that needs you; again for the next one. |
+| `prefix 0` | then a session's number, then a window's number: `prefix 0 2 5` is window 5 of session 2. The window's number may be left out. Only where `base-index` is not 0. |
 | `prefix r` | the board: every agent, blocked ones first; `r` on a row reviews its diff. |
 | `prefix i` | one screen about this pane: cwd, git root, state, review. |
 | `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane goes back to it. Needs `cockpit-tui`. |
@@ -189,6 +190,7 @@ reload after a change; a session's own value is not read.
 ```sh
 set -g @cockpit_menu_key      a    # n if you never use next-window
 set -g @cockpit_jump_key      u
+set -g @cockpit_go_key        0    # then a session's and a window's number; unset, only where base-index is not 0
 set -g @cockpit_sessions_key  s    # off keeps stock choose-tree
 set -g @cockpit_board_key     w    # the board; off keeps stock tmux
 set -g @cockpit_review_key    r

@@ -240,9 +240,6 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# Whether the client has a light terminal, as Theme::load in tui/src/theme.rs decides it.
-THM_LIGHT='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
-
 # The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, or a name
 # or a number as tmux takes them. One is empty when its role holds none of these, and all are with NO_COLOR
 # and when tmux does not answer.
@@ -251,7 +248,7 @@ thm_sgr() {                   # <role>...
     local -a all names=(black red green yellow blue magenta cyan white)
     SGR=()
     for role; do
-        SGR+=('') fmt+="#{?$THM_LIGHT,#{@thm_${role}_light},#{@thm_$role}}|"
+        SGR+=('') fmt+="#{?#{E:@cockpit_light},#{@thm_${role}_light},#{@thm_$role}}|"
     done
     [ -z "${NO_COLOR:-}" ] && got=$(tmux display-message -p "$fmt" 2>/dev/null) || return 0
     IFS='|' read -ra all <<< "$got"
@@ -337,10 +334,12 @@ esc_close() {                 # [text]
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
-# COCKPIT_NAMED=1 tells the program in it that the border names its view, so it draws no title of its own (#3238).
+# COCKPIT_POPUP_CLIENT tells the program in it whose popup it is: cockpit-tui names each view in the border
+# (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
+# its own with cockpit-tui border.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e COCKPIT_NAMED=1)
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e "COCKPIT_POPUP_CLIENT=$1")
   local said
   shift 5
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
