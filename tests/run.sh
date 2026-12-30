@@ -3513,7 +3513,7 @@ kb_gone() {                   # <pane>
 KA=$(mktmpd)
 kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 agents" "$(kb_cap)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
-until_cap "$KB" "$KBW" "*kill pane t:1 · claude?*"
+until_cap "$KB" "$KBW" "*Kill claude?*No, go back*"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
 kb_gone "$KBW"
 is "y writes kill %N" "kill ${KBP[0]}" "$(cat "$KA/act" 2>/dev/null)"
@@ -3543,15 +3543,15 @@ KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
 until_cap "$KB" "$KBW" '*Find: *'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
 until_cap "$KB" "$KBW" '*Find: two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
 is "the sessions popup counts the agent stopped behind another one" 0 \
-    "$(until_cap "$KB" "$KBW" '*Kill two? 2 agents, 1 stopped*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*Kill session two?*2 agents close, *1 is stopped*'; echo $?)"
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
 KA=$(mktmpd); kb_open "$KBS" "$KA"; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 is "x names the agent stopped behind the one in front" 0 \
-    "$(until_cap "$KB" "$KBW" '*, and codex, stopped behind it?*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*codex is stopped behind it.*'; echo $?)"
 kbs_stop
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
 is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
-    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
+    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell.*'; echo $?) \
 $([ -e "$KA/act" ] && echo yes || echo no)"
 # The menu's Kill pane, asked on a client, by a binary under a folder holding = and a quote.
 KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
@@ -3561,14 +3561,14 @@ KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec s
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
 '$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
-until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *No, go back*' ||
-    bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
+until_cap "$KBO" o '*2 agents close*in its shell.*No, go back*' ||
+    bad "the menu's question names the stopped agents" "2 agents close" \
         "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
 until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "the menu asks again when another agent is in front by its y" 0 \
-    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it?*No, go back*'; echo $?)"
+    "$(until_cap "$KBO" o '*This changed meanwhile: *codex is stopped behind it.*No, go back*'; echo $?)"
 "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
 sleep 0.9   # a new question takes no key for 750 ms
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
@@ -3592,7 +3592,7 @@ is "the [x] of a floating pane closes that idle shell at once, and no other pane
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
-    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell?*No, go back*'; echo $?) \
+    "$(until_cap "$KBO" o '*codex is stopped in its shell.*No, go back*'; echo $?) \
 $("$TMUX_REAL" -L "$KB" list-panes -t two -f '#{!:#{E:@cockpit_own}}' -F '#{pane_id}' | xargs)"
 sleep 0.9; "$TMUX_REAL" -L "$KBO" send-keys -t o n   # tmux next-3.9 has the question in a pane, the active one
 kb_asked() { "$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -c 'No, go back'; }
@@ -5359,7 +5359,7 @@ is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
 
 sv_server b3; SVD=$(mktmpd)
 sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
-sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*Kill gamma?*No, go back*'; sv_key y
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*Kill session gamma?*No, go back*'; sv_key y
 until_out 'alpha beta ' sv_names
 is "^X and a yes kill the session through tm" "alpha beta " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
@@ -5868,7 +5868,7 @@ is "the row found shows its value, and the lines below where it comes from, its 
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
-until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
+until_cap "$SSO" o '*▸ Save *Go back*'; sleep 1
 is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
 sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35% used*'
 ss_start

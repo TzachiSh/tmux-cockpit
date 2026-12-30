@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced, never run. Bash 4+. How a message names a pane (#1407): its label,
-# `session:window · title`, as the board's kill confirm and the panel's header spell it.
+# `session:window · title`, as the panel's header spells it.
 # cockpit-tui owns it (`cockpit-tui label %N`, data::Label): the shell asks the binary and
 # never builds a label of its own.
 

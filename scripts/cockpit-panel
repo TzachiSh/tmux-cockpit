@@ -106,10 +106,13 @@ if [ -n "$open" ]; then
         '0 '* | '1 '*) at=${name%%|*} name=${name#*|}; named=${at%% *} at=${at#* } ;;
         *) tell "cockpit: $PANE is itself a panel, so none opens for it"; exit 0 ;;
     esac
+    # a pane's style knows no client, and the panel draws its text in one set: both take the one of its opener
+    client_look "$CLIENT" @cockpit_panel_look
+    look=''; for w in $REPLY; do look="$look $(shq "$w")"; done
     run=$(popup_cmd "$DIR/scripts/cockpit-panel" -p "$PANE" -c "$CLIENT" ${ask[@]+"${ask[@]}"})
     new=$(tmux if-shell -F -t "$PANE" \
         "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_for},$PANE},x,}}}}#{?pane_id,.,},.}" \
-        "new-pane -A -P -F '#{pane_id}' -t $PANE $at -T ' panel ' -s bg=themedarkgrey,fg=themewhite \
+        "new-pane -A -P -F '#{pane_id}' -t $PANE $at -T ' panel '$look \
 -c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=${COCKPIT_PANEL_MODE:-auto}") -e COCKPIT_NAMED=$named $(shq "$run") ; \
 set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
     if is_pane "$new"; then
