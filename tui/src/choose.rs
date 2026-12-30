@@ -225,6 +225,17 @@ pub fn main(args: &[String]) -> i32 {
             break Ok(s.rows[i].key);
         }
     };
+    // the rest of a double tap or a double Enter must not reach the program behind this one
+    let mut quiet = Wait::<()>::default();
+    quiet.guard_taps(ms());
+    while chosen.is_ok() && !quiet.takes_tap() {
+        match input.next(&mut quiet, None) {
+            Ok(Some((at, Event::Key(_)))) => quiet.guard_taps(at),
+            Ok(Some((at, Event::Mouse(m)))) if matches!(m.kind, MouseEventKind::Down(_)) => quiet.guard_taps(at),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
     input.end(reader);
     drop(term);
     backend::restore(backend::Screen::Tty, false);

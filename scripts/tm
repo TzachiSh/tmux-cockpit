@@ -707,7 +707,7 @@ case "${1:-}" in
     sessions=$(list) || [ $? != 2 ] ||
       die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
     [ -n "$sessions" ] || die "cockpit: no tmux sessions to kill"
-    # In the picker ^X kills the highlighted session, twice to confirm.
+    # In the picker ^X asks before it kills the highlighted session.
     if can_pick; then pick; exit; fi
     printf 'Kill which session?\n%s\n' "$sessions" >&2
     kill_one "$(ask_name 'Name (empty cancels): ')" || [ $? != 2 ] || exit 1

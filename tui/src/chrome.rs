@@ -165,10 +165,16 @@ pub enum Input {
 /// a hint or an answer, as these may end something: a tap on one starts [`TAP_GUARD_MS`] in which no hint and no
 /// answer takes another, and so do hints that just changed. Each press that falls into that time starts it again,
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
+///
+/// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
+/// row of a list and no Enter is taken until it is over.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
     wait: Wait<Vec<(Rect, KeyEvent)>>,
+    /// a question's rows were drawn last
+    asks: bool,
+    asked: Wait<()>,
     born: Instant,
 }
 
@@ -178,6 +184,8 @@ impl Default for Taps {
             drawn: Drawn::default(),
             tapped: false,
             wait: Wait::default(),
+            asks: false,
+            asked: Wait::default(),
             born: Instant::now(),
         }
     }
@@ -194,6 +202,12 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
+        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        if std::mem::replace(&mut self.asks, asks) != asks {
+            let now = self.ms();
+            self.asked.start(now);
+            self.asked.guard_taps(now);
+        }
         Ok(())
     }
 
@@ -215,18 +229,22 @@ impl Taps {
         let end = most.map(|m| Instant::now() + m);
         loop {
             let left = end.map(|e| e.saturating_duration_since(Instant::now()));
-            let guard = self.wait.looks_for(self.ms()).map(Duration::from_millis);
-            let Some(wait) = left.into_iter().chain(guard).min() else { break };
+            let now = self.ms();
+            let guards = [self.wait.looks_for(now), self.asked.looks_for(now)];
+            let guards = guards.into_iter().flatten().map(Duration::from_millis);
+            let Some(wait) = left.into_iter().chain(guards).min() else { break };
             let unread = backend::wake_unread();
             if event::poll(wait)? {
                 break;
             }
             self.wait.no_input(self.ms(), unread);
+            self.asked.no_input(self.ms(), unread);
             if left == Some(wait) {
                 return Ok(None);
             }
         }
         Ok(Some(match backend::read()? {
+            Event::Key(k) if k.code == KeyCode::Enter && !self.asked.takes_enter(self.ms()) => Input::Nothing,
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
@@ -235,8 +253,11 @@ impl Taps {
                 if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
                     self.wait.guard_taps(self.ms());
                 }
+                if pressed && !self.asked.takes_tap() {
+                    self.asked.guard_taps(self.ms());
+                }
                 match hit {
-                    Some(Hit::Row(i)) => Input::Row(i),
+                    Some(Hit::Row(i)) if self.asked.takes_tap() => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
                         Input::Key(k)
