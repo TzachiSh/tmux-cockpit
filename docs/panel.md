@@ -1489,7 +1489,7 @@ pane brings it back, for a day.
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
   on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
-  cockpit-unsent-…: the work kept for a pane that is gone`. The file goes once tmux has the text. When
+  cockpit-unsent-…: the work an earlier panel kept`. The file goes once tmux has the text. When
   tmux does not take it, or the text can't be read, it stays for the next open, up to the 24 h (#3082).
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
@@ -1517,7 +1517,9 @@ the next run. A panel that ends while another file is there never writes over it
 After the state the file has a line with the claude and the folder that the panel was opened on, ended by a NUL, and then
 the text of what it holds. The claude and the folder are empty when the state names the pane of each text it has.
 The 1 MiB counts all of it. Up to version 11 these were four files, `.state`, `.claude`, `.wd` and
-`.text`. The next panel on that server makes one file of them, and a text with no state goes to a tmux buffer.
+`.text`. The next panel on that server makes one file of them, and a text that can't go into one goes to a tmux buffer.
+A cockpit from before does not know the new file. After a step back to one, the draft stays on disk for up to
+24 h and opens again only in the new version.
 
 The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,

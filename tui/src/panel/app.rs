@@ -5154,18 +5154,18 @@ impl App {
         }
     }
 
-    /// What cockpit-panel did with the work kept for panes that are gone, `gone` being
-    /// `COCKPIT_PANEL_DROPPED`: `%N=<buffer>` for a text now in that tmux buffer (#3082). The panes are
-    /// counted, as a gone pane has no label (#1407). The note on screen goes after it.
+    /// What cockpit-panel did with kept work that no panel can open, `gone` being
+    /// `COCKPIT_PANEL_DROPPED`: `%N=<buffer>` for a text now in that tmux buffer (#3082). The note on
+    /// screen goes after it.
     pub fn gone_panes(&mut self, gone: &str) {
         let words = gone.split(' ').filter_map(|w| w.split_once('='));
         let names: Vec<&str> = words.filter(|(p, _)| crate::board::is_pane_id(p)).map(|(_, b)| b).collect();
-        let (s, panes) = match names.len() {
+        let s = match names.len() {
             0 => return,
-            1 => ("", "a pane that is gone".to_string()),
-            n => ("s", format!("{n} panes that are gone")),
+            1 => "",
+            _ => "s",
         };
-        let said = format!("in tmux buffer{s} {}: the work kept for {panes}", names.join(" "));
+        let said = format!("in tmux buffer{s} {}: the work an earlier panel kept", names.join(" "));
         match self.note.take() {
             Some(n) => self.say(n.level, format!("{said}; {}", n.text)),
             None => self.say(Level::Info, said),
