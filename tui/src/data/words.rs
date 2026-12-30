@@ -1,6 +1,6 @@
-//! What an agent does, in plain words (#3281): one tool call as "Edits panel.rs", or "Edited panel.rs" once
-//! it is over. The one place that names a call, for the board, `info` and Explain. The words hold text an
-//! agent wrote, so each goes through [`safe`].
+//! What an agent does (#3281): one tool call as its kind, a short word such as `Run`, and the text of what it
+//! works on. The one place that names a call, for the board, `info` and Explain. The text is an agent's, so
+//! each goes through [`safe`].
 
 use serde_json::Value;
 
@@ -19,13 +19,12 @@ pub(crate) fn safe(line: &str) -> String {
     crate::pick::clean(&crate::panel::redact::redact_clean(line).0).trim().to_string()
 }
 
-/// How a call stands: [`End::of`] reads it from the row of its result.
+/// How a call ended, when that is worth a word: [`End::of`] reads it from the row of its result.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum End {
-    /// no result yet
+    /// no result yet, or one that went well: the kind and the text claim neither
     #[default]
-    Open,
-    Done,
+    Plain,
     Failed,
     /// the user or a permission rule said no, so it never ran
     Refused,
@@ -40,126 +39,108 @@ impl End {
             Some(true) if row["toolDenialKind"].is_string() => End::Refused,
             Some(true) => End::Failed,
             _ if row["toolUseResult"]["backgroundTaskId"].is_string() => End::Background,
-            _ => End::Done,
+            _ => End::Plain,
         }
     }
 }
 
-/// One tool call: its verb as it runs, once it is over, and after "Asks to", then what it works on.
+/// One tool call.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Call {
     name: String,
-    verb: [&'static str; 3],
+    pub(super) kind: &'static str,
     what: String,
     /// The process of the claude a message goes to, when its address says only that
-    to: String,
+    pub(super) to: String,
 }
 
 impl Call {
     pub(super) fn read(name: &str, input: &Value) -> Call {
         let field = |k: &str| input[k].as_str().map(first).unwrap_or_default();
         let file = |k: &str| field(k).rsplit('/').next().unwrap_or("").to_string();
-        let after = |sep: &str, s: String| if s.is_empty() { s } else { format!("{sep}{s}") };
         let mut to = String::new();
-        let (verb, what) = match name {
-            "Bash" => match (field("description"), input["command"].as_str().map(command).unwrap_or_default()) {
-                (d, _) if !d.is_empty() => (["", "", "run:"], d),
-                (_, c) if !c.is_empty() => (["Runs", "Ran", "run:"], c),
-                _ => (["Runs", "Ran", "run"], "a command".into()),
+        let (kind, what) = match name {
+            "Bash" => match field("description") {
+                d if d.is_empty() => ("Run", input["command"].as_str().map(command).unwrap_or_default()),
+                d => ("Run", d),
             },
-            "Read" => (["Reads", "Read", "read"], file("file_path")),
-            "Edit" => (["Edits", "Edited", "edit"], file("file_path")),
-            "NotebookEdit" => (["Edits", "Edited", "edit"], file("notebook_path")),
-            "Write" => (["Writes", "Wrote", "write"], file("file_path")),
-            "Grep" => (["Searches for", "Searched for", "search for"], field("pattern")),
-            "Glob" => (
-                ["Looks for files like", "Looked for files like", "look for files like"],
-                field("pattern"),
-            ),
-            "WebSearch" => (
-                ["Searches the web for", "Searched the web for", "search the web for"],
-                field("query"),
-            ),
-            "WebFetch" => (["Reads a page on", "Read a page on", "read a page on"], host(&field("url"))),
+            "Read" => ("Read", file("file_path")),
+            "Edit" | "Write" => ("Edit", file("file_path")),
+            "NotebookEdit" => ("Edit", file("notebook_path")),
+            "Grep" | "Glob" => ("Search", field("pattern")),
+            "WebSearch" => ("Web", field("query")),
+            "WebFetch" => ("Web", host(&field("url"))),
             "SendMessage" => {
                 let who = addressee(&field("to"), &mut to);
-                (["Sends a message to", "Sent a message to", "send a message to"], who)
+                let says = field("message");
+                ("Message", format!("to {who}{}{says}", if says.is_empty() { "" } else { ": " }))
             }
-            "Agent" | "Task" => {
-                let what = format!("a helper{}", after(": ", field("description")));
-                (["Starts", "Started", "start"], what)
-            }
-            ASK => match input["questions"][0]["question"].as_str().map(first).unwrap_or_default() {
-                q if q.is_empty() => (["Asks", "Asked", "ask"], "you something".into()),
-                q => (["Asks:", "Asked:", "ask:"], q),
-            },
-            "Skill" => (["Uses the skill", "Used the skill", "use the skill"], field("skill")),
-            "ToolSearch" => (["Looks for", "Looked for", "look for"], "a tool".into()),
-            "TaskStop" => (["Stops", "Stopped", "stop"], "a background task".into()),
-            "TaskOutput" => (["Reads", "Read", "read"], "what a background task printed".into()),
-            "TodoWrite" | "TaskCreate" | "TaskUpdate" => (["Updates", "Updated", "update"], "its task list".into()),
-            PLAN => (["Shows you", "Showed you", ""], "its plan".into()),
-            _ => (["Uses", "Used", "use"], tool(name)),
+            "Agent" | "Task" => ("Helper", field("description")),
+            ASK => ("Ask", input["questions"][0]["question"].as_str().map(first).unwrap_or_default()),
+            "Skill" => ("Skill", field("skill")),
+            PLAN => ("Plan", field("plan").trim_start_matches(['#', ' ']).to_string()),
+            _ => ("Tool", tool(name)),
         };
         // a call whose field is missing is named by its tool
-        let (verb, what) = if what.is_empty() {
-            (["Uses", "Used", "use"], tool(name))
-        } else {
-            (verb, what)
-        };
+        let what = if what.is_empty() { tool(name) } else { what };
         Call {
             name: name.into(),
-            verb,
+            kind,
             what: what.chars().take(MOST).collect(),
             to,
         }
     }
 
-    /// The words. What did not end well never reads as done, and says so first, as a narrow row cuts the end.
-    pub(super) fn words(&self, end: End) -> String {
-        let [now, past, base] = self.verb;
-        let lead = match end {
-            End::Open => now.to_string(),
-            End::Background => "Started in the background:".into(),
-            // a question that got no answer was asked all the same
-            End::Failed | End::Refused if !self.asks() => {
-                let no = if end == End::Failed { "Failed:" } else { "Refused:" };
-                let base = if now.is_empty() { "" } else { base.trim_end_matches(':') };
-                format!("{no} {base}").trim_end().to_string()
-            }
-            _ => past.to_string(),
+    /// The text after the kind. How it ended stands first, as a narrow row cuts the end.
+    pub(super) fn text(&self, end: End) -> String {
+        let how = match end {
+            End::Plain => "",
+            End::Failed => "failed: ",
+            End::Refused => "refused: ",
+            End::Background => "in the background: ",
         };
-        format!("{lead} {}", self.what).trim_start().to_string()
+        format!("{how}{}", self.what)
     }
 
     /// Whether it is a question to the user.
     pub(super) fn asks(&self) -> bool {
         self.name == ASK
     }
+}
 
-    /// The process a message goes to, `""` for any other call.
-    pub(super) fn to(&self) -> &str {
-        &self.to
-    }
+/// A kind and its text on one line.
+pub(crate) fn line(kind: &str, text: &str) -> String {
+    if kind.is_empty() { text.into() } else { format!("{kind}  {text}") }
 }
 
 /// What the user is asked for, when `ask`, `@panestate_ask`, says the main thread waits for one of the `open`
 /// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits, and
-/// the words name none. A subagent's ask has the subagent before the `/`, and none of these calls is its.
+/// the text names none. A subagent's ask has the subagent before the `/`, and none of these calls is its.
 pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     let tool = ask.strip_prefix('/')?;
     let mut of = open.iter().filter(|c| c.name == tool);
     let c = of.next()?;
-    Some(match of.next() {
-        Some(_) => "Asks for a permission".into(),
-        None if tool == PLAN => "Asks you to approve its plan".into(),
-        None => format!("Asks to {} {}", c.verb[2], c.what),
-    })
+    if of.next().is_some() {
+        return Some("a permission".into());
+    }
+    let to = match c.kind {
+        "Plan" => return Some("a yes to its plan".into()),
+        "Run" => "run:",
+        "Edit" => "edit",
+        "Read" => "read",
+        "Search" => "search for",
+        "Web" => "look on the web:",
+        "Message" => "write",
+        "Helper" => "start a helper:",
+        "Skill" => "use the skill",
+        _ => "use",
+    };
+    Some(format!("to {to} {}", c.what))
 }
 
-/// `words` of a message with the name of the agent that gets it.
-pub(super) fn named(words: &str, name: &str) -> Option<String> {
-    Some(format!("{}{name}", words.strip_suffix(ANOTHER)?))
+/// The text of a message with the name of the agent that gets it.
+pub(super) fn named(text: &str, name: &str) -> String {
+    text.replacen(ANOTHER, name, 1)
 }
 
 /// The first line that is not blank, [`safe`].
@@ -273,6 +254,7 @@ mod tests {
             ),
             ("Bash", json!({"command": "x", "description": format!("Log in with {key}")})),
             ("Grep", json!({"pattern": key})),
+            ("SendMessage", json!({"to": "Cart", "message": format!("use {key}")})),
             (
                 "AskUserQuestion",
                 json!({"questions": [{"question": format!("Is {key} right?"), "options": []}]}),
@@ -287,13 +269,13 @@ mod tests {
             std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
             let fa = super::super::read_facts(f.to_str().unwrap());
             let info = super::super::transcript::doing(&f).unwrap();
-            let board = format!("{} | {} | {}", fa.call.unwrap().words(End::Open), fa.text, fa.user);
+            let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.text, fa.user);
             for shown in [&board, &info] {
                 assert!(!shown.contains("a1B2") && shown.matches("[hidden]").count() >= 3, "{name}: {shown}");
             }
         }
         std::fs::remove_file(&f).unwrap();
-        let page = Call::read("WebFetch", &json!({"url": "https://me:pw@x.dev/a"})).words(End::Done);
+        let page = Call::read("WebFetch", &json!({"url": "https://me:pw@x.dev/a"})).text(End::Plain);
         assert!(!page.contains("pw"), "{page}");
     }
 }

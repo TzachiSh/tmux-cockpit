@@ -34,6 +34,8 @@ enum Over {
 #[derive(Clone, Default)]
 pub(super) struct Fold {
     text: At<String>,
+    /// what the API said when it ended the turn: the newest assistant row is that error
+    failed: At<String>,
     user: At<(String, Option<SystemTime>)>,
     /// the newest assistant row with a timestamp
     at: At<SystemTime>,
@@ -130,9 +132,11 @@ impl Fold {
                 if let Some(n) = context(&v["message"]["usage"]) {
                     self.usage = Some((off, (model(v["message"]["model"].as_str().unwrap_or("")), n)));
                 }
+                self.failed = None;
                 let Some(blocks) = v["message"]["content"].as_array() else {
                     return;
                 };
+                let failed = v["isApiErrorMessage"] == true;
                 for b in blocks {
                     match b["type"].as_str() {
                         Some("tool_use") => {
@@ -153,6 +157,9 @@ impl Fold {
                         Some("text") => {
                             let t = first_line(b["text"].as_str().unwrap_or(""));
                             if !t.is_empty() {
+                                if failed {
+                                    self.failed = Some((off, t.clone()));
+                                }
                                 self.text = Some((off, t));
                             }
                         }
@@ -194,6 +201,7 @@ impl Fold {
             call_end,
             open: open.iter().map(|(_, _, c)| c.clone()).collect(),
             text: since(&self.text, ws).cloned().unwrap_or_default(),
+            failed: since(&self.failed, ws).cloned().unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
             user_at,

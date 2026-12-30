@@ -1255,6 +1255,8 @@ pub struct Pane {
     pub review: String,
     /// What its open panel does, empty with none (Field::Panel)
     pub panel: String,
+    /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
+    pub kind: &'static str,
     pub doing: String,
     pub said: String,
     pub asked: String,
@@ -1640,6 +1642,7 @@ impl Hash for Pane {
             pid,
             review,
             panel,
+            kind,
             doing,
             said,
             asked,
@@ -1673,7 +1676,7 @@ impl Hash for Pane {
             job, agent_name, model, role,
         ]
         .hash(h);
-        (state, subs_n, ended, raised, ctx, account).hash(h);
+        (state, subs_n, ended, raised, ctx, account, kind).hash(h);
         (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1761,6 +1764,11 @@ impl Pane {
     /// The shortest name for it in a sentence: the one its agent was given, else [`Pane::label`], cleaned.
     pub fn called(&self) -> String {
         crate::pick::clean(if self.role.is_empty() { self.label() } else { &self.role })
+    }
+
+    /// What it does on one line, the kind and the text.
+    pub fn does(&self) -> String {
+        words::line(self.kind, &self.doing)
     }
 
     /// How a message or a title names the pane (#1407): its `session:window`, its name
@@ -1858,6 +1866,8 @@ struct Facts {
     /// the newest tool call, and how it stands
     call: Option<words::Call>,
     call_end: words::End,
+    /// the API's error that ended the turn, `""` for none
+    failed: String,
     /// the calls that have no result yet
     open: Vec<words::Call>,
     text: String,
@@ -2008,10 +2018,12 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         && let Some(q) = words::asked(&fa.open, asks)
     {
         p.msg = q;
+    } else if p.state == State::Error && !fa.failed.is_empty() {
+        p.msg = fa.failed;
     }
     p.ask = fa.ask;
     if let Some(c) = &fa.call {
-        (p.doing, p.doing_to) = (c.words(fa.call_end), c.to().into());
+        (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
     }
     p.model = fa.model;
     p.ctx = fa.ctx;
@@ -3056,10 +3068,7 @@ fn name_messages(ps: &mut [Pane]) {
         let Some(p) = ps.iter().find(it).filter(|_| !to.is_empty()) else {
             continue;
         };
-        let name = p.called();
-        if let Some(w) = words::named(&ps[i].doing, &name) {
-            ps[i].doing = w;
-        }
+        ps[i].doing = words::named(&ps[i].doing, &p.called());
     }
 }
 
@@ -3515,7 +3524,7 @@ fn agent_work(mut p: Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Option<(
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
         state: p.state.as_str().to_string(),
-        doing: p.doing,
+        doing: p.does(),
         asked: p.asked,
         model: p.model,
     };
