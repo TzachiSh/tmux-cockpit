@@ -303,7 +303,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
             text,
             ..Default::default()
         }));
-        let body = chrome::areas(area, true).body;
+        let body = c.body(area);
         let ask = chrome::Choice {
             say: &c.ask,
             lost: &c.lost,
@@ -336,16 +336,21 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
     // the first row is the board's own, and says the counts in a popup too
-    let kill = v.confirm.map(Confirm::verb);
-    chrome::name_border(&v.th.g, area, kill.as_deref().unwrap_or("Board"), "");
+    let verb = v.confirm.map(Confirm::verb);
+    let kill = v.confirm.and_then(|c| c.kill.as_ref()).map(|k| (k.title(), k.fact.as_str()));
+    if kill.is_none() {
+        chrome::name_border(&v.th.g, area, verb.as_deref().unwrap_or("Board"), "");
+    }
     let shell = Shell {
-        title: Some(("", "")),
+        title: Some(kill.as_ref().map_or(("", ""), |(name, fact)| (name.as_str(), *fact))),
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
     let mut drawn = shell.draw(f, area, v.th);
     let at = chrome::areas(area, true);
-    header(f, at.first, v);
+    if kill.is_none() {
+        header(f, at.first, v);
+    }
     if let Some(n) = note {
         let line = note_line(v.th, n, usize::from(at.keys.width));
         if n.failed {
@@ -594,7 +599,7 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
 
 /// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
 /// with, what failed, the last thing it said once it is done, else its newest tool call.
-fn does(p: &Pane) -> String {
+pub(crate) fn does(p: &Pane) -> String {
     match p.state {
         State::NeedsInput if !p.msg.is_empty() => words::line("Ask", &p.msg),
         State::Error if !p.msg.is_empty() => words::line("Failed", &p.msg),
@@ -3650,50 +3655,16 @@ pub static EXTRAS: &[Extra] = &[
     },
 ];
 
-/// #2978: `x`'s question: the pane by its label (#1407), and [`kill_words`].
+/// #2978: `x`'s question ([`crate::kill::pane`]).
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd).1);
+    let (a, _) = crate::kill::pane(&p.id, Some(p))?.ok_or("its pane is gone, kill not sent")?;
     Ok(Some(ConfirmAsk {
-        text,
-        lost: String::new(),
+        text: a.say(),
+        lost: a.lost.clone(),
+        kill: Some(a),
         yes: None,
         targets: None,
     }))
-}
-
-/// What a kill's question says when the agents it ends cannot be told.
-pub const CANNOT_TELL: &str = "it may hold other agents, cockpit cannot tell";
-
-/// The end of a question that kills pane `id`, whose program is `cmd`, the question mark included:
-/// each agent that the kill ends besides the program in front ([`behind`](crate::data::behind)).
-/// Where that cannot be told it says so, and a yes still kills: the person chose the pane. Before it,
-/// the agent in front, for a question that does not name it as the board's label does.
-pub fn kill_words(id: &str, cmd: &str) -> (Option<String>, String) {
-    // the pane's process now
-    let pid = crate::data::tmux(&["display-message", "-p", "-t", id, crate::data::PANE_PID]);
-    let found = match pid.as_deref().map(str::trim) {
-        Some(pid) if !pid.is_empty() => crate::data::behind(pid, crate::data::agentish(cmd), &mut None),
-        _ => Err("tmux did not answer the read of the pane"),
-    };
-    let Ok(b) = found else {
-        return (None, format!("? {CANNOT_TELL}"));
-    };
-    let words = match &b.others[..] {
-        [] => "?".into(),
-        [(name, false)] => format!(", and {name}, in the background?"),
-        [(name, true)] if b.front.is_some() => format!(", and {name}, stopped behind it?"),
-        [(name, true)] => format!(", and {name}, stopped in its shell?"),
-        more => {
-            let names: Vec<&str> = more.iter().map(|(n, _)| n.as_str()).collect();
-            let what = if b.front.is_some() {
-                "more agents behind it"
-            } else {
-                "agents in its shell"
-            };
-            format!(", and {} {what}: {}?", more.len(), names.join(", "))
-        }
-    };
-    (b.front, words)
 }
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
@@ -3712,6 +3683,7 @@ fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     Ok(why.map(|why| ConfirmAsk {
         text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
         lost: String::new(),
+        kill: None,
         yes: Some("sandbox".into()),
         targets: None,
     }))
@@ -3795,6 +3767,7 @@ pub(crate) fn ask_before_restart(
     Some(ConfirmAsk {
         text,
         lost: String::new(),
+        kill: None,
         yes: Some(words),
         targets: None,
     })
@@ -3984,6 +3957,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
     Ok(Some(ConfirmAsk {
         text,
         lost,
+        kill: None,
         yes: None,
         targets: Some(targets),
     }))
@@ -4041,6 +4015,7 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
     ConfirmAsk {
         text: format!("Restart {} in session {}?", p.called(), session(p)),
         lost,
+        kill: None,
         yes,
         targets: None,
     }
@@ -4053,6 +4028,8 @@ pub struct ConfirmAsk {
     pub text: String,
     /// what a yes loses, which stands under the question in the warning color
     pub lost: String,
+    /// `x`'s: the window has its title, and the yes is to its [`crate::kill::Ask::seen`]
+    pub kill: Option<crate::kill::Ask>,
     pub yes: Option<String>,
     /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
     /// a session's ([`session_restart_ask`]); `None` for a row's key, whose pane the confirm holds
@@ -4158,10 +4135,12 @@ pub struct Confirm {
     pub ask: String,
     /// [`ConfirmAsk::lost`]
     pub lost: String,
+    /// [`ConfirmAsk::kill`]
+    pub kill: Option<crate::kill::Ask>,
     /// #2880: the read its question waits on, while it runs: `y` does nothing then
     pub reading: Option<Reading>,
-    /// #2978: the question `x` got its yes to, while it is read again: the same one kills, and
-    /// another one is asked
+    /// #2978: what `x` got its yes to ([`crate::kill::Ask::seen`]), while it is read again: the same kills, and
+    /// anything else is asked
     pub sure: Option<String>,
 }
 
@@ -4190,9 +4169,6 @@ fn checking(e: &Extra) -> String {
     format!("checking {} ...", e.reads.unwrap_or("it"))
 }
 
-/// #2978: before a question that is not the one the yes was to.
-const CHANGED: &str = "This changed meanwhile: ";
-
 /// #2880: how long a confirm's read runs before the board draws [`checking`], so a read that
 /// lands sooner shows its question with nothing before it.
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
@@ -4218,6 +4194,7 @@ impl Confirm {
         let ask = ConfirmAsk {
             text: checking(e),
             lost: String::new(),
+            kill: None,
             yes: None,
             targets: None,
         };
@@ -4252,6 +4229,7 @@ impl Confirm {
             all: None,
             ask: ask.text,
             lost: ask.lost,
+            kill: ask.kill,
             reading,
             sure: None,
         }
@@ -4270,6 +4248,7 @@ impl Confirm {
             all: None,
             ask: checking(e),
             lost: String::new(),
+            kill: None,
             reading: Some(Reading { seq, since }),
             sure: None,
         }
@@ -4278,8 +4257,9 @@ impl Confirm {
     /// #2978: the yes to `x`'s question, held while read number `seq` reads it again. The confirm
     /// says so at once, so a slow read shows that the `y` was taken.
     fn again(&mut self, e: &Extra, seq: u64) {
-        self.sure = Some(self.ask.strip_prefix(CHANGED).unwrap_or(&self.ask).to_string());
+        self.sure = self.kill.as_ref().map(|k| k.seen.clone());
         self.ask = checking(e);
+        self.lost.clear();
         self.lit = 0;
         self.reading = Some(Reading {
             seq,
@@ -4291,6 +4271,11 @@ impl Confirm {
         exit_for(self.verb, &self.targets)
     }
 
+    /// The room of the question. A kill has a title, so its window has no first row beside a border that says it.
+    fn body(&self, area: Rect) -> Rect {
+        chrome::areas(area, self.kill.is_none() || chrome::popup().is_none()).body
+    }
+
     /// The rows to answer: the no, the yes, and the session's.
     fn len(&self) -> usize {
         2 + usize::from(self.all.is_some())
@@ -4300,7 +4285,7 @@ impl Confirm {
     /// none: while the question is read, as nobody has read it (#2880), under the floor, and where
     /// the whole question has no room (#2671).
     pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<usize> {
-        let body = chrome::areas(area, true).body;
+        let body = self.body(area);
         let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, &self.lost, self.len(), body);
         there.then_some(self.lit)
     }
@@ -4414,15 +4399,15 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         ask
     });
     let done = match got {
-        Ok(Some(ask)) if o.sure.as_ref() == Some(&ask.text) => Landed::Exit(o.exit()),
+        Ok(Some(ask)) if o.sure.is_some() && o.sure == ask.kill.as_ref().map(|k| k.seen.clone()) => Landed::Exit(o.exit()),
         Ok(Some(ask)) => {
-            let new = if o.sure.take().is_some() { CHANGED } else { "" };
+            let new = if o.sure.take().is_some() { crate::kill::CHANGED } else { "" };
             // #3281: with a row for the session the question asks about both
             let text = match &o.all {
                 Some((s, who)) => format!("{} {}, or {who} in session {s}?", o.verb(), o.target),
                 None => ask.text,
             };
-            (o.ask, o.lost, o.reading, o.lit) = (format!("{new}{text}"), ask.lost, None, 0);
+            (o.ask, o.lost, o.kill, o.reading, o.lit) = (format!("{new}{text}"), ask.lost, ask.kill, None, 0);
             // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => {
@@ -4478,7 +4463,7 @@ pub fn confirm_key(k: KeyEvent, rows: Option<usize>) -> Option<Answer> {
 }
 
 /// The confirm's footer, those keys only (D19).
-pub fn confirm_hints(g: &Glyphs, yes: &'static str, rows: Option<usize>) -> Vec<(String, String)> {
+pub fn confirm_hints(g: &Glyphs, yes: &str, rows: Option<usize>) -> Vec<(String, String)> {
     let mut ks = vec![];
     if let Some(lit) = rows {
         ks = vec![("Enter", if lit > 0 { yes } else { "back" }), ("y", yes), (g.key_updown, "move")];

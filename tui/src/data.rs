@@ -4481,6 +4481,14 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
 /// FIELDS row, or gave one short of FIELDS (#2467), as `workdir` refuses it (exit 3).
 pub const ROW_UNREAD: &str = "tmux did not answer the read of the pane";
 
+/// The agent in `pane` with what it does now, for the question before its kill. `None` as for [`one_row`].
+pub(crate) fn agent_doing(pane: &str) -> Option<Pane> {
+    let (mut p, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    work_candidates(&mut p, &f, &transcript::roots(&accounts::listed()));
+    Some(p)
+}
+
 /// [`one_row`]'s read, which tells a read tmux did not answer, or a row short of FIELDS (#1374),
 /// the `Err` [`ROW_UNREAD`], from a pane that is not there or is not an agent's, `Ok(None)`.
 fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {

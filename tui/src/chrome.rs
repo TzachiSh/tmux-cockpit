@@ -738,8 +738,33 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
     for (part, text) in [first, lost, rest].into_iter().enumerate() {
         let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
         for l in text.split('\n').filter(|l| !l.is_empty()) {
-            out.extend(wrap(l, usize::from(body.width.min(86))).into_iter().map(|l| (part, l)));
+            let w = usize::from(body.width.min(86));
+            // what one agent does stands after its mark, and is cut to one row
+            if part == 0 && marks(g).iter().any(|m| l.split(' ').next() == Some(m)) {
+                out.push((part, g.trunc(l, w)));
+            } else {
+                out.extend(wrap(l, w).into_iter().map(|l| (part, l)));
+            }
         }
+    }
+    out
+}
+
+/// The marks of an agent's state.
+fn marks(g: &Glyphs) -> [&'static str; 5] {
+    [g.needs, g.error, g.running, g.done, g.idle]
+}
+
+/// `l` in `style`, a state's mark in it in the state's own colour.
+fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    for (i, word) in l.split(' ').enumerate() {
+        if i > 0 {
+            out.push(Span::styled(" ", style));
+        }
+        let state = marks(&th.g).iter().position(|m| *m == word);
+        let c = state.map(|i| th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i]).1);
+        out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }
     out
 }
@@ -779,7 +804,11 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|(part, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), [text, Style::new().fg(th.error), dim][part]))
+        .map(|(part, l)| {
+            let mut row = vec![Span::raw(" ".repeat(margin))];
+            row.extend(marked(th, &l, [text, Style::new().fg(th.error), dim][part]));
+            Line::from(row)
+        })
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
