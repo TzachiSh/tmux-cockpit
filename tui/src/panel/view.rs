@@ -1437,10 +1437,14 @@ pub(super) fn title(app: &App, th: &Theme) -> (String, String) {
 }
 
 /// The pane by its label, never its id (#1407).
+fn pane(app: &App, th: &Theme) -> String {
+    let label = app.cap.label.as_ref();
+    label.map_or("this pane".into(), |l| crate::data::role_title(&l.role, &l.title, th.g.dot))
+}
+
 fn whom(app: &App, th: &Theme) -> String {
-    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
     let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    format!("for {} ({runs})", pane.as_deref().unwrap_or("this pane"))
+    format!("for {} ({runs})", pane(app, th))
 }
 
 /// A view's name and its fact, None for the pane.
@@ -1790,8 +1794,7 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
 fn help_rows(app: &App, th: &Theme) -> Vec<(String, String)> {
     let mut all = keys(app, &th.g);
     if !app.last.at.get().is_empty() {
-        let f2 = "the last lines: show, larger, close";
-        all.push(("F2".into(), f2.into()));
+        all.push(("^O".into(), "open or hide the last lines of the pane".into()));
         all.push(("PgUp PgDn".into(), "scroll them, with their row lit".into()));
     }
     all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
@@ -1976,7 +1979,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         page = measure(app, th, w, tick, tall, most);
         (left, keep) = page.leaves(app, th, w, room);
     }
-    let (last_rows, last_at) = app.last.draw(th, w, left, !app.tablet);
+    let (last_rows, last_at) = app.last.draw(th, &pane(app, th), w, left);
     let last_n = last_rows.len();
     let text = if last_n > 0 { keep } else { page.text() };
     let (mut acts, act_at) = page.under(app, th, w, text, room - last_n);
@@ -2064,6 +2067,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         b.footer.retain(|(_, v)| v != "scroll");
     }
     let cut_off = b.count && room > 0 && (top > 0 || last < total);
+    if last_n > 0 && !b.footer.is_empty() {
+        b.footer.insert(1, ("^O".into(), "last lines".into()));
+    }
     let shell = crate::chrome::Shell {
         title: heading,
         hints: if app.tablet { vec![] } else { std::mem::take(&mut b.footer) },
@@ -2083,6 +2089,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let inner = Rect {
         y: inner.y + high.height,
         height: inner.height - high.height,
+        ..inner
+    };
+    let lasts = Rect {
+        height: last_n as u16,
+        ..inner
+    };
+    app.last.at.set(lasts);
+    f.render_widget(Paragraph::new(last_rows), lasts);
+    let inner = Rect {
+        y: inner.y + lasts.height,
+        height: inner.height - lasts.height,
         ..inner
     };
     let head = b.head.len();
@@ -2109,18 +2126,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         lines.push(crate::chrome::more(th, total - last));
     }
     // at the lower edge, where they stay while the text grows
-    if !acts.is_empty() || last_n > 0 {
+    if !acts.is_empty() {
         lines.resize(rows, plain(""));
     }
-    let last_y = inner.y + lines.len() as u16;
-    app.last.at.set(Rect {
-        y: last_y,
-        height: last_n as u16,
-        ..inner
-    });
-    // the empty row over it is there or not
-    let last_row = last_y + last_rows.iter().take_while(|l| l.width() == 0).count() as u16;
-    lines.extend(last_rows);
     let act_y = inner.y + lines.len() as u16;
     lines.append(&mut acts);
     let (pads, pad_hits) = btn;
@@ -2194,14 +2202,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
     }));
     hits.extend(last_at.into_iter().enumerate().map(|(i, (x, wide))| {
-        // closed, all of the row opens it
-        let (x, wide) = if app.last.size == Size::Closed {
-            (0, inner.width)
-        } else {
-            (x, wide)
-        };
         Hit {
-            at: Rect::new(inner.x + x, last_row, wide, 1).intersection(inner),
+            at: Rect::new(lasts.x + x, lasts.y, wide, 1).intersection(lasts),
             tap: Tap::Last(i),
         }
     }));

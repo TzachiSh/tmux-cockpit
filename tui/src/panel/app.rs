@@ -1760,7 +1760,7 @@ impl App {
         }
     }
 
-    /// A key for the row of the pane's last lines: F2 on every screen that has it, and those that go to its
+    /// A key for the row of the pane's last lines: ^O on every screen that has it, and those that go to its
     /// words, which come after the last button. False: it is for the view.
     fn last_key(&mut self, k: KeyEvent) -> bool {
         if self.last.at.get().is_empty() {
@@ -1773,8 +1773,10 @@ impl App {
             View::Question { .. } => 1,
             _ => self.buttons(&self.view).len().max(1),
         };
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match (self.last.lit, k.code) {
-            (_, KeyCode::F(2)) => self.last.next(),
+            (_, KeyCode::Char('o')) if ctrl => self.last.flip(),
+            (None, KeyCode::Tab | KeyCode::BackTab) if words == 0 => return false,
             (None, KeyCode::Tab) if self.lit + 1 >= stops => self.last.lit = Some(0),
             (None, KeyCode::BackTab) if self.lit == 0 => (self.lit, self.last.lit) = (stops - 1, Some(words - 1)),
             (Some(i), KeyCode::Tab | KeyCode::Right) if i + 1 < words => self.last.lit = Some(i + 1),

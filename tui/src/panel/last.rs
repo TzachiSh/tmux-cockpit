@@ -1,16 +1,18 @@
-//! The pane's last lines in the panel (#3238): one row over the buttons, which opens them, makes them
-//! larger and closes them. Each panel opens with them closed.
+//! The pane's last lines in the panel (#3238): one row over the text, which opens them, makes them
+//! larger and hides them. Each panel opens with them hidden.
 use super::redact::redact_clean;
 use super::view::many;
 use crate::theme::Theme;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use std::cell::{Cell, RefCell};
 use unicode_width::UnicodeWidthStr;
 
 /// How many lines show when they are open.
 pub const LINES: usize = 6;
+/// The columns of the line at their left.
+const EDGE: usize = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Size {
@@ -43,7 +45,7 @@ impl Last {
     pub fn read(&self, screen: &str, claude: bool, w: usize) -> usize {
         let mut kept = self.rows.borrow_mut();
         if (kept.0, kept.1.as_str()) != (w, screen) {
-            *kept = (w, screen.into(), rows(screen, claude, w));
+            *kept = (w, screen.into(), rows(screen, claude, w.saturating_sub(EDGE)));
         }
         kept.2.len()
     }
@@ -52,7 +54,7 @@ impl Last {
         self.rows.borrow().2.len()
     }
 
-    /// The rows it takes with room for all: an empty one, its own, and the pane's.
+    /// The rows it takes with room for all: its own, the pane's, and an empty one.
     pub fn wants(&self) -> usize {
         match (self.total(), self.size) {
             (0, _) => 0,
@@ -69,10 +71,10 @@ impl Last {
 
     pub fn words(&self) -> &'static [&'static str] {
         match self.size {
-            Size::Closed => &["Show"],
-            Size::Open if self.total() <= LINES => &["Close"],
-            Size::Open => &["Larger", "Close"],
-            Size::Large => &["Smaller", "Close"],
+            Size::Closed => &[],
+            Size::Open if self.total() <= LINES => &["Hide"],
+            Size::Open => &["Larger", "Hide"],
+            Size::Large => &["Smaller", "Hide"],
         }
     }
 
@@ -83,28 +85,26 @@ impl Last {
     /// What the lit word does, for the line under the buttons.
     pub fn line(&self) -> Option<&'static str> {
         Some(match self.lit_word()? {
-            "Show" => "Shows the last lines of this pane here.",
             "Larger" => "Shows all the lines that fit.",
             "Smaller" => "Shows the last 6 lines.",
-            _ => "Closes the lines.",
+            _ => "Hides the lines.",
         })
     }
 
-    /// Word `i` is pressed.
+    /// Word `i` is pressed, or the row while the lines are hidden.
     pub fn press(&mut self, i: usize) {
-        self.size = match self.words().get(i) {
-            Some(&"Show" | &"Smaller") => Size::Open,
-            Some(&"Larger") => Size::Large,
+        self.size = match (self.size, self.words().get(i)) {
+            (Size::Closed, _) | (_, Some(&"Smaller")) => Size::Open,
+            (_, Some(&"Larger")) => Size::Large,
             _ => Size::Closed,
         };
         self.up = 0;
-        self.lit = self.lit.map(|_| 0);
+        self.lit = self.lit.filter(|_| self.size != Size::Closed).map(|_| 0);
     }
 
-    /// Goes on to the next size, and from the largest one to closed.
-    pub fn next(&mut self) {
-        let last = self.words().len() - 1;
-        self.press(if self.size == Size::Large { last } else { 0 });
+    /// Opens the lines, or hides them.
+    pub fn flip(&mut self) {
+        self.press(self.words().len().saturating_sub(1));
     }
 
     pub fn page(&self) -> usize {
@@ -116,56 +116,55 @@ impl Last {
         self.up = if up { (self.up + by).min(most) } else { self.up.saturating_sub(by) };
     }
 
-    /// Its rows, `room` of them at most, and the columns of each word in the row that opens it. None where it
-    /// does not fit, when open with one line of the pane.
-    pub fn draw(&self, th: &Theme, w: usize, room: usize, key: bool) -> (Vec<Line<'static>>, Vec<(u16, u16)>) {
+    /// Its rows for the pane `of`, `room` of them at most, and the columns of what a click presses in the first:
+    /// all of it while the lines are hidden, else each word. None where it does not fit, when open with one line
+    /// of the pane.
+    pub fn draw(&self, th: &Theme, of: &str, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(u16, u16)>) {
         self.shown.set(0);
         if self.total() == 0 || room < self.least() {
             return (vec![], vec![]);
         }
         let rows = &self.rows.borrow().2;
-        let mut lines = vec![Line::default(); usize::from(room >= self.wants())];
-        let (row, at) = self.row(th, w, key);
-        lines.push(row);
+        let (row, at) = self.row(th, of, w);
+        let gap = usize::from(room >= self.wants());
+        let mut lines = vec![row];
         if self.size != Size::Closed {
-            let n = (self.wants() - 2).min(room - lines.len());
+            let n = (self.wants() - 2).min(room - 1);
             let end = rows.len() - self.up.min(rows.len() - n);
             let dim = Style::new().fg(th.meta);
-            lines.extend(rows[end - n..end].iter().map(|l| Line::styled(l.clone(), dim)));
+            let edge = Span::styled(format!("{} ", th.g.round.vertical_left), Style::new().fg(th.faint));
+            let line = |l: &String| Line::from(vec![edge.clone(), Span::styled(l.clone(), dim)]);
+            lines.extend(rows[end - n..end].iter().map(line));
             self.shown.set(n);
         }
+        lines.resize(lines.len() + gap, Line::default());
         (lines, at)
     }
 
-    fn row(&self, th: &Theme, w: usize, key: bool) -> (Line<'static>, Vec<(u16, u16)>) {
-        let (value, dim) = (Style::new().fg(th.value), Style::new().fg(th.meta));
-        let (mark, name) = match (self.size, w > 60) {
-            (Size::Closed, true) => (th.g.lit, "This pane's last lines"),
-            (Size::Closed, false) => (th.g.lit, "Pane's last lines"),
-            (_, true) => (th.g.opens, "This pane's last lines"),
-            (_, false) => (th.g.opens, "Last lines"),
+    fn row(&self, th: &Theme, of: &str, w: usize) -> (Line<'static>, Vec<(u16, u16)>) {
+        let value = Style::new().fg(th.value);
+        let name = |mark: &str, room: usize| {
+            let lead = format!("{mark} Last lines of ");
+            let of = th.g.trunc_middle(of, room.saturating_sub(lead.width()));
+            format!("{lead}{of}")
         };
+        if self.size == Size::Closed {
+            return (Line::styled(name(th.g.lit, w), value), vec![(0, w as u16)]);
+        }
         // with no colour a word that is not lit has brackets
         let bare = th.faint == Color::Reset;
         let words: Vec<(String, Style)> = (self.words().iter().enumerate())
             .map(|(i, word)| match (self.lit == Some(i), bare) {
-                (true, true) => (format!("{}{word} ", th.g.lit), th.lit()),
-                (true, false) => (format!(" {word} "), th.lit()),
+                (true, _) => (format!("{}{word} ", th.lit_mark()), th.lit()),
                 (false, true) => (format!("[{word}]"), value),
-                (false, false) => (format!(" {word} "), value.add_modifier(Modifier::BOLD)),
+                (false, false) => (format!(" {word} "), value),
             })
             .collect();
-        let key = if key && w > 60 { "  F2" } else { "" };
-        let right = words.iter().map(|(t, _)| t.width()).sum::<usize>() + words.len() - 1 + key.len();
-        let name = format!("{mark} {name} ");
-        let rule = w.saturating_sub(name.width() + right + 1);
-        let mut x = name.width() + rule + 1;
-        let line = th.g.round.horizontal_top.repeat(rule);
-        let mut row = vec![
-            Span::styled(name, value),
-            Span::styled(line, Style::new().fg(th.faint)),
-            Span::raw(" "),
-        ];
+        let right = words.iter().map(|(t, _)| t.width()).sum::<usize>() + words.len() - 1;
+        let name = name(th.g.opens, w.saturating_sub(right + 1));
+        let mut x = w.saturating_sub(right).max(name.width() + 1);
+        let mut row = vec![Span::raw(" ".repeat(x - name.width()))];
+        row.insert(0, Span::styled(name, value));
         let mut at = vec![];
         for (i, (text, st)) in words.into_iter().enumerate() {
             if i > 0 {
@@ -176,7 +175,6 @@ impl Last {
             x += text.width();
             row.push(Span::styled(text, st));
         }
-        row.push(Span::styled(key, dim));
         (Line::from(row), at)
     }
 }
