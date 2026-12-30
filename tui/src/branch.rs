@@ -74,15 +74,14 @@ fn row(b: &Branch) -> Row {
     }
 }
 
-/// A branch in `w` cells: its marks, its name, the worktree that holds it, and its age. The age is whole or
+/// A branch in `w` cells: its mark, its name, that you are on it or the worktree that holds it, and its age. The age is whole or
 /// not there, and the worktree is there when the name has the room beside it.
 fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
-    let (cur, wt) = if th.g.ascii { ("*", "w") } else { ("●", "⑂") };
-    let marks = format!(
-        "{}{} ",
-        if b.current { cur } else { " " },
-        if b.elsewhere.is_some() { wt } else { " " }
-    );
+    let marks = match (&b.elsewhere, th.g.ascii) {
+        (None, _) => "  ",
+        (Some(_), true) => "w ",
+        (Some(_), false) => "⑂ ",
+    };
     let (name, mut age) = (pick::clean(&b.name), pick::clean(&b.age));
     let w = w.saturating_sub(marks.width());
     if w < NAME_MIN + 2 + age.width() {
@@ -90,12 +89,13 @@ fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
     }
     let room = if age.is_empty() { w } else { w - age.width() - 2 };
     let held = b.elsewhere.as_deref().map(|d| pick::clean(leaf(d)));
+    let here = if b.current { " (here)" } else { "" };
     let (name, held) = match held.filter(|_| room > 2 * NAME_MIN) {
         Some(held) => {
             let (a, b) = share(name.width(), held.width(), room - 1);
             (th.g.trunc_middle(&name, a), format!(" {}", th.g.trunc_middle(&held, b)))
         }
-        None => (th.g.trunc_middle(&name, room), String::new()),
+        None => (th.g.trunc_middle(&name, room.saturating_sub(here.len())), here.to_string()),
     };
     let meta = Style::new().fg(th.meta);
     let gap = " ".repeat(w.saturating_sub(name.width() + held.width() + age.width()));

@@ -500,7 +500,6 @@ pub fn hints_on(g: &Glyphs, list: bool, p: &Pane) -> Vec<(String, String)> {
             let verb = if k.acts == [Act::Ask] && needs(p) { "answer" } else { k.hint };
             // the key line's own names: Enter, and esc for what closes (#3238)
             let key = match k.keys.split_whitespace().next().unwrap_or(k.keys) {
-                "↵" => "Enter".to_string(),
                 "q" => "esc".to_string(),
                 k => names(g, k),
             };
@@ -519,9 +518,8 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
     if !g.ascii {
         return s.to_string();
     }
-    s.replace("⇧⇥", &format!("S-{}", g.key_tab))
+    s.replace("⇧⇥", g.key_backtab)
         .replace('⇥', g.key_tab)
-        .replace('↵', g.key_enter)
         .replace('←', g.key_left)
         .replace('→', g.key_right)
         .replace("↑ ↓", g.key_updown)
@@ -1039,7 +1037,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
                 ("⇥ ⇧⇥", "next / previous agent"),
                 ("⌫", "edit"),
                 ("^U", "clear the text"),
-                ("↵", "keep the filter, close the field"),
+                ("Enter", "keep the filter, close the field"),
                 ("esc", "clear the filter, close the field"),
                 ("F1", "this help"),
                 ("^C", "close the board"),
@@ -1058,7 +1056,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
         (g.ended, "ended, or a subagent with no recorded end (may still run)"),
         (g.review_pending, "review pending"),
         (g.review_sent, "review sent"),
-        (g.panel, "an open panel, with what its call does"),
+        (g.panel, "an open panel, with what its call does; ? is a question for you there"),
     ];
     if list {
         legend.extend([
@@ -1220,7 +1218,7 @@ pub const KEYS: &[Key] = &[
         on: On::List,
     },
     Key {
-        keys: "↵",
+        keys: "Enter",
         desc: "open this pane, close the board",
         grp: Grp::Act,
         acts: &[Act::Jump],
@@ -1904,7 +1902,7 @@ pub enum FindKey {
     Clear,
     /// `↑↓ ^N ^P ⇥ ⇧⇥`, as the list's own move
     Move(Act),
-    /// `↵`: close the field, keep the filter
+    /// `Enter`: close the field, keep the filter
     Keep,
     /// `esc`: close the field, clear the filter
     Cancel,
@@ -6256,8 +6254,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 AskGo::NotWaiting => {
                     let msg = format!(
-                        "{} is not waiting on you {} {} opens it, /btw asks it while it works",
-                        p.wher, th.g.dot, th.g.enter
+                        "{} is not waiting on you {} Enter opens it, /btw asks it while it works",
+                        p.wher, th.g.dot
                     );
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                 }

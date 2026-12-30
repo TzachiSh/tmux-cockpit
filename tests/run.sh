@@ -1753,7 +1753,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_rc tmy_live tmy_done
     fi
-    # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
+    # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. Enter on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
     tmrt() {  # tmrt -- bare tm -r at a terminal, nothing typed; stdout and stderr together
         : > "$TMR/log"; : > "$TMR/log.v"
@@ -5563,8 +5563,8 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
 }
 # The filter's frame: the typed text and the count drawn for it, "<sel> of <k>", or
 # "0 of <n>" when nothing matches: the picker draws text and count in one frame, so the count is
-# the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
-# A row that presses ↵ waits for one match ($BR1), as the default takes any count.
+# the row's own check that the filter matched as it needs, a branch for Enter, none for alt-Enter.
+# A row that presses Enter waits for one match ($BR1), as the default takes any count.
 BR1='1 of 1'
 br_filter() { br_type "$1" && br_wait "*Find: $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
@@ -5578,12 +5578,12 @@ br_key() {
 }
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-if br_run "↵ on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
+if br_run "Enter on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
     is "$BRL" "old" "$(br_cur "$BRR")"
 fi
 git -C "$BRR" switch -q main
 
-if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
+if br_run "Enter on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
     br_key Enter && br_done; then
     is "$BRL" "only-remote" "$(br_cur "$BRR")"
     is "and it tracks the remote" "origin/only-remote" \
@@ -5591,7 +5591,7 @@ if br_run "↵ on a remote-only branch creates a local one" && br_filter only-re
 fi
 git -C "$BRR" switch -q main
 
-if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr '0 of [0-9]' &&
+if br_run "alt-Enter creates the branch named by the filter" && br_filter newbr '0 of [0-9]' &&
     br_key M-Enter && br_done; then
     is "$BRL" "newbr" "$(br_cur "$BRR")"
 fi
