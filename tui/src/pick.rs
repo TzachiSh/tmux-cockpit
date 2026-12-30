@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -77,6 +77,8 @@ pub struct Pick {
     pub preview: Option<String>,
     /// The rows of the preview that say what failed.
     pub failed: Range<usize>,
+    /// The state marks in the preview: the row and the column of each, and its colour.
+    pub marks: Vec<(u16, u16, Color)>,
     pub copy: bool,
     /// Rows in the help this picker shows, to bound its scroll. A caller that
     /// brings its own `Look::help` sets it.
@@ -330,6 +332,7 @@ impl Pick {
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
             help_len: help_rows_for(&Glyphs::unicode(), o.copy).len(),
+            marks: vec![],
             entry: None,
             list_pct: 40,
             filter: true,
@@ -624,6 +627,10 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
             line.style = Style::new().fg(th.needs);
         }
         f.render_widget(Paragraph::new(lines), inner);
+        for &(row, col, c) in &p.marks {
+            let at = Rect::new(inner.x + col, inner.y + row, 1, 1).intersection(inner);
+            f.buffer_mut().set_style(at, Style::new().fg(c));
+        }
     }
     drawn
 }
