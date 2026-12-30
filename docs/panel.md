@@ -19,9 +19,9 @@ file and the answer to a private temp file for the paste.
 
 - **Compose** is the text box the panel opens on: type rough words, and `Enter` writes a prompt, command, steps,
   text or hint from them. `^J` or `Alt+Enter` makes a new line, but not in an empty box. The line under the buttons
-  says before that what goes out, to which model, and that it is one paid call, in fewer
-  words where the window has little room. The title says what you write: a prompt on a Claude
-  pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
+  names the model and says that it is one paid call, and how many secrets it hides. `F1` says in a whole
+  sentence what goes out. The title says what you write: a prompt on a Claude
+  pane, a shell command on a shell. After it comes the pane's name, and on a pane without Claude the program it runs. Anywhere else, such as ssh or an editor, Claude picks the kind.
   `Tab` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
   - "Write something else" lists the kinds: a prompt, a shell command and a message for a person.
@@ -54,7 +54,7 @@ file and the answer to a private temp file for the paste.
   `Enter` opens the lit one. Your words stay in the box. In a low window, and in tablet mode, they are
   buttons beside the others.
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
-    before. The row says how many of each there are, once they are counted.
+    before. The row says how many there are in all, once they are counted.
   - "Ask about this screen" is Explain.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
@@ -1217,8 +1217,9 @@ The pane has the background and the text colour of tmux's popups: `@thm_window` 
 `@cockpit_statusbar off`.
 
 **The panel is as high as its text** and stands in the middle of the window. From 100 columns it is 92 wide, else as wide
-as the window. It has at least 14 rows. In a window of 30 rows or more, 4 rows stay free around it, and it has an empty
-row under its title and one over its key line. A lower window it may fill.
+as the window. It has at least 14 rows. It has an empty row over its key line. In a window of 30 rows or more, 4 rows stay free
+around it, and it has an empty row under its title too. A lower window it may fill. Where not all of a screen fits, the
+row under the title goes first, then the one over the key line.
 
 - A new screen gets its own height. The same screen only grows, so nothing jumps while you type. While Claude works the
   panel keeps the height it has.

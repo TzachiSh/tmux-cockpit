@@ -199,6 +199,9 @@ pub struct Row {
     whole: Option<Shape>,
 }
 
+/// Under this a list has what each row is set to at its right end.
+const NARROW: usize = 48;
+
 /// The rows of a list of `n` buttons, with an empty one over it.
 fn list_rows(n: usize) -> usize {
     if n > 0 { n + 1 } else { 0 }
@@ -344,7 +347,10 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
         for (i, b) in all.iter().enumerate().skip(own) {
             let (mark, st) = th.row(i == lit);
             let head = format!("{mark} {:<name$}   ", names[i]);
-            let now = th.g.trunc(&b.now, w.saturating_sub(head.width()));
+            let left = w.saturating_sub(head.width());
+            let now = th.g.trunc(&b.now, left);
+            // on a phone it ends where the row does
+            let now = if w < NARROW { format!("{now:>left$}") } else { now };
             at.push((Rect::new(0, rows.len() as u16, w as u16, 1), i));
             rows.push(Line::from(vec![
                 Span::styled(head, st),
