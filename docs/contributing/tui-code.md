@@ -123,7 +123,7 @@ Field for field:
 id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
+subs_n, subs, ended, job, agent_name, doing_to, model, ctx: Option<u64>,
 role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>,
 other: bool
 ```
@@ -317,9 +317,9 @@ Neither returns an empty string for a failure. A `None` from `preview` renders
 as one line, `capture failed`, never a blank tile: an empty preview and a dead
 pane are different facts and a blank tile tells you which one it is.
 
-**The transcript reader:** `data::transcript` (`file`, `doing`, `tail`) is a library
+**The transcript reader:** `data::transcript` (`file`, `doing`) is a library
 module the board and the info screen read in-process. There is no `transcript`
-subcommand and no shell shim. It is byte-identical to the jq reader it replaced,
+subcommand and no shell shim. It reads the rows as the jq reader it replaced did,
 with two changes: a row whose `message` is not an object is
 skipped where jq failed the whole read, and
 `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` prompts are dropped like the
@@ -342,7 +342,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `buttons` | the button row (#3117): the buttons with one lit and the line that says what it does, what it sends and what it costs, wrapped to the width, the keys that move the light, and `Wait`, which says when a loop's screen takes an Enter or a tap. The panel uses both |
-| `chrome` | what the screens share: the frame of a screen (`Shell`: first row, text's room, key line, count, with no border of its own, #3238), its "too small" card (`small`), what a frame drew that takes a tap and where (`Drawn`), a screen's draw and input with the taps on it (`Taps`), the key that a hint names (`pressed`), the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |
+| `chrome` | what the screens share: the frame of a screen (`Shell`: first row, text's room, key line, count, with no border of its own, #3238), the name of the open view in a popup's border (`name_border`), its "too small" card (`small`), what a frame drew that takes a tap and where (`Drawn`), a screen's draw and input with the taps on it (`Taps`), the key that a hint names (`pressed`), the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders, and whose `restore_now()` hands the terminal back with async-signal-safe calls only. `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make |

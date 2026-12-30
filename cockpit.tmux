@@ -545,7 +545,7 @@ fi
 # The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
 tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+' Branches · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 [ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -568,7 +568,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' ' info ' \
+'#{client_width}' '#{client_height}' ' Info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -582,10 +582,10 @@ case "$pmode" in
 esac
 # The menu's Skills and MCP servers… row (#3238).
 tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
+'#{client_height}' ' Skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -623,7 +623,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
