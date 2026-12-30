@@ -343,7 +343,7 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
         let name = names[own..].iter().map(|n| n.width()).max().unwrap_or(0);
         for (i, b) in all.iter().enumerate().skip(own) {
             let (mark, st, note) = if i == lit {
-                (th.g.lit, th.lit(), th.lit())
+                (th.lit_mark(), th.lit(), th.lit())
             } else {
                 (" ", Style::new().fg(th.value), Style::new().fg(th.meta))
             };
@@ -374,9 +374,10 @@ pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) 
 }
 
 /// One button `w` wide at the end of `rows`: three rows make a box, for a finger. Only the lit one
-/// is filled. The mark has its room in each, so no width changes with the light.
+/// is filled, and marked where no colour can show it. The mark has its room in each, so no width changes
+/// with the light.
 fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
-    let mark = if lit { th.g.lit } else { " " };
+    let mark = if lit { th.lit_mark() } else { " " };
     if let [top, mid, low] = rows {
         let (g, inner) = (&th.g.round, w - 2);
         let frame = Style::new().fg(if lit { th.accent } else { th.faint });
