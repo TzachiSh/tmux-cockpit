@@ -736,12 +736,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let asks = app.again();
     let note = app.note.as_ref().map(|n| (&n.level, &n.text));
     // a question's words are drawn from the question, so they are there as long as it is
-    if let Some((level, text)) = asks.map(|q| (&Level::Warn, &q.words)).or(note) {
-        let (g, fg) = match level {
-            Level::Info => (th.g.idle, th.sky),
-            Level::Warn => (th.g.needs, th.needs),
-            Level::Error => (th.g.error, th.needs),
-        };
+    let asks = asks.map(|q| (th.g.needs, th.needs, &q.words));
+    let said = asks.or(note.map(|(level, text)| match level {
+        Level::Info => (th.g.idle, th.sky, text),
+        Level::Warn => (th.g.warn, th.error, text),
+        Level::Error => (th.g.error, th.needs, text),
+    }));
+    if let Some((g, fg, text)) = said {
         b.head.extend(many(&format!("{g} {text}"), w, "", Style::new().fg(fg)));
         b.pin = b.head.len();
     }

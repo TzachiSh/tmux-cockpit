@@ -216,7 +216,7 @@ impl Last {
             .map(|(i, word)| match (self.lit == Some(i), bare) {
                 (true, _) => (format!("{}{word} ", th.lit_mark()), th.lit()),
                 (false, true) => (format!("[{word}]"), value),
-                (false, false) => (format!(" {word} "), value),
+                (false, false) => (format!(" {word} "), Style::new().fg(th.accent)),
             })
             .collect();
         let right = words.iter().map(|(t, _)| t.width()).sum::<usize>() + words.len() - 1;
