@@ -15,7 +15,7 @@ Run it in one tool-shell call. Each call is a new shell, so `$$` differs and
 
 ```sh
 d=$(mktemp -d); t=$(mktemp -d)
-h="HOME=$d XDG_CONFIG_HOME=$d/config XDG_STATE_HOME=$d/state XDG_CACHE_HOME=$d/cache XDG_DATA_HOME=$d/data"
+h="HOME=$d XDG_CONFIG_HOME=$d/config XDG_STATE_HOME=$d/state XDG_CACHE_HOME=$d/cache XDG_DATA_HOME=$d/data XDG_RUNTIME_DIR=$d"
 T() { env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR -u CLAUDE_CONFIG_DIR $h TMUX_TMPDIR="$t" tmux -L probe$$ "$@"; }
 T -f /dev/null new-session -d -c "$d" "env $h <command>"
 if [ "$(T display -p '#{HOME}')" = "$d" ]; then
@@ -44,12 +44,16 @@ T kill-server; rm -r "$d" "$t"
 - **`-c` on the server and on every `new-window` and `split-window`.**
   Without it the panes start in your shell's folder, often the checkout, and a
   probe of a broken command writes files there.
-- **A scratch `HOME` and four XDG folders, on the command that starts the
+- **A scratch `HOME` and five XDG folders, on the command that starts the
   server and inside each window's command**, never exported. Cockpit asks the
   server for them, not only its own environment: the settings screen in a
   window with a scratch `HOME` wrote the owner's `settings.json`, since the
   server had the real one. So ask the server for its `HOME` before the first
   key, and stop when it is not your folder.
+- **`XDG_RUNTIME_DIR` is one of the five.** A review over 2048 bytes goes to a
+  file there, named by the pane's number, and the delivery deletes all but the
+  three newest of that number. A live pane can have the same number (#3357).
+  The folder must exist, and `$d` does.
 - **The hooks need that `HOME` too.** With `TMUX_COCKPIT_DIR` unset, those in
   `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
   which under the real `HOME` is the live plugin.
