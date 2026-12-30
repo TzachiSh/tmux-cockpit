@@ -126,10 +126,10 @@ impl Last {
         }
         let rows = &self.rows.borrow().2;
         let (row, at) = self.row(th, of, w);
-        let gap = usize::from(room >= self.wants());
+        let gap = usize::from(room > self.least());
         let mut lines = vec![row];
         if self.size != Size::Closed {
-            let n = (self.wants() - 2).min(room - 1);
+            let n = (self.wants() - 2).min(room - 1 - gap);
             let end = rows.len() - self.up.min(rows.len() - n);
             let dim = Style::new().fg(th.meta);
             let edge = Span::styled(format!("{} ", th.g.round.vertical_left), Style::new().fg(th.faint));

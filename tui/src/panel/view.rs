@@ -2201,11 +2201,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             tap: Tap::Button(i),
         }
     }));
-    hits.extend(last_at.into_iter().enumerate().map(|(i, (x, wide))| {
-        Hit {
-            at: Rect::new(lasts.x + x, lasts.y, wide, 1).intersection(lasts),
-            tap: Tap::Last(i),
-        }
+    hits.extend(last_at.into_iter().enumerate().map(|(i, (x, wide))| Hit {
+        at: Rect::new(lasts.x + x, lasts.y, wide, 1).intersection(lasts),
+        tap: Tap::Last(i),
     }));
     let place = |hs: Vec<Hit>, r: Rect| {
         hs.into_iter().map(move |h| Hit {

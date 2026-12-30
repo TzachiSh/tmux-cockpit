@@ -1777,11 +1777,13 @@ impl App {
         match (self.last.lit, k.code) {
             (_, KeyCode::Char('o')) if ctrl => self.last.flip(),
             (None, KeyCode::Tab | KeyCode::BackTab) if words == 0 => return false,
-            (None, KeyCode::Tab) if self.lit + 1 >= stops => self.last.lit = Some(0),
-            (None, KeyCode::BackTab) if self.lit == 0 => (self.lit, self.last.lit) = (stops - 1, Some(words - 1)),
+            // the first button is the lit one again when the row goes
+            (None, KeyCode::Tab) if self.lit + 1 >= stops => (self.lit, self.last.lit) = (0, Some(0)),
+            (None, KeyCode::BackTab) if self.lit == 0 => self.last.lit = Some(words - 1),
             (Some(i), KeyCode::Tab | KeyCode::Right) if i + 1 < words => self.last.lit = Some(i + 1),
-            (Some(_), KeyCode::Tab | KeyCode::Right) => (self.lit, self.last.lit) = (0, None),
-            (Some(i), KeyCode::BackTab | KeyCode::Left) => self.last.lit = i.checked_sub(1),
+            (Some(_), KeyCode::Tab | KeyCode::Right) => self.last.lit = None,
+            (Some(0), KeyCode::BackTab | KeyCode::Left) => (self.lit, self.last.lit) = (stops - 1, None),
+            (Some(i), KeyCode::BackTab | KeyCode::Left) => self.last.lit = Some(i - 1),
             (Some(i), KeyCode::Enter) if k.modifiers.is_empty() => self.last.press(i),
             (Some(_), KeyCode::PageUp | KeyCode::PageDown) => self.last.scroll(k.code == KeyCode::PageUp, self.last.page()),
             _ => {
