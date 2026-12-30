@@ -1,6 +1,5 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
-use super::again::About;
 use super::app::{
     App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
     boundary, written,
@@ -231,8 +230,6 @@ struct Body {
     cells: Vec<Cell>,
     /// The rows that the longest entry takes in whole words, where one can be longer than the window.
     longest: usize,
-    /// An armed answer's two ways, drawn big above the tap buttons in tablet mode.
-    big: Vec<(String, Tap)>,
 }
 
 /// A rect a tap lands on, recorded by [`render`] every frame.
@@ -242,7 +239,7 @@ pub struct Hit {
     pub tap: Tap,
 }
 
-/// Under 28 columns the armed Answer's esc hint or the title's pane id is cut;
+/// Under 28 columns the title's pane id is cut;
 /// under 7 rows Explain's heading leaves no body row.
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
@@ -485,46 +482,6 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
 
 fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
     Rect::new(x as u16, y as u16, w as u16, h as u16)
-}
-
-/// The big pair, `w` wide, for the top rows: the buttons that open them sit at
-/// the bottom, so a double tap never lands on yes. Hits are relative to its top left.
-fn bigs(th: &Theme, b: &Body, w: usize, big_tall: bool) -> (Vec<Line<'static>>, Vec<Hit>) {
-    let (mut lines, mut hits) = (vec![], vec![]);
-    if !b.big.is_empty() {
-        let n = b.big.len();
-        let each = w.saturating_sub(n - 1) / n;
-        let mut rows: Vec<Line<'static>> = vec![];
-        for (i, (label, tap)) in b.big.iter().enumerate() {
-            // the last one takes the columns the division left over
-            let bw = if i + 1 == n { w.saturating_sub(i * (each + 1)) } else { each };
-            let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-            let one = if big_tall {
-                let width = bw.saturating_sub(4);
-                let text = th.g.trunc(label, width);
-                boxed(th, i == 0, vec![Line::styled(format!("{text:^width$}"), st)], bw)
-            } else {
-                let width = bw.saturating_sub(2);
-                let text = th.g.trunc(label, width);
-                vec![Line::styled(format!("[{text:^width$}]"), st)]
-            };
-            hits.push(Hit {
-                at: rect(i * (each + 1), 0, bw, one.len()),
-                tap: *tap,
-            });
-            for (r, l) in one.into_iter().enumerate() {
-                match rows.get_mut(r) {
-                    Some(row) => {
-                        row.spans.push(Span::raw(" "));
-                        row.spans.extend(l.spans);
-                    }
-                    None => rows.push(l),
-                }
-            }
-        }
-        lines.extend(rows);
-    }
-    (lines, hits)
 }
 
 /// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
@@ -781,12 +738,10 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         taps: vec![],
         cells: vec![],
         longest: 0,
-        big: vec![],
     };
     // a tall tile's text sits inside its box
     let tw = if tall { w.saturating_sub(4) } else { w };
     let asks = app.again();
-    let asked = |a: &About| asks.is_some_and(|q| q.about == *a);
     let note = app.note.as_ref().map(|n| (&n.level, &n.text));
     // a question's words are drawn from the question, so they are there as long as it is
     if let Some((level, text)) = asks.map(|q| (&Level::Warn, &q.words)).or(note) {
@@ -1373,18 +1328,6 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
             }
             b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
-            let armed = asked(&About::Discard);
-            if armed && app.tablet {
-                // the esc chip becomes keep it in place, so a second tap on back keeps;
-                // n is a key Answer leaves unbound, and discard is up top, away from it
-                for p in b.footer.iter_mut().filter(|p| p.0 == "esc") {
-                    *p = ("n".into(), "keep it".into());
-                }
-                let k = |c| Tap::Key(KeyEvent::from(c));
-                b.big = vec![("discard it".into(), k(KeyCode::Esc)), ("keep it".into(), k(KeyCode::Char('n')))];
-            } else if armed {
-                b.footer = pills(&[("esc", "again discards it"), ("any other key", "keeps it")]);
-            }
             b.scroll = *scroll;
             b.count = true;
         }
@@ -1845,11 +1788,6 @@ fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) 
 }
 
 impl Page {
-    /// The big pair, 3 rows tall only while the body keeps half of the `all` rows.
-    fn top(&self, th: &Theme, w: usize, all: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
-        bigs(th, &self.body, w, self.chips.0.len() + 3 <= all / 2)
-    }
-
     /// The rows of the text.
     fn text(&self) -> usize {
         self.body.head.len() + self.body.lines.len()
@@ -1940,7 +1878,7 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
         let asks = page.asks.len() + usize::from(!page.asks.is_empty());
         under = under.max(asks + rows);
     }
-    let rows = page.top(th, cols, ALL).0.len() + text + under + page.chips.0.len();
+    let rows = text + under + page.chips.0.len();
     let help = app.help.map_or(0, |_| help_rows(app, th).len());
     crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, true))
 }
@@ -2021,8 +1959,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         most = all;
         page = measure(app, th, w, tick, app.tablet, most);
     }
-    let mut up = page.top(th, w, all);
-    let mut pads = up.0.len() + page.chips.0.len();
+    let mut pads = page.chips.0.len();
     // tall tiles only while every row of the view fits: never a scroll they caused
     let text = page.text();
     let line = match app.view {
@@ -2032,8 +1969,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let tall = app.tablet && text + line + pads <= all;
     if app.tablet && !tall {
         page = measure(app, th, w, tick, false, most);
-        up = page.top(th, w, all);
-        pads = up.0.len() + page.chips.0.len();
+        pads = page.chips.0.len();
     }
     let mut room = all.saturating_sub(pads);
     // reads them at this width
@@ -2173,17 +2109,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         },
     };
     let hints = shell.draw_at(f, area, &frame, th);
-    let (tops, top_hits) = up;
-    let high = Rect {
-        height: (tops.len() as u16).min(inner.height),
-        ..inner
-    };
-    f.render_widget(Paragraph::new(tops), high);
-    let inner = Rect {
-        y: inner.y + high.height,
-        height: inner.height - high.height,
-        ..inner
-    };
     let lasts = Rect {
         height: last_n as u16,
         ..inner
@@ -2309,7 +2234,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..h
         })
     };
-    hits.extend(place(top_hits, high));
     hits.extend(place(pad_hits, low));
     hits.retain(|h| !h.at.is_empty());
     (total, room, hits)

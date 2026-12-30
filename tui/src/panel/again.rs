@@ -8,8 +8,6 @@ use std::mem::Discriminant;
 /// What a yes does, with what it does it to as it was when asked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
-    /// Esc drops Explain's conversation, whose answers were paid calls.
-    Discard,
     /// Esc leaves what was typed or changed for a template (#2922).
     Leave,
     /// The button takes back a change with something typed in it (#3164).
@@ -25,7 +23,7 @@ pub enum About {
 impl About {
     fn yes(&self, k: KeyEvent) -> bool {
         match self {
-            About::Discard | About::Leave => k.code == KeyCode::Esc,
+            About::Leave => k.code == KeyCode::Esc,
             About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
     }
@@ -65,7 +63,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
     use std::path::Path;
 
-    const NAMES: [&str; 4] = ["discard", "leave", "static", "secret"];
+    const NAMES: [&str; 3] = ["leave", "static", "secret"];
 
     /// The panel where `name` is asked by the key that comes back, with its files in `d`.
     fn before(name: &str, d: &Path) -> (App, KeyEvent) {
@@ -92,10 +90,6 @@ mod tests {
         };
         let place = r#"{"name":"v","question":"Which?","default":"v3","folder":false}"#;
         let k = match name {
-            "discard" => {
-                a.view = View::Answer { scroll: 0 };
-                KeyEvent::from(KeyCode::Esc)
-            }
             "leave" => {
                 edit(&mut a, "", place);
                 a.key(KeyEvent::from(KeyCode::Char(' ')));
@@ -115,12 +109,9 @@ mod tests {
         (a, k)
     }
 
-    fn went_on(name: &str, a: &App) -> bool {
-        match name {
-            "discard" => a.view == View::Compose,
-            // a paste goes into the name, so the file saved may have another one
-            _ => a.reuse.is_none(),
-        }
+    fn went_on(a: &App) -> bool {
+        // a paste goes into the name, so the file saved may have another one
+        a.reuse.is_none()
     }
 
     /// Each question of the panel goes on only when its own key comes right after it. The help, a
@@ -154,11 +145,11 @@ mod tests {
                 a.key(k);
                 event(&mut a, k);
                 a.key(k);
-                if went_on(name, &a) || a.again().is_none() {
+                if went_on(&a) || a.again().is_none() {
                     bad.push(format!("{name}: {what} is no no"));
                 }
                 a.key(k);
-                if !went_on(name, &a) {
+                if !went_on(&a) {
                     bad.push(format!("{name}: after {what} the yes does nothing"));
                 }
             }
@@ -167,7 +158,7 @@ mod tests {
             a.key(k);
             a.frame(5000);
             a.tap(Tap::Key(k), 5100);
-            if went_on(name, &a) {
+            if went_on(&a) {
                 bad.push(format!("{name}: a double tap is a yes"));
             }
         }
