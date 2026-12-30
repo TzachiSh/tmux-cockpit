@@ -593,15 +593,6 @@ set*\ @catppuccin_window_current_text\ *)
         esac
     fi
 
-    # -q: a server without the option, tmux master since 34cd5da4 (#1248), prints nothing and
-    # exits 0; only a failed connection fails the call.
-    if ! ask_tmux show -gqv popup-border-lines; then row skip popup-border "$NO_SRV"
-    elif [ -z "$REPLY" ]; then row skip popup-border 'no popup-border-lines in this tmux'
-    elif [ "$REPLY" = single ]; then
-        row warn popup-border single 'set -g popup-border-lines rounded'
-    else row ok popup-border "$REPLY"
-    fi
-
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
     # cockpit's own, which then finds those windows already there. Resurrect's own restore would
     # make the same windows. Cockpit saves and restores the layout itself, so the fix for both
@@ -616,8 +607,8 @@ set*\ @catppuccin_window_current_text\ *)
     # @cockpit_poll_err. Only the poller's failed reads are said, once, in a message, so after that
     # a broken poller looks like a quiet one. While it is set the row warns with it: the board and
     # the hooks still work. One fix line for every message, the docs that say what each means and
-    # what clears it, as a fix per message here would be a second copy of its writer's. -q as
-    # popup-border's: only a failed connection fails.
+    # what clears it, as a fix per message here would be a second copy of its writer's. With -q
+    # only a failed connection fails.
     pfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     pfix="$pfix and what clears it"
     if ! ask_tmux show -gqv @cockpit_poll_err; then row skip poller "$NO_SRV"

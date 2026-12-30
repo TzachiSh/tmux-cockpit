@@ -122,6 +122,7 @@ impl Files {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let o = Opts {
             title: "Files".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: true,

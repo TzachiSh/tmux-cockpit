@@ -276,10 +276,24 @@ pub fn named() -> bool {
     std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
+/// Between a view's name and its fact.
+const FACT_GAP: &str = "  ";
+
 /// The client whose popup this program runs in, when cockpit opened it (`popup_open`): its border names the view
 /// ([`name_border`]), and no first row says it again.
 pub fn popup() -> Option<String> {
     std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
+}
+
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
+    let name = g.trunc_middle(&crate::pick::clean(name), w);
+    let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
+    let mut t = format!(" #{{@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
+    if !fact.is_empty() {
+        t += &format!("{FACT_GAP}#{{@cockpit_popup_fact}}{}", fact.replace('#', "##"));
+    }
+    t + " "
 }
 
 /// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
@@ -289,16 +303,10 @@ pub fn popup() -> Option<String> {
 pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
     static SAID: Mutex<String> = Mutex::new(String::new());
     let Some(client) = popup() else { return };
-    let said = if fact.is_empty() {
-        name.into()
-    } else {
-        format!("{name} {} {fact}", g.dot)
-    };
     // the border's line and a space stand at each end
-    let title = g.trunc_middle(&crate::pick::clean(&said), usize::from(area.width).saturating_sub(4));
+    let t = title(g, usize::from(area.width).saturating_sub(4), name, fact);
     let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
-    if *last != title {
-        let t = format!(" {} ", title.replace('#', "##"));
+    if *last != t {
         crate::data::tmux_set(&["display-popup", "-c", &client, "-w", "0", "-T", &t]);
         // in a popup of 3.8 TMUX_PANE is unset, or another pane's from where the server was started
         if let Ok(pane) = std::env::var("TMUX_PANE")
@@ -306,20 +314,24 @@ pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
         {
             crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
         }
-        *last = title;
+        *last = t;
     }
 }
 
-/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// `cockpit-tui border <name> [<fact>]`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
 /// popup it does nothing.
 pub fn border(args: &[String]) -> i32 {
-    let [name] = args else {
-        crate::out::err_line("usage: cockpit-tui border <name>");
-        return 2;
+    let (name, fact) = match args {
+        [name] => (name, ""),
+        [name, fact] => (name, fact.as_str()),
+        _ => {
+            crate::out::err_line("usage: cockpit-tui border <name> [<fact>]");
+            return 2;
+        }
     };
     match crossterm::terminal::size() {
         Ok((w, h)) => {
-            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, fact);
             0
         }
         Err(e) => {
@@ -413,9 +425,9 @@ impl Shell<'_> {
         if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
-            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
+            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + FACT_GAP.len()));
             f.render_widget(
-                Line::from(vec![Span::styled(name, heading(th)), Span::raw(" "), Span::styled(fact, dim)]),
+                Line::from(vec![Span::styled(name, heading(th)), Span::raw(FACT_GAP), Span::styled(fact, dim)]),
                 at.first,
             );
         }

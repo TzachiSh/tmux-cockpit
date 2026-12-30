@@ -348,6 +348,7 @@ impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, saw: saved::Saw, tablet: bool) -> Self {
         let opts = Opts {
             title: "Settings".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,

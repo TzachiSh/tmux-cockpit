@@ -63,6 +63,7 @@ impl View {
         };
         let opts = pick::Opts {
             title: "Skills and MCP servers".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
