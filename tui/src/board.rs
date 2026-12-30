@@ -4241,12 +4241,15 @@ pub fn restartable(p: &Pane) -> bool {
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
 /// that cannot be read, one in a sandbox, one with a bill a restart could not make again and flags a save cannot pass again
 /// are refused there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
-/// never of the board's, whose may not be read yet (#2876).
+/// never of the board's, whose may not be read yet (#2876). Only the line on what the agent does is the board's.
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
-    Ok(Some(ask))
+    Ok(Some(ConfirmAsk {
+        text: crate::kill::doing(&Theme::load(), p),
+        ..ask
+    }))
 }
 
 /// #2671: `R`'s read of `p` at the key press, for one pane and a whole session alike: its question
@@ -4254,11 +4257,7 @@ pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
 fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
     let (own, changes) = resume_changes(&p.id)?;
     let draft = crate::fleet::draft_now(&p.id);
-    let ask = ConfirmAsk {
-        text: crate::kill::doing(&Theme::load(), p),
-        ..ask_before_resume(&own, draft, changes)
-    };
-    Ok((ask, draft))
+    Ok((ask_before_resume(&own, draft, changes), draft))
 }
 
 /// #2671: why `R` refuses a pane at the key press, by the kind a session's question counts it as.
@@ -4425,7 +4424,8 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         return Err(format!("too many to restart at once in {session}: {n}"));
     }
     Ok(Some(ConfirmAsk {
-        title: (format!("Restart {} in {session}?", idle(n, false)), String::new()),
+        // [`land`] knows if a filter is on
+        title: Default::default(),
         text,
         lost,
         kill: None,
@@ -4610,6 +4610,8 @@ pub struct Confirm {
     /// a row for the whole session, which asks a question of its own ([`Confirm::session_reading`]). With the
     /// agents that row names ([`idle`]), once they are read
     pub all: Option<(String, String)>,
+    /// A filter is on, so a session's question takes only the agents that it keeps, and says so ([`idle`])
+    pub filtered: bool,
     /// [`ConfirmAsk::title`]
     pub title: (String, String),
     pub ask: String,
@@ -4633,7 +4635,16 @@ pub struct Reading {
 }
 
 /// The `n` idle agents that `R` restarts in a session. `other`: the one it was pressed on is not among them.
-fn idle(n: usize, other: bool) -> String {
+/// `filtered`: there may be more that a filter hides, so it is not all of them.
+fn idle(n: usize, other: bool, filtered: bool) -> String {
+    if filtered {
+        let other = if other { "other " } else { "" };
+        return match n {
+            1 if other.is_empty() => "the one idle agent you see".into(),
+            1 => "the other idle agent you see".into(),
+            _ => format!("the {n} {other}idle agents you see"),
+        };
+    }
     match (n, other) {
         (1, false) => "the one idle agent".into(),
         (1, true) => "the other idle agent".into(),
@@ -4700,6 +4711,7 @@ impl Confirm {
             target: p.called(),
             lit: 0,
             all: None,
+            filtered: false,
             title: ask.title,
             ask: ask.text,
             lost: ask.lost,
@@ -4720,6 +4732,7 @@ impl Confirm {
             target: session.to_string(),
             lit: 0,
             all: None,
+            filtered: false,
             title: Default::default(),
             ask: checking(e),
             lost: String::new(),
@@ -4861,7 +4874,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         let other = !all.contains(&own);
         o.all = o.all.take().filter(|_| all.iter().any(|id| *id != own));
         if let Some((_, who)) = &mut o.all {
-            *who = idle(all.len(), other);
+            *who = idle(all.len(), other, o.filtered);
         }
         if expect.is_some() {
             o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
@@ -4877,7 +4890,8 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
             // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => {
-                    o.target = format!("{} in {}", idle(targets.len(), false), o.target);
+                    o.target = format!("{} in {}", idle(targets.len(), false, o.filtered), o.target);
+                    o.title.0 = format!("{} {}?", o.verb(), o.target);
                     o.targets = targets;
                 }
                 None => o.targets.iter_mut().for_each(|t| t.yes.clone_from(&ask.yes)),
@@ -6176,7 +6190,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         read_seq += 1;
                         checking_drawn = false;
                         read_runs.push((read_seq, e.reads));
-                        confirm = Some(read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx));
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
                     }
                 }
                 Some(Answer::Yes) => {
@@ -6362,11 +6379,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     // an agent that is busy itself leaves only its session to ask about
                     if !(e.offered)(p) {
                         let s = session(p).to_string();
-                        confirm = Some(read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx));
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
                         continue;
                     }
                     confirm = Some(Confirm {
                         all: whole.then(|| (session(p).to_string(), String::new())),
+                        filtered: nav.filtering(),
                         ..Confirm::reading(e, p, read_seq, Instant::now())
                     });
                     let (p, opener) = (p.clone(), active.clone());

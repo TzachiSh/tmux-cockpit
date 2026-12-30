@@ -7,7 +7,7 @@ the tiles, the info screen and the board as the review queue.
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `Enter` opens the agent you are on and closes the board. The popup's border
-names the open view: `Board`, `Keys` for the help, `Info`, or a kill's question, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
+names the open view: `Board`, `Keys` for the help, `Info`, or the question before a kill or a restart, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `Enter` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
@@ -671,7 +671,8 @@ draft mark of `1`), `that may run a background command`, `that would lose part o
 `with a bill a restart can't make again`, `with flags cockpit can't pass on`, `in a sandbox` (#3037) and `that cockpit can't read`. The first of the last kind is
 named with its reason, as the row's `R` names it, `1 agent that cockpit can't read (api:3: <why>)`, and the log
 has a line for each pane left alone for a reason. Panes that run no claude are not counted. The agents under a closed
-done line count too, as they are the idle ones (#3281). Under a filter `R` takes only the rows the filter keeps. The
+done line count too, as they are the idle ones (#3281). Under a filter `R` takes only the rows the filter keeps, and
+the question says so: `Restart the 2 idle agents you see in api?`. The
 pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
