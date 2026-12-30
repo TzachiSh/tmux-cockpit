@@ -4,7 +4,7 @@
 //! a text-entry screen, so esc and q both close it.
 use crate::chrome;
 use crate::data::info::{BaseRead, Facts, gather};
-use crate::data::{Label, State, fmt_dur};
+use crate::data::{Label, State, fmt_age};
 use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::KeyCode;
@@ -94,7 +94,7 @@ fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> 
         r.push(("job", format!("{name}  (@cockpit_job {id})")));
     }
     for d in &x.doing {
-        let age = |pre: &str| d.age.map(|a| format!(" ({pre}{})", fmt_dur(a))).unwrap_or_default();
+        let age = |pre: &str| d.age.map(|a| format!(" ({pre}{})", fmt_age(a))).unwrap_or_default();
         match d.kind.as_str() {
             "doing" => r.push(("doing", format!("{}{}", d.text, age("since ")))),
             "said" => r.push(("said", d.text.clone())),
@@ -123,15 +123,14 @@ fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> 
     r.push((if script { "session" } else { "chat id" }, x.sid.clone()));
     r.push(("title", x.title.clone()));
     r.push(("cockpit", x.tui[usize::from(script)].clone()));
-    if let Some((d, pinned, delivered)) = &x.rev_dir {
+    if let Some((d, unsent, delivered)) = &x.rev_dir {
         r.push(("reviews in", d.clone()));
-        r.push((
-            "",
-            format!(
-                "{pinned} pinned {} {delivered} delivered {} a at the prompt removes it",
-                g.dot, g.dot
-            ),
-        ));
+        let mut says = format!("{unsent} not sent {} {delivered} delivered", g.dot);
+        // the review offers Approve only with none left to send
+        if *unsent == 0 {
+            says += &format!(" {} an approved review removes them", g.dot);
+        }
+        r.push(("", says));
     }
     let room = w.saturating_sub(LABEL_W).max(4);
     let mut out = vec![];
@@ -168,9 +167,9 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
     if let (Some(top), Ok(_)) = (s.help, &s.facts) {
         return chrome::help(f, area, th, &help_rows(&th.g), top).2;
     }
-    // the pane by its label, never its id (#1407)
+    // the pane by its name and place, never its id (#1407)
     let at = chrome::room(area);
-    let pane = label(s).map_or_else(String::new, |l| l.spelled(th.g.dot));
+    let pane = label(s).map_or_else(String::new, |l| l.short(&th.g));
     let of = format!("for {pane}");
     let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());

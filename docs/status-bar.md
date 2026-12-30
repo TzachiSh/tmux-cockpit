@@ -15,7 +15,7 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `▲` waiting for you, `✕` error, `●` running, `✓` done,
+  window's worst agent state: `▲` waiting for you, `✕` failed, `●` running, `✓` done,
   `○` idle. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
 - **`◔NN%` on a tab** once the window's agent has filled 80% of its context

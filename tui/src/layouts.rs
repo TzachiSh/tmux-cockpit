@@ -4,7 +4,7 @@
 //! of that save. Like the sessions picker it prints one action line and the caller
 //! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
 use crate::chrome::{self, Input, Taps};
-use crate::data::plural;
+use crate::data::{fmt_age, plural};
 use crate::layout::{self, Listed, Report};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -268,7 +268,7 @@ impl View {
     pub fn preview(&self, th: &Theme, width: usize) -> (String, Range<usize>) {
         let Some(s) = self.selected() else { return Default::default() };
         let mut failed = 0..0;
-        let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
+        let age = fmt_age(self.now.saturating_sub(s.ms) / 1000);
         let mut out = format!("{} {} {age} ago\n", s.why[1], th.g.dot);
         out.push_str(&match &s.counts {
             Ok(n) => layout::summary_of(n),
@@ -280,8 +280,6 @@ impl View {
             let than = if ch == SAME { "as" } else { "than" };
             out.push_str(&format!("{ch} {than} the save before\n"));
         }
-        // `tm -r` takes it, and a long plan would push it out of sight
-        out.push_str(&format!("{}\n", s.name));
         if s.counts.is_ok() {
             out.push('\n');
             match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {
@@ -295,7 +293,7 @@ impl View {
             }
         }
         if let Some(r) = self.report.as_ref().filter(|r| r.save == s.name) {
-            let age = layout::age(self.now.saturating_sub(r.ms) / 1000);
+            let age = fmt_age(self.now.saturating_sub(r.ms) / 1000);
             out.push_str(&format!("\n{d}{d} last restore, {age} ago {d}{d}\n{}", r.body, d = th.g.ndash));
         }
         // pick draws a preview line in its width less the border and a column of pad; every part
@@ -351,7 +349,7 @@ impl View {
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
         let meta = Style::new().fg(th.meta);
-        let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
+        let age = fmt_age(self.now.saturating_sub(s.ms) / 1000);
         let lead = format!("{age:>3} {:<7}", s.why[0]);
         let (what, ch) = match &s.counts {
             Ok(n) => (plural(n[2], "pane"), change(&s.counts, self.saves.get(i + 1).map(|b| &b.counts))),

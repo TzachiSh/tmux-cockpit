@@ -7,7 +7,7 @@
 #   tmux-review --loop <dir> <store>       the review: revdiff, then what to do
 #                                          next; exits 20 (deliver), 21
 #                                          (approved), 127 (no revdiff), else
-#                                          leaves the batch pinned
+#                                          keeps the batch
 #   tmux-review --compose <store>          the composed review, ready to deliver
 #   tmux-review --deliver <client> <pane> <store>  one bracketed paste, typed-but-unsent
 #
@@ -93,7 +93,7 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         Claude Code's env scrub no tmux server answered
   tmux-review --request <pane>          the agent asks: one popup on <pane>. Exit 10 when the
                                         human hands back comments, the batch on stdout,
-                                        0 when nothing comes back (none pinned, approved,
+                                        0 when nothing comes back (no comments, approved,
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
                                         pane's session, or only control-mode ones, its

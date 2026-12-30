@@ -14,7 +14,7 @@ The `tm` picker is `cockpit-tui sessions` (#245, #228), not fzf. See
 ```sh
 tm <name>     attach to <name>, creating it if missing
 tm            pick a session; a name nothing matches + Enter creates it
-tm --needs    the picker, only the sessions waiting for you or in error
+tm --needs    the picker, only the sessions waiting for you or failed
 tm -k [name]  kill sessions (no name = pick one: ^X, then y)
 tm -l         list sessions
 tm -r         pick a layout save to restore: Enter restores it, s saves now
@@ -24,8 +24,8 @@ tm --save     save the layout now
 tm --saves    the saves, newest first
 ```
 
-Each row reads `1 ▲ api-gateway  2 agents  2 windows  ◉  5m12s`: the session's number, the
-worst agent state in the session (`▲` waiting for you, `✕` error, `●` running, `✓`
+Each row reads `1 ▲ api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
+worst agent state in the session (`▲` waiting for you, `✕` failed, `●` running, `✓`
 done, `○` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions waiting for you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s Enter`
@@ -243,18 +243,17 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  5 sessions · ▲1 ✕1 ●1
 ▎1 ▲ api                1 agent       45s │ api · 2 windows
  2 ✕ ops                1 agent        5s │  0 ▲ claude (current) waiting for you
- 3 ● web                1 agent   ◉ 1m05s │       Run rm -rf build/ before the
- 4   docs               —           4m12s │       tests?
+ 3 ● web                1 agent   ◉    1m │       Run rm -rf build/ before the
+ 4   docs               —              4m │       tests?
  5 ✓ cockpit (here)     1 agent           │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
-you, `✕` error, `●` running, `✓` done, `○` idle, blank for no agent), the name,
+you, `✕` failed, `●` running, `✓` done, `○` idle, blank for no agent), the name,
 agent and window counts (`1 agent   2 windows` at 48 columns of list or more, `1 agent`
 down to 34, none below), `◉` when another client is attached, and the time since
-the session was last used, in `data::fmt_dur`'s format (`45s`, `1m05s`, `4m12s`,
-`1h03m`). A pane is an agent when its command's basename is in `@cockpit_agents_glob`
+the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). A pane is an agent when its command's basename is in `@cockpit_agents_glob`
 (`./claude` is `claude`, #840), the test `agent-state` uses, so a stale `@panestate` on a
 shell is not believed. A pane whose claude waits for an answer behind a shell or a pager counts as an
 agent too (#3036).
@@ -1127,8 +1126,8 @@ the board's `L` in the board's own popup.
   from the save before it: the panes, else the windows, else the sessions, or `same size`. A
   save that cannot be read says so and has no change. The word for why stands for the trigger in the save's file name:
   `you` for `manual`, `change` for `event`, `timer` for `timer` and `closed` for `exit`. `?` lists the four.
-- **The preview is what Enter would do.** It shows what made the save, its age, counts and change, the file's
-  name, which `tm -r` takes, then `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+- **The preview is what Enter would do.** It shows what made the save, its age, counts and change,
+  then `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
   turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
