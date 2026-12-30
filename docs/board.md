@@ -26,7 +26,8 @@ The board renders and decides. It never acts. It writes one line,
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
 After `r` the board comes back on the same agent, and so it does after `R`, `m`, `o`, a cancelled `L` and `v`. When that agent
-is done by now, the done agents show on this board, and the choice kept for the next one stays as it is. A review leaves no note: the client's
+is done by now, the done agents show on this board, and the choice kept for the next one stays as it is. After a kill it comes back on the next agent on screen, or the one before
+when the last was killed. A review leaves no note: the client's
 status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
 there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
@@ -837,7 +838,7 @@ most once, then `done show` when the done agents show, then at most one `filter 
 find filter: at most 200 bytes, more than spaces, no control character. The
 head is required, and each of the `sel`, `done` and `filter` lines is
 optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
-saved still loads. A later layout change bumps the head. Anything else is a fresh board
+saved still loads. Anything else is a fresh board
 and a 5 s note
 `board.state ignored (<why>); starting fresh`. The layout is not kept: every board opens on the list.
 

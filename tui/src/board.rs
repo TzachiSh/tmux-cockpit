@@ -3539,6 +3539,25 @@ fn tile_of(ps: &[Pane], id: &str) -> usize {
 }
 
 /// The list selection as a pane id, also when a filter keeps no row. `ps` is never empty here.
+/// The agent after a kill of `ps[i]`: the next one on screen, or the one before the last. `None` when it was alone. One
+/// that is done now goes under the done line of the board that opens, so it counts only where those show.
+fn after_kill(ps: &[Pane], nav: &Nav, list: bool, i: usize) -> Option<String> {
+    let rows = if list {
+        nav.rows(ps)
+    } else {
+        (0..ps.len()).map(Row::Agent).collect()
+    };
+    let shown = |p: &Pane| nav.open() || nav.filtering() || part_of(p) != Part::Done;
+    let on = |r: &Row| match r {
+        Row::Agent(k) if *k == i || shown(&ps[*k]) => Some(*k),
+        _ => None,
+    };
+    let ks: Vec<usize> = rows.iter().filter_map(on).collect();
+    let at = ks.iter().position(|&k| k == i)?;
+    let k = ks.get(at + 1).or_else(|| ks.get(at.checked_sub(1)?))?;
+    Some(ps[*k].id.clone())
+}
+
 fn sel_id(ps: &[Pane], nav: &Nav) -> String {
     let p = nav.pane(ps).or_else(|| ps.iter().find(|p| p.id == nav.sel));
     p.unwrap_or(&ps[0]).id.clone()
@@ -4126,6 +4145,8 @@ pub struct Exit {
     /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
     /// `$COCKPIT_ACTION.yes` carries, `;` between targets ([`exit_for`])
     pub yes: Option<String>,
+    /// #3281: the agent the board comes back on after the action, `$COCKPIT_ACTION.next`. [`run`] sets it
+    pub next: Option<String>,
 }
 
 /// #2671: one pane an action acts on: its id, the value `$COCKPIT_ACTION.expect` carries for it,
@@ -4156,6 +4177,7 @@ pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
         line: format!("{verb} {}", panes.join(" ")),
         expect: values.map(|v| v.join(" ")),
         yes,
+        next: None,
     }
 }
 
@@ -5491,7 +5513,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sel = open_sel(&panes, w.as_deref(), &active);
                     let id = panes[sel].id.clone();
                     // a new board starts on its first row when last time's agent is under the closed line
-                    if o.select.is_some() { nav.reveal(&panes, id) } else { nav.sel = id }
+                    if o.select.as_ref() == Some(&id) {
+                        nav.reveal(&panes, id)
+                    } else {
+                        nav.sel = id
+                    }
                 }
                 if let Some(ps) = &fetched_panes {
                     subs.order(ps, under(list, &nav, &panes, sel).as_deref());
@@ -6002,17 +6028,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
     crate::backend::restore(crate::backend::Screen::Stdout, false);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
-    if let (Some(p), false) = (&path, crate::data::readonly() || panes.is_empty() || want.is_some()) {
-        let id = if list {
+    let id = (!panes.is_empty()).then(|| {
+        if list {
             sel_id(&panes, &nav)
         } else {
             panes[sel.min(panes.len() - 1)].id.clone()
-        };
+        }
+    });
+    if let (Some(p), Some(id), false) = (&path, &id, crate::data::readonly() || want.is_some()) {
         let filter = nav.filtering().then(|| nav.filter.clone());
         if let Err(e) = write_state(
             p,
             &Saved {
-                sel: Some(id),
+                sel: Some(id.clone()),
                 done: nav.done,
                 filter,
             },
@@ -6020,5 +6048,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
             crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
-    action_line.map(|line| Exit { line, expect, yes })
+    action_line.map(|line| {
+        let killed = line.strip_prefix("kill ").and_then(|t| panes.iter().position(|p| p.id == t));
+        let next = match killed {
+            Some(i) => after_kill(&panes, &nav, list, i),
+            None => id,
+        };
+        Exit { line, expect, yes, next }
+    })
 }
