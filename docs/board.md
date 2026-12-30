@@ -188,7 +188,7 @@ the agent's screen. The whole text stands in [the info screen](#the-info-screen)
 
 The part always has the same height, so the list does not move. It is gone while the [live side](#the-live-side) shows, in
 a window under 20 rows, its border counted, and where the list would have no room for five agents above it. That goes by
-the window's size alone, not by how many agents there are.
+the window's size alone, not by how many agents there are, nor by the line above the list: its row is always counted.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its

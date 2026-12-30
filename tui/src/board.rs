@@ -255,7 +255,17 @@ pub const LEAST: (u16, u16) = (40, 8);
 
 /// Under the floor the card hides the board, so only its way out does anything.
 pub fn too_small(area: Rect) -> bool {
-    chrome::too_small(area, LEAST)
+    chrome::too_small(screen(area), LEAST)
+}
+
+/// The whole screen of the board that has `area` of it ([`under_line`]). The line above the list comes and goes, so what
+/// must not change with it asks the screen: the floor, the help, a window over the board and [`Nav::foot`].
+fn screen(area: Rect) -> Rect {
+    Rect {
+        y: 0,
+        height: area.bottom(),
+        ..area
+    }
 }
 
 pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
@@ -342,11 +352,7 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     }
     let verb = v.confirm.map(Confirm::verb);
     let kill = v.confirm.and_then(|c| c.kill.as_ref()).map(|k| (k.title(), k.fact.as_str()));
-    let screen = Rect {
-        y: 0,
-        height: area.bottom(),
-        ..area
-    };
+    let screen = screen(area);
     let title = chrome::room(screen).first;
     let at = chrome::room(area);
     let counts = match v.confirm {
@@ -405,13 +411,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
 
 fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     let n = v.panes.len();
-    let g = grid(area, n);
-    // View.top is caller-supplied and the terminal can shrink under it
-    let v = &View {
-        top: v.top.min(g.rows.saturating_sub(1)),
-        ..*v
-    };
-    let sel = v.sel.min(n - 1);
+    // View.top is caller-supplied, and the terminal can shrink under it or the line above take a row
+    let (sel, top, g) = fit(area, n, v.sel, v.top);
+    let v = &View { top, ..*v };
     let p = &v.panes[sel];
     let count = format!("{} of {n}", sel + 1);
     let mut drawn = frame(f, area, v, keys_on(v, Some(p), false), count);
@@ -422,7 +424,13 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         ..chrome::room(area).body
     };
     tiles(f, all, v, &g, &mut drawn);
+    drawn.list = Some(rows_at(all, v.top));
     drawn
+}
+
+/// [`Drawn::list`] of rows drawn in `at` from `top` on: they are others under a finger when either changes.
+fn rows_at(at: Rect, top: usize) -> u64 {
+    u64::from(at.y) << 32 | top as u64
 }
 
 /// The board's name in its border, or in the first row of a window of its own.
@@ -462,9 +470,9 @@ fn line_says(stale: bool, poll_err: &str, list: Option<&Nav>) -> bool {
 }
 
 /// The board's part of the screen `area`: under the row of [`line_above`] when it `says` something and no empty row
-/// stands over the list. [`Rect::bottom`] stays the height of the screen.
+/// stands over the list. [`screen`] gives the whole of it back.
 fn under_line(area: Rect, says: bool) -> Rect {
-    if !says || area.height <= LEAST.1 || chrome::roomy(area) {
+    if !says || too_small(area) || chrome::roomy(area) {
         return area;
     }
     Rect {
@@ -2230,13 +2238,14 @@ impl Nav {
 
     /// The rows that the part at the bottom takes from the list on a board of `area`: its text between two rules, the
     /// lower one in the empty row over the key line where there is one. None beside the live side, in a low window, or where
-    /// it would leave the list no room for [`FOOT_AGENTS`]. The window's size alone says so, so it does not come and go.
+    /// it would leave the list no room for [`FOOT_AGENTS`] once the line above the list shows. The window's size alone says so,
+    /// so it does not come and go, with that line neither.
     fn foot(&self, area: Rect) -> u16 {
         let border = if chrome::popup().is_some() { 2 } else { 0 };
         if self.list_w(area.width).is_some() || area.bottom() + border < FOOT_MIN {
             return 0;
         }
-        let at = chrome::room(area);
+        let at = chrome::room(under_line(screen(area), true));
         let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
         let each = if area.width < ONE_LINE_W { 2 } else { 1 };
         // the lines over two parts and the one that says what is below
@@ -3332,7 +3341,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             }
         }
         // after a scroll other rows stand there, which the second half of a double tap is not for
-        drawn.list = Some(top as u64);
+        drawn.list = Some(rows_at(list, top));
         // with tmux lost its words stand over the last rows, and no agent can be reached
         for (at, k) in list.rows().zip(top..last).filter(|_| !v.lost) {
             drawn.add(at, Hit::Row(k));
@@ -5861,7 +5870,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // #2876: the fetch's unread panes, for the subagent thread's order once the
                 // selection is placed; none before the first rows are drawn
                 let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
-                dirty |= !ok;
+                // tmux answers again, so the counts that the border did not get are written now
+                dirty |= !ok || chrome::border_missed();
                 poll_err = s.poll_err;
                 // an agent that ends moves the tiles after it, so the selected one can move
                 let on = panes.get(sel).map(|p| p.id.clone());
@@ -6129,7 +6139,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(c) => confirm_help_rows(c.all.is_some()),
                 None => help_rows(&th.g, list),
             };
-            help = chrome::help_scroll(k.code, t, &ks, here);
+            help = chrome::help_scroll(k.code, t, &ks, screen(here));
             continue;
         }
         if k.code == KeyCode::Enter && !tapped && !wait.takes_enter(ms()) {
@@ -6200,7 +6210,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // the overlay's own help takes its esc first
                 EscStep::Overlay => {
                     if let Some(o) = &mut overlay
-                        && o.key(&th, k.code, here) == Step::Close
+                        && o.key(&th, k.code, screen(here)) == Step::Close
                     {
                         overlay = None;
                     }
@@ -6211,7 +6221,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             continue;
         }
         if let Some(o) = &mut overlay {
-            match o.key(&th, k.code, here) {
+            match o.key(&th, k.code, screen(here)) {
                 Step::Stay => {}
                 Step::Close => overlay = None,
                 Step::Jump => {

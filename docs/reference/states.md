@@ -1052,7 +1052,7 @@ the poller's own (tui/src/poll/tick.rs): it runs `claude agents --json --all` un
 5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
 read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing. One a
 marked pane waits on is said once in `@cockpit_poll_err`. While it is set, `install.sh --check`
-warns with it on its `poller` row and points here, and the board's header ends with
+warns with it on its `poller` row and points here, and the line above the board's list says
 `✕ agent view cannot poll: <message>` (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
@@ -1153,7 +1153,7 @@ cause end, and only while the option holds that exact text, so no writer takes b
   pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`, and the
-board's header part goes with it at the board's next good read. A read error whose cause lasts
+board's line goes with it at the board's next good read. A read error whose cause lasts
 comes back at its poller's next failing tick.
 
 **The wake.** The poller waits on a FIFO of its own, `<server pid>.<key or 0>` in
