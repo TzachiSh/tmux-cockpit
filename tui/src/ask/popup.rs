@@ -190,7 +190,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("i", "the risks of the answers"),
         kv(
             "click",
-            "choose an answer or a question; a second click on the answer opens the pane",
+            "move to an answer or show a question; a second click on the answer opens the pane",
         ),
         kv("esc q", "back"),
         kv("? F1", "this help"),

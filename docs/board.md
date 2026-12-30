@@ -963,8 +963,9 @@ well formed, an action tag included, stays in the text.
 | `?` | the keys |
 
 A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
-click on a question's name shows that question. No click answers anything. The rest is as in the list
-("Clicks and taps" under [Keys](#keys)).
+click on a question's name shows that question. No click answers anything. A click on a
+hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
+The wheel does nothing here.
 
 When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
 closed), the window closes with the note `the question is no longer open`; when it finds
