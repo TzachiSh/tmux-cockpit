@@ -24,19 +24,19 @@ tm --save     save the layout now
 tm --saves    the saves, newest first
 ```
 
-Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: a jump number, the
+Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: the session's number, the
 worst agent state in the session (`▲` needs you, `✕` error, `●` running, `✓`
 done, `○` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions that need you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s ↵`
-goes back to the session you just left. The order holds still while the
+opens the session you just left. The order holds still while the
 picker is open. The glyphs refresh every 2 s.
 
-In the picker: typing **filters**. `↵` switches, or creates the typed name when
+In the picker: typing **filters**. `↵` opens the session, or creates the typed name when
 nothing matches; `alt-↵` creates it even when something does. `^X` asks before
 it kills, and names what you would lose (agents, windows, attached elsewhere):
 `y` kills, `↵` and `esc` go back. Your own session refuses (`tm -k <name>` still
-kills anything, by name). `F2` renames. `1`-`9` go to the session with that number while the filter is empty.
+kills anything, by name). `F2` renames. `1`-`9` open the session with that number while the filter is empty.
 The preview, when the popup is 60 columns or wider, shows the session's windows
 with their states and the question a waiting agent asks. After a kill or a rename
 the picker comes back. `tm` uses `switch-client` inside tmux and `attach-session`
@@ -53,7 +53,7 @@ be a session id, and the name the picker showed must still be the session's live
 name, so a kill never lands on a session renamed or replaced since the screen was
 drawn. A refusal says why with a `✕`.
 
-**Touch.** A click selects a row and a click on the selected row switches. A click on a hint of the key line is
+**Touch.** A click selects a row and a click on the selected row opens it. A click on a hint of the key line is
 its key, so `^X kill` asks. In the question a click lights a row and a second one on it answers. There
 is no separate touch layout. Below 100 client columns the popup is full width. `set -g @cockpit_icons
 ascii` swaps the glyphs for `! x * + .` where a terminal draws them at the wrong
@@ -197,7 +197,7 @@ folder.
 When the folder for a new session is gone or can't be entered, `tm` makes no session
 and says why (#1796). It does the same when the pane it takes the folder from is gone, or
 dead with no folder of its own (no `@cockpit_dir`), or tmux fails to read it (#1810). It
-still goes to a session that is there, whatever the folder.
+still opens a session that is there, whatever the folder.
 `tm` makes a new session from `/`, so a tmux server that `tm` starts runs in `/`. In
 tmux 3.8, when the folder a server runs in has been deleted, every later pane starts
 in that folder, whatever `-c` says. `/` is always there, so a server that `tm`
@@ -246,7 +246,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
  4   docs                 - 2w      4m12s │       tests?
  5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
- Enter switch  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close          1 of 5
+ Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` needs
@@ -274,12 +274,12 @@ preview.
 | key | does |
 |-----|------|
 | letters, `⌫` `^U` | filter by name (a substring, case-insensitive) |
-| `1`-`9` | switch to the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
-| `↵` | switch to the selected session. With nothing matching, create the typed name |
+| `1`-`9` | open the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
+| `↵` | open the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
 | `^X` | ask before a kill, in the list's place. The question names what dies (`Kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `no agent ends · 2 windows stay open in another session` (#3050). When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. When tmux gives no list it counts nothing and says `it may hold other agents, cockpit cannot tell`. Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `↵` do. `n`, `esc` and `↵` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in api ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the search line becomes `New name: ` with the old name; `↵` confirms, `esc` goes back |
-| click | select. Click the selected row again to switch (two taps, so a stray one never switches) |
+| click | select. Click the selected row again to open it (two taps, so a stray one never does) |
 | `F1`, `esc` `^C` | the keys, close |
 
 **The action contract.** The binary mutates nothing. It writes one line,
@@ -289,7 +289,7 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch. With that folder gone, or one that can't be entered, create none and say why (#1796) |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then open it. With that folder gone, or one that can't be entered, create none and say why (#1796) |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
 | `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
 

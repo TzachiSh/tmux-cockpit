@@ -68,8 +68,8 @@ Each session has a number from 1 to 9 (#3287). It stands before the session's na
 until it closes. The first load numbers the sessions that are open, the oldest first. While nine sessions have the
 nine numbers, a tenth has none and shows none. A reload gives it one that is free by then.
 
-`prefix 0`, a session's number and a window's number go there: `prefix 0 2 5` is window 5 of session 2. While
-`prefix 0` waits, the bar lists the sessions with their numbers. The session's number switches at once, so the
+`prefix 0`, a session's number and a window's number open that window: `prefix 0 2 5` is window 5 of session 2. While
+`prefix 0` waits, the bar lists the sessions with their numbers. The session's number opens it at once, so the
 window's may be left out. That wait ends after 2 seconds, and the one for the session's number after 5, so a digit
 typed later is text again. Any other key ends it too: after a session's number it goes to the pane, or does what you
 bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the

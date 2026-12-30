@@ -32,7 +32,7 @@ amends this page in its own PR and says so in the PR body.
 A subagent's ask has no popup. The board's transcript reader skips subagent rows
 (tui/src/data/fold.rs:74-77), and the hook passes at once on a payload that names an agent.
 Tool permission prompts such as Bash and Edit approvals are out of scope (R13), and `a` on
-their ▲ still jumps.
+their ▲ still opens the pane.
 
 ## Tags
 
@@ -234,7 +234,7 @@ number as `bar`.
 
 As the owner approved them in #1500:
 
-- D1. `a` on a ▲ row opens the popup. Enter still jumps to the pane.
+- D1. `a` on a ▲ row opens the popup. Enter still opens the pane.
 - D2. The tags above.
 - D3. The rules file is `$XDG_CONFIG_HOME/tmux-cockpit/ask-rules.json`, mode 0600, and the
   accepted copy is under `$XDG_STATE_HOME/tmux-cockpit/`.

@@ -459,7 +459,7 @@ if [ -z "$(keyopt @cockpit_go_key)" ]; then
     for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
     if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
     elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
-    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it goes to no session; the next load tries again"
+    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
     fi
 fi
 now+=(go "$gk")
@@ -658,7 +658,7 @@ tmux set-hook -g 'session-created[13]' \
     'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\""'
 tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
 
-# prefix 0, a session's number, a window's number. The session's switches at once, and the window's may be left out.
+# prefix 0, a session's number, a window's number. The session's opens it at once, and the window's may be left out.
 # Each wait is a key table that ends by itself, so a digit typed later is text again. Any other key goes to the pane,
 # and one of the root table, such as an Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which
 # loses the mouse and the start mark of a paste, so only the keys that are bound there when cockpit loads get it.
