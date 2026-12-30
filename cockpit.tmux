@@ -720,7 +720,8 @@ menu_lit='bg=themeblue,fg=themeblack'
 # the source is. run-shell without -b waits for it, and the key unsets the option first, so a
 # failed or missing run leaves it empty and the if-shell creates nothing. The path waits in an
 # option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
-# reader, so it is set with the key alone.
+# reader, so it is set with the key alone. @cockpit_move_tap is -M when the row of a tapped menu sent
+# the key, so that this menu takes taps too.
 if [ -n "$mk" ]; then
     tmux set-option -g @cockpit_menu_lit "$menu_lit"
     tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
@@ -730,7 +731,8 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    set -gu @cockpit_move_tap
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -769,14 +771,13 @@ fi
 [ -n "$fsk" ] || tmux set-option -gu @cockpit_fs_hint     # off or refused: nothing reads it
 
 # --- the menu and the taps ---------------------------------------------------------
-# One menu: prefix a (centred), ≡ on the border and a right-click on the bar (at
-# the pointer). A row exists only if nothing on screen does that job: Browse
-# folder and Switch branch show when the border has no room for the path or the
-# branch. A row replays its action's key (send-keys -K), so a rebound key moves
-# its row and an off key drops it. ##: display-menu expands an item's command
-# once, so a quote in a path or name reaches the command as data. A key is quoted: a #, a
-# quote or a $ means something else there, and a row ending in ; cut the menu's bind-key
-# short, as an escape is spent before the row runs (#1152).
+# One menu: prefix a (centred) and ≡ on the border (at the pointer). A row exists only if nothing
+# on screen does that job: Browse folder and Switch branch show when the border has no room for
+# the path or the branch. A row replays its action's key (send-keys -K), so a rebound key moves
+# its row and an off key drops it. ##: display-menu expands an item's command once, so a quote in
+# a path or name reaches the command as data. A key is quoted: a #, a quote or a $ means something
+# else there, and a row ending in ; cut the menu's bind-key short, as an escape is spent before
+# the row runs (#1152).
 rows=()
 row() {
     local k=$3
@@ -795,6 +796,7 @@ rows+=('New window' c "new-window -c '##{pane_current_path}'")
 no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
 rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+moves=$((${#rows[@]} + 2))      # its command's place
 row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
@@ -839,7 +841,11 @@ rows+=('Detach' d detach-client)
 rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
 rows+=('Kill session…' Q "$kill_sess")
-tmux bind-key -T cockpit m display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
+# tmux gives a menu either a lit first row or the mouse (3.8's menu.c, menu_display). $menuk's has the
+# row, for Enter and the arrows. ≡ sends the key m, and its menu has the mouse, by -M (#3238).
+taps=("${rows[@]}")
+[ -z "$mk" ] || taps[moves]="set -g @cockpit_move_tap -M ; ${rows[moves]}"
+tmux bind-key -T cockpit m display-menu -M -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${taps[@]}"
 if [ -n "$menuk" ]; then
     ckey menu "$menuk" display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
 fi
@@ -1107,8 +1113,6 @@ tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
     "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window {
         if-shell -F '#{==:#{mouse_x},#{@cockpit_drag_end}}' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
-tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
-    'switch-client -T cockpit ; send-keys -K m'
 
 # Click a line of output to pick a path off it. The line travels in a pane option
 # (-F), since pane output is full of quotes that would tear a shell string apart.
