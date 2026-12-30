@@ -83,7 +83,7 @@ pub enum Hit {
 #[derive(Default)]
 pub struct Drawn {
     parts: Vec<(Rect, Hit)>,
-    /// which rows its list has, those out of sight too, as a hash of their keys. None for a frame with no list.
+    /// which rows its list has, those out of sight too, as a hash of their keys, or on the board where they are. None for a frame with no list.
     pub list: Option<u64>,
 }
 
@@ -315,25 +315,38 @@ pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
     t + " "
 }
 
+/// The last title that was written to the border, and whether tmux did not take it.
+static SAID: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+
+/// Whether tmux did not take the last title. The next frame writes it again, so ask once tmux answers.
+pub fn border_missed() -> bool {
+    let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    let missed = last.1;
+    if missed {
+        *last = Default::default();
+    }
+    missed
+}
+
 /// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
 /// that is open. It reads the width only for a new one (tmux 3.8, `cmd_display_popup_exec`), so 0 makes that an
 /// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
-/// A script calls it by [`border`].
+/// A script calls it by [`border`]. Each title is written once: a tmux that hangs would hold every frame, so one that did
+/// not land waits for [`border_missed`].
 pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
-    static SAID: Mutex<String> = Mutex::new(String::new());
     let Some(client) = popup() else { return };
     // the border's line and a space stand at each end
     let t = title(g, usize::from(area.width).saturating_sub(4), name, fact);
     let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
-    if *last != t {
-        crate::data::tmux_set(&["display-popup", "-c", &client, "-w", "0", "-T", &t]);
+    if last.0 != t {
+        let mut took = crate::data::tmux_write(&["display-popup", "-c", &client, "-w", "0", "-T", &t]).is_some();
         // in a popup of 3.8 TMUX_PANE is unset, or another pane's from where the server was started
         if let Ok(pane) = std::env::var("TMUX_PANE")
             && crate::data::tmux(&["display-message", "-p", "-t", &pane, "#{E:@cockpit_own}"]).is_some_and(|own| own.trim() == "1")
         {
-            crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
+            took = crate::data::tmux_write(&["select-pane", "-t", &pane, "-T", &t]).is_some();
         }
-        *last = t;
+        *last = (t, !took);
     }
 }
 
@@ -362,7 +375,7 @@ pub fn border(args: &[String]) -> i32 {
 
 /// The frame of one screen (#3238): the first row, the text's room and the key line. It draws no border, as tmux
 /// or the terminal has one around it. `title` is the view's name and a short fact, which a popup's border says. None
-/// is no name and no first row, and an empty name leaves the first row to the screen.
+/// is no name and no first row.
 pub struct Shell<'a> {
     pub title: Option<(&'a str, &'a str)>,
     /// the keys, in the order Enter, other actions, move, help, esc
@@ -373,8 +386,13 @@ pub struct Shell<'a> {
 
 /// The parts of `area`, with a first row when `titled`.
 pub fn areas(area: Rect, titled: bool) -> Areas {
-    let roomy = area.height >= ROOMY.1;
+    let roomy = roomy(area);
     areas_with(area, titled, (roomy, roomy))
+}
+
+/// Whether a screen of `area` has an empty row over its text and one over the key line.
+pub fn roomy(area: Rect) -> bool {
+    area.height >= ROOMY.1
 }
 
 /// [`areas`] of a screen that says itself whether it has room for the empty rows, under the title and over the key line.
@@ -431,18 +449,16 @@ impl Shell<'_> {
 
     /// Clears `area`, and draws the first row and the key line.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
-        let own = self.title.is_some_and(|(name, _)| name.is_empty());
-        let titled = own || self.title.is_some() && popup().is_none();
+        let titled = self.title.is_some() && popup().is_none();
         self.draw_at(f, area, &areas(area, titled), th)
     }
 
     /// [`Shell::draw`] with the parts of `area` as `at` has them.
     pub fn draw_at(&self, f: &mut Frame, area: Rect, at: &Areas, th: &Theme) -> Drawn {
-        let named = self.title.filter(|(name, _)| !name.is_empty());
-        let row = named.filter(|_| popup().is_none());
+        let row = self.title.filter(|_| popup().is_none());
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
-        if let Some((name, fact)) = named {
+        if let Some((name, fact)) = self.title {
             name_border(&th.g, area, name, fact);
         }
         if let Some((name, fact)) = row {
