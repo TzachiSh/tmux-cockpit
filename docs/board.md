@@ -971,14 +971,14 @@ no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 screen) and `data::info` (the facts). Both are in the module table, in
 [docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
-It shows, in this order: `pane`, `cwd`,
-`dir` (`@cockpit_dir`, and `missing` when the directory is gone), a second
-`dir` row `<dir>  (<source>)`, the work dir (#452) and its source as
-`workdir --source` names them (#1355), `root`,
+It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
+`set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
+as `<dir>  (<source>)`, the work dir (#452) and its source as
+`workdir --source` names them (#1355), `repo` (the git root),
 `state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`base`, `session`, `title`, `tui` and the review dir with its pinned and
+`base` with 10 letters of its commit, `session`, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
@@ -1021,7 +1021,7 @@ still ask `claude agents` for the transcript, by the board's own call and its 2.
 `doing  not known: claude agents failed` (#2323), and so does one when it cannot tell
 which of several agents in the pane is in front (#2969).
 For another agent in front of such a claude, or after it, the screen has no `doing`, `said`, `asked` or `/btw` row, and
-`state`, `session`, `title` and the work dir follow the board's row (#2976). `dir (@cockpit_dir)` still
+`state`, `session`, `title` and the work dir follow the board's row (#2976). `set to` still
 shows the option as it is.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the

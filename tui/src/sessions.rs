@@ -499,8 +499,8 @@ impl View {
                 };
                 (th.glyph(w.state).0, word.to_string())
             };
-            let here = if w.active { th.g.active } else { " " };
-            out.push(format!("{here}{} {glyph} {} {}", w.idx, pick::clean(&w.name), word));
+            let current = if w.active { " (current)" } else { "" };
+            out.push(format!(" {} {glyph} {}{current} {word}", w.idx, pick::clean(&w.name)));
             for l in wrap(&pick::clean(&w.ask), width.saturating_sub(6).max(8)).into_iter().take(3) {
                 out.push(format!("      {l}"));
             }

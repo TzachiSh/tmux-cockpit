@@ -204,7 +204,10 @@ impl View {
     /// Whether the first button takes many settings or a command from elsewhere, or writes to Claude Code's own file,
     /// so that a safe one is lit.
     fn asks(&self) -> bool {
-        matches!(self, View::All(_) | View::Runs(_) | View::Changes(_) | View::Repair(_))
+        match self {
+            View::Changes(offer) => !offer.changes.is_empty(),
+            _ => matches!(self, View::All(_) | View::Runs(_) | View::Repair(_)),
+        }
     }
 
     /// Whether it is read to its end before the button that takes it comes. [`Screen::buttons`] and
@@ -226,15 +229,6 @@ enum Do {
     Preview(Part, claude::Fix),
     /// The repair of the open view.
     Repair,
-}
-
-/// The safe answer of a question.
-fn no() -> Button<Act> {
-    button(Act::Back, "No, go back", "Nothing changes.".into())
-}
-
-fn cancel() -> Button<Act> {
-    button(Act::Back, "Cancel", "Nothing changes.".into())
 }
 
 /// The list with its search, its text and the footer keep this many rows before the buttons get theirs.
@@ -541,9 +535,9 @@ impl Screen {
                 all.push(self.check());
                 all.push(more());
             }
-            (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, "Back", String::new())),
+            (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, buttons::BACK, String::new())),
             (View::Both(_), Some(e), Some(s)) => {
-                all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
+                all.push(self.leave());
                 all.extend(self.reset(e).map(|b| Button {
                     name: "Use the one from tmux.conf",
                     ..b
@@ -555,7 +549,7 @@ impl Screen {
                     let line = format!("Saves {word}. It counts {when}.");
                     button(Act::Make(Do::Set(s.option, word.to_string())), "Use it", line)
                 }));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Box(_, text, _, from), _, Some(s)) if s.change == Change::AfterShowing => {
                 all.push(button(
@@ -563,12 +557,12 @@ impl Screen {
                     "Go on",
                     "Shows the whole command before it is saved.".into(),
                 ));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Box(_, text, ..), _, Some(s)) => {
                 let make = Act::Make(Do::Set(s.option, s.typed(text)));
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Command(s, text, from), ..) => {
                 let (name, line) = match text.as_str() {
@@ -580,19 +574,23 @@ impl Screen {
                     None => Do::Set(s.option, text.clone()),
                 };
                 all.push(button(Act::Make(make), name, line));
-                all.push(button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()));
+                all.push(button(
+                    Act::Back,
+                    buttons::BACK,
+                    "To the box, with its text. Nothing is saved.".into(),
+                ));
             }
             (View::Repair(p), ..) => {
                 let (name, line) = p.fix.button();
                 all.push(button(Act::Make(Do::Repair), name, line.into()));
-                all.push(no());
+                all.push(self.leave());
             }
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
                 let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
                 all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
-                all.push(no());
+                all.push(self.leave());
             }
             (View::More, ..) => {
                 all.push(button(
@@ -607,19 +605,19 @@ impl Screen {
                     "Takes settings from a file, after a list and a question.".into(),
                 ));
                 self.reset_all(&mut all);
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Export(out, text, _), ..) => {
                 if !out.set.is_empty() {
                     let make = Act::Make(Do::Export(out.set.clone(), text.clone()));
                     all.push(button(make, "Write it", "A file that is there is never replaced.".into()));
                 }
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Import(text, _), ..) => {
                 let line = "Shows what would change. Nothing is saved before you say so.";
                 all.push(button(Act::Read(text.clone()), "Go on", line.into()));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Runs(_), ..) => {
                 all.push(button(
@@ -645,14 +643,20 @@ impl Screen {
                     let make = Act::Make(Do::Import(offer.changes.clone()));
                     all.push(button(make, "Import them", format!("Changes {n} setting{s} at once.")));
                 }
-                all.push(if n > 0 { no() } else { cancel() });
+                all.push(self.leave());
             }
-            _ => all.push(cancel()),
+            _ => all.push(self.leave()),
         }
         if self.tablet && matches!(self.view, View::List) {
             all.push(button(Act::Close, "Close", String::new()));
         }
         all
+    }
+
+    /// The button that changes nothing.
+    fn leave(&self) -> Button<Act> {
+        let name = if self.view.asks() { buttons::NO } else { buttons::BACK };
+        button(Act::Back, name, "Nothing changes.".into())
     }
 
     fn check(&self) -> Button<Act> {
@@ -1447,7 +1451,13 @@ impl Screen {
         let w = w.saturating_sub(2);
         let room = of_name.saturating_sub(indent);
         // the last cell stays empty, so two long texts don't run together
-        let name = cell(th, &th.g.trunc(&name, room.saturating_sub(1)), room);
+        let most = room.saturating_sub(1);
+        // the rows of two accounts differ in the end of the name, so a cut leaves that
+        let name = match name.width() > most {
+            true => th.g.trunc_middle(&name.replacen(", account ", ", ", 1), most),
+            false => name,
+        };
+        let name = cell(th, &name, room);
         Line::from(vec![
             Span::raw(" ".repeat(indent)),
             mark,

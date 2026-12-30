@@ -84,6 +84,9 @@ fn rows(v: &[Listed]) -> Vec<pick::Row> {
         .collect()
 }
 
+/// What [`change`] says of two saves with as many panes, windows and sessions.
+const SAME: &str = "same size";
+
 /// How save `new` differs from the save before it, `old`: its panes, else its windows, else its
 /// sessions, or `same size`. Nothing when either cannot be read, or there is none before it.
 pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], String>>) -> String {
@@ -95,7 +98,7 @@ pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], 
             return format!("{} {word}", plural(a.abs_diff(b), one));
         }
     }
-    "same size".into()
+    SAME.into()
 }
 
 impl View {
@@ -266,7 +269,7 @@ impl View {
         let Some(s) = self.selected() else { return Default::default() };
         let mut failed = 0..0;
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let mut out = format!("{} {} {age} ago\n", s.name, th.g.dot);
+        let mut out = format!("{} save {} {age} ago\n", s.trigger, th.g.dot);
         out.push_str(&match &s.counts {
             Ok(n) => layout::summary_of(n),
             Err(why) => format!("cannot be read: {why}"),
@@ -274,7 +277,8 @@ impl View {
         out.push('\n');
         let ch = change(&s.counts, self.before(&s.name).map(|b| &b.counts));
         if !ch.is_empty() {
-            out.push_str(&format!("{ch} than the save before\n"));
+            let than = if ch == SAME { "as" } else { "than" };
+            out.push_str(&format!("{ch} {than} the save before\n"));
         }
         if s.counts.is_ok() {
             out.push('\n');
@@ -292,6 +296,8 @@ impl View {
             let age = layout::age(self.now.saturating_sub(r.ms) / 1000);
             out.push_str(&format!("\n{d}{d} last restore, {age} ago {d}{d}\n{}", r.body, d = th.g.ndash));
         }
+        // `tm -r` takes it
+        out.push_str(&format!("\n\n{}", s.name));
         // pick draws a preview line in its width less the border and a column of pad; every part
         // is wrapped short of that by the continuation's indent, so none is cut
         let w = width.saturating_sub(2 + INDENT.len()).max(20);
