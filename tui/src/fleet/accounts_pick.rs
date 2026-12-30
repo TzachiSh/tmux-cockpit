@@ -183,7 +183,7 @@ impl View {
         pick.filter = false;
         // the rows have numbers
         pick.count = Some(String::new());
-        pick.help_len = help(&g).len();
+        pick.keys = help(&g);
         let mut v = Self {
             pick,
             accounts,
@@ -480,12 +480,13 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("", "move"),
         r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "one page"),
-        r("Home End", "the first / the last account"),
-        r("click  wheel", "select a row, click it again to start it / scroll"),
+        r("Home End", "the first account, the last"),
+        r("click", "choose an account; a second click starts Claude as it"),
+        r("wheel", "scroll"),
         r("", "act"),
-        r("Enter", "start claude as the account, in a new window"),
-        r("1-9", "start claude as the account on that row"),
-        r("a", "add an account: log claude in under a new folder"),
+        r("Enter", "start Claude as this account, in a new window"),
+        r("1-9", "start Claude as the account with that number"),
+        r("a", "add an account: log in to Claude with it"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
         r("?  F1", "this help"),
@@ -500,7 +501,6 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(hints(w)),
-        help: Some(help(&v.g)),
         row: Some(&row),
         empty: None,
         ..Default::default()
