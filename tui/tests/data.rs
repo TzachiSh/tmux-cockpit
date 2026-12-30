@@ -140,8 +140,6 @@ fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {
         .unwrap_or_else(|| panic!("{id} missing from {:?}", ps.iter().map(|p| &p.id).collect::<Vec<_>>()))
 }
 
-// ---------------------------------------------- the right pane's view (#284)
-
 /// A real repo under $TMPDIR, with fake's environment lock held so no Rig's git shim is
 /// on PATH, and the box's own git config kept out.
 struct Repo {
