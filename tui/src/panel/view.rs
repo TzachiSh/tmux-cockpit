@@ -773,15 +773,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             // the window moves no more than the cursor makes it
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
-            let clear = clears(app, g, Some(&app.draft));
             let esc = match &app.compose_back {
                 Some(_) => "back",
+                None if !app.tablet && w >= 76 => "close, words are kept",
                 None => "close",
             };
             b.footer = pills(&[
                 ("Enter", &does),
-                // ^U stands under F1, but a finger has no other way to it
-                if app.tablet || clear.0 != "^U" { clear } else { ("", "") },
+                clears(app, g, Some(&app.draft)),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
                 ("F1", "keys"),

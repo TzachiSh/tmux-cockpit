@@ -3726,7 +3726,7 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" d 3 R
 until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
     bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
@@ -4695,7 +4695,7 @@ ams_board_gone() {
 }
 amsa=$(mktmpd)
 ams_board "$amsa" || bad "the board opens on the pane" "Board  1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m   # --select shows an idle agent under the done line (#3281)
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"

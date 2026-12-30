@@ -1,7 +1,7 @@
 //! "Reuse it" (#3124): Claude replies with edits of a text and never with a new one, and this
 //! applies them. Each edit is checked first, and one that fails is left out with its reason, so
 //! every word that no edit names stays as it was. No call and no key is here.
-use super::action::{Obj, num, sanitize, text as text_of, tuple};
+use super::action::{Obj, list, num, sanitize, text as text_of, tuple};
 use super::app::View;
 use super::boxes::Boxes;
 use super::envelope::esc;
@@ -860,16 +860,22 @@ impl Reuse {
     pub fn state(&self, back: Value) -> Option<Value> {
         let (reply, plan) = self.done.as_ref()?;
         let ends = |e: &Edit| e.at.iter().map(|r| [r.start, r.end]).collect::<Vec<_>>();
-        let edit = |e: &Edit| json!([e.on, e.new, e.question, e.first, ends(e), e.typed.as_ref().map(Boxes::state)]);
+        let edit = |e: &Edit| json!([e.on, e.new, e.question, e.first, ends(e)]);
         let edits: Vec<_> = plan.edits.iter().map(edit).collect();
         let one = self.one.as_ref().map(|o| json!([o.at, o.boxes.state(), o.fresh]));
         let mine: Vec<_> = plan.edits.iter().filter(|e| e.mine).map(ends).collect();
+        let left = |(i, e): (usize, &Edit)| Some(json!([i, e.typed.as_ref()?.state()]));
+        let left: Vec<_> = plan.edits.iter().enumerate().filter_map(left).collect();
         let Here { folder, project, branch } = &self.here;
-        Some(json!({
+        let mut j = json!({
             "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "kept": self.kept, "reply": reply,
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
             "mine": mine, "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
-        }))
+        });
+        if !left.is_empty() {
+            j["left"] = json!(left);
+        }
+        Some(j)
     }
 
     /// The reply is checked again as when it came, so no odd state gets an edit past the checks.
@@ -911,29 +917,31 @@ impl Reuse {
         // one may have words or a name that another had before, so that is looked at when all are there
         let mut typed = vec![];
         for (e, v) in plan.edits.iter_mut().zip(edits) {
-            let [on, new, question, first, at, boxes] = tuple(v)?;
+            let [on, new, question, first, at] = tuple(v)?;
             let at = ranges(at)?;
             // Claude's place may have left words to a person's own
             if e.kind == Kind::Place && !e.mine {
                 e.at.retain(|r| at.contains(r));
             }
             e.on = on.as_bool().ok_or("a bad mark on a change")?;
-            typed.push(([new, question, first].map(|v| text_of(v).map(|s| sanitize(&s))), at, boxes));
+            typed.push(([new, question, first].map(|v| text_of(v).map(|s| sanitize(&s))), at));
         }
-        for (i, ([new, question, first], at, boxes)) in typed.into_iter().enumerate() {
+        for (i, ([new, question, first], at)) in typed.into_iter().enumerate() {
             plan = plan.put(i, &new?, &question?, &first?)?;
             let e = &plan.edits[i];
             if e.at != at || at.is_empty() || e.kind == Kind::Hidden && !e.on || e.new.is_empty() && e.is_place() {
                 return Err("a change that is not as it was made".into());
             }
-            if !boxes.is_null() {
-                let mut b = e.boxes();
-                b.restore(boxes)?;
-                plan.edits[i].typed = Some(b);
-            }
         }
         if (0..plan.edits.len()).any(|i| plan.edits[i].on && plan.clash(i).is_some()) {
             return Err("two changes of the same words or one name".into());
+        }
+        for v in o.may("left").map_or(Ok(vec![]), list)? {
+            let [i, boxes] = tuple(v)?;
+            let e = plan.edits.get_mut(num(i)?).ok_or("words left in a change that is not there")?;
+            let mut b = e.boxes();
+            b.restore(boxes)?;
+            e.typed = Some(b);
         }
         r.done = Some((reply, plan));
         if let v @ Value::Array(_) = o.take("one")? {

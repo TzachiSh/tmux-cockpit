@@ -184,11 +184,11 @@ sent_ok='' copied_why='' kept_buf='' draft_k=''
 pasted=''
 # The claude and the folder a hidden panel was opened on (#1344, #2875), and what it holds as
 # text (#2922), beside its state. A text that cannot go there stays $f.draft, which panel_rm keeps.
-hidden_beside() {
-    rm -f "$cidf"
-    [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
+hidden_beside() {             # <pane, or empty when the state names the pane of each text it has>
+    rm -f "$cidf" "$wdf"
+    [ -z "$1" ] || [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
         log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
-    printf '%s' "$wd" > "$wdf" 2>/dev/null ||
+    [ -z "$1" ] || printf '%s' "$wd" > "$wdf" 2>/dev/null ||
         log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
     rm -f "$textf"
     [ ! -s "$f.draft" ] || mv -f -- "$f.draft" "$textf" ||
@@ -210,15 +210,15 @@ move_whole() { mv -f -- "$1" "$2" 2>/dev/null || { rm -f -- "$2"; return 1; }; }
 # unsent text.
 dline=''
 keep_work() {
-    local hk what
+    local hk what own=''
     if [ -n "${f:-}" ] && [ -s "$f.keep" ] && ! pane_gone "$PANE" &&
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
-        hidden_beside
+        # the binary's own words, written before the .keep
+        { read -r what; read -r own; } < "$f.words"
+        hidden_beside "$own"
         # the way back, on the pane by its label
         hk=${pkey:+prefix $pkey}
-        # the binary's own words, written before the .keep
-        read -r what < "$f.words"
         dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE")"
     fi
     # the panel closed before act() took the text: read where it is. What went before is another text.
@@ -331,6 +331,7 @@ act() {
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
     local anyway='' key='' front='' paneless='' menu='' asks='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
+    local ocid=$cid owd=$wd
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
@@ -393,14 +394,16 @@ act() {
         done
     fi
     n=$(strip | wc -m)
+    # a text with a pane of its own is checked against that one, any other against the panel's
+    if [ -f "$f.from" ]; then { IFS= read -r ocid; IFS= read -r -d '' owd; } < "$f.from"; fi
     # Every check runs, and each reason goes in the one box. A send anyway goes on when the pane
     # reads as the box said: the same status, program in front and folder (key).
-    if [ -n "$cid" ]; then
+    if [ -n "$ocid" ]; then
         # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
         # pastes into that claude in the same session while it is still in front, whatever its
         # folder now: a working claude moves its folder with each cd.
         how='same claude'
-        why=$(claude_ask "$target" "$cid"); rc=$?
+        why=$(claude_ask "$target" "$ocid"); rc=$?
         [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")
         if [ "$rc" -ne 0 ]; then
             reasons+=("$why") logs+=("$why")
@@ -438,9 +441,9 @@ act() {
                 why=$(pane_no_dir "$nrc" "$target")
                 reasons+=("$why") logs+=("$why")
                 [ "$nrc" -ne 1 ] || paneless=1
-            elif [ "$nwd" != "$wd" ]; then
-                reasons+=("the pane's folder is now ${nwd:-?}, not ${wd:-?}")
-                logs+=("its folder is now [$nwd], not [$wd]")
+            elif [ "$nwd" != "$owd" ]; then
+                reasons+=("the pane's folder is now ${nwd:-?}, not ${owd:-?}")
+                logs+=("its folder is now [$nwd], not [$owd]")
             fi
         fi
         key="old|$now|$nrc|$nwd"
@@ -606,7 +609,7 @@ box() {
         reasons=()
     elif [ -z "$front" ]; then
         l="tmux did not answer, so cockpit can not tell what the pane runs now."
-    elif [ -n "$cid" ] && [ "$front" != claude ]; then
+    elif [ -n "$ocid" ] && [ "$front" != claude ]; then
         l="The pane has $front in front now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
@@ -646,7 +649,8 @@ textf=${saved%.state}.text
 [ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || move_whole "$textf" "$d/hidden.text" ||
     log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
-# beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
+# beside its state. One that holds only an answer or a filled form has none, as the
+# state names their pane, so new words are for the pane of now (#3238): its
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
 # failed (4, 5) is told, as a gone pane is (#2640).
@@ -654,16 +658,14 @@ wd='' wdf=${saved%.state}.wd
 if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && move_whole "$wdf" "$d/hidden.wd"; then
     IFS= read -r -d '' wd < "$d/hidden.wd"
 else
-    [ "${#resume[@]}" -eq 0 ] || log "no folder kept with the hidden panel of $PANE; taking now's"
     wd=$(pane_workdir "$PANE"); rc=$?
     [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc" "$PANE")"; exit 0; }
 fi
 # #2875: the claude the answer is for, read before the panel's first paint: a resumed panel's is
-# the one it was opened on, kept beside its state as its folder is. A hide from before #2875
-# keeps none, so its send takes the checks of the command and the folder, as a pane does whose
-# claude its hooks did not name.
+# the one it was opened on, kept beside its state with its folder. One with a folder alone is of a pane whose
+# claude its hooks did not name, so its send takes the checks of the command and the folder.
 cid='' cidf=${saved%.state}.claude
-if [ "${#resume[@]}" -gt 0 ]; then
+if [ -f "$d/hidden.wd" ]; then
     if [ -f "$cidf" ] && move_whole "$cidf" "$d/hidden.claude"; then
         IFS= read -r cid < "$d/hidden.claude"
     fi
@@ -709,13 +711,13 @@ fi
 # The key that brings a kept draft back, which panel_rm names. None noted: "the panel key".
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
-    rm -f "$f" "$f.text" "$f.cmd" "$f.basket" "$f.back"
+    rm -f "$f" "$f.text" "$f.cmd" "$f.from" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
     (   claude_unset_session
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
-        export COCKPIT_CLIENT="$CLIENT"
+        export COCKPIT_CLIENT="$CLIENT" COCKPIT_PANEL_WD="$wd" COCKPIT_PANEL_CLAUDE="$cid"
         tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
         [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1

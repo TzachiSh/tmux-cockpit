@@ -68,8 +68,8 @@ Each session has a number from 1 to 9 (#3287). It stands before the session's na
 until it closes. The first load numbers the sessions that are open, the oldest first. While nine sessions have the
 nine numbers, a tenth has none and shows none. A reload gives it one that is free by then.
 
-`prefix 0`, a session's number and a window's number go there: `prefix 0 2 5` is window 5 of session 2. While
-`prefix 0` waits, the bar lists the sessions with their numbers. The session's number switches at once, so the
+`prefix 0`, a session's number and a window's number open that window: `prefix 0 2 5` is window 5 of session 2. While
+`prefix 0` waits, the bar lists the sessions with their numbers. The session's number opens it at once, so the
 window's may be left out. That wait ends after 2 seconds, and the one for the session's number after 5, so a digit
 typed later is text again. Any other key ends it too: after a session's number it goes to the pane, or does what you
 bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the
@@ -105,16 +105,16 @@ light value. Set any of them before the `run-shell` line to override it.
 |---|---|---|---|
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
-| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab. The windows take this colour too, until you give them one of their own |
+| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, and tmux's messages and prompts. The windows take this colour too, until you give them one of their own |
 | `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5`. A raised colour set to exactly its default counts as not set |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
-| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
+| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, a line that warns, and what tmux's search finds in copy mode |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and a line that warns |
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and the lines you select in the viewer |
+| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 | `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
 | `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
@@ -127,6 +127,16 @@ takes its colours from the same sets, but may give a word another one of them. S
 the background than cockpit's other text does. A comment on a light terminal is darker here than in the
 review, where it is too weak to read well. All text in the lines
 you mark is in `@thm_fg`, as no other colour can be read on `@thm_sel`.
+
+tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
+cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
+`@thm_surface`, marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
+`@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
+`message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
+`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
+it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
+the plugin's `run-shell` line. tmux does not say which client a prompt or copy mode is drawn for, so with a light and a dark
+terminal on one server both have the light pair there.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.

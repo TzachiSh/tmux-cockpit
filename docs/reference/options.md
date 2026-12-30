@@ -77,8 +77,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_board_key` | `w` | **Board.** Opens the board. | a tmux key name, or off | after a reload |
 | `@cockpit_panel_key` | `f` | **Panel.** Opens the panel on the pane. | a tmux key name, or off | after a reload |
 | `@cockpit_sessions_key` | `s` | **Sessions.** Opens the list of sessions. | a tmux key name, or off | after a reload |
-| `@cockpit_go_key` | `0` | **Go to a session.** Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0. | a tmux key name, or off | after a reload |
-| `@cockpit_jump_key` | `u` | **Jump.** Goes to the next pane that waits for you, or that has a review to send or to read. | a tmux key name, or off | after a reload |
+| `@cockpit_go_key` | `0` | **Open by number.** Opens a session by its number, then a window by its number. Unset, it is 0 when base-index is not 0. | a tmux key name, or off | after a reload |
+| `@cockpit_jump_key` | `u` | **Next that waits.** Opens the next pane that waits for you, or that has a review to send or to read. | a tmux key name, or off | after a reload |
 | `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
 | `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
 | `@cockpit_branch_key` | `b` | **Branches.** Opens the branches of the pane's repo, where you switch to one. | a tmux key name, or off | after a reload |
@@ -93,7 +93,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
 | `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns. | on, off or auto | at once |
-| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once on the bar and the borders, and on a screen when it opens again |
+| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once where tmux draws it, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
 ### Popups and files
@@ -142,7 +142,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `mouse` | `on` | **Mouse.** Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it. | on or off | at once |
 | `status` | `on` | **tmux's bar.** The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does. | on, off, 2, 3, 4 or 5 | at once |
 | `automatic-rename` | `on` | **Windows named by their pane.** A window shows the name of its active pane. One that you named by hand keeps its name. | on or off | at once |
-| `theme` | `detect` | **Light or dark.** Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one. | detect, light, dark or terminal (the terminal's own colours, and the dark set on the screens) | at once on the bar and the borders, and on a screen when it opens again |
+| `theme` | `detect` | **Light or dark.** Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one. | detect, light, dark or terminal (the terminal's own colours, and the dark set on the screens) | at once where tmux draws it, and on a screen when it opens again |
 
 ### Hooks and background
 
@@ -171,17 +171,17 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, and tmux's messages and prompts. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_window` | unset | **Windows.** Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you, or that failed, and any error. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, a line that warns, and what tmux's search finds. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_sel` | `#2f5d8f` | **Marked text.** Behind the text you mark in the panel and the lines you select in the viewer. | #rrggbb | at the next opening of a screen |
+| `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you, or that failed, and any error. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, and a line that warns. What failed has the colour of Needs you. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_sel` | `#2f5d8f` | **Marked text.** Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
 | `@thm_code_text` | `#cad3f5` | **Code: text.** What is none of the others, in code that the viewer and the panel show. | #rrggbb | at the next opening of a screen |
 | `@thm_code_keyword` | `#c6a0f6` | **Code: keywords.** A word of the language, as if or return. | #rrggbb | at the next opening of a screen |
@@ -189,17 +189,17 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_code_number` | `#f5a97f` | **Code: numbers.** A number. | #rrggbb | at the next opening of a screen |
 | `@thm_code_comment` | `#6e738d` | **Code: comments.** A comment. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_window_light` | unset | **Windows, light.** The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error_light` | `#9a4c00` | **Warning, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_sel_light` | `#98b8e0` | **Marked text, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_error_light` | `#9a4c00` | **Warning, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_sel_light` | `#98b8e0` | **Marked text, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_code_text_light` | `#4c4f69` | **Code: text, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_code_keyword_light` | `#8839ef` | **Code: keywords, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
@@ -300,6 +300,8 @@ describes.
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps. `low` has none, `medium` 0.15 USD and 90 s, `high` and up 0.50 USD and 300 s. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work it just took away because the pane is gone: `%N=<buffer>` when the text is now in that tmux buffer, `%N` when there was no text. The panel's note names the buffers and counts the panes, since a gone pane has no label. A word that is neither is ignored. A text that tmux did not take stays in its file for the next open, and the log says so |
+| `COCKPIT_PANEL_WD` | set by `scripts/cockpit-panel` for the binary: the work folder of the pane the panel is for, kept with an answer or a filled template. Unset is empty |
+| `COCKPIT_PANEL_CLAUDE` | set by `scripts/cockpit-panel` for the binary: the line `panel-claude` printed for that pane, kept with an answer or a filled template. Unset or empty: no claude that its hooks named |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 | `COCKPIT_TUI_BIN` | the full path of the `cockpit-tui` the scripts run. Unset, it is `bin/cockpit-tui` in the plugin's folder |
@@ -328,8 +330,8 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | tap the branch on the border | the branch popup, `cockpit-tui branch` |
 | `prefix + b` | the same popup, without the mouse. `@cockpit_branch_key` rebinds, `off` disables. The tap and the menu's Switch branch row work either way |
 | `prefix + a` | the menu: every cockpit and window action, one letter each, no Shift; `≡` on the border opens it too. `@cockpit_menu_key` rebinds, `off` disables |
-| `prefix + u` | jump to the pane that needs you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list, `@cockpit_pstate` not set or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
-| `prefix + 0` | go by number: the session's, which switches at once, then the window's, which may be left out ([Session numbers](../status-bar.md#session-numbers)). It replaces stock window 0, so with `@cockpit_go_key` unset it is bound only where `base-index` is not 0 and the key is still tmux's own. `@cockpit_go_key` rebinds, `off` restores stock |
+| `prefix + u` | open the pane that needs you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list, `@cockpit_pstate` not set or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
+| `prefix + 0` | open by number: the session's, which opens at once, then the window's, which may be left out ([Session numbers](../status-bar.md#session-numbers)). It replaces stock window 0, so with `@cockpit_go_key` unset it is bound only where `base-index` is not 0 and the key is still tmux's own. `@cockpit_go_key` rebinds, `off` restores stock |
 | `prefix + s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), replacing stock `choose-tree`. `@cockpit_sessions_key` rebinds, `off` keeps stock |
 | `prefix + r` | the board, the same one `prefix + w` opens; `r` on a row reviews that agent's uncommitted diff (replaces stock `refresh-client`). `@cockpit_review_key` rebinds, `off` restores stock; `@cockpit_review_window on` opens a window instead of the popup |
 | `prefix + i` | one screen for the pane you are on: cwd, the git root the review diffs, state, review mark, review base, session id and review dir. It replaces stock window info, `@cockpit_info_key` rebinds, `off` restores stock. The board's `i` draws the same screen |
