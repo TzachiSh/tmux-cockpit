@@ -92,7 +92,9 @@ mod tests {
         let k = match name {
             "leave" => {
                 edit(&mut a, "", place);
-                a.key(KeyEvent::from(KeyCode::Char(' ')));
+                assert!(a.reuse.as_mut().unwrap().open(0));
+                a.view = View::Change;
+                a.key(KeyEvent::from(KeyCode::Char('x')));
                 KeyEvent::from(KeyCode::Esc)
             }
             "static" => {
@@ -111,7 +113,7 @@ mod tests {
 
     fn went_on(a: &App) -> bool {
         // a paste goes into the name, so the file saved may have another one
-        a.reuse.is_none()
+        a.reuse.as_ref().is_none_or(|r| a.view != View::Name && r.one.is_none())
     }
 
     /// Each question of the panel goes on only when its own key comes right after it. The help, a

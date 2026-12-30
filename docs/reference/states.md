@@ -494,7 +494,7 @@ only `q`, `esc` and `^L` act. Any other key is dropped, since nobody can see wha
 2 s, replacing the key hints.
 
 ```
- work:2 is not waiting on you — ↵ opens it, /btw asks it while it works
+ work:2 is not waiting on you — Enter opens it, /btw asks it while it works
 ```
 
 **No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken

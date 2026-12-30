@@ -467,9 +467,14 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     call(&mut b);
     assert_eq!(new(&again(&b)), longer);
     press(&mut b, &[KeyCode::Esc]);
-    assert!(b.again().is_some(), "a paid answer is not dropped unasked");
-    press(&mut b, &[KeyCode::Esc]);
     assert_eq!(b.view, from);
+    // #3238: Esc keeps a paid answer, and the button that asked for it opens it again with no call
+    let mut b = again(&b);
+    press(&mut b, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    assert!(matches!(b.view, View::Reuse { .. }), "{:?}", b.view);
+    assert_eq!(new(&b), longer);
+    press(&mut b, &[KeyCode::Esc]);
+    b.unfinished = None;
     std::fs::write(rig.dir.join("out"), good.strip_suffix("</edits>").unwrap()).unwrap();
     ask(&mut b);
     let said = b.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();

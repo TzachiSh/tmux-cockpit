@@ -727,8 +727,8 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
     vec![
         kv("", "move"),
         kv(ud, "scroll a line"),
-        kv("pgup pgdn space", "a page"),
-        kv("g G home end", "the top, the end"),
+        kv("PgUp PgDn space", "a page"),
+        kv("g G Home End", "the top, the end"),
         kv("wheel", "scroll three lines"),
         kv("", "find"),
         kv("/", "find; a capital makes case count"),

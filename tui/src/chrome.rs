@@ -133,7 +133,6 @@ pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
         "Enter" => KeyCode::Enter,
         "esc" => KeyCode::Esc,
         "space" => KeyCode::Char(' '),
-        k if k == g.key_enter => KeyCode::Enter,
         k if k == g.key_tab => KeyCode::Tab,
         k if k == g.key_bksp => KeyCode::Backspace,
         k if k == g.key_left => KeyCode::Left,

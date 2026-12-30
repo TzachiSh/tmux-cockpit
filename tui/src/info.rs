@@ -128,7 +128,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     vec![
         kv("esc q", "close"),
         kv(&format!("{} j k", g.key_updown), "scroll"),
-        kv("pgup pgdn", "a page"),
+        kv("PgUp PgDn", "a page"),
         kv("? F1", "this help"),
     ]
 }
