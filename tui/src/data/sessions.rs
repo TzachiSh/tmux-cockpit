@@ -46,6 +46,8 @@ pub struct Win {
     pub agents: usize,
     /// Agent panes waiting on you.
     pub waiting: usize,
+    /// Agent panes at work.
+    pub running: usize,
     /// The worst agent state in the window; `Unknown` with `agents > 0` is idle.
     pub state: State,
     /// The worst pane's message, when it needs you or failed.
@@ -138,11 +140,6 @@ impl Sess {
         matches!(self.state(), Some(State::NeedsInput | State::Error))
     }
 
-    /// The agent panes waiting on you that a kill of the session ends.
-    pub fn waiting_ends(&self) -> usize {
-        self.wins.iter().filter(|w| !w.kept).map(|w| w.waiting).sum()
-    }
-
     /// When its longest-waiting pane entered needs-input; `None` when nothing waits
     /// or no waiting pane carries a stamp (one from before #225).
     pub fn since(&self) -> Option<u64> {
@@ -229,6 +226,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
                     kept,
                     agents: 0,
                     waiting: 0,
+                    running: 0,
                     state: State::Unknown,
                     ask: String::new(),
                     since: None,
@@ -252,6 +250,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
         }
         w.agents += 1;
         w.waiting += usize::from(st == State::NeedsInput);
+        w.running += usize::from(st == State::Running);
         if st == State::NeedsInput
             && let Ok(t) = since.parse::<u64>()
         {
