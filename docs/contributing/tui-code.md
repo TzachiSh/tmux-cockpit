@@ -319,7 +319,7 @@ pane are different facts and a blank tile tells you which one it is.
 
 **The transcript reader:** `data::transcript` (`file`, `doing`) is a library
 module the board and the info screen read in-process. There is no `transcript`
-subcommand and no shell shim. It is byte-identical to the jq reader it replaced,
+subcommand and no shell shim. It reads the rows as the jq reader it replaced did,
 with two changes: a row whose `message` is not an object is
 skipped where jq failed the whole read, and
 `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` prompts are dropped like the

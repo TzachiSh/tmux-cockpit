@@ -45,14 +45,14 @@ pub(super) struct Fold {
     turn_over: At<Over>,
     /// the newest user or assistant row
     saw: Option<u64>,
-    /// An AskUserQuestion is open until a user row carries its tool_result:
-    /// answers, dismissals and denials write one, an interrupt does not.
-    asks: Vec<(u64, String)>,
+    /// The calls with no tool_result yet, by id. An AskUserQuestion is open until a user row carries
+    /// its tool_result: answers, dismissals and denials write one, an interrupt does not.
+    open: Vec<(u64, String, words::Call)>,
     /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
     last_use: At<(String, words::Call, Option<Ask>)>,
-    /// the id of the newest tool_use that has its tool_result, at that result's row
-    over: At<String>,
+    /// the id of the newest tool_use that has its tool_result and how it ended, at that result's row
+    over: At<(String, words::End)>,
     /// #1330 A2: the newest model call's (model, context), from its assistant row
     usage: At<(String, u64)>,
     /// #462: each folder a tool call worked in, the newest call's offset and time, oldest
@@ -86,9 +86,9 @@ impl Fold {
                 // a tool_result closes its ask, whatever else the row is
                 for b in c.as_array().into_iter().flatten() {
                     let Some(id) = b["tool_use_id"].as_str() else { continue };
-                    self.asks.retain(|(_, a)| a != id);
+                    self.open.retain(|(_, a, _)| a != id);
                     if self.last_use.as_ref().is_some_and(|(_, (u, _, _))| u == id) {
-                        self.over = Some((off, id.to_string()));
+                        self.over = Some((off, (id.to_string(), words::End::of(&v, b))));
                     }
                 }
                 // trimmed as transcript::typed_text trims it, so the two agree
@@ -102,7 +102,7 @@ impl Fold {
                 if let Some(p) = transcript::typed_prompt(&v) {
                     self.user = Some((off, (p, ts)));
                     self.turn_over = Some((off, Over::No));
-                    self.asks.clear();
+                    self.open.clear();
                 } else if interrupted || c.is_array() {
                     // the interrupt ends the turn; a tool_result keeps it going.
                     // Any other string is the harness's: not a turn and not `asked`.
@@ -139,11 +139,13 @@ impl Fold {
                             let name = b["name"].as_str().unwrap_or("");
                             let id = b["id"].as_str().unwrap_or_default().to_string();
                             let ask = name == "AskUserQuestion";
-                            if ask && !id.is_empty() {
-                                self.asks.push((off, id.clone()));
+                            let call = words::Call::read(name, &b["input"]);
+                            if !id.is_empty() {
+                                self.open.retain(|(_, a, _)| *a != id);
+                                self.open.push((off, id.clone(), call.clone()));
                             }
                             let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
-                            self.last_use = Some((off, (id, words::Call::read(name, &b["input"]), q)));
+                            self.last_use = Some((off, (id, call, q)));
                             if let Some(t) = ts {
                                 self.saw_dir(off, name, &b["input"], v["cwd"].as_str().unwrap_or(""), t);
                             }
@@ -178,16 +180,19 @@ impl Fold {
 
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
-        let asks: Vec<&str> = self.asks.iter().filter(|(o, _)| *o >= ws).map(|(_, id)| id.as_str()).collect();
+        let open: Vec<&(u64, String, words::Call)> = self.open.iter().filter(|(o, _, _)| *o >= ws).collect();
+        let asks: Vec<&str> = open.iter().filter(|(_, _, c)| c.asks()).map(|(_, id, _)| id.as_str()).collect();
         let (user, user_at) = since(&self.user, ws).cloned().unwrap_or_default();
         let saw = self.saw.is_some_and(|o| o >= ws);
         let over = since(&self.turn_over, ws).copied().unwrap_or_default();
         let last = since(&self.last_use, ws);
         let ask = last.filter(|(id, _, _)| asks.contains(&id.as_str()));
-        let call_over = last.zip(since(&self.over, ws)).is_some_and(|((u, _, _), o)| u == o);
+        let over_of = |u: &str| since(&self.over, ws).filter(|(o, _)| o == u).map(|(_, end)| *end);
+        let call_end = last.and_then(|(u, _, _)| over_of(u)).unwrap_or_default();
         Facts {
             call: last.map(|(_, c, _)| c.clone()),
-            call_over,
+            call_end,
+            open: open.iter().map(|(_, _, c)| c.clone()).collect(),
             text: since(&self.text, ws).cloned().unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
@@ -271,7 +276,7 @@ fn hash(b: &[u8]) -> u64 {
 
 thread_local! {
     /// One per transcript path, like `TAILS`, and like it never evicted: a Track
-    /// is small, its asks pruned to the 2 MB window.
+    /// is small, its open calls pruned to the 2 MB window.
     static TRACKS: RefCell<HashMap<String, Track>> = RefCell::new(HashMap::new());
 }
 
@@ -381,7 +386,7 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         fa = t.view(ws(max), &partial);
     }
     // No window starts before `len - max`: an ask older than that is never seen again.
-    t.fold.asks.retain(|(o, _)| *o >= ws(max));
+    t.fold.open.retain(|(o, _, _)| *o >= ws(max));
     TRACKS.with(|c| c.borrow_mut().insert(path.to_string(), t));
     fa
 }

@@ -1,7 +1,7 @@
 //! The transcript reader: `file` and `doing`. Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
 use super::TreeClaude;
-use super::words::{Call, safe};
+use super::words::{Call, End, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use serde_json::Value;
@@ -807,7 +807,7 @@ pub fn doing(path: &Path) -> Option<String> {
     if let Some((i, r, true)) = newest_use(&t) {
         out += &format!(
             "doing\t{}\t{}\n",
-            Call::read(i["name"].as_str().unwrap_or(""), &i["input"]).words(false),
+            Call::read(i["name"].as_str().unwrap_or(""), &i["input"]).words(End::Open),
             secs(r, now)
         );
     }

@@ -104,9 +104,10 @@ only `stale` then says that it may be old.
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
 age. What it does stands in plain words (`data::words`, #3281): `Edits panel.rs`, and `Edited panel.rs` once
-that step is over. A shell command shows its description as Claude wrote it, and without one `Runs` and the command, less
+that step is over. One that did not end well says so: `Failed: edit panel.rs`, or `Refused: edit panel.rs` when you or a
+permission rule said no. A command that Claude left running says `Started in the background:`. A shell command shows its description as Claude wrote it, and without one `Runs` and the command, less
 the `cd` and the variables before it. A message names the agent that gets it. A `▲` that waits for a permission says `Asks to`
-and the step, and a `✓` says the last thing the agent said. Long text is cut at its end, and a password, key or
+and the step. With two open calls of the same tool the hooks don't tell which one waits, so it says `Asks for a permission`. And a `✓` says the last thing the agent said. Long text is cut at its end, and a password, key or
 token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
