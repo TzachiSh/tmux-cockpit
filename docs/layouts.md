@@ -36,7 +36,7 @@ In the picker: typing **filters**. `↵` switches, or creates the typed name whe
 nothing matches; `alt-↵` creates it even when something does. `^X` asks before
 it kills, and names what you would lose (agents, windows, attached elsewhere):
 `y` kills, `↵` and `esc` go back. Your own session refuses (`tm -k <name>` still
-kills anything, by name). `F2` renames. `1`-`9` jump while the filter is empty.
+kills anything, by name). `F2` renames. `1`-`9` go to the session with that number while the filter is empty.
 The preview, when the popup is 60 columns or wider, shows the session's windows
 with their states and the question a waiting agent asks. After a kill or a rename
 the picker comes back. `tm` uses `switch-client` inside tmux and `attach-session`
@@ -249,7 +249,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  Enter switch  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close          1 of 5
 ```
 
-Each row is a jump digit, the worst agent state over the session's panes (`▲` needs
+Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` needs
 you, `✕` error, `●` running, `✓` done, `○` idle, blank for no agent), the name,
 agent and window counts (`1 agent  2 wins` at 47 columns of list or more, `1a 2w`
 down to 32, none below), `◉` when another client is attached, and the time since
@@ -262,7 +262,7 @@ agent too (#3036).
 **Order.** Waiting first, then failed, then the most recently used. The session
 `--current` names goes last and is marked `(here)`. The order is read once and
 frozen: a refresh updates states and ages, keeps every session where it was, drops
-the ones that went and appends new ones, so a digit and the cursor keep their
+the ones that went and appends new ones, so the cursor keeps its
 session. `--needs` shows only the waiting and the failed, falling back to every
 session (`nothing needs you`) when there are none. It takes no new sessions on
 refresh. `--current` must be `^[$][0-9]+$`.
@@ -274,7 +274,7 @@ preview.
 | key | does |
 |-----|------|
 | letters, `⌫` `^U` | filter by name (a substring, case-insensitive) |
-| `1`-`9` | switch to that row, only while the filter is empty |
+| `1`-`9` | switch to the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
 | `↵` | switch to the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
 | `^X` | ask before a kill, in the list's place. The question names what dies (`Kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `no agent ends · 2 windows stay open in another session` (#3050). When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. When tmux gives no list it counts nothing and says `it may hold other agents, cockpit cannot tell`. Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `↵` do. `n`, `esc` and `↵` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in api ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |

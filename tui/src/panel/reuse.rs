@@ -117,12 +117,12 @@ pub struct Plan {
 
 /// `text` as it goes out and as the template starts from it: a template never holds a secret.
 pub fn shown(text: &str) -> String {
-    redact::redact_clean(&sanitize(text)).0
+    redact::redact_rows(&sanitize(text)).0
 }
 
 /// How many secrets [`shown`] hides in `text`.
 pub fn hidden(text: &str) -> usize {
-    redact::redact_clean(&sanitize(text)).1
+    redact::redact_rows(&sanitize(text)).1
 }
 
 /// What the call sends, `text` being [`shown`].

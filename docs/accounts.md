@@ -85,7 +85,7 @@ warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or und
 `@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
 asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
-answer comes, a folder that is not logged in says `not logged in` in place of its windows, and one
+answer comes, but for the lit one, a folder that is not logged in says `not logged in` in place of its windows, and one
 whose claude gives no answer says `login unknown`. Each check runs for at most 10 s, and one still
 running when the picker exits dies with it. The reason is logged in `tmux-cockpit/tui.log`
 under the state folder, or in the file `COCKPIT_LOG` names, as `accounts pick: <name>: login

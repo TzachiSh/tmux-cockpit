@@ -11,7 +11,7 @@ use crate::chrome::{self, Hit};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
-use crate::theme::Theme;
+use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -331,6 +331,16 @@ fn whole_text() -> Button<Act> {
     button(Act::Show(View::Whole), "Show whole", line.into())
 }
 
+/// The mark of a group: open or folded.
+fn fold_mark(g: &Glyphs, open: bool) -> &'static str {
+    match (open, g.ascii) {
+        (true, false) => "▾",
+        (true, true) => "v",
+        (false, false) => "▸",
+        (false, true) => ">",
+    }
+}
+
 fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
     Button {
         act,
@@ -348,6 +358,7 @@ impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, saw: saved::Saw, tablet: bool) -> Self {
         let opts = Opts {
             title: "Settings".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -1195,7 +1206,7 @@ impl Screen {
         let first = if of.is_empty() { 0 } else { 2 };
         Line::from(vec![
             Span::styled(line.repeat(2), faint),
-            Span::styled(format!(" {name} "), Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {name} "), chrome::heading(th)),
             Span::styled(line.repeat(first), faint),
             Span::styled(of.clone(), meta),
             Span::styled(line.repeat(left.saturating_sub(first + of.width())), faint),
@@ -1350,7 +1361,7 @@ impl Screen {
     fn mark(&self, th: &Theme, wrong: bool, changed: bool) -> Span<'static> {
         let (text, colour) = match (wrong, changed) {
             (true, _) => ("!", th.needs),
-            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.accent),
+            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.value),
             _ => (" ", th.value),
         };
         Span::styled(text, Style::new().fg(colour))
@@ -1361,8 +1372,7 @@ impl Screen {
             Node::Gap => return Line::default(),
             Node::Found(of, name) => {
                 let name = if of.is_empty() { name.into() } else { format!("{of}: {name}") };
-                let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-                return Line::styled(th.g.trunc(&name, w), st);
+                return Line::styled(th.g.trunc(&name, w), chrome::heading(th));
             }
             Node::Group(g, depth) => {
                 let holds = self.holds(g);
@@ -1385,12 +1395,13 @@ impl Screen {
                     (0, n) => (format!("{n} changed"), th.meta),
                     (n, _) => (format!("{n} to fix"), th.needs),
                 };
-                let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
-                if chosen {
-                    st = st.add_modifier(Modifier::BOLD);
-                }
+                let st = match chosen {
+                    true => chrome::name(th, true),
+                    false if g.name == PROBLEMS.name => chrome::heading(th).fg(th.needs),
+                    false => chrome::heading(th),
+                };
                 let count = format!(" {}", holds.len());
-                let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
+                let name = format!(" {} {}", fold_mark(&th.g, open), g.name);
                 let to = if says.is_empty() { w } else { 1 + name_cells(w) };
                 let name = th.g.trunc(&name, to.saturating_sub(1 + 2 * depth + count.width()));
                 let gap = to.saturating_sub(2 * depth + name.width() + count.width());
@@ -1424,10 +1435,12 @@ impl Screen {
                 th.needs,
             ),
         };
-        let mut st = Style::new().fg(colour);
-        if chosen {
-            st = st.add_modifier(Modifier::BOLD);
-        }
+        // the value is second text, and has a colour only where something is wrong
+        let (st, second) = match colour == th.value {
+            true => (chrome::name(th, chosen), th.meta),
+            false if chosen => (chrome::name(th, true), colour),
+            false => (Style::new().fg(colour), colour),
+        };
         let indent = 2 * node.depth();
         let of_name = name_cells(w);
         // the mark and a blank cell after it
@@ -1439,7 +1452,7 @@ impl Screen {
             Span::raw(" ".repeat(indent)),
             mark,
             Span::styled(format!(" {name}"), st),
-            Span::styled(th.g.trunc(&now, w - of_name), st),
+            Span::styled(th.g.trunc(&now, w - of_name), Style::new().fg(second)),
         ])
     }
 
@@ -1487,7 +1500,6 @@ impl Screen {
     /// The text of an open view, and under it the lines that have to stay in sight.
     fn page(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
-        let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let e = self.entry();
         let mut info = match &self.view {
             View::All(_) | View::Import(..) => vec![],
@@ -1564,7 +1576,7 @@ impl Screen {
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
-                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.needs)));
+                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.error)));
                     main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
                 }
             }
@@ -1573,9 +1585,11 @@ impl Screen {
                     let now = e.is_some_and(|e| e.raw.as_deref() == Some(*word)).then_some("now");
                     let default = (s.default == *word).then_some("the default");
                     let notes: Vec<&str> = [*means].into_iter().filter(|m| !m.is_empty()).chain(now).chain(default).collect();
-                    let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
-                    let line = format!("{cur} {word:<9}{}", notes.join(", "));
-                    main.push(Line::styled(th.g.trunc(line.trim_end(), w), st));
+                    main.push(Line::from(vec![
+                        chrome::lit(th, i == *at),
+                        Span::styled(format!(" {word:<9}"), chrome::name(th, i == *at)),
+                        Span::styled(th.g.trunc(&notes.join(", "), w.saturating_sub(2 + word.width().max(9))), meta),
+                    ]));
                 }
             }
             View::Box(_, text, cur, _) => {
@@ -1888,9 +1902,6 @@ impl Screen {
     }
 
     fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
-        if on.is_some() && !self.pick.takes_tap() {
-            return;
-        }
         let was = self.pick.sel;
         let tapped = on.is_some();
         let again = match on {
@@ -2092,6 +2103,7 @@ pub(super) fn main() -> i32 {
             break 1;
         }
         s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
+        s.wait.list(drawn.list, ms());
         if leaving && s.wait.over() {
             break 0;
         }

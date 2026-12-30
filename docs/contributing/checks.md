@@ -45,12 +45,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
 | 2 | Only the yes of a session kill's question kills, no digit, letter or second `^X`; a changed answer asks again; and a window too small to show the question calls the kill off | `only_the_yes_of_a_kill_question_kills` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
-| 2 | Restart hits only the chosen pane, for a single pane's R (the R header block holds a header's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
+| 2 | Restart hits only the chosen pane, for a single pane's R (the R session block holds a session's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
 | 2 | With two claudes in one shell, a restart leaves the pane when the hooks named the one behind, and while that one is there, and resumes the session of the one in front once it is alone | `with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone` | tui/tests/resume.rs |
 | 2 | A reused published pid is never signalled | `agent-view: a stale poller pid that names another process is not trusted, and only a pid checked at the kill is signalled (#174, #1213)` | tests/run.sh |
 | 2 | A sweep never signals a stale poller pid | `poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194)` | tests/run.sh |
 | 2 | A kill with no .expect, an empty one or a link refuses, and the pane lives | `kill %N with no .expect, an empty one or a link refuses, and the pane lives` | tests/run.sh, the kill %N block |
-| 2 | R on a header restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
+| 2 | R for a session restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
 | 2 | A restart after a yes to losing text skips the in-call gate, and a background command can start between the read and the restart | none yet: the limit is stated, not tested |  |
 | 3 | A review never writes the agent's index | `tree_diff never writes the agent's index` | tests/run.sh |
 | 3 | A review runs nothing the repo configures | `repo git config cannot run commands through a review` | tests/run.sh |
@@ -136,9 +136,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A yes to what a resume drops is no yes to typed text | `a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text` | tui/tests/resume.rs |
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |
 | 6 | Account-mod held marks the mod held and unsets the pane's bill | `agent-state account-mod held marks the mod held and unsets the pane's bill (#2331)` | tests/run.sh |
-| 6 | R on a header restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
+| 6 | R for a session restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
 | 6 | A switch without the account mod resumes the conversation under the new account's name, or asks, and auto mode leaves the pane | `the switch resumes the pane's session under 3, in its folder, with no login variable, and the pane names 3 (#1725, #2902)`, `#2902: a hand switch that would lose the conversation asks first`, `#2902: auto mode leaves a pane whose conversation a restart would lose, and logs why` | tests/run.sh |
-| 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
+| 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R session block holds a session's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
 | 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
 | 6 | Auto mode switches an idle pane once, though tmux loses the first start | `#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once` | tests/run.sh |
@@ -157,7 +157,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | Needs-you is never hidden: the bar of each session of a group says that an agent waits elsewhere | `#3097: each session of a group says that an agent waits elsewhere` | tests/run.sh |
 | 7 | Needs-you is never hidden: a tab row that tmux cuts says that an agent past the cut waits | `#3101: where tmux cuts the tab row, its sign says` | tests/run.sh |
 | 7 | Needs-you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
-| 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
+| 7 | Needs-you is never hidden: who waits is on top when the board opens, one that starts to wait never stays under the done line, and no row or digit moves while the board is open | `who_needs_you_is_on_top_and_no_row_moves` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
 | 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
@@ -276,6 +276,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | a window shows its agent's name | `a window has its agent's name, one named by hand keeps its own, and so does the user's own format` | tests/run.sh |
 | the Claude toolbar | `the_toolbar_keeps_the_context_at_any_width` | tui/src/hook/statusline.rs (inline) |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
+| go by number | `prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's` | tests/run.sh, the same block |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
