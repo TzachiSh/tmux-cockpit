@@ -75,8 +75,8 @@ typed later is text again. Any other key ends it too: after a session's number i
 bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the
 bar only ends the wait. A number that is not there moves nothing, and the bar says so.
 
-`prefix 0` is tmux's own key for window 0. So cockpit takes it only where `base-index` is not 0 when it loads, and
-where you have not bound it yourself. `@cockpit_go_key` sets another key, or this one anyway, and `off` leaves it to
+`prefix 0` is tmux's own key for window 0. So cockpit takes it only where `base-index` is not 0 when it loads,
+where you have not bound it yourself, and where no other key of cockpit's is on it. `@cockpit_go_key` sets another key, or this one anyway, and `off` leaves it to
 tmux. `prefix 1` to `9` are tmux's, as before.
 
 A bar or a script of your own reads the number from the session's option `@cockpit_num`.

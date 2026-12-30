@@ -415,10 +415,6 @@ fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 brk=$(key @cockpit_branch_key b)
 gk=$(key @cockpit_go_key 0)
-# 0 is tmux's window 0, so with no option set cockpit takes it only where no window has that number, and while it is
-# tmux's own or cockpit's.
-if [ -z "$(keyopt @cockpit_go_key)" ] && { [ "$(tmux show-option -gv base-index)" = 0 ] || ! { owned go 0 ||
-    [ "$(tmux -N list-keys -T prefix -F '#{key_command}' -- 0 2>/dev/null)" = "select-window -t :=0" ]; }; }; then gk=""; fi
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
@@ -430,7 +426,18 @@ if [ -z "$(keyopt @cockpit_go_key)" ] && { [ "$(tmux show-option -gv base-index)
 # and tmux binds a key holding a space (' ', 'M- '), whose record then split (#1229).
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
      review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak"
-     branch "$brk" go "$gk")
+     branch "$brk")
+# 0 is tmux's window 0, so with no option set cockpit takes it only where no window has that number, no other key of
+# cockpit's is on it, and it is free.
+if [ -z "$(keyopt @cockpit_go_key)" ]; then
+    gk=""
+    for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
+    if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
+    elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
+    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it goes to no session; the next load tries again"
+    fi
+fi
+now+=(go "$gk")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -638,7 +645,7 @@ if [ -n "$gk" ]; then
     skey go "$gk" <<EOF || gk=""
 bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
     switch-client -T cockpit-go
-    display-message -d 5000 "#[fill=themeblack]$list"
+    display-message -C -d 5000 "#[fill=themeblack]$list"
     $(go_end 5)
 }
 EOF
@@ -669,7 +676,7 @@ EOF
         echo "bind-key -T cockpit-go-$t Any if-shell -F '#{!=:#{mouse_x},}' 'send-keys -M' 'send-keys'"
         while IFS= read -r k; do
             case $k in ''|Any|[1-9]|Mouse*|Wheel*|SecondClick*|DoubleClick*|TripleClick*) continue ;; esac
-            echo "bind-key -T cockpit-go-$t -- $(shq "$(cockpit_key_arg "$k")") send-keys -K"
+            echo "bind-key -T cockpit-go-$t -- $(shq "$k") send-keys -K"
         done <<< "$roots"
     done
 } | tmux source-file -
