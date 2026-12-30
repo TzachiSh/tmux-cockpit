@@ -433,7 +433,7 @@ impl Popup {
 
     /// The popup over `area`, as both [`Popup::key`] and [`Popup::render`] see it.
     fn lay(&self, th: &Theme, area: Rect) -> Laid {
-        let inner = chrome::areas(area, true).body;
+        let inner = chrome::room(area).body;
         let w = inner.width as usize;
         let steps = self.steps(th, w);
         // the step line, then a blank one

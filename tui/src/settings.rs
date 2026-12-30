@@ -85,6 +85,8 @@ const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
+/// The key of the session numbers.
+const GO: &str = "@cockpit_go_key";
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
 const SWITCH: Allowed = Allowed::OneOf(
     &[("on", ""), ("off", ""), ("observe", "off, but the trace says what it would do")],
@@ -164,11 +166,12 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 74] = [
+pub static ALL: [Setting; 77] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
+    key(GO, "Go to a session", "Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
     key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
@@ -226,7 +229,8 @@ pub static ALL: [Setting; 74] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, menus and popups.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
@@ -239,6 +243,7 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
+    colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
     colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
@@ -867,7 +872,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));
-        if k == "off" {
+        // unset, prefix 0 is cockpit's only where the load took it
+        let unbound = s.option == GO && now(GO).is_empty() && now("@cockpit_go_bound") != k;
+        if k == "off" || unbound {
             continue;
         }
         let changed = k != s.default;
@@ -1166,6 +1173,8 @@ mod tests {
             let written = match s.group {
                 KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
+                // unset, the bar has a rule of its own for it, which `about` says
+                COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),
                 COLOURS => bar
                     .lines()
                     .any(|l| l.split_whitespace().eq(["set", "-goq", o, &format!("\"{d}\"")])),
@@ -1234,7 +1243,7 @@ mod tests {
         );
         assert_eq!(
             bar.matches("set -goq @thm_").count(),
-            ALL.iter().filter(|s| s.group == COLOURS).count()
+            ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
         assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
