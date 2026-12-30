@@ -249,13 +249,13 @@ seconds left to its reset. The fetch reads the clock, so the drawing does not. `
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
 included, is `None`. A window whose reset is past, or more than 7 days and 1 hour away,
 is left out, and a value with no window left is `None`. The tile's bottom border draws
-it before the model and the context, ` 5h 42% used 2h10m · 7d 18% 3d · opus · 84k `: what
+it before the model and the context, ` 5h 42% used, resets in 2h10m · 7d 18%, resets in 3d · opus · 84k `: what
 is used of each window and the time to its reset. A reading 5 minutes old or more adds
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The border holds the account and the allowance, then the model and the context,
-when all of it fits. Else it holds the account and the allowance alone, and when that does not
-fit either, the context alone. Each part is drawn whole or not at all, so the account name and
-the allowance show together. The rows' hash skips the whole allowance, and the redraw gate
+when all of it fits. What does not fit goes in this order: when a window that is not low resets, the
+model and the context, that whole window, the less full one of two low windows and the word `ahead`, the end of the account's name. A low window
+with its reset stays. With no low window the context alone is last. Each part is drawn whole or not at all. The rows' hash skips the whole allowance, and the redraw gate
 takes it as printed, so the countdown moves on screen while the fleet is quiet. The gate also takes
 whether each part warns, which changes its colour and not its text. It takes each
 pane's preview, age and allowance in that pane's place, so one that moves to another pane
@@ -270,8 +270,8 @@ reading, and the log says so once. The weekly window is `ahead` when its
 used share is 15 points or more over the share of the week gone since its reset, both as of
 the reading, and never in the first 24 hours after it: claude-swap's rule
 (`src/claude_swap/pace.py`). The border draws a window
-at its line in the warning colour and writes `ahead` after an ahead weekly window,
-` 7d 66% 3d ahead `. The board draws no time for it.
+that is at its line or ahead in the warning colour, one that is used up in `@thm_needs`, and writes `ahead` after an ahead weekly window,
+` 7d 66%, ahead, resets in 3d `. The board draws no time for it.
 The toolbar under Claude Code's text box and the accounts picker say when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 

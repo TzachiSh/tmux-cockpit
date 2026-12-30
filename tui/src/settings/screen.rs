@@ -2050,7 +2050,7 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
 
 fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Saw), String> {
     let now = crate::data::every_global()?;
-    let mut wrong = super::wrong(&now);
+    let mut wrong = super::wrong(&now, "the share used");
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
     let saw = saved::saw(now);

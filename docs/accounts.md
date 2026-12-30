@@ -70,7 +70,9 @@ Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, a
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is used and the share used. A window that is low has a `⚠`,
-and where the row has room its end says `resets in 48m`, or `runs out in 2h` for one that runs ahead of its pace. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+and where the row has room its end says `resets in 48m`, or `runs out in 2h` for one that runs ahead of its pace.
+Where it has none, as on a phone, the low window says the time to its reset in the place of its bar,
+`⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut in the middle.
@@ -744,8 +746,10 @@ set -g @cockpit_warn_7d 3     # 3% left, 97% used
   too, stays until the board restarts, so a change shows on the next board.
 - A read that fails gives that window no warning colour. It is tried again at the next allowance
   the board reads, and the log says so once.
-- A weekly figure says `ahead`, as in ` 7d 66% 3d ahead `, when its used share is 15 points or
-  more over the share of the week gone since its reset, both as of the reading. That is the rule
-  [claude-swap](https://github.com/realiti4/claude-swap) uses. The mark waits 24 hours after a
-  reset, when any use would read as far ahead.
-- Nothing on the board projects when an allowance runs out.
+- A window that runs ahead of its pace takes the warning colour too: its used share is 15 points or
+  more over the share of its time gone since its reset, both as of the reading. That is the rule
+  [claude-swap](https://github.com/realiti4/claude-swap) uses. It waits 24 hours after a weekly reset and 30
+  minutes after a 5-hour one, when any use would read as far ahead. A tile's weekly figure then says
+  `ahead`, as in ` 7d 66%, ahead, resets in 3d `.
+- A window that is used up takes `@thm_needs`.
+- The board does not say when an allowance runs out.

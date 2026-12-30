@@ -914,8 +914,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     found
 }
 
-/// What is wrong in `set`, every global option with its value.
-fn wrong(set: &[(String, String)]) -> Vec<Found> {
+/// What is wrong in `set`, every global option with its value. `share` says which share a limit's line takes where
+/// the words are read: the option holds the one left, and the screen's box the one used.
+fn wrong(set: &[(String, String)], share: &str) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
     let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
@@ -930,7 +931,7 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            let of = if s.unit == USED { ", the share that is left" } else { "" };
+            let of = if s.unit == USED { format!(", {share}") } else { String::new() };
             add(fails, s.option, wrong, format!("use {}{of}", s.allowed), Fix::default_of(s));
         }
     }
@@ -1067,7 +1068,7 @@ fn check() -> Result<String, String> {
         let level = if f.fails { "fail" } else { "warn" };
         format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
     };
-    Ok(wrong(&set).into_iter().map(line).collect())
+    Ok(wrong(&set, "the share that is left").into_iter().map(line).collect())
 }
 
 /// `cockpit-tui settings`: 0 with the table on stdout. `settings screen` draws it. `settings check`: 0 with a line for each wrong value, two

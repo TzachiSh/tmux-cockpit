@@ -472,6 +472,7 @@ const R5: i64 = 2 * HOUR + 10 * 60 + 30;
 /// the context.
 #[test]
 fn the_allowance_shows_before_the_model_and_context_on_the_card() {
-    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 60);
-    assert!(foot.contains(" 5h 42% used 2h10m · 7d 18% 3d · opus · 84k "), "{foot}");
+    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 80);
+    let whole = " 5h 42% used, resets in 2h10m · 7d 18%, resets in 3d · opus · 84k ";
+    assert!(foot.contains(whole), "{foot}");
 }

@@ -1514,6 +1514,12 @@ impl Window {
     pub fn low(&self) -> bool {
         self.warn || self.out.is_some() || self.used == 100
     }
+
+    /// The seconds until it is used up at its pace, None once that time is over: then the account was at rest
+    /// since the reading, and only its reset is sure.
+    pub fn runs_out(&self) -> Option<u64> {
+        self.out.filter(|&s| s > 0)
+    }
 }
 
 /// The furthest a window's reset can be: a week and an hour. A reset further away, or one
