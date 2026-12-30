@@ -22,7 +22,7 @@ pub struct Fill {
     named: Vec<bool>,
     /// The text the history has from these answers: using the same ones again adds no second entry.
     pub kept: Option<String>,
-    /// The pane that the answers are for, once Esc left them. Before that they are for the panel's.
+    /// The pane that the answers are for, once Esc or a closed panel left them. Before that they are for the panel's.
     pub of: Option<Of>,
 }
 
