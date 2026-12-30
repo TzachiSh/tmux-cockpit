@@ -3955,7 +3955,7 @@ is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
 PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
-until_cap "$PN" "$PNB" '*One paid call*' >/dev/null
+until_cap "$PN" "$PNB" '*1 paid call*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l ' as typed here'
 until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
