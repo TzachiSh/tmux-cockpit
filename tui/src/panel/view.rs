@@ -588,7 +588,11 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
     let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
     for (i, (name, note)) in all.iter().enumerate() {
         let on = i == sel;
-        let (mark, st) = th.row(on);
+        let (mark, st) = if on {
+            (th.g.active, Style::new().fg(th.accent).add_modifier(Modifier::BOLD))
+        } else {
+            (" ", Style::new().fg(th.value))
+        };
         let fill = on && button;
         let (mark, st) = if fill { (th.lit_mark(), th.lit()) } else { (mark, st) };
         let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };

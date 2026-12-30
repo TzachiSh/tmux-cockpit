@@ -3641,10 +3641,10 @@ impl App {
                 "What you asked",
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
-            Do::Ask => (
-                "Ask about this screen",
-                "What is happening here, and what to do next. Your words stay in the box.".into(),
-            ),
+            Do::Ask => {
+                now = "what is happening here, and what to do next".into();
+                ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())
+            }
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -5743,10 +5743,13 @@ impl App {
 
 /// What the row of the saved prompts says it has.
 fn counted((templates, earlier): &Counts) -> String {
+    let one = |n: &Result<usize, String>, what: &str| match n {
+        Ok(n) => saved::count(*n, what),
+        Err(_) => format!("{what}s that cannot be read"),
+    };
     match (templates, earlier) {
         (Ok(0), Ok(0)) => "none yet".into(),
-        (Ok(t), Ok(e)) => (t + e).to_string(),
-        _ => "some cannot be read".into(),
+        (t, e) => format!("{}, {}", one(t, "template"), one(e, "earlier prompt")),
     }
 }
 

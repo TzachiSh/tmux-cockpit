@@ -199,12 +199,9 @@ pub struct Row {
     whole: Option<Shape>,
 }
 
-/// Under this a list has what each row is set to at its right end.
-const NARROW: usize = 48;
-
-/// The rows of a list of `n` buttons, with an empty one over it.
+/// The rows of a list of `n` buttons: an empty one and its heading are over it.
 fn list_rows(n: usize) -> usize {
-    if n > 0 { n + 1 } else { 0 }
+    if n > 0 { n + 2 } else { 0 }
 }
 
 fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
@@ -343,19 +340,22 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
     rows.extend(said);
     if list {
         rows.resize(end + 1, Line::default());
+        rows.push(Line::styled("Or start from", Style::new().fg(th.label)));
         let name = names[own..].iter().map(|n| n.width()).max().unwrap_or(0);
         for (i, b) in all.iter().enumerate().skip(own) {
-            let (mark, st) = th.row(i == lit);
+            let (mark, st, note) = if i == lit {
+                (th.lit_mark(), th.lit(), th.lit())
+            } else {
+                (" ", Style::new().fg(th.value), Style::new().fg(th.meta))
+            };
             let head = format!("{mark} {:<name$}   ", names[i]);
             let left = w.saturating_sub(head.width());
-            let now = th.g.trunc(&b.now, left);
-            // on a phone it ends where the row does
-            let now = if w < NARROW { format!("{now:>left$}") } else { now };
+            // of a note with no room only its count is left
+            let count = |s: &str| s.split(' ').next().filter(|n| n.parse::<usize>().is_ok()).unwrap_or("").to_string();
+            let now = if b.now.width() > left { count(&b.now) } else { b.now.clone() };
+            let now = th.g.trunc(&format!("{now:<left$}"), left);
             at.push((Rect::new(0, rows.len() as u16, w as u16, 1), i));
-            rows.push(Line::from(vec![
-                Span::styled(head, st),
-                Span::styled(now, Style::new().fg(th.meta)),
-            ]));
+            rows.push(Line::from(vec![Span::styled(head, st), Span::styled(now, note)]));
         }
     }
     (rows, at)

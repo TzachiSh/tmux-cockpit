@@ -189,15 +189,6 @@ impl Theme {
         Self::from_roles([Color::Reset; 12])
     }
 
-    /// The mark and the name of a row in a list: blue and bold on the lit one.
-    pub fn row(&self, on: bool) -> (&'static str, Style) {
-        if on {
-            (self.g.active, Style::new().fg(self.accent).add_modifier(Modifier::BOLD))
-        } else {
-            (" ", Style::new().fg(self.value))
-        }
-    }
-
     /// The lit button, filled with the accent colour. With no colour it is reversed.
     pub fn lit(&self) -> Style {
         let st = match self.accent {
