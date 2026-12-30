@@ -731,6 +731,18 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
+/// `text` in lines of whole sentences, as many in one as `w` has room for.
+fn sentences(text: &str, w: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in text.split_inclusive(". ").map(str::trim_end) {
+        match out.last_mut().filter(|l| l.width() + 1 + s.width() <= w) {
+            Some(l) => *l += &format!(" {s}"),
+            None => out.push(s.into()),
+        }
+    }
+    out
+}
+
 /// The question's lines in `body`, no wider than text that reads well, each with its part: 0 the question, 1 what a
 /// yes to it loses, 2 what `say` has after its first new line.
 fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> {
@@ -743,6 +755,8 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
             // what one agent does stands after its mark, and is cut to one row
             if part == 0 && marks(g).iter().any(|m| l.split(' ').next() == Some(m)) {
                 out.push((part, g.trunc(l, w)));
+            } else if part == 1 {
+                out.extend(sentences(l, w).iter().flat_map(|l| wrap(l, w)).map(|l| (part, l)));
             } else {
                 out.extend(wrap(l, w).into_iter().map(|l| (part, l)));
             }

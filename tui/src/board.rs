@@ -3988,7 +3988,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
     Ok((read.pane, resumed.changes))
 }
 
-/// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
+/// #2671: `R`'s question, in the owner's words: the restart and that any unsent text is lost, then,
 /// for a claude [`Pane::busy`] doubts, that a background command may still run ([`BG_LOST`],
 /// `m`'s words), and what the resume starts it without that changes its session, `changes`,
 /// joined as `resume restart`'s refusal joins them. A yes covers what it names that
@@ -3997,7 +3997,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
 /// text typed after the question leaves the pane), and `background` for the doubt.
 pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
-    let mut lost = "Unsent text is lost.".to_string();
+    let mut lost = crate::kill::UNSENT.to_string();
     if doubt {
         lost.push_str(&format!(" {BG_LOST}"));
     }

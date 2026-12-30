@@ -11,7 +11,8 @@ use crate::theme::Theme;
 const CANNOT_TELL: &str = "It may hold other agents, cockpit cannot tell.";
 /// Before a question that is not the one the yes was to.
 pub const CHANGED: &str = "This changed meanwhile: ";
-const UNSENT: &str = "Unsent text is lost.";
+/// Whether there is any is not checked.
+pub const UNSENT: &str = "Any unsent text is lost.";
 const STOPS: &str = "What runs in it stops.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -136,7 +137,7 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
         // [x] on the panel ends that pane alone (#3062)
         ("own", _) => ("Close ", "the panel".to_string()),
         (_, Some(p)) => ("Kill ", p.called()),
-        ("1", _) => ("Close window ", win.into()),
+        ("1", _) => ("Kill window ", win.into()),
         _ => ("Kill pane ", index.into()),
     };
     let mut a = Ask {

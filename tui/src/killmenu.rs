@@ -1,4 +1,4 @@
-//! #2978: `cockpit-tui kill-menu`, the question and the kill of the menu's Kill pane, Close window
+//! #2978: `cockpit-tui kill-menu`, the question and the kill of the menu's Kill pane, Kill window
 //! and Kill session rows. The question names every agent the kill ends, in the board's words for a
 //! pane and the sessions popup's for a session. [`choose`] asks it in a popup, with a row for each
 //! answer (#3238). Where the client has no room for that, tmux's own confirm asks on its status line,

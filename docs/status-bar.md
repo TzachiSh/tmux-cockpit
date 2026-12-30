@@ -51,7 +51,7 @@ happening.
   name when it has one.
 - **`▣ panel` says that the pane's panel is open,** with what its call does
   ([the panel](panel.md)).
-- **Kill pane and Close window are menu rows,** each with a confirm that names every
+- **Kill pane and Kill window are menu rows,** each with a confirm that names every
   agent it ends ([The menu](pickers-and-menus.md#prefix--a-the-menu)).
 
 The layout is the same on every device. A touch client

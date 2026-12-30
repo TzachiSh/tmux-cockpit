@@ -409,11 +409,11 @@ does what the row says. The menu of `prefix + a` has its first row lit instead, 
 arrows, and takes no mouse: tmux gives a menu one or the other. The move menu does as the menu
 it was opened from. Every row has its letter on screen: the board `w` and `t`, the panel `f`,
 browse folder `o` (the pane's folder in the editor), switch branch `b`, new window `c`, split
-right `\` and down `-`, move window `M`, rename window `,`, name this pane `n`, kill pane (close
+right `\` and down `-`, move window `M`, rename window `,`, name this pane `n`, kill pane (kill
 window on a single pane) `x`, full screen `e`, pane info `i`, the skills and MCP servers its
 session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload `R`, kill session
 `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r` does at a terminal
-(see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window and kill session ask
+(see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, kill window and kill session ask
 first.
 
 The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
@@ -432,7 +432,7 @@ says `checking what runs in the pane ...` first. At the `y` cockpit reads again,
 as `This changed meanwhile: ...`, when the kill would end something else by then. So over a loop in a shell,
 whose program changes all the time, it can ask more than once. The kill goes to the pane or the
 session the menu was opened on. The status line says as much of it as has room, `3 agents close.` or
-`Unsent text is lost.` at the least, and cuts a long name first. Where cockpit cannot read what runs there, or its binary is missing or older
+`Any unsent text is lost.` at the least, and cuts a long name first. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `It may hold other agents, cockpit cannot tell.`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
