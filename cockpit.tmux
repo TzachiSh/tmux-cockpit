@@ -536,17 +536,22 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # #21 looks the same here, but its own release still comes, at the same column, and MouseUp1Status takes it.
 # Any other tab click begins with a press, and MouseDown1Status below then ends what an earlier drag left.
 # In copy mode the release would be keys, so the panel gets none there, and the window stays all the same.
+# A release does what its press should have done only where a drag has just ended ($lost), so after a press that
+# tmux took for a drag's end. A press may change what is under the mouse, and its release is then for none of it (#3359).
+place='#{mouse_x}/#{mouse_y}/#{pane_id}'
+mark="set-option -gF @cockpit_drag_end '$place'"
+lost="#{==:$place,#{@cockpit_drag_end}}"
 drag_on="if-shell -F -t '{active}' '#{!:#{pane_in_mode}}' { send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d }"
 drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
 drag_to='#{&&:#{@cockpit_for},#{mouse_sgr_flag}}'
 drag_in="if-shell -F -t '{active}' '$drag_to' \"$drag_on\""
 tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '$drag_to' {
-    $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
+    $drag_on ; $mark } 'switch-client -t ='"
 # A press on a link of the Claude toolbar may come here too, as below, and its release then opens the link.
 to_link='#{m/r:^cockpit:(used|accounts)$,#{mouse_hyperlink}}'
-tmux bind-key -n MouseDragEnd1Pane if-shell -F "$to_link" 'set-option -g @cockpit_link_press late' '\;' "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
-drag_out+=("$drag_in")
+tmux bind-key -n MouseDragEnd1Pane if-shell -F "$to_link" 'set-option -g @cockpit_link_press late' '\;' "${drag_out[@]}" "$mark ; if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
+drag_out+=("$mark ; $drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
   tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
 done
@@ -567,8 +572,9 @@ opens="set-option -g @cockpit_link_press taken ; select-pane -t= ; switch-client
     if-shell -F '#{==:#{mouse_hyperlink},cockpit:used}' 'send-keys -K u' 'send-keys -K y'"
 tmux set-option -gu @cockpit_link_press
 tmux bind-key -n MouseUp1Pane if-shell -F "#{==:$pressed,taken}" '' \
-    "select-pane -t= ; send-keys -M ; if-shell -F '#{==:$pressed,late}' { $opens }"
-tmux bind-key -n MouseUp1Border select-pane -t=
+    "if-shell -F '$lost' { set-option -gu @cockpit_drag_end ; select-pane -t= } ; send-keys -M ;
+    if-shell -F '#{==:$pressed,late}' { $opens }"
+tmux bind-key -n MouseUp1Border if-shell -F "$lost" 'set-option -gu @cockpit_drag_end ; select-pane -t='
 if err='' && read_keys clicks root; then
     links=off
     for k in MouseDown1Pane SecondClick1Pane DoubleClick1Pane TripleClick1Pane; do
@@ -1240,14 +1246,16 @@ for h in pane-exited after-kill-pane window-unlinked; do
     tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump_exit}'"
 done
 
-# Taps act on release: a menu opened on the press is closed by its own release.
-# The border's corner, path and branch are control ranges 0-3 (4-6 stay yours);
-# stock binds 7 ([f]) and 8 ([z]). The window line's ‹ › are user ranges.
+# Taps act on release: a menu opened on the press is closed by its own release, and a window that [z] or [u]
+# changed on the press left the release to another pane, or to the panel's [x] (#3359).
+# The border's corner, path and branch are control ranges 0-3 (4-6 stay yours), and 8 is [z];
+# stock binds 7 ([f]). The window line's ‹ › are user ranges.
 # 9 is [x] (#3011). Stock asks in a menu that names nothing of what the kill ends, so kill-menu takes
 # it, for the pane under the mouse, whichever is active. run-shell's -t = gives that pane's id, and an
 # id that tmux cut to "" is a bad argument to kill-menu, which then kills nothing.
 tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2 \; \
-    unbind-key -q -n MouseDown1Control9
+    unbind-key -q -n MouseDown1Control8 \; unbind-key -q -n MouseDown1Control9
+tmux bind-key -n MouseUp1Control8 resize-pane -Z
 if [ -n "$kill_ok" ]; then
     tmux bind-key -n MouseUp1Control9 run-shell -b -t = \
         "#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'"
@@ -1269,7 +1277,7 @@ tmux bind-key -n MouseUp1Control2 switch-client -T cockpit '\;' send-keys -K o
 tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
     "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window {
-        if-shell -F '#{==:#{mouse_x},#{@cockpit_drag_end}}' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
+        if-shell -F '$lost' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
 
 # Click a line of output to pick a path off it. The line travels in a pane option
 # (-F), since pane output is full of quotes that would tear a shell string apart.

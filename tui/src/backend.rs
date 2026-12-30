@@ -279,8 +279,8 @@ pub fn read() -> io::Result<Event> {
 }
 
 /// Waits until no button is down. A popup or a pane that ends between a press and its release leaves the release to
-/// the pane under it, and tmux makes that one the active pane (`MouseUp1Pane` in cockpit.tmux): what is typed next
-/// would go there.
+/// what is under it: a program that never had the press, or a button on a border, such as `[x]`, which acts at the
+/// release (`MouseUp1Control9` in cockpit.tmux).
 fn wait_up() {
     let end = Instant::now() + UP;
     while DOWN.load(Ordering::SeqCst) && Instant::now() < end {
