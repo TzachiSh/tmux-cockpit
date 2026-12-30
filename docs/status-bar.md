@@ -116,6 +116,16 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
 | `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
+| `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
+| `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
+| `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
+| `@thm_code_number` | `#f5a97f` | `#fe640b` | a number |
+| `@thm_code_comment` | `#6e738d` | `#6c6f85` | a comment |
+
+The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
+takes its colours from the same sets, but may give a word another one of them. Some stand out less from
+the background than cockpit's other text does. A comment on a light terminal is darker here than in the
+review, where it is too weak to read well. A comment in the lines you mark is in `@thm_fg`.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.

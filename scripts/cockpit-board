@@ -657,6 +657,12 @@ while :; do
             ;;
     esac
     [ -s "$failed_f" ] || back || { let_go; exit 0; }
+    # #3281: R for a session may have restarted others than the agent it was pressed on, a busy one. The
+    # board that ended wrote the agent it was on to its state file.
+    if [ "$verb" = restart ] && state_home; then
+        on=$(sed -n 's/^sel //p' "$REPLY/tmux-cockpit/board.state" 2>/dev/null)
+        ! is_pane "$on" || target=$on
+    fi
     args=(--select "$target")
     if [ -s "$failed_f" ]; then args+=(--failed "$failed_f")
     elif [ -s "$said_f" ]; then args+=(--said "$said_f"); fi
