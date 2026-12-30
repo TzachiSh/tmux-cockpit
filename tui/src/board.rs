@@ -6146,7 +6146,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 dirty = true;
                 note = note.filter(|n| n.ttl.is_some());
-                let lit = if list {
+                let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
+                    popup.tap(&th, i, screen(here))
+                } else if list {
                     nav.tap(i, &panes, room)
                 } else {
                     std::mem::replace(&mut sel, i) == i

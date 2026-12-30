@@ -962,6 +962,10 @@ well formed, an action tag included, stays in the text.
 | `esc` `q` | back to the answers, or to the board |
 | `?` | the keys |
 
+A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
+click on a question's name shows that question. No click answers anything. The rest is as in the list
+("Clicks and taps" under [Keys](#keys)).
+
 When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
 closed), the window closes with the note `the question is no longer open`; when it finds
 another one in its place, with `a newer ask replaced it`. A board too
