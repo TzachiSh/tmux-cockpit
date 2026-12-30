@@ -234,9 +234,9 @@ pub fn claude_main(args: &[String]) -> i32 {
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
     crate::out::line(if now.is_some() && was == named {
-        "its claude started a new session since the panel opened, as /clear does"
+        "its claude started a new session since this was written, as /clear does"
     } else {
-        "it no longer runs the claude its hooks named when the panel opened"
+        "it no longer runs the claude its hooks named when this was written"
     });
     1
 }
