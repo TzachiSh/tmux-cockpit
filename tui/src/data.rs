@@ -799,8 +799,9 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
 }
 
 /// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
-/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each argument through here. A `;` alone does
-/// end a command, so a value that can be just `;` goes through [`crate::branch::semi_esc`], whose `\;` stays.
+/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each
+/// argument through here. A `;` alone does end a command, so a value that can be just `;` goes through
+/// [`crate::branch::semi_esc`], whose `\;` stays.
 fn whole(a: &str) -> String {
     match a.strip_suffix(';') {
         Some(s) if !s.is_empty() && !s.ends_with('\\') => format!("{s}\\;"),
