@@ -1593,7 +1593,7 @@ or `ask <a> <b>` (#365), goes to stdout.
 | `PgUp` `PgDn` `space` | a page |
 | `g` `G` `Home` `End` | the top, the end |
 | the wheel | three rows |
-| `/` | find: every key but `^C` is text until `↵` keeps the matches or `esc` drops them and goes back |
+| `/` | find: every key but `^C` is text until `Enter` keeps the matches or `esc` drops them and goes back |
 | `n` `N` | the next and the previous match, round the end |
 | `v` | select lines from the top row's line. The move keys, `g` `G` and `n` `N` then move its end, and `v` again ends it |
 | a tap, a second tap | the first drops a selection's anchor, the second ends it there. A drag selects, a shift-click extends |

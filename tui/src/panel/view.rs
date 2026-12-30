@@ -754,7 +754,6 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         b.pin = b.head.len();
     }
     let run = app.run.as_ref();
-    let back = app.leave_to().to_string();
     let help = ("?", "keys");
     let does = app.enter_does();
     match &app.view {
@@ -806,7 +805,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
+            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "back")]);
         }
         View::Busy => {
             let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
@@ -905,8 +904,13 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             b.count = true;
-            let esc = if app.asked_before() { "the question before" } else { &back };
-            b.footer = pills(&[(&digits(rows.len()), "answer"), (g.key_updown, "move"), help, ("esc", esc)]);
+            b.footer = pills(&[
+                ("Enter", "answer"),
+                (&digits(rows.len()), "answer"),
+                (g.key_updown, "move"),
+                help,
+                ("esc", "back"),
+            ]);
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
@@ -1285,7 +1289,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
-                ("esc", "saved prompts"),
+                ("esc", "back"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1303,7 +1307,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             let n = digits(QUICK.len() + 1);
-            b.footer = pills(&[(&n, "pick"), ("Enter", "ask"), help, ("esc", "back")]);
+            b.footer = pills(&[("Enter", "ask"), (&n, "pick"), help, ("esc", "back")]);
         }
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
@@ -1514,12 +1518,12 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     let left = format!("back to the {}", app.leave_to());
     let row = [
-        s(&format!("Tab {}", g.key_right), "the next button"),
-        s(&format!("Shift+Tab {}", g.key_left), "the button before"),
+        s(&format!("{} {}", g.key_tab, g.key_right), "the next button"),
+        s(&format!("{} {}", g.key_backtab, g.key_left), "the button before"),
         s("Enter", "do what the lit button says, not in the first 0.75 seconds"),
     ];
     let ud = format!("{} j k", g.key_updown);
-    let (ret, bksp) = (g.key_enter, g.key_bksp);
+    let (ret, bksp) = ("Enter", g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
     let move_ = s(&ud, "move");
     let quit = s("^C", "close the panel");
@@ -2548,7 +2552,7 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
         s(ret, "press the lit button: it writes the text"),
-        s("^J", "new line, as Alt+Enter does"),
+        s("^J", "new line, as alt-Enter does"),
         s(g.key_tab, "the next button, then the rows under them"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
         s("a drag", "marks: a key deletes that or writes over it"),

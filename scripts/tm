@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tm — tmux session launcher.
 #   tm <name>        attach to <name>, creating it if missing
-#   tm               pick a session; a name nothing matches + ↵ creates it
+#   tm               pick a session; a name nothing matches + Enter creates it
 #   tm --needs       pick among the sessions waiting on you or in error
 #   tm -k [name...]  kill sessions (no name = pick one: ^X, then y)
 #   tm -l            list sessions
-#   tm -r            pick a layout save to restore: ↵ restores it, s saves now
+#   tm -r            pick a layout save to restore: Enter restores it, s saves now
 #   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
 #   tm -r --dry-run <save>  what a restore would do, changing nothing
 #   tm --save        save the layout now
@@ -111,19 +111,19 @@ usage() {
   cat >&2 <<'USAGE'
 tm — tmux session launcher.
   tm <name>        attach to <name>, creating it if missing
-  tm               pick a session; a name nothing matches + ↵ creates it
+  tm               pick a session; a name nothing matches + Enter creates it
   tm --needs       pick among the sessions waiting on you or in error
   tm -k [name...]  kill sessions (no name = pick one: ^X, then y)
   tm -l            list sessions
-  tm -r            pick a layout save to restore: ↵ restores it, s saves now
+  tm -r            pick a layout save to restore: Enter restores it, s saves now
   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
   tm -r --dry-run <save>  what a restore would do, changing nothing
   tm --save        save the layout now
   tm --saves       the saves, newest first
   tm -h            this help
 With no tmux session running, tm offers the newest save, past exit saves that lost panes:
-↵ or y restores it.
-In the picker: ↵ opens · alt-↵ creates the typed name even when rows match ·
+Enter or y restores it.
+In the picker: Enter opens · alt-Enter creates the typed name even when rows match ·
 ^X kills, after a question · F2 renames · 1-9 open that session while the filter is empty · F1 keys · esc close
 USAGE
 }
@@ -240,7 +240,7 @@ resurrect_warn() {
 }
 
 # The saves picker (#1691 task 5): `cockpit-tui layouts`, told what of tmux-resurrect's the server
-# has, so it can warn. ↵ on a save writes `restore <save>`, which goes through restore(), as
+# has, so it can warn. Enter on a save writes `restore <save>`, which goes through restore(), as
 # `tm -r <save>` does, so a board older than TUI_MIN is refused first, as there. With no server
 # there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
@@ -279,7 +279,7 @@ layouts() {
 }
 
 # The accounts picker, prefix y's popup: `cockpit-tui accounts pick`, a row per account with what is
-# left of its allowance. ↵ or a row's digit writes `start <name>` and a writes `add`, and tm runs
+# left of its allowance. Enter or a row's digit writes `start <name>` and a writes `add`, and tm runs
 # that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
 # terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
 # for esc. The picker logs why a folder's login is unknown to the log lib/xdg.sh's tui_log
@@ -325,7 +325,7 @@ accounts() {
 }
 
 # With no session running, the save `layout pinned` names, offered by name to a person at a
-# terminal (#1691 task 4): ↵ or y restores it, and any other answer goes on to the name prompt.
+# terminal (#1691 task 4): Enter or y restores it, and any other answer goes on to the name prompt.
 # With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
 # and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
 # one (#1691 task 6). A refused

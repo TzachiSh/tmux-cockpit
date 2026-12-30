@@ -31,7 +31,7 @@ its own is offered.
 
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
-`↵` opens the highlighted row, `esc` closes it, and typing filters. When the line
+`Enter` opens the highlighted row, `esc` closes it, and typing filters. When the line
 yields nothing, the status line says so and no popup appears. When no popup opens,
 as for a `@cockpit_popup_width` that is no size, the status line of the client that
 clicked says why (#2629). So does the viewer popup a lone markdown file
@@ -59,16 +59,16 @@ terminal accepts clipboard writes. The key line names the key.
 
 **The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
 the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
-popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
+popup on the pane's current folder (#363). Type to filter; `Enter` on a folder goes
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
 `.ignore` and git's global excludes hide (shown entries are drawn dim, but for the lit one; `.git` is
-never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
+never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `Enter` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
 the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses
 is said on that client's status line, as the picker's is.
 
-`↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
+`Enter` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
 browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
 routing below. When no client is attached to the pane's session, `tmux-open-path` opens
 the editor instead, decided before it opens the popup, since the popup's status is then
@@ -115,7 +115,7 @@ picker's own popup when it was chosen there (tmux has one popup per client).
 `e` closes the viewer and opens the file in the editor, at the source line of
 the top row it showed. A clicked `README.md:40` opens the viewer at line 40.
 `set -g @cockpit_md_view off` sends markdown to the editor directly, as before, and
-the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
+the file browser's `Enter` stops viewing too: every file goes to the editor. On a touch client the
 viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
 (see the editor list below), instead of VS Code on the PC.
 The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
@@ -295,7 +295,7 @@ command. Ctrl and Alt chords are not letters.
 | `⌫` `^U` | delete a letter / clear the search |
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
-| `↵` | print the selected row's key, exit 0 |
+| `Enter` | print the selected row's key, exit 0 |
 | click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
 | `F1` | the keys, and any key but a scroll key closes it |
@@ -345,10 +345,10 @@ too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#
 
 ### Click the branch to switch branch
 
-Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
+Type to filter. `Enter` switches; `alt-Enter` creates a branch named by what you typed;
 a remote-only branch becomes a local tracking branch. The list is most recent
-first and marks the branch you are on with `●`. A branch held by a linked
-worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` opens that worktree
+first and writes `(here)` beside the branch you are on. A branch held by a linked
+worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `Enter` opens that worktree
 instead. It selects the pane already working there (the tree its board row
 shows is inside it), an agent's pane before a shell, and opens a new window in
 the tree when no pane is there. An agent pane with no session id counts by its
@@ -364,7 +364,7 @@ list, and the whole message takes the preview's place until the next key. With
 The click target is the branch on the active pane's top border (a control
 range, `control|3`, acting on release). When the border has no room for it, the
 menu's Switch branch row stands in. The **path** beside it (`control|2`), the cockpit table's
-`o` and the menu's Browse folder row open the pane's folder in the file browser (`↵` views a file, `alt-e` edits it, see
+`o` and the menu's Browse folder row open the pane's folder in the file browser (`Enter` views a file, `alt-e` edits it, see
 [the path picker](#the-path-picker)).
 
 With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
@@ -405,7 +405,7 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 One menu for the cockpit and the window: `prefix + a` opens it centred, and tapping `≡` at the
 top left of the border opens it where you tapped. A tap or a click on a row of the tapped menu
-does what the row says. The menu of `prefix + a` has its first row lit instead, for `↵` and the
+does what the row says. The menu of `prefix + a` has its first row lit instead, for `Enter` and the
 arrows, and takes no mouse: tmux gives a menu one or the other. The move menu does as the menu
 it was opened from. Every row has its letter on screen: the board `w` and `t`, the panel `f`,
 browse folder `o` (the pane's folder in the editor), switch branch `b`, new window `c`, split
@@ -422,7 +422,7 @@ tmux's own `menu-selected-style` is not changed, and your other menus keep their
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
 running in the background: `Kill pane 1 · claude, and codex, stopped behind it?`, or
 `Kill session api? 3 agents (1 waiting), 1 stopped`. A popup asks it, with a row for each answer:
-`No, go back`, which is lit, and `Kill pane 1`. `y` kills, as `↓` and `↵` do. `n`, `esc` and `↵` on
+`No, go back`, which is lit, and `Kill pane 1`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on
 the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for
 the popup gets the question on its status line, with `(y/n)`. A window that another session has too
 stays open there with its agents, and the question says so:

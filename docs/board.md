@@ -6,9 +6,9 @@ the tiles, the info screen and the board as the review queue.
 `prefix + w` opens every agent pane in one list: who needs you first, then who runs, then who is
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` opens the agent you are on and closes the board. The popup's border
+`Enter` opens the agent you are on and closes the board. The popup's border
 names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
-state word and last line; `↵` keeps the filter and `esc` clears it.
+state word and last line; `Enter` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
 
@@ -133,7 +133,7 @@ review, and how many are idle or ended, when there are any.
 The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
 row each, and hides them again. They get their digits when they show, after the ones above, so no other row
 changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to need you or to work comes in above the line. Find
-shows a match under the line whether they are hidden or not. It gets a digit when `↵` keeps the filter, as a digit in
+shows a match under the line whether they are hidden or not. It gets a digit when `Enter` keeps the filter, as a digit in
 the field is text, and `esc` on it shows the done agents. A hidden agent's open subagent tree goes with it, and
 is open again when it shows.
 
@@ -184,14 +184,14 @@ of the agents that match:
 
 The selection stays on its agent while it matches. When the filter drops it,
 it moves to the first match. `esc` clears the filter and closes the field, and
-the selection stays on the agent find took it to. `↵` keeps the filter: the
+the selection stays on the agent find took it to. `Enter` keeps the filter: the
 field closes, the list stays narrowed and the first row names it,
 `Find: test`. `/` edits a kept filter,
 and `esc` on the list clears it before it would close the board. The kept
 filter is written to `board.state`, so the next board opens narrowed.
 
 With no match the field stays, and the list says so and what find reads. The count is `0 of 13`,
-and `↵` still keeps the filter as typed:
+and `Enter` still keeps the filter as typed:
 
 ```
 │  Find: terrafrom▏                                                                                │
@@ -315,7 +315,7 @@ in board order. An agent that gets none keeps its badge.
 
 No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`,
 `n` `p`, `g` `G`, the page keys and find's moves land on agents
-only, so `↵` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
+only, so `Enter` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
 top of the list is never a tree line: the viewport moves up to the agent, or
 down past its tree when the selection would leave the screen.
 
@@ -497,7 +497,7 @@ Inside the board, the list (the default layout):
 | `g` `G` | first / last row |
 | `u` | the next `▲` agent, wrapping |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
-| `↵` | open the selected pane, close the board |
+| `Enter` | open the selected pane, close the board |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles |
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
@@ -518,7 +518,7 @@ In the find field every printable key is text, `q`, `?` and the act and
 | `⇥` `⇧⇥` | next / previous agent |
 | `⌫` | delete the last character |
 | `^U` | clear the text. The field stays |
-| `↵` | keep the filter and close the field |
+| `Enter` | keep the filter and close the field |
 | `esc` | clear the filter and close the field |
 | `F1` | the keys |
 | `^L` | sort again, off a new read |
@@ -535,7 +535,7 @@ In the tiles (`v`):
 | `g` `G` | first / last tile |
 | `u` | the next needs-input tile, mirroring `prefix u` |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful, only when rows are hidden |
-| `↵` | open the selected pane, close the board |
+| `Enter` | open the selected pane, close the board |
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
@@ -840,7 +840,7 @@ u         next blocked
 n p       next / previous session
 
 act on the selected agent
-↵         open this pane, close the board
+Enter     open this pane, close the board
 a         answer / ask this agent
 r         review its diff
 f         panel for this pane
@@ -880,7 +880,7 @@ lane's `ux.md` §2.
 
 `a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread shows that
 question in place of the board (#1506). It is to read: the answer is given in the pane, which
-`↵` opens. The board's transcript fold reads the question each tick, so the window reads no
+`Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
 transcript and starts no process.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
@@ -906,7 +906,7 @@ tag included, and a qty that does not compare, stay in the text.
 
 | key | does |
 |-----|------|
-| `↵` | open the pane and close the board, as `↵` on its row does |
+| `Enter` | open the pane and close the board, as `Enter` on its row does |
 | `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
 | `←` `→` `⇥` `⇧⇥` | the previous / next question |
 | `i` | the risks of the answers, and back |

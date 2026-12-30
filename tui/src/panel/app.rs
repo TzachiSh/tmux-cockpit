@@ -5435,7 +5435,7 @@ impl App {
         self.busy(from);
     }
 
-    /// Where [`App::leave`] goes, named for the footer and the `?` overlay.
+    /// Where [`App::leave`] goes, named for the `?` overlay.
     pub fn leave_to(&self) -> &'static str {
         match &self.before {
             Some(b) if matches!(b.view, View::Input { .. }) => return "change",
