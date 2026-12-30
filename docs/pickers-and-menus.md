@@ -278,8 +278,8 @@ acts on the key. Row, header and preview text have control characters stripped
 before they are drawn, and drawn in `value`. Under 28x12 the
 screen is the card "Make the window larger or rotate".
 
-The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`, but only where no
-popup border names the list. The row lit and how many there are stand at the right end of the key line, as
+The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`. In one of cockpit's
+popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
 `3 of 12`. A name too long for its row is cut in the middle.
 
 The filter is a case-insensitive substring over the display text, never the key.

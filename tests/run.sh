@@ -377,7 +377,7 @@ unset suite_v
 # tests' own guard, set by .cargo/config.toml for cargo: dropped here for the suite alone.
 unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_EFFORT
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
-unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
+unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_POPUP_CLIENT COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
 unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -5643,7 +5643,7 @@ PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --
     </dev/null >/dev/null 2>&1
 ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
 is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
-   " review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   " Review · requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run

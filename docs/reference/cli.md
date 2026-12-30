@@ -238,9 +238,9 @@ The script passes it when the viewer it opened closes with nothing printed, and
 runs that viewer with `COCKPIT_VIEW_BACK=1`, which makes its `esc` hint and help
 say `back` instead of `close`.
 
-A program that `popup_open` starts in a popup gets `COCKPIT_NAMED=1`: the border names its view, so `view` and
-the lists draw no first row with the name, and `info` names only its pane there (#3238). The viewer in the files
-popup or the path picker and the saves picker in the board's popup get `0`, as that border names another view.
+A program that `popup_open` starts in a popup gets the client's name as `COCKPIT_POPUP_CLIENT`. Each screen then
+writes the name of its open view into the popup's border, as `Settings`, `Keys` or `Info · for claude`, and draws no
+first row with it (#3238). The board's first row has only the counts there.
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the

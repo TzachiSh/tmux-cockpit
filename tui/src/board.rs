@@ -205,7 +205,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         let rows = c.rows(area, &v.th.g);
         let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c.yes, rows), String::new());
         let yes = chrome::Answer {
-            text: &format!("{}{} {}", c.yes[..1].to_uppercase(), &c.yes[1..], c.target),
+            text: &format!("{} {}", c.verb(), c.target),
             ..Default::default()
         };
         let body = chrome::areas(area, true).body;
@@ -239,6 +239,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
+    // the first row is the board's own, and says the counts in a popup too
+    let kill = v.confirm.map(Confirm::verb);
+    chrome::name_border(&v.th.g, area, kill.as_deref().unwrap_or("Board"), "");
     let shell = Shell {
         title: Some(("", "")),
         hints: if note.is_some() { vec![] } else { hints },
@@ -297,7 +300,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
     let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
     let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let name = if chrome::named() { "" } else { "Board  " };
+    let name = if chrome::popup().is_some() { "" } else { "Board  " };
     let sep = ", ";
     let w = usize::from(area.width).saturating_sub(name.width());
     // (drop rank, text, colour): the lowest rank goes first
@@ -855,7 +858,7 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
     if let Some(card) = chrome::small(f, area, th, LEAST) {
         return card;
     }
-    let name = if chrome::named() { "" } else { "Board" };
+    let name = if chrome::popup().is_some() { "" } else { "Board" };
     let shell = Shell {
         title: Some((name, "")),
         hints: vec![],
@@ -4348,6 +4351,11 @@ const CHANGED: &str = "This changed meanwhile: ";
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
+    /// What the yes does, as the first word of its row.
+    fn verb(&self) -> String {
+        format!("{}{}", self.yes[..1].to_uppercase(), &self.yes[1..])
+    }
+
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
     /// is [`expected`]'s value.
     pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {

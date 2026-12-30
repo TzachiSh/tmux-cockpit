@@ -306,10 +306,11 @@ esc_close() {                 # [text]
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
-# COCKPIT_NAMED=1 tells the program in it that the border names its view, so it draws no title of its own (#3238).
+# COCKPIT_POPUP_CLIENT tells the program in it whose popup it is: cockpit-tui names each view in the border
+# (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). popup_name does it for a script.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e COCKPIT_NAMED=1)
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e "COCKPIT_POPUP_CLIENT=$1")
   local said
   shift 5
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
@@ -318,6 +319,14 @@ popup_open() {  # <client> <target> <width> <height> <title> [display-popup opti
   [ -z "$said" ] && return 0
   REPLY="tmux opened no popup: $said"
   return 1
+}
+
+# Names the view in the border of the popup around this script, for a program that can't, as revdiff. With
+# -w 0 tmux changes the open popup and never opens one, as name_border says.
+popup_name() {                # <title>
+  [ -z "${COCKPIT_POPUP_CLIENT:-}" ] ||
+    tmux display-popup -c "$COCKPIT_POPUP_CLIENT" -w 0 -T "$(fesc " $1 ")" >/dev/null 2>&1
+  return 0
 }
 
 # The panel's floating pane (#3062), centred: its size and its place in the window, for the open

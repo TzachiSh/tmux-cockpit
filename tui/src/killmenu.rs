@@ -66,6 +66,7 @@ fn room(say: &str, (w, h): (u16, u16)) -> Option<(u16, u16)> {
 fn asked(a: &Ask, say: &str, id: &str, client: &str, size: (u16, u16)) -> Result<bool, String> {
     let bin = std::env::current_exe().map_err(|e| e.to_string())?;
     let env = [
+        format!("COCKPIT_POPUP_CLIENT={client}"),
         format!("ASK_BIN={}", bin.display()),
         format!("ASK_TITLE={}", a.verb),
         format!("ASK_SAY={say}"),

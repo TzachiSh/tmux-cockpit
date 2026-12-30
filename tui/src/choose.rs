@@ -19,7 +19,7 @@ pub const LEAST: (u16, u16) = pick::LEAST;
 
 /// Whether `area` shows the whole question and its `n` rows.
 pub fn fits(g: &Glyphs, question: &str, n: usize, area: Rect) -> bool {
-    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, n, chrome::areas(area, true).body)
+    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, n, chrome::room(area).body)
 }
 
 struct Row {
@@ -157,7 +157,7 @@ impl Screen {
                 note: &r.note,
             })
             .collect();
-        let body = chrome::areas(area, true).body;
+        let body = chrome::room(area).body;
         let ask = chrome::Choice {
             say: &self.question,
             rows: &rows,
