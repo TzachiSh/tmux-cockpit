@@ -143,10 +143,8 @@ file and the answer to a private temp file for the paste.
   box, also when Claude has written from them, and the text, the answer or the question on screen [come back](#what-a-closed-panel-keeps)
   at the next `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` still acts as on
-  the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template, it does nothing and the
-  card says `only ^C closes here`.
-- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
+  the screen underneath and `^C` quits. Other keys are dropped.
+- Some buttons ask first, such as "Save" on a template with a secret in it, and `Enter` again goes
   on. It must be the very next thing you do: any other key, which then does nothing else, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
@@ -414,7 +412,9 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
 - `Enter` on a picked change, or a second click, opens it. A place has a name, a question and
   "Starts with", its first answer. For new wording you type the words, and with none your old
-  ones go. "Keep" puts it in the text. `Esc` and "Take back" ask before they drop what you typed.
+  ones go. "Keep" puts it in the text. `Esc` leaves the change as it was, and "Take back" takes
+  it out of the text. What you typed stays with it either way: its row says `not finished`, and `^Z` or "Correct it"
+  opens it again. A save, and the changes of "Try again", send such words to a tmux buffer.
 - A change that does not fit your text is left out, and the screen says which and why. So is a
   place that goes on past the end of a sentence or a line, as a rule could go with it.
 - "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
@@ -1210,8 +1210,7 @@ card like any other start, and `esc` closes it from the box. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` does what
 it does on the view under the card (Compose closes and keeps its draft).
-No question can be read there, so none is asked or answered: on an Answer and a
-changed template the card says `only ^C closes here`. A question that was open ends
+No question can be read there, so none is asked or answered. A question that was open ends
 when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
@@ -1495,7 +1494,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 13 of the panel's state file: a `cockpit-panel-state 13` line,
+It is version 14 of the panel's state file: a `cockpit-panel-state 14` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and

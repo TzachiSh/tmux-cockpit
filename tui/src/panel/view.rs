@@ -666,6 +666,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
+            let now = if e.typed.is_some() { format!("{now}, not finished") } else { now };
             let mut rows = lead(many(&format!("\"{old}\" {now}"), w, "  ", st), &format!("{mark} "));
             rows.extend(many(&e.why, w, "     ", meta));
             rows
@@ -677,6 +678,11 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 (false, _) if plan.clash(i).is_some() => ("taken back:", flat(&e.old)),
                 (false, true) => ("taken back, stays:", flat(&e.first)),
                 (false, false) => ("taken back, stays:", flat(&e.old)),
+            };
+            let was = if e.typed.is_some() {
+                format!("not finished, {was}")
+            } else {
+                was.into()
             };
             let named = name(e);
             let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
@@ -1479,9 +1485,8 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
-    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
+fn small(f: &mut Frame, area: Rect, th: &Theme) {
+    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
@@ -1606,6 +1611,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[2].clone(),
             s(&ud, "pick a change"),
             s("space", "take the change back, or put it in again"),
+            s("^Z", "open the change with the words you left in it"),
             scroll,
             help,
             s(
@@ -1636,7 +1642,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                     if app.view == View::Fill {
                         "back to the saved prompts, your answers are kept"
                     } else {
-                        "back to the changes"
+                        "back to the changes, what you typed is kept"
                     },
                 ),
                 s("^C", "close the panel; what you typed is kept"),
@@ -1871,7 +1877,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
-        small(f, area, app, th);
+        small(f, area, th);
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
         app.last.at.set(Rect::ZERO);
