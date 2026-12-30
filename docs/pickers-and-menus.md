@@ -253,6 +253,8 @@ printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
     "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --fact api --header 'switch to' --preview notes.txt
 ```
 
+`--fact` shows only in the border of a cockpit popup, dim after the title. In a plain window it is left out.
+
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
 display, and a line with no key is skipped. The chosen key is the only thing on
 stdout. The screen is drawn on `/dev/tty` and keys are read from it, since stdin

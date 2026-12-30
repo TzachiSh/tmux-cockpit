@@ -292,7 +292,7 @@ pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
     let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
     let mut t = format!(" #{{@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
-        t += &format!("{FACT_GAP}#[fg=themelightgrey]{}", fact.replace('#', "##"));
+        t += &format!("{FACT_GAP}#{{@cockpit_popup_fact}}{}", fact.replace('#', "##"));
     }
     t + " "
 }
