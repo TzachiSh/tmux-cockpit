@@ -233,7 +233,7 @@ pub static ALL: [Setting; 78] = [
     colour("@thm_surface", "Raised", "The current tab, and tmux's messages and prompts. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
     colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
-    colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
+    colour("@thm_accent", "Accent", "The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
     colour("@thm_error", "Warning", "A limit or a context that runs low, and a line that warns. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),

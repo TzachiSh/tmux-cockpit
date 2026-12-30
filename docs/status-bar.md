@@ -108,7 +108,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, and tmux's messages and prompts. The windows take this colour too, until you give them one of their own |
 | `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5` |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
-| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
+| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
 | `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and a line that warns |
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |

@@ -135,12 +135,11 @@ while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
 home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g')
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
-# Whether the tmux option $1 is as tmux ships it: its value is $2, or this tmux has no such option. What the user
-# has set stays, so cockpit gives its own look only then.
+# Whether the tmux option $1 is as tmux ships it: its value is $2. What the user has set stays, so cockpit gives its
+# own look only then. An empty value is the user's too, and a read that fails says nothing, so both leave it alone.
 is_stock() {
     local v
-    v=$(tmux show-option -gqv "$1")
-    [ -z "$v" ] || [ "$v" = "$2" ]
+    v=$(tmux show-option -gv "$1" 2>/dev/null) && [ "$v" = "$2" ]
 }
 # --- status line and borders -----------------------------------------------------
 # What this part sets, with the bar on, it can take back (#3114). For each tmux option that the load
