@@ -360,7 +360,7 @@ impl Shell<'_> {
                 ..rest
             };
         }
-        f.render_widget(Line::styled(count, dim).right_aligned(), at.keys);
+        f.render_widget(Line::styled(count, dim).right_aligned(), rest);
         drawn
     }
 }
