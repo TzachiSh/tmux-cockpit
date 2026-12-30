@@ -274,8 +274,13 @@ pub struct Shell<'a> {
 
 /// The parts of `area`, with a first row when `titled`.
 pub fn areas(area: Rect, titled: bool) -> Areas {
+    areas_with(area, titled, area.height >= ROOMY.1)
+}
+
+/// [`areas`] of a screen that says itself whether it has room for the empty rows.
+pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
     let side = if area.width < ROOMY.0 { 1 } else { 2 };
-    let gap = u16::from(area.height >= ROOMY.1);
+    let gap = u16::from(roomy);
     let inner = Rect {
         x: area.x + side.min(area.width),
         width: area.width.saturating_sub(2 * side),
@@ -290,6 +295,11 @@ pub fn areas(area: Rect, titled: bool) -> Areas {
     ])
     .areas(inner);
     Areas { first, body, keys }
+}
+
+/// The rows of a frame with `body` rows in it and no empty ones.
+pub fn rows_for(body: usize, titled: bool) -> usize {
+    body + 1 + usize::from(titled)
 }
 
 impl Areas {
@@ -313,7 +323,11 @@ impl Shell<'_> {
 
     /// Clears `area`, and draws the first row and the key line.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
-        let at = areas(area, self.title.is_some());
+        self.draw_at(f, area, &areas(area, self.title.is_some()), th)
+    }
+
+    /// [`Shell::draw`] with the parts of `area` as `at` has them.
+    pub fn draw_at(&self, f: &mut Frame, area: Rect, at: &Areas, th: &Theme) -> Drawn {
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
         if let Some((name, fact)) = self.title {
