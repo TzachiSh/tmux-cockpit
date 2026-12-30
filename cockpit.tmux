@@ -634,19 +634,27 @@ tmux set-hook -g 'session-created[13]' \
 tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
 
 # prefix 0, a session's number, a window's number. The session's switches at once, and the window's may be left out.
-# Each wait is a key table that ends by itself, so a digit typed later is text again. The end is for the client whose
-# last key is still the one that began the wait. Any other key goes to the pane, and one of the root table, such as an
-# Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which loses the mouse and the start mark of a
-# paste, so only the keys that are bound there when cockpit loads get it.
-go_end() {                    # <seconds>
-    printf '%s' "run-shell -b -d $1 -C \"if-shell -F '##{&&:##{==:##{client_activity},#{client_activity}},##{m:cockpit-go*,##{client_key_table}}}' 'switch-client -T root'\""
+# Each wait is a key table that ends by itself, so a digit typed later is text again. Any other key goes to the pane,
+# and one of the root table, such as an Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which
+# loses the mouse and the start mark of a paste, so only the keys that are bound there when cockpit loads get it.
+# go_wait goes into a binding. Each wait takes the next number and leaves it for its client, and its end asks for that
+# number alone. The client's activity won't do: a focus event moves it and leaves the table as it is.
+go_wait() {                   # <seconds>
+    cat <<EOF
+set-option -gF @cockpit_wait_n '#{e|+:#{@cockpit_wait_n},1}'
+    set-option -gF '@cockpit_wait_#{client_pid}' '#{@cockpit_wait_n}'
+    run-shell -b -d $1 -C "if-shell -F '##{==:##{@cockpit_wait_#{client_pid}},#{@cockpit_wait_n}}' {
+        set-option -gu @cockpit_wait_#{client_pid}
+        if-shell -F '##{m:cockpit-go*,##{client_key_table}}' 'switch-client -T root'
+    }"
+EOF
 }
 if [ -n "$gk" ]; then
     skey go "$gk" <<EOF || gk=""
 bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
     switch-client -T cockpit-go
     display-message -C -d 5000 "#[fill=themeblack]$list"
-    $(go_end 5)
+    $(go_wait 5)
 }
 EOF
 fi
@@ -657,11 +665,11 @@ no_num='display-message "cockpit: no session has that number"'
 bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
     run-shell -C "switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'"
     switch-client -T cockpit-go-window
-    $(go_end 2)
+    $(go_wait 2)
 } {
     switch-client -T cockpit-go-none
     $no_num
-    $(go_end 2)
+    $(go_wait 2)
 }
 bind-key -T cockpit-go-window $d if-shell -F '#{W:#{?#{==:#{window_index},$d},1,}}' {
     select-window -t :=$d

@@ -275,7 +275,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | a window shows its agent's name | `a window has its agent's name, one named by hand keeps its own, and so does the user's own format` | tests/run.sh |
 | the Claude toolbar | `the_toolbar_keeps_the_context_at_any_width` | tui/src/hook/statusline.rs (inline) |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
-| go by number | `prefix 0, a session's number, a window's number go there, no digit reaches a pane, and a number stays its session's` | tests/run.sh, the same block |
+| go by number | `prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's` | tests/run.sh, the same block |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
