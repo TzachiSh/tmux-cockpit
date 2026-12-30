@@ -1,4 +1,4 @@
-//! The board: a list of agents, who needs you first (the default), or one
+//! The board: a list of agents, who waits for you first (the default), or one
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
@@ -8,7 +8,8 @@ use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::words;
 use crate::data::{
-    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, Yes, fmt_age, fmt_dur, hash_rows, list_fleet, log,
+    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, WAITS_FOR_YOU, Yes, fmt_age, fmt_dur, hash_rows,
+    list_fleet, log,
 };
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -142,7 +143,7 @@ fn part_of(p: &Pane) -> Part {
     }
 }
 
-/// #3281: the agents as the board opens on them: who needs you, those that wait before those that failed,
+/// #3281: the agents as the board opens on them: who waits for you, then who failed,
 /// then who runs, then the rest, each part by session and window. The first nine get a digit, and those
 /// under the done line only once they show ([`number_done`]).
 pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
@@ -413,7 +414,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
         parts.push((1, format!("{n} agent{}", plural(n)), th.meta));
     }
     if needs > 0 {
-        parts.push((4, format!("{needs} needs you"), th.needs));
+        parts.push((4, format!("{needs} {WAITS_FOR_YOU}"), th.needs));
     }
     if errors > 0 {
         parts.push((3, format!("{errors} error{}", plural(errors)), th.needs));
@@ -1062,7 +1063,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
     out.push((String::new(), String::new()));
     out.push(head(if list { "on a row" } else { "on a tile" }));
     let mut legend = vec![
-        (g.needs, "needs you"),
+        (g.needs, WAITS_FOR_YOU),
         (g.error, "error"),
         (g.running, "running"),
         (g.done, "done"),
@@ -1837,7 +1838,7 @@ pub const BELOW: usize = usize::MAX;
 /// agent's is `ended` (#301), which `find_match` reads instead.
 pub fn state_word(s: State) -> &'static str {
     match s {
-        State::NeedsInput => "needs",
+        State::NeedsInput => WAITS_FOR_YOU,
         State::Error => "error",
         State::Running => "running",
         State::Done => "done",
@@ -3033,7 +3034,7 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
 fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &Theme) -> Line<'static> {
     let head = |t: &str| Line::styled(format!(" {t}"), Style::new().fg(th.value).add_modifier(Modifier::BOLD));
     match part {
-        Part::Needs => return head("Needs you"),
+        Part::Needs => return head("Waiting for you"),
         Part::Running => return head("Running"),
         Part::Done => {}
     }
@@ -3062,19 +3063,24 @@ fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
     if done > 0 {
         spans.extend([Span::styled(g.done, Style::new().fg(th.done)), dim(format!(" {done} done"))]);
     }
+    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     if review > 0 {
         let (mark, c) = th.review_mark("pending");
-        spans.extend([
+        let say = [
             dim(" (".into()),
             Span::styled(mark, Style::new().fg(c)),
             dim(format!(" {review} to review)")),
-        ]);
+        ];
+        // whole or not at all
+        if used(&spans) + used(&say) <= w {
+            spans.extend(say);
+        }
     }
     let rest = [(idle, "idle"), (ended, ENDED)].into_iter().filter(|(n, _)| *n > 0);
     let rest: Vec<String> = rest.map(|(n, word)| format!("{n} {word}")).collect();
     let sep = format!(" {} ", g.dot);
     let rest = format!("{}{}", if done > 0 && !rest.is_empty() { &sep } else { "" }, rest.join(&sep));
-    let left = w.saturating_sub(spans.iter().map(Span::width).sum());
+    let left = w.saturating_sub(used(&spans));
     // a cut that leaves no number says nothing
     if rest.width() <= left || left > sep.width() + g.ellipsis.width() {
         spans.push(dim(g.trunc(&rest, left)));
@@ -3093,7 +3099,7 @@ fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: 
     let rest = if rest.is_empty() { its.as_slice() } else { rest };
     let mut spans = vec![Span::styled(format!(" {arrow} "), Style::new().fg(th.meta))];
     if !wait.is_empty() {
-        spans.push(Span::styled(format!("{} waiting for you", wait.len()), Style::new().fg(th.needs)));
+        spans.push(Span::styled(format!("{} {WAITS_FOR_YOU}", wait.len()), Style::new().fg(th.needs)));
     }
     let sep = |spans: &mut Vec<Span>| {
         if spans.len() > 1 {
@@ -3287,7 +3293,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>, drawn: &mut 
         (State::Unknown, _) | (_, None) => String::new(),
         (_, Some(s)) => fmt_age(s),
     };
-    let word = if needs(p) { "needs you" } else { pane_word(p) };
+    let word = pane_word(p);
     let (gl, gl_c) = glyph(th, p);
     let (rv, rv_c) = th.review_mark(&p.review);
     let word = format!(" {} {word}", g.dot);
@@ -3299,7 +3305,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>, drawn: &mut 
         true => format!(" {} {}", g.dot, g.trunc_middle(&wher, left)),
         false => String::new(),
     };
-    let name = g.trunc(&name, room - wher.width());
+    let name = g.trunc(&name, room.saturating_sub(wher.width()));
     let name_c = if dimmed(p) { th.meta } else { th.value };
     let title = Line::from(vec![
         Span::styled(gl, Style::new().fg(gl_c)),

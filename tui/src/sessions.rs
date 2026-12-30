@@ -10,7 +10,7 @@
 use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
-use crate::data::{State, fmt_dur, plural};
+use crate::data::{State, WAITS_FOR_YOU, fmt_dur, plural};
 use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -422,7 +422,7 @@ impl View {
         }
     }
 
-    /// The agents that need you, failed or run. None beside a note.
+    /// The agents that wait for you, failed or run. None beside a note.
     fn counts(&self) -> Vec<(State, usize)> {
         let many = |s| self.sess.iter().filter(|x| x.state() == Some(s)).count();
         let all = [State::NeedsInput, State::Error, State::Running].map(|s| (s, many(s)));
@@ -437,8 +437,8 @@ impl View {
         let n = plural(self.sess.len(), "session");
         let dot = self.g.dot;
         let says = match (self.needs, self.only) {
-            (true, true) => "needs you".to_string(),
-            (true, false) => format!("nothing needs you {dot} {n}"),
+            (true, true) => WAITS_FOR_YOU.to_string(),
+            (true, false) => format!("nothing is {WAITS_FOR_YOU} {dot} {n}"),
             _ => n,
         };
         if self.counts().is_empty() { says } else { format!("{says} {dot}") }
@@ -488,14 +488,7 @@ impl View {
             let (glyph, word) = if w.agents == 0 {
                 (" ", "no agent".to_string())
             } else {
-                let word = match w.state {
-                    State::NeedsInput => "needs you",
-                    State::Error => "error",
-                    State::Running => "running",
-                    State::Done => "done",
-                    State::Unknown => "idle",
-                };
-                (th.glyph(w.state).0, word.to_string())
+                (th.glyph(w.state).0, board::state_word(w.state).to_string())
             };
             let current = if w.active { " (current)" } else { "" };
             out.push(format!(" {} {glyph} {}{current} {word}", w.idx, pick::clean(&w.name)));

@@ -1159,7 +1159,7 @@ fi
 # cockpit loads on it all the same, and says so once in a server's life. It is not a load hint:
 # one load shows one of those, and the reload key shows it again each time. It waits 15 s, so
 # "config reloaded" is read first, and stays 10 s or until a key, with -C, so the panes go on
-# drawing. It covers the status line, so it is not shown while a window needs you, nor after an
+# drawing. It covers the status line, so it is not shown while a window waits for you, nor after an
 # attach that puts up a line which stays until a key: the load hint's one-shot, or tm's attach line.
 # Whoever puts up such a line sets @cockpit_line_up, and the hook takes it back. Each time the hook
 # stays, and the next session change or reload tries again. A cut test (docs/troubleshooting.md)

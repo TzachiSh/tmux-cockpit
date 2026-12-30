@@ -3,7 +3,7 @@
 This page is how to use the board, `prefix + w`: open it, read a row, open an agent,
 the tiles, the info screen and the board as the review queue.
 
-`prefix + w` opens every agent pane in one list: who needs you first, then who runs, then who is
+`prefix + w` opens every agent pane in one list: who waits for you first, then who runs, then who is
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `Enter` opens the agent you are on and closes the board. The popup's border
@@ -57,8 +57,8 @@ wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-s
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  13 agents, 2 needs you, 1 error                                                                 │
-│ Needs you                                                                                        │
+│  13 agents, 2 waiting for you, 1 error                                                           │
+│ Waiting for you                                                                                  │
 │▎1 ▲ server · api       Ask      Do you want to run npm test?                                ◆ 4m │
 │ 2 ▲ docs · web         Ask      plan ready: approve?                                         38s │
 │ 3 ✕ terraform · infra  Failed   terraform plan: state lock held                               6m │
@@ -78,7 +78,7 @@ wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-s
 
 The board is drawn in the frame that all of cockpit's screens share: one border, a first row, the
 rows, and the key line. In its popup the border says `board`, and in a window of its own the first row
-starts with `Board`. The first row is the agent count, how many need you and
+starts with `Board`. The first row is the agent count, how many are waiting for you and
 how many are in error, and `stale` while reads fail. When it does not fit,
 whole parts drop, never a cut word: the agent count first, then a kept filter,
 then the error and needs counts, and `stale` last.
@@ -89,7 +89,7 @@ poll, in red, as the agent states and jobs may be old
 #1738):
 
 ```
- 3 agents, 1 needs you, ✕ agent view cannot poll: no claude on PATH
+ 3 agents, 1 waiting for you, ✕ agent view cannot poll: no claude on PATH
 ```
 
 Its message is cut to fit beside `stale`, and the part drops before
@@ -154,21 +154,21 @@ In the list the name's column is as wide as the widest name and session, up to t
 where a done agent has one line in a narrow list. The session is cut first, to 6 cells, then it goes, and the name is
 cut last.
 
-**Order.** The list has three parts: `Needs you`, `Running`, and the ones under the done line. `Needs you` has
+**Order.** The list has three parts: `Waiting for you`, `Running`, and the ones under the done line. `Waiting for you` has
 the agents that wait for you, then the ones that failed. Each part is sorted by session name, then by
 window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
 The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
 row each, and hides them again. They get their digits when they show, after the ones above, so no other row
-changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to need you or to work comes in above the line. Find
+changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to wait for you or to work comes in above the line. Find
 shows a match under the line whether they are hidden or not. It gets a digit when `Enter` keeps the filter, as a digit in
 the field is text, and `esc` on it shows the done agents. A hidden agent's open subagent tree goes with it, and
 is open again when it shows.
 
 The order is set when the board opens (`board::sorted`). While it is open no row changes its place
 (`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
-above the done line, and so does one under that line that starts to need you or to work again. The counts
+above the done line, and so does one under that line that starts to wait for you or to work again. The counts
 in the first row are always true, and the done line counts only what stands under it. The next time the
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
 digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
@@ -194,7 +194,7 @@ as fit under the done line, and the selected agent too where there is room for b
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, its project, folder and worktree, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `error`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
@@ -204,11 +204,11 @@ of the agents that match:
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  13 agents, 2 needs you, 1 error                                                                 │
+│  13 agents, 2 waiting for you, 1 error                                                           │
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│ Needs you                                                                                        │
+│ Waiting for you                                                                                  │
 │ 1 ▲ server · api       Ask      Do you want to run npm test?                                ◆ 4m │
 │                                                                                                  │
 │ Running                                                                                          │
@@ -275,7 +275,7 @@ no age.
 
 The board draws its rows before it reads any subagent file (#2876). A thread
 of its own reads them after the first rows are drawn, one session at a time:
-the selected agent's first, then those that need you, then the rest, again
+the selected agent's first, then those waiting for you, then the rest, again
 after every fetch. Until an agent's read lands, its badge is `✦…` in the meta
 role, its tree has no line, a filter keeps it shown, and a done agent whose
 hook counted subagents at its last Stop is drawn running. A read that takes
@@ -311,7 +311,7 @@ a list too long to leave a row spare. There `s` opens
 nothing and says `no room for its subagent tree` for 2 seconds:
 
 ```
-│ Needs you                                                                                        │
+│ Waiting for you                                                                                  │
 │▎1 ▲ server · api       Ask      Do you want to run npm test?                                  4m │
 │                                                                                                  │
 │ Running                                                                                          │
@@ -371,8 +371,8 @@ which leaves the live side 116. At 100 columns:
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  6 agents, 2 needs you, 1 error                                                                  │
-│ Needs you                              │ ▲◆ server · api:0 · needs you                        4m │
+│  6 agents, 2 waiting for you, 1 error                                                            │
+│ Waiting for you                        │ ▲◆ server · api:0 · waiting for you                  4m │
 │▎1 ▲ server · api               ◆ 4m    │ Live                                               Hide │
 │     Ask  Do you want to run npm test?  │ ─────────────────────────────────────────────────────── │
 │ 2 ▲ docs · web                  38s    │ ⏺ I added the token-bucket limiter and wired it into    │
@@ -396,7 +396,7 @@ which leaves the live side 116. At 100 columns:
 ```
 
 One line parts it from the list. Its first row is the list row's glyph and review mark, the agent's name,
-`session:window` and the state, `needs you` on a `▲` and `ended` on an ended agent. The right end holds the age, which
+`session:window` and the state, `waiting for you` on a `▲` and `ended` on an ended agent. The right end holds the age, which
 an idle agent does not have. The second row is `Live` with `Hide`, and a click anywhere on it hides the side. A rule
 follows. The path, what was asked and what the agent said stand in [the info screen](#the-info-screen), `i`.
 
@@ -458,7 +458,7 @@ Not built here: the panel docked in the live side at 164 columns and over
 area, not the terminal's.
 
 ```
- 5 agents, 1 needs you
+ 5 agents, 1 waiting for you
 
 ┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
 │Ask  to run: sudo openvpn --config                   4m12s│┃Run  shellcheck cockpit.tmux tests/run.sh             32s┃
@@ -500,7 +500,7 @@ its top-right end. The `◆` after its state glyph is a pending review. The righ
 rail is exactly 5 columns of elapsed duration. A 6-column duration would be
 clipped by the rail and lose its leading digit.
 
-The tiles have the list's order and its digits, so who needs you is on page 1 when the board opens, and no tile
+The tiles have the list's order and its digits, so who waits for you is on page 1 when the board opens, and no tile
 moves while it is open.
 
 The grid is `clamp(width / 48, 1, 3)` columns, then `min(cols, n)`. Height picks
@@ -886,7 +886,7 @@ v         tiles / list
 q esc     close the board
 
 on a row
-▲         needs you
+▲         waiting for you
 ✕         error
 ●         running
 ✓         done

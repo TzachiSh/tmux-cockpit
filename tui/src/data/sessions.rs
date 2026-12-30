@@ -50,7 +50,7 @@ pub struct Win {
     pub running: usize,
     /// The worst agent state in the window; `Unknown` with `agents > 0` is idle.
     pub state: State,
-    /// The worst pane's message, when it needs you or failed.
+    /// The worst pane's message, when it waits for you or failed.
     pub ask: String,
     /// The oldest `@panestate_since` of its waiting agent panes (#225).
     pub since: Option<u64>,
@@ -275,7 +275,7 @@ pub fn fetch() -> Result<Vec<Sess>, String> {
         .map_err(super::listing_why)
 }
 
-/// Needs-you first (waiting, the longest wait first and the unstamped after
+/// Waiting for you first (the longest wait first and the unstamped after
 /// them, then failed), then the most recently used; the session this popup was
 /// opened from goes last.
 pub fn order(v: &mut [Sess], current: Option<&str>, now: u64) {

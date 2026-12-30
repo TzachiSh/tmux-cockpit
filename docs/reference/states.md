@@ -818,7 +818,7 @@ of the goal hook's block (2.1.246: the Stop handler returns on a hook's
 can concede:
 
 ```
-review-gate --concede "push denied by the permission classifier; needs you"
+review-gate --concede "push denied by the permission classifier; it is your turn"
 ```
 
 ends its next turn with that line as the stop reason, whatever the count, while the concession is
@@ -858,7 +858,7 @@ What the poller is, and why a background job needs one, is in
 [how-it-works.md](../how-it-works.md#background-jobs-and-the-poller).
 
 A worker's hook exits 0. A job's
-`state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
+`state` maps `blocked` to `needs-input` (the ask is `<name> is waiting for you`), `failed` to
 `error`, `working` to `running`, `done` to `done`. Anything else is idle.
 
 **The worker's wake (#2255).** A job's start, each of its prompts and each turn's end run the
