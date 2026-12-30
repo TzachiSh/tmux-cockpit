@@ -475,9 +475,12 @@ impl Pick {
     }
 
     /// Rows that have just become others take no tap, as the hints: the second half of a double tap is not meant
-    /// for them.
-    pub fn takes_tap(&self) -> bool {
-        self.changed.is_none_or(|at| at.elapsed() >= Duration::from_millis(TAP_GUARD_MS))
+    /// for them. One that comes too soon starts the wait again, as [`Wait::press`](crate::buttons::Wait::press) has it.
+    pub fn takes_tap(&mut self) -> bool {
+        let now = Instant::now();
+        let soon = self.changed.is_some_and(|at| now - at < Duration::from_millis(TAP_GUARD_MS));
+        self.changed = soon.then_some(now);
+        !soon
     }
 
     /// A tap on row `i` of those shown lights it, and one on the lit row chooses it: true. So a stray tap never

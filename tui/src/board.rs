@@ -5732,7 +5732,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Some(Input::Key(k)) => k,
             Some(Input::Row(i)) => {
                 // a question that is not drawn yet has the keys already
-                if !wait.takes_tap() || confirm.is_some() {
+                if !wait.press(ms(), false) || confirm.is_some() {
                     continue;
                 }
                 dirty = true;
