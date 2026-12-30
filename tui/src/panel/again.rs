@@ -1,6 +1,6 @@
 //! "Press it again to go on" (#2962): the one question the panel has open, what it asks about and
-//! which key is its yes. `App::handle` gives it to the next key before anything else, so any key
-//! but the yes, a paste, or a tap on a row ends it.
+//! that Enter is its yes. `App::handle` gives it to the next key before anything else, so any key
+//! but Enter, a paste, or a tap on a row ends it.
 use super::app::View;
 use crossterm::event::{KeyCode, KeyEvent};
 use std::mem::Discriminant;
@@ -8,25 +8,12 @@ use std::mem::Discriminant;
 /// What a yes does, with what it does it to as it was when asked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
-    /// Esc leaves what was typed or changed for a template (#2922).
-    Leave,
-    /// The button takes back a change with something typed in it (#3164).
-    TakeBack,
     /// Save, on a template with no places (#3109).
     Static,
     /// Save, on a template with a secret in it.
     Secret,
     /// "Replace the old one", on a template whose file held this. The screen it is on is the question.
     Replace(String),
-}
-
-impl About {
-    fn yes(&self, k: KeyEvent) -> bool {
-        match self {
-            About::Leave => k.code == KeyCode::Esc,
-            About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +36,7 @@ impl Again {
 
     /// What it is about when `k` is its yes. A no is all that any other key does.
     pub fn answer(self, k: KeyEvent) -> Option<About> {
-        self.about.yes(k).then_some(self.about)
+        (k.code == KeyCode::Enter).then_some(self.about)
     }
 }
 
@@ -63,7 +50,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent};
     use std::path::Path;
 
-    const NAMES: [&str; 3] = ["leave", "static", "secret"];
+    const NAMES: [&str; 2] = ["static", "secret"];
 
     /// The panel where `name` is asked by the key that comes back, with its files in `d`.
     fn before(name: &str, d: &Path) -> (App, KeyEvent) {
@@ -90,13 +77,6 @@ mod tests {
         };
         let place = r#"{"name":"v","question":"Which?","default":"v3","folder":false}"#;
         let k = match name {
-            "leave" => {
-                edit(&mut a, "", place);
-                assert!(a.reuse.as_mut().unwrap().open(0));
-                a.view = View::Change;
-                a.key(KeyEvent::from(KeyCode::Char('x')));
-                KeyEvent::from(KeyCode::Esc)
-            }
             "static" => {
                 edit(&mut a, "new", "");
                 a.view = View::Name;
@@ -113,7 +93,7 @@ mod tests {
 
     fn went_on(a: &App) -> bool {
         // a paste goes into the name, so the file saved may have another one
-        a.reuse.as_ref().is_none_or(|r| a.view != View::Name && r.one.is_none())
+        a.reuse.is_none()
     }
 
     /// Each question of the panel goes on only when its own key comes right after it. The help, a
