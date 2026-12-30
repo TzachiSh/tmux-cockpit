@@ -416,7 +416,7 @@ impl Seen {
         let [long, short, none] = BAR.map(|n| self.fitted(n, w, look));
         let limits = |p: &[Part]| p.iter().filter(|p| p.rank < u8::MAX).count();
         let says = |p: &[Part]| (p.len(), p.last().map_or(0, Part::width));
-        let parts = if width(&long) <= w && says(&long) >= says(&short) {
+        let parts = if width(&long) <= w && says(&long) >= says(&short) && limits(&long) >= limits(&none) {
             long
         } else if width(&short) <= w && limits(&short) >= limits(&none) {
             short
@@ -592,6 +592,8 @@ mod tests {
             "context 1% used · ⚠ 5h 100% · 7d 18%\n"
         );
         assert_eq!(line("Fable 5.2", &used(99, 0), "44", None), "⚠ context 99% used · 5h 0% · 7d 18%\n");
+        // a limit that is used up stays beside a full context
+        assert_eq!(line("Fable 5.2", &used(99, 100), "42", None), "⚠ context 99% used · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
         // a worker's marker takes two columns of the room

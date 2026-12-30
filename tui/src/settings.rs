@@ -930,7 +930,8 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
+            let of = if s.unit == USED { ", the share that is left" } else { "" };
+            add(fails, s.option, wrong, format!("use {}{of}", s.allowed), Fix::default_of(s));
         }
     }
     // each is a value that tmux takes, and a user can want it. With @cockpit_statusbar off cockpit has no bar, no

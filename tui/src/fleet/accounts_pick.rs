@@ -78,8 +78,8 @@ const GAP: &str = "  ";
 /// The cells before a window, in which the mark of a low one stands, and those before what comes next for one.
 const MARK_W: usize = 3;
 
-/// The cells of the longest text of what comes next, "runs out in 59m".
-const NEXT_W: usize = 15;
+/// The cells of the longest text of what comes next, "runs out in 2h10m".
+const NEXT_W: usize = 17;
 
 /// What a row has room for: the email's cells, none when the email is in the title, and the cells of each bar,
 /// none for no bar.
@@ -419,8 +419,13 @@ fn row_width(area: Rect, p: &Pick) -> usize {
     p.frame(area).cols()
 }
 
-fn hints() -> Vec<(String, String)> {
-    chrome::pairs(&[("Enter", "start"), ("1-9", "start"), ("a", "add"), ("?", "keys"), ("esc", "close")])
+/// The key line in `w` columns. Where it is short, the digits go first: the rows have their numbers.
+fn hints(w: usize) -> Vec<(String, String)> {
+    let mut all = vec![("Enter", "start"), ("1-9", "start"), ("a", "add"), ("?", "keys"), ("esc", "close")];
+    if !chrome::hints_fit(&all, w) {
+        all.remove(1);
+    }
+    chrome::pairs(&all)
 }
 
 /// The help under `?`.
@@ -449,7 +454,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        hints: Some(hints()),
+        hints: Some(hints(w)),
         help: Some(help(&v.g)),
         row: Some(&row),
         empty: None,
