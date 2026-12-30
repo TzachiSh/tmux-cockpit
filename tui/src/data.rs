@@ -5219,10 +5219,10 @@ fn cap(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// #284: the right pane's screen, `n` rows of the selected agent's visible
+/// #284: the live side's screen, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails.
-pub fn screen(id: &str, n: usize) -> Option<String> {
+pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     if n == 0 {
         return Some(String::new());
     }
@@ -5243,7 +5243,7 @@ pub fn screen(id: &str, n: usize) -> Option<String> {
     ])?;
     let out = strip_osc(&out);
     let (body, cursor) = split_cursor(&out)?;
-    let v = view(body, cursor, n);
+    let v = view(body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
@@ -5264,21 +5264,18 @@ pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>)> {
     }
 }
 
-/// The `rows` rows of a visible `screen` the pane shows. Its used part runs to
-/// the cursor's row or the last row with text, whichever is lower; rows past it
+/// The lines of a visible `screen` that fill `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
+/// part runs to the cursor's row or the last row with text, whichever is lower; rows past it
 /// are never content. A used part that fits is all of it from row 0, as the pane
 /// looks. A taller one:
-/// - with the cursor shown (vim, less, a shell): tmux's third-down rule, clamped
-///   to the used rows. tmux's choose-tree preview (screen-write.c,
-///   `screen_write_preview`) puts the view's top at `cursor_y - rows / 3`, so the
-///   cursor sits a third down, and clamps it to the screen's height; here it is
-///   clamped to `[0, used - rows]`. tmux's horizontal pan is not taken: a long
-///   line is clipped.
+/// - with the cursor shown (vim, less, a shell): the cursor sits a third down, as in tmux's
+///   choose-tree preview (screen-write.c, `screen_write_preview`), or lower when the used part ends before
+///   the rows do.
 /// - with the cursor hidden (Claude Code, htop): the view ends at the last row
 ///   with text.
-pub fn view(screen: &str, cursor: Option<usize>, rows: usize) -> String {
+pub fn view(screen: &str, cursor: Option<usize>, rows: usize, w: usize) -> String {
     let mut lines: Vec<&str> = screen.split('\n').collect();
-    let text = lines.iter().rposition(|l| !blank_row(l));
+    let text = lines.iter().rposition(|l| !plain_row(l).trim().is_empty());
     let Some(end) = text.max(cursor) else {
         return String::new();
     };
@@ -5286,21 +5283,53 @@ pub fn view(screen: &str, cursor: Option<usize>, rows: usize) -> String {
     if lines.len() < used {
         lines.resize(used, "");
     }
-    let top = match cursor {
-        _ if used <= rows => 0,
-        Some(c) => c.saturating_sub(rows / 3).min(used - rows),
-        None => used - rows,
+    let tall: Vec<usize> = lines[..used].iter().map(|l| wrap_row(&plain_row(l), w).len()).collect();
+    // from line `at` up, the first line that still fits in `room` rows
+    let up = |at: usize, mut room: usize| {
+        let mut top = at;
+        while top > 0 && tall[top - 1] <= room {
+            top -= 1;
+            room -= tall[top];
+        }
+        top
     };
-    lines[top..top + rows.min(used)].join("\n")
+    let last = up(used, rows);
+    let top = cursor.map_or(last, |c| up(c, rows / 3).min(last));
+    let mut room = rows;
+    let fits = |t: &&usize| {
+        let left = room.checked_sub(**t);
+        room = left.unwrap_or(0);
+        left.is_some()
+    };
+    // a line taller than all the rows shows what it can
+    let n = tall[top..].iter().take_while(fits).count().max(1);
+    lines[top.min(end)..(top + n).min(used)].join("\n")
 }
 
-/// A row whose only cells are blanks, colours or not.
-fn blank_row(l: &str) -> bool {
-    let mut rest = l;
-    while let Some(k) = rest.find('\x1b') {
-        if !rest[..k].trim().is_empty() {
-            return false;
+/// `text` from the cell `col` on as the terminal lays it out: a tab pads to the next stop of 8, and a
+/// grapheme holding any other control takes no cell, as ratatui drops it.
+pub fn lay_text(text: &str, col: &mut usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut out = String::new();
+    for g in text.graphemes(true) {
+        if g == "\t" {
+            let n = 8 - *col % 8;
+            out.extend(std::iter::repeat_n(' ', n));
+            *col += n;
+        } else if !g.contains(char::is_control) {
+            out.push_str(g);
+            *col += g.width();
         }
+    }
+    out
+}
+
+/// The text of a captured row as it is drawn, without its colours.
+fn plain_row(l: &str) -> String {
+    let (mut out, mut rest) = (String::new(), l);
+    while let Some(k) = rest.find('\x1b') {
+        out.push_str(&rest[..k]);
         // a CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes
         let esc = &rest[k + 1..];
         let len = match esc.strip_prefix('[') {
@@ -5309,7 +5338,55 @@ fn blank_row(l: &str) -> bool {
         };
         rest = &esc[len.min(esc.len())..];
     }
-    rest.trim().is_empty()
+    lay_text(&(out + rest), &mut 0)
+}
+
+/// How a screen's row `text` goes over rows of `w` cells: the bytes each one shows, and the blanks before them, which put
+/// it under the text of a list's item. It breaks at a blank where it can. Blanks and frame lines at the end of a row are
+/// as wide as the pane they come from, so they never make a row of their own: where the rest fits, it is one row.
+/// A border, from a frame line to a frame line, is always one row, also with a title in it.
+pub fn wrap_row(text: &str, w: usize) -> Vec<(std::ops::Range<usize>, usize)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let cells = |t: &str| t.graphemes(true).map(|g| g.width()).sum::<usize>();
+    let frame = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+    // a table's row starts and ends in one of these, and holds text
+    let border = |c: char| frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
+    let end = text.trim_end_matches(|c: char| c == ' ' || frame(c)).len();
+    if w == 0 || text.trim().starts_with(border) && text.trim().ends_with(border) || cells(&text[..end]) <= w {
+        return vec![(0..text.len(), 0)];
+    }
+    // `  1. ` and `❯ `: leading blanks, then marks and numbers that end in a blank
+    let mut item = end - text[..end].trim_start().len();
+    while let Some((mark, _)) = text[item..end].split_once(' ')
+        && !mark.is_empty()
+        && (mark.trim_end_matches('.').chars().all(|c| c.is_ascii_digit()) || mark.chars().all(|c| !c.is_alphanumeric()))
+    {
+        item += mark.len();
+        item += text[item..end].len() - text[item..end].trim_start().len();
+    }
+    let pad = Some(cells(&text[..item])).filter(|n| *n <= w / 3).unwrap_or(0);
+    let (mut out, mut from, mut left) = (vec![], 0, 0);
+    while from < end {
+        let (mut used, mut to, mut blank) = (left, from, None);
+        for (i, g) in text[from..end].grapheme_indices(true) {
+            if used + g.width() > w && to > from {
+                break;
+            }
+            used += g.width();
+            to = from + i + g.len();
+            if g == " " && from + i > item {
+                blank = Some(to);
+            }
+        }
+        if to < end && !text[to..].starts_with(' ') {
+            to = blank.unwrap_or(to);
+        }
+        out.push((from..to, left));
+        from = end - text[to..end].trim_start_matches(' ').len();
+        left = pad;
+    }
+    out
 }
 
 /// `s` with every OSC sequence (`ESC ]` up to a BEL or `ESC \`) taken out. One

@@ -68,12 +68,16 @@ fn board_state_is_read_strictly() {
         &p,
         &board::Saved {
             sel: Some("%2".into()),
+            done: true,
+            live: true,
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&real).unwrap(), "cockpit-board-state 1\nsel %1\n");
     assert!(!std::fs::symlink_metadata(&p).unwrap().file_type().is_symlink());
+    let back = board::read_state(&p).unwrap().unwrap();
+    assert!(back.done && back.live);
 }
 
 // ------------------------------------------------------- the list (step 3)
@@ -255,6 +259,36 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     let at = nav.view(&all, 1, room.rows);
     assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
     assert_eq!(nav.sel, ps[0].id);
+    // scrolled into the done ones, a new agent above moves no row in sight, and when the selected one goes, the first in
+    // sight is selected
+    let low = board::Room { rows: 5, two: true };
+    let seen = |nav: &board::Nav, ps: &[Pane]| {
+        let rows = nav.rows(ps);
+        let at = nav.view(&rows, nav.find(&rows, ps), low.rows);
+        let id = |k: usize| {
+            if let Row::Agent(i) = rows[k] {
+                Some(ps[i].id.clone())
+            } else {
+                None
+            }
+        };
+        (at.top..at.last).map(id).collect::<Vec<_>>()
+    };
+    let mut held = nav.clone();
+    (0..60).for_each(|_| _ = held.tap(board::BELOW, &ps, low));
+    let was = seen(&held, &ps);
+    assert!(was.iter().all(Option::is_some), "{was:?}");
+    let (mut next, mut num) = (read.clone(), last);
+    next.push(pane("%21", "new:1", "later", "running"));
+    let more = board::arrange(&ps, next.clone(), &mut num);
+    held.settle(&more, low);
+    assert_eq!(seen(&held, &more), was);
+    assert_eq!(held.sel, ps[0].id);
+    next.retain(|p| p.id != ps[0].id);
+    let less = board::arrange(&more, next, &mut num);
+    held.settle(&less, low);
+    assert_eq!(seen(&held, &less), was);
+    assert_eq!(Some(&held.sel), was[0].as_ref());
     nav.act(board::Act::Down, &ps, room);
     assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
     // a tap on either line of an agent is a tap on the agent

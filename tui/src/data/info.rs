@@ -59,6 +59,8 @@ pub struct Facts {
     /// which candidate `work` is, as `cockpit-tui workdir --source` names it
     pub source: Source,
     pub root: String,
+    /// the branch `work` is on ([`branch_at`](super::fleet::branch_at)), none on a detached HEAD
+    pub branch: Option<String>,
     pub state: String,
     pub msg: String,
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
@@ -454,6 +456,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     if !no_repo {
         x.root = clean(&root);
     }
+    x.branch = super::fleet::branch_at(&x.work).map(|b| clean(&b));
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() && !no_repo {
         x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {
