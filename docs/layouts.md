@@ -94,7 +94,7 @@ then shows the report's counts line until a key, and the key to the saves picker
 restored save's preview shows that report:
 
 ```
-restored 48 of 51 panes, 0 already there or running, 3 failed · prefix a l
+restored 48 of 51 panes, 3 failed, 0 already there or running · prefix a l
 ```
 
 When the restore started panes in your home folder, the counts say how many, as in
@@ -756,7 +756,7 @@ whether a server runs, reads every live pane with the save's `list-panes -a`, an
 `resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
 conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
 what a restore does with it, but none for a pane of a window that is there,
-unless its Claude Code is missing or runs without a session id, then a line per window added elsewhere, made with fewer panes or
+unless the pane or its Claude Code is missing, or that runs without a session id, then a line per window added elsewhere, made with fewer panes or
 not made, then the counts:
 
 ```
@@ -770,7 +770,7 @@ t:4.0  restore: shell in /a
 s:4    fails: no pane to restore
 t:3    add at 4: index 3 held by "build"
 t:4    add at 5: index 4 held by "logs", a window of this save
-restore 4 of 8 panes, 3 already there or running, 1 fail
+restore 4 of 8 panes, 1 fail, 3 already there or running
 ```
 
 - **A server with no session**, as `exit-empty off` keeps once its last session closed, has no
@@ -782,6 +782,14 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
+- **A window that is there with fewer panes** has each saved pane compared with a live pane of its
+  own (#3337): a claude by its session, then the others by folder and what they run, by folder, and
+  last in their order. A saved pane that is left over is `missing: shell in /b`. A line for the
+  window says once what to do, `is open, so no pane is added: split it in the folder of a missing
+  one`, and the counts line has how many, as in
+  `restored 0 of 3 panes, 2 missing`. The exit code counts none of them as failed. When a pane
+  changed its folder since the save, the number is right, but the line can name the pane that is
+  still there.
 - **A claude whose pane holds no session id yet**, as one a restore started before its
   SessionStart hook ran, runs the conversation its argv resumes, `--resume <id>` or
   `--resume=<id>` (`layout::unmarked`, #2859). So a second restore does not resume it
@@ -957,8 +965,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
 `cockpit-tui layout restore <save>` makes that plan's windows and panes, then prints the same
 lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane restored`, and
-`restored 3 of 7 panes, 3 already there or running, 1 failed`, which ends
-`, 1 in your home folder` when one pane started in your home folder.
+`restored 3 of 7 panes, 1 failed, 3 already there or running`, which ends
+`, 1 in your home folder` when one pane started in your home folder. A count of failed panes that is
+not 0 comes first, then the missing ones, as a phone cuts the end of that line.
 
 - **Its steps, per window it adds.** `new-session -d -s <session>` for a session that is not
   live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
