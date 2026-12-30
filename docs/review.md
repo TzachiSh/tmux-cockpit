@@ -84,13 +84,13 @@ real window (`new-window -n board`) instead.
 
 The order is that question's answer: who needs you
 first (see the board's own docs). A blocked pane is listed even with a clean
-tree. There is nothing to review there, only someone to unblock. The row's
-name says the project, and its branch cell is `⑂branch`, plus ` · wt <name>` in a
-linked worktree whose folder the name does not show. That tells two worktrees of
-one repo apart. A detached HEAD reads `@<short sha>`. A narrow row cuts a
-worktree's name first, then drops it, and drops the branch last.
+tree. There is nothing to review there, only someone to unblock. The row has
+the agent's name and its session. Where agents work in one repo on different
+branches, it also says `⑂branch`, or `⑂@<short sha>` for a detached HEAD, which
+tells two worktrees of one repo apart. A done agent with uncommitted changes says
+`dirty`. `i` shows the folder.
 
-The row's leading column carries the review mark: `◆` a finished diff nobody has read
+The end of the row, before the age, has the review mark: `◆` a finished diff nobody has read
 yet (the `Stop` gate flagged it), `↵` a review already pasted into that pane
 and not yet sent. Without them the board keeps sending you back to a pane you
 have already been through.

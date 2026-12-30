@@ -2351,7 +2351,7 @@ fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec
     if spent_shown(p) {
         add(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.needs)));
     }
-    let dirty = p.state == State::Done && !p.ended && facts::dirty(&p.pm);
+    let dirty = drawn(p) == State::Done && !p.ended && facts::dirty(&p.pm);
     if apart {
         let br = facts::branch(&p.loc);
         let w = room.saturating_sub(2 + if dirty { DIRTY.width() } else { 0 }).min(16);
@@ -3538,7 +3538,6 @@ fn tile_of(ps: &[Pane], id: &str) -> usize {
     ps.iter().position(|p| p.id == id).unwrap_or(0)
 }
 
-/// The list selection as a pane id, also when a filter keeps no row. `ps` is never empty here.
 /// The agent after a kill of `ps[i]`: the next one on screen, or the one before the last. `None` when it was alone. One
 /// that is done now goes under the done line of the board that opens, so it counts only where those show.
 fn after_kill(ps: &[Pane], nav: &Nav, list: bool, i: usize) -> Option<String> {
@@ -3558,6 +3557,7 @@ fn after_kill(ps: &[Pane], nav: &Nav, list: bool, i: usize) -> Option<String> {
     Some(ps[*k].id.clone())
 }
 
+/// The list selection as a pane id, also when a filter keeps no row. `ps` is never empty here.
 fn sel_id(ps: &[Pane], nav: &Nav) -> String {
     let p = nav.pane(ps).or_else(|| ps.iter().find(|p| p.id == nav.sel));
     p.unwrap_or(&ps[0]).id.clone()
