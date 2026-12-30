@@ -707,45 +707,56 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
-/// The question's lines in `body`, no wider than text that reads well.
-fn asked(g: &Glyphs, say: &str, body: Rect) -> Vec<String> {
-    let say = if g.ascii { say.replace('·', g.dot) } else { say.to_string() };
-    wrap(&say, usize::from(body.width.min(86)))
+/// The question's lines in `body`, no wider than text that reads well, each with its part: 0 the question, 1 what a
+/// yes to it loses, 2 what `say` has after its first new line.
+fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> {
+    let (first, rest) = say.split_once('\n').unwrap_or((say, ""));
+    let mut out = Vec::new();
+    for (part, text) in [first, lost, rest].into_iter().enumerate() {
+        let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
+        for l in text.split('\n').filter(|l| !l.is_empty()) {
+            out.extend(wrap(l, usize::from(body.width.min(86))).into_iter().map(|l| (part, l)));
+        }
+    }
+    out
 }
 
 /// #2671: whether the whole question and its `n` rows show in `body`. Where they do not, [`choice`] says so in
 /// place of a cut question, and nothing may say yes.
-pub fn choice_fits(g: &Glyphs, say: &str, n: usize, body: Rect) -> bool {
-    asked(g, say, body).len() + n <= usize::from(body.height)
+pub fn choice_fits(g: &Glyphs, say: &str, lost: &str, n: usize, body: Rect) -> bool {
+    asked(g, say, lost, body).len() + n <= usize::from(body.height)
 }
 
-/// A question with a row for each answer, which show while `lit` says which is lit.
+/// A question with a row for each answer, which show while `lit` says which is lit. What `say` has after its
+/// first new line is dim.
 #[derive(Clone, Copy)]
 pub struct Choice<'a> {
     pub say: &'a str,
+    /// what a yes loses, in the warning color under the question; empty for nothing
+    pub lost: &'a str,
     pub rows: &'a [Answer<'a>],
     pub lit: Option<usize>,
 }
 
 /// Draws `c` in `body`. Each row is [`Hit::Answer`] of its place.
 pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, drawn: &mut Drawn) {
-    let (g, Choice { say, rows, lit }) = (&th.g, *c);
+    let (g, Choice { say, lost, rows, lit }) = (&th.g, *c);
+    let (text, dim) = (Style::new().fg(th.value), Style::new().fg(th.meta));
     let at = with_margin(area, body);
-    let fits = choice_fits(g, say, rows.len(), body);
+    let fits = choice_fits(g, say, lost, rows.len(), body);
     let mut say = if fits {
-        asked(g, say, body)
+        asked(g, say, lost, body)
     } else {
         let taller = "Make the window taller to read the whole question. It takes no yes until then.";
-        wrap(taller, usize::from(body.width))
+        wrap(taller, usize::from(body.width)).into_iter().map(|l| (0, l)).collect()
     };
     if say.len() + 1 + rows.len() <= usize::from(body.height) {
-        say.push(String::new());
+        say.push((0, String::new()));
     }
-    let text = Style::new().fg(th.value);
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|l| Line::styled(format!("{}{l}", " ".repeat(margin)), text))
+        .map(|(part, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), [text, Style::new().fg(th.error), dim][part]))
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
@@ -753,7 +764,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
         let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let says = g.trunc_middle(&says, room);
+        let says = g.trunc(&says, room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),
@@ -761,7 +772,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         if !r.note.is_empty() {
             let gap = wide.saturating_sub(says.width()) + 3;
             let note = g.trunc(r.note, room.saturating_sub(says.width() + gap));
-            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), Style::new().fg(th.meta)));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), dim));
         }
         if let Some(row) = at.rows().nth(lines.len()) {
             drawn.add(row, Hit::Answer(i));

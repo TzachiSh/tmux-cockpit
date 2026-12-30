@@ -3,10 +3,9 @@
 This page is how to use the board, `prefix + w`: open it, read a row, jump to an agent,
 the tiles, the info screen and the board as the review queue.
 
-`prefix + w` opens every agent pane in a list grouped by tmux session: the
-state glyph, what the agent is doing and how long it has been doing it. The
-sessions holding a blocked agent sort first, and a folded session still shows
-its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
+`prefix + w` opens every agent pane in one list: who needs you first, then who runs, then who is
+done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
+been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `↵` jumps to the agent you are on and closes the board. The popup's border
 names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `↵` keeps the filter and `esc` clears it.
@@ -32,7 +31,7 @@ there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
-board back once to show it (#2583). The last selection, the folds and a kept filter are kept in
+board back once to show it (#2583). The last selection and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -52,32 +51,31 @@ The board's states: [docs/reference/states.md](reference/states.md#states).
 ## The board
 
 The list alone, as a board under 96 columns draws it, shown here 100 columns
-wide so every cell fits: 13 agents in 4 sessions, the first `▲` selected. At 96
+wide so every cell fits: 13 agents, the first `▲` selected. At 96
 columns and over the list shares the body with the [right pane](#the-right-pane).
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│▎ 1 ▲◆ 0 api · server         Ask  Do you want to run npm test?                             4m12s │
-│  2 ●  1 api · tests          Run  cargo test --workspace                                   1m03s │
-│  3 ●  3 api · migrate        Edit  migrate.rs                                                22s │
-│  4 ✓◆ 4 api · auth           Said  Pushed PR #231, waiting on review                         12m │
-│  ▾ infra ───────────────────────────────────────────────────────────────────────────── ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    Failed  terraform plan: state lock held                       6m02s │
-│  6 ●  1 infra · dns          Run  dig +short api.internal                                     9s │
-│  7 ○  2 infra · k8s          idle                                                                │
-│  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  8 ▲  2 web · docs           Ask  plan ready: approve?                                       38s │
-│  9 ●  0 web · ui             Run  pnpm test Board                                          3m40s◂│
-│    ✓◆ 1 web · checkout       Said  Opened PR #88: card form a11y                             25m │
-│    ○  5 web · a11y           idle                                                                │
-│  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│    ●  0 ml · train           Run  python train.py --epochs 40                                41m │
-│    ✓  1 ml · eval            Said  Wrote eval/test_report.md                               2h05m │
+│  Needs you                                                                                       │
+│▎ 1 ▲◆ 0 server · api        Ask  Do you want to run npm test?                              4m12s │
+│  2 ▲  2 docs · web          Ask  plan ready: approve?                                        38s │
+│  3 ✕  0 terraform · infra   Failed  terraform plan: state lock held                        6m02s │
+│  Running                                                                                         │
+│  4 ●  1 tests · api         Run  cargo test --workspace                                    1m03s │
+│  5 ●  3 migrate · api       Edit  migrate.rs                                                 22s │
+│  6 ●  1 dns · infra         Run  dig +short api.internal                                      9s │
+│  7 ●  0 train · ml          Run  python train.py --epochs 40                                 41m │
+│  8 ●  0 ui · web            Run  pnpm test Board                                           3m40s◂│
+│    ✓ 3 done (◆ 2 to review) · 2 idle                                                             │
+│  9 ✓◆ 4 auth · api          Said  Pushed PR #231, waiting on review                          12m │
+│    ✓  1 eval · ml           Said  Wrote eval/test_report.md                                2h05m │
+│    ✓◆ 1 checkout · web      Said  Opened PR #88: card form a11y                              25m │
+│    ○  2 k8s · infra         idle                                                                 │
+│    ○  5 a11y · web          idle                                                                 │
 │                                                                                                  │
-│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
+│  Enter jump  a answer  r review  f panel  i info  / find  x kill  ? keys  esc close    1 of 13   │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -102,14 +100,14 @@ Its message is cut to fit beside `stale`, and the part drops before
 only `stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
-window index, how the pane is named, what the agent asks (`▲`) or is doing, and its
+window index, the pane's name and its session, what the agent asks (`▲`) or is doing, and its
 age. What it does stands as its kind and then the text itself (`data::words`, #3281), such as `Run  cargo test`. The
 kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill`, `Helper`, `Plan` or `Failed`, and
 `Tool` for the rest. A shell command shows its description as Claude wrote it, and without one the command, less the `cd`
 and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
 `in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`.
-With two open calls of the same tool the hooks don't tell which one waits, so it says `a permission`. A `✕` shows
+With two open calls of the same tool the hooks don't tell which one waits, so it shows what the hook gave, such as `Bash: rm`. A `✕` shows
 `Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
 the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
@@ -117,56 +115,41 @@ claude lends it no state, text, title, session, subagents or account (#2976). On
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
 tmux's active pane. The selection is
-`▎` and bold text in the value colour. Under
-`NO_COLOR` the row is reverse video, so the selection still shows. The name of a session, a branch and
+`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of a session, a branch and
 a worktree that has no room is cut in its middle, as two of them often differ only at the end.
 
-**How a pane is named.** `Builder · shop/web · Draws the shop page`: its name, its project and
+**How a pane is named.** A row of the list has the name and the session, `Builder · shop`. The tile and the live
+side say more, `Builder · shop/web · Draws the shop page`: its name, its project and
 folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
 the panel's Saved prompts, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
-description the title stands there, unless it only says the folder again. The row, the tile and the detail
-panel's title all use this order. When the room is short, a pane with a name has its description cut first,
+description the title stands there, unless it only says the folder again. When the room is short, a pane with a name has its description cut first,
 then the folder goes, then the project. The name stays to the last, and is cut in its middle, so `Builder1` and
 `Builder2` stay apart. In a pane with no name the title tells it from the others of its project: the project
 goes first, then the folder, and the title is cut last. With no title either, the folder stays.
 In the list the names take up to half of what they share with the message, and a message keeps at
 least 8 cells at 40 columns.
 
-**Order.** One group per tmux session. Sessions holding a `▲` or `✕` come
-first, then the rest, each band by session name. Inside a group,
-`(state rank, pane id)`, as in the tiles. No clock: a group moves only when it
-starts or stops needing you, never when an agent goes from running to done.
+**Order.** The list has three parts: `Needs you`, `Running`, and the ones under the done line. `Needs you` has
+the agents that wait for you, then the ones that failed. Each part is sorted by session name, then by
+window. The done line counts what stands under it: how many are done and how many of those wait for a
+review, and how many are idle or ended, when there are any.
 
-**Folding.** `h`, `space`, `↵` on a header, or `-` fold a group to its header,
-which counts what it hides and shows every `▲` and `✕` row it holds, so
-folding never hides an agent waiting on you:
+The order is set when the board opens (`board::sorted`). While it is open no row changes its place
+(`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
+above the done line, and so does one under that line that starts to need you or to work again. The counts
+in the first row are always true, and the done line counts only what stands under it. The next time the
+board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
+digits start from 1, and the selection stays on its agent.
 
-```
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 api · server         Ask  Do you want to run npm test?                             4m12s │
-│  …                                                                                               │
-│▎ ▸ infra ────────────────────────────────────────────────────────────────── 2 folded · ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    Failed  terraform plan: state lock held                       6m02s │
-│  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
-│  6 ▲  2 web · docs           Ask  plan ready: approve?                                       38s │
-│  ▸ ml ──────────────────────────────────────────────────────────────────────── 2 folded · ●1 ✓1  │
-```
+**Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
+screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
+place is selected.
 
-Nothing unfolds by itself: a new session appears unfolded, and a folded
-session that gains a `▲` stays folded and shows the row. A digit or `u` that
-lands in a folded group unfolds it. Folds are kept in `board.state`.
-
-**Selection.** The selection is a pane id, or a session name on a header,
-never an index. A refresh finds it by id and keeps it on the screen row it had,
-so the viewport moves and the cursor does not. A pane that is gone gives way to
-the row now at its place in the same session, else that session's header, else
-the first row. Folding the selected agent's group moves the selection to the
-header, unless the agent is `▲` or `✕` and stays on screen.
-
-**Digits and scrolling.** `1`-`9` are the first nine agent rows on screen,
-renumbered as the list scrolls, a screenful at each `[` `]` `PgUp` `PgDn`. A
-header takes no digit. The right end of the key line says which agent is selected, `3 of 13`, and
-nothing on a header.
+**Digits and scrolling.** The first nine agents have the digits `1`-`9` when the board opens, and an agent keeps its
+digit while the board is open. One that comes in above the done line gets the digit after the
+highest one given so far, or none after 9, and one from under that line keeps the digit it has. The digit of an
+agent that is gone goes to nobody else until the board is sorted again. The right end of the
+key line says which agent is selected, `3 of 13`.
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
@@ -174,10 +157,9 @@ name, title, the pane's name, its project, folder and worktree, state word (`nee
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
-`explore` finds the agents running an Explore subagent. A session with no match hides.
-One with a match shows unfolded while
-the field is open, and its fold is kept for after. The matches are renumbered
-`1`-`9` as any rows are, and the count at the end of the key line is of the agents that match:
+`explore` finds the agents running an Explore subagent. A part
+with no match hides. The matches keep the digits they had, and the count at the end of the key line is
+of the agents that match:
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -185,13 +167,13 @@ the field is open, and its fold is kept for after. The matches are renumbered
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 api · server  Ask  Do you want to run npm test?            +42 -7 ⑂feat/rate-limit 4m12s │
-│▎ 2 ●  1 api · tests   Run  cargo test --workspace                  +42 -7 ⑂feat/rate-limit 1m03s │
-│  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 web · ui       Run  pnpm test Board                          +120 -33 ?2 new ⑂main 3m40s◂│
-│  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 ml · eval        Said  Wrote eval/test_report.md                    +15 -4 ⑂exp-40 2h05m │
+│  Needs you                                                                                       │
+│  1 ▲◆ 0 server · api        Ask  Do you want to run npm test?                              4m12s │
+│  Running                                                                                         │
+│▎ 4 ●  1 tests · api         Run  cargo test --workspace                                    1m03s │
+│  8 ●  0 ui · web            Run  pnpm test Board                                           3m40s◂│
+│    ✓ 1 done                                                                                      │
+│    ✓  1 eval · ml           Said  Wrote eval/test_report.md                                2h05m │
 │                                                                                                  │
 │  Enter keep  ↑↓ move  F1 keys  esc clear                                                 2 of 4  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -201,8 +183,7 @@ The selection stays on its agent while it matches. When the filter drops it,
 it moves to the first match. `esc` clears the filter and closes the field, and
 the selection stays on the agent find took it to. `↵` keeps the filter: the
 field closes, the list stays narrowed and the first row names it,
-`Find: test`. Kept, the folds apply again, except the group of the agent
-you picked, which unfolds (as a digit's pick does). `/` edits a kept filter,
+`Find: test`. `/` edits a kept filter,
 and `esc` on the list clears it before it would close the board. The kept
 filter is written to `board.state`, so the next board opens narrowed.
 
@@ -278,25 +259,25 @@ newest it saw. On the first read of a pane, when the board opens, a subagent
 already failed or done is stamped old unless it started after the newest
 prompt.
 
-`s` opens the selected agent's tree under its row. On a header, `s` shuts every tree in
-the session when all are open, else it opens them all.
+`s` opens the selected agent's tree under its row.
 Trees never open on their own, and which are open is kept in
 memory only, not in `board.state`, and a tree whose subagents all go (`/clear`)
 shuts, so the next session's do not open it. The footer offers `s tree`, or
-`s hide` when the tree is open, only where the tree gets a line: not in a
-folded group, nor in a list too long to leave a row spare. There `s` opens
+`s hide` when the tree is open, only where the tree gets a line: not in
+a list too long to leave a row spare. There `s` opens
 nothing and says `no room for its subagent tree` for 2 seconds:
 
 ```
-│  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
-│▎ 1 ▲  0 api · server       Ask  Do you want to run npm test?                       no repo 4m12s │
-│  2 ●  1 api · tests    Run  cargo test --workspace                      ✦2·1✕ +42 -7 ⑂main 1m03s │
+│  Needs you                                                                                       │
+│▎ 1 ▲  0 server · api        Ask  Do you want to run npm test?                no repo       4m12s │
+│  Running                                                                                         │
+│  2 ●  1 tests · api         Run  cargo test --workspace             ✦2·1✕ +42 -7 ⑂main     1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
 │     ├ ✓ Explore         map callers                                                     9k 1m35s │
 │     ├ ✕ general-purpose fix lint in tui/src                                            842 1m08s │
 │     └ ● Plan            draft the migration plan                                      3.1k   45s │
-│  3 ●  3 api · migrate     Edit  migrate.rs                                      ✦1 no repo 1m03s │
+│  3 ●  3 migrate · api       Edit  migrate.rs                              ✦1 no repo       1m03s │
 ```
 
 A tree line is `├` (`|-` in ascii), the subagent's state glyph, its type, its
@@ -327,11 +308,10 @@ A tree takes at most 5 lines, the last reading `+N more` when it has more.
 Tree lines take only the rows the list leaves empty, and never more than half
 of them, so they never push a row off screen and never make the list scroll. The
 selected agent's tree gets rows first, then the blocked agents', then the rest
-in board order. An agent that gets none keeps its badge. A folded group's trees
-stay shut, only the badges show.
+in board order. An agent that gets none keeps its badge.
 
 No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`,
-`n` `p`, `g` `G`, the page keys and find's moves land on headers and agents
+`n` `p`, `g` `G`, the page keys and find's moves land on agents
 only, so `↵` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
 top of the list is never a tree line: the viewport moves up to the agent, or
 down past its tree when the selection would leave the screen.
@@ -346,15 +326,15 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
 │                                                                                                  │
-│  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │
-│▎ 1 ▲◆ 0 server Ask  Do you wan… 4m12s  │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
-│  2 ●  1 tests  Run  cargo test… 1m03s◂ │ asked  add a token-bucket rate limiter to the router    │
-│  3 ●  3 migra… Edit  migrate.rs   22s  │ said   I added the token-bucket limiter and wired it i… │
-│  ▾ infra ──────────────────────── ✕1   │ needs  Do you want to run npm test?                     │
-│  4 ✕  0 terra… Failed  terrafo… 6m02s  │                                                         │
-│  ▾ web ─────────────────────── ▲1 ◌1   │ ── live · 13 lines ──────────────────────────────────── │
-│  5 ▲  2 docs   Ask  plan ready…   38s  │ ⏺ I added the token-bucket limiter and wired it into t› │
-│  6 ◌  0 ui     ended                   │                                                         │
+│  Needs you                             │ ▲◆ api:0 · api · server               needs you · 4m12s │
+│▎ 1 ▲◆ 0 server   Ask  Do yo…     4m12s │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
+│  2 ▲  2 docs     Ask  plan r…      38s │ asked  add a token-bucket rate limiter to the router    │
+│  3 ✕  0 terrafo… Failed  te…     6m02s │ said   I added the token-bucket limiter and wired it i… │
+│  Running                               │ needs  Do you want to run npm test?                     │
+│  4 ●  1 tests    Run  cargo…     1m03s◂│                                                         │
+│  5 ●  3 migrate  Edit  migra…      22s │ ── live · 13 lines ──────────────────────────────────── │
+│    1 ended                             │ ⏺ I added the token-bucket limiter and wired it into t› │
+│    ◌  0 ui       ended                 │                                                         │
 │                                        │ ⏺ Bash(npm test -- --runInBand)                         │
 │                                        │                                                         │
 │                                        │ Bash command                                            │
@@ -371,7 +351,7 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 │                                        │                                                         │
 │                                        │                                                         │
 │                                                                                                  │
-│  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
+│  Enter jump  a answer  r review  f panel  i info  / find  x kill  ? keys  esc close    1 of 6    │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -429,10 +409,10 @@ failed says `capture failed` in the error role, which is a gone pane. A blank
 screen is `live · blank`, and before the first capture of a newly selected
 agent it is `reading the screen …`.
 
-On a header, or under a find with no match, the pane reads `The agent you pick shows here.`
+Under a find with no match, the pane reads `The agent you pick shows here.`
 
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
-thread, never at 95 columns or under and never on a header. A new selection
+thread, never at 95 columns or under. A new selection
 asks the worker at once rather than waiting for the next second.
 
 The list column draws what a board of its width would draw: a subagent tree
@@ -452,7 +432,7 @@ area, not the terminal's.
  5 agents, 1 needs you
 
 ┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
-│permission: Bash(sudo openvpn --config               4m12s│┃Runs shellcheck on cockpit.tmux and tests/run.sh       32s┃
+│Ask  to run: sudo openvpn --config                   4m12s│┃Run  shellcheck cockpit.tmux tests/run.sh             32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log)  │┃While the suite and rig run: shellcheck on the two script…┃
 │Bash command                                              │┃$ make check                                              ┃
 │sudo openvpn --config /etc/openvpn/work.conf --daemon     │┃1001 assertions, 0 failures                               ┃
@@ -485,15 +465,14 @@ area, not the terminal's.
 
 Tile 1 is blocked: red border and the question in place of the doing line;
 the footer says `a answer` while it is selected. Tile 2 is the selection: the
-thick border, `▎` and its number in reverse video, so it still shows under
+thick border, `▎` and its name in bold, both blue, so it still shows under
 `NO_COLOR`. It is also tmux's active pane, the `◂` (`@` in the ascii tier) at
 its top-right end. The `◆` after its state glyph is a pending review. The right
 rail is exactly 5 columns of elapsed duration. A 6-column duration would be
 clipped by the rail and lose its leading digit.
 
-Tiles sort by `(state rank, pane id)`: needs-input, error, running, done, idle.
-Nothing in the sort key is a clock, so tiles do not reorder while you read them.
-Page 1 is the triage page by construction.
+The tiles have the list's order and its digits, so who needs you is on page 1 when the board opens, and no tile
+moves while it is open.
 
 The grid is `clamp(width / 48, 1, 3)` columns, then `min(cols, n)`. Height picks
 a density: 2 header rows at `h >= 7`, 1 at `h >= 5` (the `said` line drops),
@@ -507,22 +486,18 @@ Inside the board, the list (the default layout):
 
 | key | does |
 |-----|------|
-| `j` `k` `↑` `↓` | next / previous row, headers included |
-| `h` `←` | fold the selected group |
-| `l` `→` | unfold the selected group. On an open header, enter it |
-| `space` | fold / unfold the selected group |
-| `-` `=` | fold all / unfold all |
-| `s` | open or close the selected agent's subagent tree. On a header, every tree in that session. See [Subagents](#the-board) |
-| `⇥` `⇧⇥` | next / previous agent, skipping headers, wrapping |
-| `n` `p` | next / previous session header, wrapping |
-| `1`-`9` | the Nth agent row on screen. Selects, does not jump. A row in a folded group unfolds it |
+| `j` `k` `↑` `↓` | next / previous agent |
+| `s` | open or close the selected agent's subagent tree. See [Subagents](#the-board) |
+| `⇥` `⇧⇥` | next / previous agent, wrapping |
+| `n` `p` | the first agent of the next / previous session in the list, wrapping |
+| `1`-`9` | the agent with that digit. Selects, does not jump |
 | `g` `G` | first / last row |
-| `u` | the next `▲` agent, wrapping. It unfolds its group |
+| `u` | the next `▲` agent, wrapping |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
-| `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
-| `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
-| `L` | as in the tiles. A header takes it too, and the board comes back to its first agent |
-| `R` | on a header, restart every idle claude of that session, one at a time, after one question (see Extra actions, #2671) |
+| `↵` | jump to the selected pane, close the board |
+| `a` `r` `f` `i` `x` `o` `m` | as in the tiles |
+| `L` | as in the tiles |
+| `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -542,7 +517,7 @@ In the find field every printable key is text, `q`, `?` and the act and
 | `↵` | keep the filter and close the field |
 | `esc` | clear the filter and close the field |
 | `F1` | the keys |
-| `^L` | refetch and redraw now |
+| `^L` | sort again, off a new read |
 | `^C` | close the board |
 
 In the tiles (`v`):
@@ -564,15 +539,14 @@ In the tiles (`v`):
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
-| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `restart <label> and resume its conversation? Unsent text in its prompt is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
-| `^L` | refetch and redraw now |
+| `^L` | sort again, off a new read |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
 | `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the ask popup open, `q` and `esc` close only that, and `^C` still closes the board |
 
-`h`/`l` fold in the list and move a column in the tiles: tree-view convention
-in one, grid convention in the other. The help and the footer are generated
+The help and the footer are generated
 from the same table the dispatch reads, so a renamed key cannot go stale in one
 and not the other.
 
@@ -580,11 +554,9 @@ and not the other.
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `esc` always stay. On an agent: `Enter jump`, `a answer` or `a ask`,
-`r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
+`r review`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude the switch would not refuse. The cut drops those first. On a list
-header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
-`n p sessions`, `/ find`, `R restart`. With a kept filter, `esc clear filter` stands in place of
+`m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
 `Enter keep  ↑↓ move  F1 keys  esc clear`, `↑↓ move`
 left out when nothing matches. The key line,
@@ -597,7 +569,7 @@ a refusal the key press already knows (`R`'s, #2671), the one place each key's
 question lives, the optional `expect` (the value for `.expect`), and
 `offered`, whether the agent gets the key at all, with `not_here`, the note the
 key leaves where it does not.
-Each entry is in the footer on an agent it is offered on, and on a header where its `head` is set (`R`'s alone), in
+Each entry is in the footer on an agent it is offered on, in
 `?` under "act on the selected agent", and in the dispatch. Its key may not be
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
@@ -617,8 +589,8 @@ names no account for is refused with `✕ nothing done: <sess:idx> has no accoun
 to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, on a claude
 with a session id and no job (`board::restartable`), and has the claude that ran there at the
 key press, its pane's process, session id and own process (`data::claude_id`), as `.expect`, which `cockpit-board` passes
-as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restart <label> and
-resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
+as `resume restart --seen`. It always asks (`board::ask_before_resume`): `Restart <name> in session
+<session>?` and in the warning color `Unsent text is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
 once after the key press through the restart's own `layout::resume_flags`. Three things are
@@ -633,12 +605,17 @@ gives no question exits at once. An entry with `reads` set, `m` and `R`, reads i
 and then runs `confirm` off the board's keys (`board::row_read`, #2986), as they read the process
 tree, the account folders and tmux (#2880): see the confirm below.
 
-`R` on a session's header (`board::header_restart_ask`, #2671) reads each claude of that
+`R`'s question has a third row, `Restart all 3 idle agents in api`, when that would restart another claude than
+this one (#3281), and then it asks `Restart Docs, or all 3 idle agents in session api?`. The number is read with
+the question, by the session's own check below, and counts this agent when it is one of them: `both idle agents`
+for two, and `the other idle agent` or `all 3 other idle agents` when it is not. The row leads to the session's
+question, which reads them all again, so it has the number of that moment. `y` is for
+this agent, also when the session's row is lit, and the key line says so where it has room. On an agent `R` can't restart itself, a busy one, the key goes straight to the
+session's question. That question (`board::session_restart_ask`, #2671) reads each claude of the
 session in list order by the row's own check, on the same thread as a row's `R` (#2880), and
-asks one question: `Restart 6 idle claudes in
-api? Each resumes its session.` (`Restart 1 idle claude in api? It resumes its session.` for
-one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
-names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
+asks one question: `Restart 6 idle agents in
+session api?` (`Restart 1 idle agent in session api?` for one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
+names it in the warning color: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
 then `and N more`. Every other claude the row's R would ask more about is skipped and counted,
 in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `without a session
 cockpit knows` (an idle claude with no session id, or bound to a job), `with typed text` (a
@@ -646,8 +623,7 @@ draft mark of `1`), `that may run a background command`, `would lose part of its
 `with a bill a restart can't make again`, `with flags cockpit can't pass on`, `in a sandbox` (#3037) and `unreadable`. The first unreadable one is
 named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
 has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
-filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. A folded
-group without a filter is all of its claudes, as a fold hides none from the header's count. The
+filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. The
 pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
@@ -681,7 +657,7 @@ other, logs the ones not tried, and the board does not come back.
 
 **The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
 the question (`kill pane api:2 · server?`, the pane by its label) and two
-rows, `No, go back` and `Kill api:2 · server`. The no is lit, so an Enter that comes by itself
+rows, `No, go back` and `Kill server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
 750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
 answers no question and jumps to no pane, also when the board opens again after an action
@@ -717,12 +693,12 @@ A question too long for the body is never shown cut: the board says
 `Make the window taller to read the whole question. It takes no yes until then.`, and `y` does
 nothing until it fits (`chrome::choice_fits`, #2671). The footer lists those keys only (D19):
 `Enter back  y kill  ↑↓ move  ? keys  esc back`. While it is open a refresh
-keeps the rows as they were, so none moves, folds or goes. If the target's pane goes, the confirm closes
+keeps the rows as they were, so none moves or goes. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
 **Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
-what `Enter` does there: it goes to the agent, or folds the session. A click on a line of a
+what `Enter` does there: it goes to the agent. A click on a line of a
 subagent tree is one on its agent. A click on a hint of the key line presses its key. The wheel scrolls
 the list by three rows and the tiles by one, and the selection stays on screen.
 
@@ -822,28 +798,23 @@ else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
 the head `cockpit-board-state 1`, then known `key value` lines: `sel %N` at
-most once, then one `fold <session>` line per folded session, each name once,
-with no control character, then at most one `filter <text>` line, the kept
+most once, then at most one `filter <text>` line, the kept
 find filter: at most 200 bytes, more than spaces, no control character. The
-head is required, and each of the `sel`, `fold` and `filter` lines is
-optional. A later layout change bumps the head. Anything else is a fresh board
+head is required, and each of the `sel` and `filter` lines is
+optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
+saved still loads. A later layout change bumps the head. Anything else is a fresh board
 and a 5 s note
-`board.state ignored (<why>); starting fresh`. A header selection is saved as
-its group's first agent, and a fold whose tmux session is gone is dropped on the
-next write. A session that is still there keeps its fold even while it has no
-agent pane. The layout is not kept: every board opens on the list.
+`board.state ignored (<why>); starting fresh`. The layout is not kept: every board opens on the list.
 
 ```
 cockpit-board-state 1
 sel %7
-fold infra
-fold web
 filter test
 ```
 
 The design's first frame drawn from `board.state` before the first fetch is
 not built: it would need the fleet's rows in the file, and the file keeps the
-selection, the folds and the filter only. The reopened board shows the loading card for its first fetch.
+selection and the filter only. The reopened board shows the loading card for its first fetch.
 
 ## The help
 
@@ -857,21 +828,14 @@ Keys
 move
 j k  ↑ ↓  row
 ⇥ ⇧⇥      next / previous agent
-1-9       agent by its number on screen
+1-9       agent by its number, which stays while the board is open
 g G       first / last
 u         next blocked
 [ ]       scroll a screenful
 n p       next / previous session
 
-groups
-space     fold / unfold the group
-h ←       fold the group
-l →       unfold, or enter an open group
--         fold all
-=         unfold all
-
 act on the selected agent
-↵         jump to this pane; on a header, fold / unfold
+↵         jump to this pane, close the board
 a         answer / ask this agent
 r         review its diff
 f         panel for this pane
@@ -880,7 +844,7 @@ i         info for this pane
 view
 ?         this help
 v         tiles / list
-^L        refresh now
+^L        sort again
 q esc     close the board
 
 on a row
@@ -891,15 +855,13 @@ on a row
 ○         idle
 ◆         review pending
 ↵         review sent
-▾         an open group
-▸         a folded group
 ▎         the selection
 ◂         tmux's active pane
 esc back
 ```
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
-pages, and no group keys.
+pages.
 
 ## The triage overlay
 
