@@ -347,7 +347,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
 /// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
 /// it a session's name with `-s`, a window's with `-n` and a folder with `-c`. A session, a window
 /// and a folder named so come back whole: new-session, split-window and new-window each start
-/// their pane in that folder, and the names are the saved ones.
+/// their pane in that folder, and the names are the saved ones. A folder that `workdir --set` hands
+/// tmux as it is comes back whole too (#3238).
 #[test]
 fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
     let Some(mut r) = Rig::start("semi") else {
@@ -397,6 +398,17 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
         "w; 0"
     );
+    let pane = r.tmux(&["display-message", "-p", "-t", "=s;:0.0", "#{pane_id}"]);
+    let set = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["workdir", "--pane", &pane, "--set", &x_s])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    assert_eq!(r.tmux(&["show-options", "-pqv", "-t", &pane, "@cockpit_dir"]), x_s);
 }
 
 /// #2008: a Claude pane started with JSON typed as a value of `--mcp-config`, between two of its
