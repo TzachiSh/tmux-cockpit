@@ -535,11 +535,11 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # The panel takes the mouse itself, so it gets the release, as the terminal writes it. A tab press lost to
 # #21 looks the same here, but its own release still comes, at the same column, and MouseUp1Status takes it.
 # Any other tab click begins with a press, and MouseDown1Status below then ends what an earlier drag left.
-# In copy mode the release would be keys, so the panel gets none there.
-drag_on="send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d"
+# In copy mode the release would be keys, so the panel gets none there, and the window stays all the same.
+drag_on="if-shell -F -t '{active}' '#{!:#{pane_in_mode}}' { send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d }"
 drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
-drag_to='#{&&:#{@cockpit_for},#{&&:#{mouse_sgr_flag},#{!:#{pane_in_mode}}}}'
+drag_to='#{&&:#{@cockpit_for},#{mouse_sgr_flag}}'
 drag_in="if-shell -F -t '{active}' '$drag_to' \"$drag_on\""
 tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '$drag_to' {
     $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
