@@ -530,7 +530,7 @@ pub fn help_rows_for(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
 }
 
 fn hints(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
-    let mut v = vec![("Enter", "choose")];
+    let mut v = vec![("Enter", "open")];
     if copy {
         v.push(("alt-c", "copy"));
     }

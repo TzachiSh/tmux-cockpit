@@ -169,9 +169,9 @@ act_line() {  # act_line FILE WHO
 # other digits (#842).
 is_sid() { [[ ${1:-} =~ ^\$[0123456789]+$ ]]; }
 
-# A restore's counts line, `restored N of M panes, …`. Not always its last line: a note on the
+# A restore's counts line, `restored N of M panes`, then `, …` for what is not in N. Not always its last line: a note on the
 # session to attach to, or on the report not kept, can follow it.
-counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes, ' "$1"; }
+counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes(, |$)' "$1"; }
 
 # The restore decision on this server is made (#1691 task 4): cockpit.tmux's line naming the
 # save to restore is not shown to the client tm attaches.

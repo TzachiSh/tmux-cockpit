@@ -1622,17 +1622,17 @@ case "$1 $2" in
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
   'layout restore')
     case ${CT_MODE:-ok} in
-      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 1 failed, 0 already there or running\n'
+      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 1 failed\n'
            printf 'the save'"'"'s first session "g" is not there: the session to attach to is "s#1"\n'
            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 3 ;;
-      none) printf 'restored 0 of 1 panes, 1 failed, 0 already there or running\n'; exit 4 ;;
-      unnamed) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'; exit 0 ;;
+      none) printf 'restored 0 of 1 panes, 1 failed\n'; exit 4 ;;
+      unnamed) printf 'restored 1 of 1 panes\n'; exit 0 ;;
       refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
-      name) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+      name) printf 'restored 1 of 1 panes\n'
             printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
-      words) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+      words) printf 'restored 1 of 1 panes\n'
              printf 'switch $7 alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
-      hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
+      hash) printf 'restored 1 of 1 panes, 1 in your home folder #[x]\n'
             printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
       term) kill -TERM "$PPID"; exit 0 ;;
       int)  kill -INT "$PPID"; exit 0 ;;
@@ -1665,7 +1665,7 @@ is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(ca
 # the draw shows it as written.
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
-   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x] ; set-option -gq @cockpit_line_up 1" \
+   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 1 in your home folder ##[x] ; set-option -gq @cockpit_line_up 1" \
    "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 # The real binary's report, on a server of its own. The ssh word's second line starts as the
 # counts do, and tm would take it for them (#1823). The pane's folder is gone, so no ssh runs.
@@ -1723,7 +1723,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" SHELL=/bin/sh \
             script -qec "$DIR/scripts/tm" /dev/null 2>&1)
         case "$out" in
-            *'Restore 1795950000000-manual.json ('*' ago: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh)) [Y/n]'*)
+            *'Restore 1795950000000-manual.json ('*' ago: 1 session, 2 windows, 3 panes) [Y/n]'*)
                 ok "with no server, tm's offer passes over a newer exit save that lost panes to the full save" ;;
             *) bad "with no server, tm's offer passes over a newer exit save that lost panes to the full save" \
                    "Restore 1795950000000-manual.json" "$out" ;;
@@ -1746,7 +1746,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
             "$DIR/bin/cockpit-tui" layout restore "$tmy_plan" 2>/dev/null); tmy_rc=$?
         tmy_live=$("$TMUX_REAL" -L "$TMY" list-sessions -F '#{session_name}' 2>&1)
-        tmy_done='restored 1 of 1 panes, 0 already there or running, 0 failed'
+        tmy_done='restored 1 of 1 panes'
         is "on a server with no session, layout restore makes every saved pane, from new-session" \
             "0|s:0.0  restored: shell in /|$tmy_done|s" \
             "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
@@ -1767,7 +1767,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
        "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
-SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 1 failed, 0 already there or running ; set-option -gq @cockpit_line_up 1
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 1 failed ; set-option -gq @cockpit_line_up 1
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
 else

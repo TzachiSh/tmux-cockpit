@@ -1365,7 +1365,7 @@ impl Screen {
     fn mark(&self, th: &Theme, wrong: bool, changed: bool) -> Span<'static> {
         let (text, colour) = match (wrong, changed) {
             (true, _) => ("!", th.needs),
-            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.value),
+            (_, true) => ("*", th.value),
             _ => (" ", th.value),
         };
         Span::styled(text, Style::new().fg(colour))

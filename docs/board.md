@@ -252,7 +252,7 @@ board draws the name (#460). The viewer runs no hook, so the pane has no
 `@cockpit_session`: the board reads the job's session instead, and the row's dir, branch,
 doing line and subagents come from the job's
 transcript, not the viewer's launch dir (#448). A row's state is the bound job's alone,
-never the transcript's. The info screen's `session` row is the pane's own session, else
+never the transcript's. The info screen's `chat id` row is the pane's own session, else
 the job's, as `--json`'s is (#1267). The rule, its residual false bind and how the poller
 starts are in
 [reference/states.md](reference/states.md#agent-view-and-background-jobs).
@@ -933,8 +933,8 @@ answer, and where such an answer is below the last row, that row says so, as `�
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
 lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
-line, as `size ███▊ 3mb`, and the qty leaves the text. A tag that is not well formed, an action
-tag included, and a qty that does not compare, stay in the text.
+line, as `size ███▊ 3mb`, and a qty that does not compare has the line without a bar. A tag that is not
+well formed, an action tag included, stays in the text.
 
 | key | does |
 |-----|------|
@@ -963,12 +963,12 @@ screen) and `data::info` (the facts). Both are in the module table, in
 
 It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
 `set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
-as `<dir>  (<source>)`, the work dir (#452) and its source as
-`workdir --source` names them (#1355), `repo` (the git root), `branch` when HEAD is on one,
-`state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
+as `<dir>  (<source>)`, the work dir (#452) and in words where it comes from, `you set it`, `its last commands ran
+there`, `Claude's folder` or `the pane's folder` (#1355), `repo` (the git root), `branch` when HEAD is on one,
+`state` with its mark and `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`base` with 10 letters of its commit, `session`, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
+`changes`, what they are compared with and 10 letters of its commit, `chat id`, the Claude Code session, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
@@ -980,7 +980,7 @@ folder in no repo, where git exits 128 and no `.git` sits on the walk up to
 `GIT_CEILING_DIRECTORIES`, has no `repo` row. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
 `git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
-commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha
+commit yet have no `changes` row (#2660). When git fails to read HEAD (any answer but a sha
 or `rev-parse`'s exit 1, #2277) or any read of the base fails, the row reads `git could
 not read the review base` (#2572); `merge-base` finding no merge base is an answer, and
 the base is uncommitted.

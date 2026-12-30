@@ -94,11 +94,11 @@ then shows the report's counts line until a key, and the key to the saves picker
 restored save's preview shows that report:
 
 ```
-restored 48 of 51 panes, 3 failed, 0 already there or running · prefix a l
+restored 48 of 51 panes, 3 failed · prefix a l
 ```
 
 When the restore started panes in your home folder, the counts say how many, as in
-`restored 51 of 51 panes, 0 already there or running, 0 failed, 2 in your home folder`
+`restored 51 of 51 panes, 2 in your home folder`
 (#2689).
 
 `prefix a l` is the ≡ menu's `Layouts…` row, behind the key bound as the menu
@@ -1110,10 +1110,10 @@ the board's `L` in the board's own popup.
 
 ```
  4 saves
-▎10m manual  9 panes  12 panes fewer │ manual save · 10m ago
-  1h manual  21 panes                │ 2 sessions, 5 windows, 9 panes (3
-  2h manual  cannot be read          │   claude, 1 ssh)
-  4h manual  21 panes                │ 12 panes fewer than the save before
+▎10m you     9 panes  12 panes fewer │ saved by you · 10m ago
+  1h you     21 panes                │ 2 sessions, 5 windows, 9 panes (3
+  2h you     cannot be read          │   claude, 1 ssh)
+  4h you     21 panes                │ 12 panes fewer than the save before
                                      │
                                      │ work:0.0  restore: shell in ~/src
                                      │ ops:0.0  fail: folder ~/gone is not

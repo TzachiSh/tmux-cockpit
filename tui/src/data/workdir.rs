@@ -32,6 +32,16 @@ impl Source {
             Source::PaneCwd => "pane-cwd",
         }
     }
+
+    /// What the info screen says of it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Source::Declared => "you set it",
+            Source::ActiveIn => "its last commands ran there",
+            Source::Session => "Claude's folder",
+            Source::PaneCwd => "the pane's folder",
+        }
+    }
 }
 
 /// A git toplevel the agent's commands reached, and the seconds since.

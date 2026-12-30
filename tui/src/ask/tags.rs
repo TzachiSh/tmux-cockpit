@@ -11,7 +11,7 @@
 //! spaces or line breaks (not a tab), or starts the description, and the spaces and line breaks
 //! between groups and after the last one are not text. A `[qty: ...]` group is passed over: it
 //! stays in the text, moved after the rest with one space before it, and the last well-formed one
-//! is read into `qty`. The popup takes it out of the text only where it draws its bar. A `qty` is
+//! is read into `qty`. The popup takes it out of the text and gives it a line. A `qty` is
 //! a name, one space, then the number and the unit with nothing between them.
 //!
 //! The action tag (#1506, docs/ask.md "The action tag") ends a question's text: one group,
@@ -48,7 +48,7 @@ pub struct Qty {
     /// the number as the tag wrote it, which the popup prints
     pub text: String,
     pub unit: String,
-    /// the whole group as the agent wrote it, which the text keeps until a bar takes its place
+    /// the whole group as the agent wrote it, which the popup takes out of the text
     pub group: String,
 }
 
