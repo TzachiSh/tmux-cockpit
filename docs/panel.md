@@ -1296,8 +1296,8 @@ At 40x12 (a phone in portrait), Steps:
   question, drops the scroll.
 - **Tiles** drop their description under 50 columns of text and cut it with an
   ellipsis above. A long option or step note wraps under itself.
-- **The border** gives way in this order: the path, the branch, then the title's second part, which is cut in
-  the middle and goes under 12 columns. The `N-M of T` count stands at the right end of the key line, where
+- **The border** gives way in this order: the path, the branch, then the title's second part, which is cut at
+  its end and goes under 12 columns. The `N-M of T` count stands at the right end of the key line, where
   the hints leave it room. It is never cut.
 
 ## The panel in tablet mode
@@ -1652,7 +1652,7 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
-- **The name** is in the popup's border, also in the files' popup and the path picker's. A name too long for it
+- **The name** is in the popup's border, also in the files' popup and the path picker's. A file's name too long for it
   is cut in the middle. In a window it is the first row.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but

@@ -61,7 +61,7 @@ pub const NAME_MAX: usize = 12;
 /// The least cells a name is cut to for the time of a low window.
 const NAME_LEAST: usize = 4;
 
-/// The narrowest the email column is drawn, cut in the middle: narrower, the email moves to the
+/// The narrowest the email column is drawn, cut at its end: narrower, the email moves to the
 /// title.
 pub const EMAIL_MIN: usize = 20;
 
@@ -114,7 +114,7 @@ impl Fit {
 }
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
-/// `email_w`: the email's column, cut in the middle to fit but [`EMAIL_MIN`] wide at least, beside
+/// `email_w`: the email's column, cut at its end to fit but [`EMAIL_MIN`] wide at least, beside
 /// bars of 10 cells and what comes next for a low window. Then, the email in the title, bars of 10, of 5, and
 /// none, the floor, whatever `w` is. [`View::layout`] adds the times.
 pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
@@ -383,7 +383,7 @@ impl View {
         if f.email > 0 {
             spans.push(Span::raw(GAP));
             let email = match &a.email {
-                Ok(Some(e)) => self.g.trunc_middle(e, f.email),
+                Ok(Some(e)) => self.g.trunc(e, f.email),
                 Ok(None) => self.g.dash.to_string(),
                 Err(_) => self.g.trunc(EMAIL_UNKNOWN, f.email),
             };

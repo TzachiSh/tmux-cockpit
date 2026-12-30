@@ -359,7 +359,7 @@ impl Seen {
 
     /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level, the
     /// account and the numbers of what the session used. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
-    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
+    /// cut at its end, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
     /// one.
     fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
         // what comes after the limits has no rank: it comes in only where they all fit
@@ -383,7 +383,7 @@ impl Seen {
         }
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(grey(false, look.th.g.trunc_middle(&self.model, left)));
+            parts.push(grey(false, look.th.g.trunc(&self.model, left)));
             // the account comes before the level, which stands between it and the model
             let left = left.saturating_sub(self.model.width());
             if level > 0 && level + named <= left {
@@ -391,7 +391,7 @@ impl Seen {
             }
             if named > 0 && (named <= left || left >= 3 + ACCOUNT_W) {
                 let room = w.saturating_sub(width(&parts) + 3);
-                parts.push(grey(false, look.th.g.trunc_middle(account, room)));
+                parts.push(grey(false, look.th.g.trunc(account, room)));
             }
             // the numbers come in last, and a 0 is none
             for (what, n) in ["skills", "mcp"].into_iter().zip(self.used).filter(|(_, n)| *n > 0) {
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(line("Fable 5.2", &half, "106", None), whole);
         assert_eq!(line("Fable 5.2", &half, "106", Some("M")), whole.replacen('·', "M", 1));
         assert_eq!(line(name, &half, "115", None), format!("{short} · {name}\n"));
-        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.… (1M context)\n"));
+        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.claude-fable-…\n"));
         assert_eq!(line("Fable 5.2", &half, "56", None), format!("{short}\n"));
         // a phone has the numbers alone
         assert_eq!(line("Fable 5.2", &half, "44", None), "context 52% used · 5h 42% · 7d 18%\n");

@@ -97,7 +97,7 @@ impl View {
         let who = if u.by == "you" { "you" } else { "Claude" };
         let end = format!("{who} {} {}", th.g.dot, age(self.now.saturating_sub(u.at)));
         let room = w.saturating_sub(KIND_W + end.width() + 1);
-        let name = th.g.trunc_middle(&u.name, room);
+        let name = th.g.trunc(&u.name, room);
         let pad = " ".repeat(room.saturating_sub(name.width()) + 1);
         Line::from(vec![
             Span::styled(format!("{:<KIND_W$}", u.kind), meta),

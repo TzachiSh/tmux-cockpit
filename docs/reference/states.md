@@ -201,7 +201,7 @@ Each bar and its number say what is used, as the board and the accounts picker d
 cell and is full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
+cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut at its end, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
 The used part of a bar is in `@thm_done` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour

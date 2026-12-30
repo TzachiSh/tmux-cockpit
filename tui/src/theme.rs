@@ -538,7 +538,7 @@ impl Glyphs {
         format!("{}{}", self.ellipsis, tail(s, w - e))
     }
 
-    /// Middle truncation for a name or a branch, whose start and end both tell it from the others.
+    /// Middle truncation for a path or a file name, whose end says the most. Any other name is cut at its end.
     pub fn trunc_middle(&self, s: &str, w: usize) -> String {
         let s = collapse_ws(s);
         if s.width() <= w {

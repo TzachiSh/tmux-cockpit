@@ -592,7 +592,7 @@ impl View {
         };
         let room = w.saturating_sub(LEAD + right.width() + 1);
         let tag = if here { " (here)" } else { "" };
-        let name = th.g.trunc_middle(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
+        let name = th.g.trunc(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
         let used = LEAD + name.width() + tag.len();
         let pad = w.saturating_sub(used + right.width());
         Line::from(vec![
