@@ -125,7 +125,7 @@ In a list of one line for each agent, an empty line stands over `Running` and ov
 - `spent`, for an account that ran out
 - `⑂branch`, when agents work in one repo on different branches
 - `dirty`, on a done agent whose repo has changes that are not committed
-- `◆` when its changes wait for a review, `↵` when the review was sent
+- `◆` when it has changes for you to review, `↵` when it has your review, typed in its box or under work
 
 A cell with no room is left out, and a branch is cut to 16 cells. On one line they take at most a quarter of the row.
 The row does not count lines. Where git gave no answer it says nothing, so no `dirty` is not a promise that all is
@@ -145,7 +145,7 @@ front of a claude stopped with ^Z, or an agent after one that ended there, the r
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
-tmux's active pane. The selection is
+the pane you came from. The selection is
 `▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of a session, a branch and
 a worktree that has no room is cut in its middle, as two of them often differ only at the end.
 
@@ -321,10 +321,10 @@ prompt.
 `s` opens the selected agent's tree under its row.
 Trees never open on their own, and which are open is kept in
 memory only, not in `board.state`, and a tree whose subagents all go (`/clear`)
-shuts, so the next session's do not open it. The footer offers `s tree`, or
+shuts, so the next session's do not open it. The footer offers `s subagents`, or
 `s hide` when the tree is open, only where the tree gets a line: not in
 a list too long to leave a row spare. There `s` opens
-nothing and says `no room for its subagent tree` for 2 seconds:
+nothing and says `no room for its subagents` for 2 seconds:
 
 ```
 │ Waiting for you                                                                                  │
@@ -531,7 +531,7 @@ Inside the board, the list (the default layout):
 | key | does |
 |-----|------|
 | `j` `k` `↑` `↓` | next / previous agent |
-| `s` | open or close the selected agent's subagent tree. See [Subagents](#the-board) |
+| `s` | show or hide the selected agent's subagents. See [Subagents](#the-board) |
 | `⇥` `⇧⇥` | next / previous agent, wrapping |
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
 | `1`-`9` | the agent with that digit. Selects, does not open it |
@@ -884,7 +884,7 @@ j k  ↑ ↓  row
 ⇥ ⇧⇥      next / previous agent
 1-9       agent by its number, which stays while the board is open
 g G       first / last
-u         next blocked
+u         next one that waits for you
 [ ]       scroll a screenful
 n p       next / previous session
 
@@ -902,19 +902,28 @@ v         tiles / list
 ^L        sort again
 q esc     close the board
 
+from any pane, after Ctrl+Space
+0 2 5     open window 5 of session 2
+0 2       open session 2
+
 on a row
 ▲         waiting for you
-✕         error
+✕         failed
 ●         running
 ✓         done
 ○         idle
-◆         review pending
-↵         review sent
-▎         the selection
-◂         tmux's active pane
+◆         changes for you to review
+↵         it has your review. If it's still in its box, press Enter
+5m        for how long, such as waiting or running
+dirty     done, with uncommitted changes
+▎         the row you are on
+◂         the pane you came from
 not updated  tmux does not answer, so what you see is old
 esc back
 ```
+
+The rows on the numbers stand there only while a key of the prefix table is bound to them
+([Session numbers](status-bar.md#session-numbers)), and name your own prefix and key. Each mark has the color that it has on a row.
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
 pages.
