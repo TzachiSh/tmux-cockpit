@@ -50,10 +50,10 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
 ///   [`Wait::no_input`] when the poll found nothing, or has [`panel::input`](crate::panel::input) do this,
 /// - asks [`Wait::takes_enter`] before an Enter, or another key that starts a paid call, and
-///   [`Wait::takes_tap`] before a tap, and
+///   [`Wait::press`] about each tap, and
 /// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
 ///
-/// A loop that leaves out `frame`, `takes_enter` or `takes_tap` has no protection, and nothing shows it.
+/// A loop that leaves out `frame`, `takes_enter` or `press` has no protection, and nothing shows it.
 pub struct Wait<S> {
     /// What the last frame showed.
     seen: Option<S>,
@@ -118,6 +118,16 @@ impl<S: PartialEq> Wait<S> {
     /// Whether an Enter would be a new press.
     pub fn over(&self) -> bool {
         self.since.is_none()
+    }
+
+    /// Whether a press at `now` is taken. One in the wait is not, and starts it again, wherever it lands. So does one
+    /// that is taken on a part that acts, as `acts` says: a burst of presses there counts as one.
+    pub fn press(&mut self, now: u64, acts: bool) -> bool {
+        let first = self.takes_tap();
+        if acts || !first {
+            self.guard_taps(now);
+        }
+        first
     }
 
     /// The second half of a double tap at `now` is not taken.
