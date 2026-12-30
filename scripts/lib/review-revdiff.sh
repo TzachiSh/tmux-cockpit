@@ -354,7 +354,8 @@ review_loop() {
                         choice=$(ask_key "No comments came back" "" \
                             "You deleted them, or left with Q. Keep the $some you had?" "" keep \
                             n Keep "as before" y Delete "$some")
-                        [ "$choice" = y ] && ingest_revdiff "$dir" "$store" /dev/null "$rev"
+                        [ "$choice" != y ] || ingest_revdiff "$dir" "$store" /dev/null "$rev" ||
+                            note="Could not delete the $some, so nothing was deleted."
                         [ -s "$store" ] || rm -f -- "$store"
                     fi ;;
                 *)  # Kept, for --request to print once the popup is gone.
@@ -367,7 +368,8 @@ review_loop() {
             rm -f -- "$errf"
             rm -f -- "$store.rdout" "$store.rdin"
         fi
-        if [ "$HID_N" -gt 0 ] && [ -n "$HID_ALL" ]; then
+        if [ -n "$note" ]; then :
+        elif [ "$HID_N" -gt 0 ] && [ -n "$HID_ALL" ]; then
             note="$(some_comments "$HID_N") did not come back from revdiff. Nothing was deleted."
         elif [ "$HID_N" = 1 ]; then
             note="1 of them wasn't shown: its place has no changes now."
@@ -387,21 +389,22 @@ review_loop() {
                 args+=("kept for next time" d Deliver "to $to")
             else
                 msg="You left no comments. What now?"
+                [ -z "$UNSAVED" ] || msg="Your comments could not be read or saved. What now?"
                 args+=("nothing changes")
             fi
-            args+=(r "Look again" "opens the changes again")
+            args+=(r "Look again" "looks for changes again")
             case $nxt in
                 since-review) args+=(b "Other base" "since the last review") ;;
                 branch)       args+=(b "Other base" "the whole branch") ;;
                 uncommitted)  args+=(b "Other base" "not committed yet") ;;
             esac
             if [ "$n" -gt 0 ]; then args+=(x "Discard…" "$some")
-            else args+=(a Approve "marks it as reviewed"); fi
+            elif [ -z "$UNSAVED" ]; then args+=(a Approve "marks it as reviewed"); fi
             key=$(ask_key "After the review" "$label" "$msg${note:+$'\n'$note}" "" close "${args[@]}")
             case "$key" in
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
-                a) [ "$n" -eq 0 ] || continue
+                a) [ "$n" -eq 0 ] && [ -z "$UNSAVED" ] || continue
                    # Only 1 is no HEAD; a 2 is no answer, said as a failed approve (#2572).
                    hrc=0
                    head_state "$dir" || hrc=$?

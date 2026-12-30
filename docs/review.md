@@ -177,7 +177,7 @@ more takes it:
 |-----|------|--------------|
 | `l`, `q`, `Esc` | always | leave, and the comments stay |
 | `d` | there are comments | deliver the batch to the agent's pane, which the row names |
-| `a` | there are no comments | approve what you just read (below) |
+| `a` | there are no comments, and none that could not be read or saved just now | approve what you just read (below) |
 | `r` | always | open revdiff again, on the tree as it is now; with comments and no changes, ask again |
 | `b` | another base holds | switch to the next base and open revdiff again against it |
 | `x` | there are comments | discard them, after one more question, where `No, go back` is lit |
@@ -428,7 +428,9 @@ What this deliberately does **not** do, and why:
   It lives until `a` approves the review or you discard it with `x`. `x` drops
   the comments, and the directory goes with them unless an earlier batch's
   `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
-  refused delivery keeps the store and names it in the message. `prefix + i` prints the
+  refused delivery keeps the store and names it in the message. cockpit never removes a
+  `comments.md.unsaved.<n>`, also not on `a` or `x`, and the directory stays while one is
+  in it: delete the file when you have what you need from it. `prefix + i` prints the
   directory for the pane you are on, with how many comments are not sent yet and
   how many are delivered.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
