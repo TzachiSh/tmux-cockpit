@@ -5286,7 +5286,26 @@ pub fn view(screen: &str, cursor: Option<usize>, rows: usize, w: usize) -> Strin
     lines[top.min(end)..(top + n).min(used)].join("\n")
 }
 
-/// The text of a captured row, without its colours.
+/// `text` from the cell `col` on as the terminal lays it out: a tab pads to the next stop of 8, and a
+/// grapheme holding any other control takes no cell, as ratatui drops it.
+pub fn lay_text(text: &str, col: &mut usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut out = String::new();
+    for g in text.graphemes(true) {
+        if g == "\t" {
+            let n = 8 - *col % 8;
+            out.extend(std::iter::repeat_n(' ', n));
+            *col += n;
+        } else if !g.contains(char::is_control) {
+            out.push_str(g);
+            *col += g.width();
+        }
+    }
+    out
+}
+
+/// The text of a captured row as it is drawn, without its colours.
 fn plain_row(l: &str) -> String {
     let (mut out, mut rest) = (String::new(), l);
     while let Some(k) = rest.find('\x1b') {
@@ -5299,20 +5318,22 @@ fn plain_row(l: &str) -> String {
         };
         rest = &esc[len.min(esc.len())..];
     }
-    out + rest
+    lay_text(&(out + rest), &mut 0)
 }
 
 /// How a screen's row `text` goes over rows of `w` cells: the bytes each one shows, and the blanks before them, which put
 /// it under the text of a list's item. It breaks at a blank where it can. Blanks and frame lines at the end of a row are
 /// as wide as the pane they come from, so they never make a row of their own: where the rest fits, it is one row.
+/// A border, from a frame line to a frame line, is always one row, also with a title in it.
 pub fn wrap_row(text: &str, w: usize) -> Vec<(std::ops::Range<usize>, usize)> {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
     let cells = |t: &str| t.graphemes(true).map(|g| g.width()).sum::<usize>();
-    let end = text
-        .trim_end_matches(|c: char| c == ' ' || ('\u{2500}'..='\u{257f}').contains(&c))
-        .len();
-    if w == 0 || cells(&text[..end]) <= w {
+    let frame = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+    // a table's row starts and ends in one of these, and holds text
+    let border = |c: char| frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
+    let end = text.trim_end_matches(|c: char| c == ' ' || frame(c)).len();
+    if w == 0 || text.trim().starts_with(border) && text.trim().ends_with(border) || cells(&text[..end]) <= w {
         return vec![(0..text.len(), 0)];
     }
     // `  1. ` and `❯ `: leading blanks, then marks and numbers that end in a blank

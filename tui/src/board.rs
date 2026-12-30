@@ -3282,13 +3282,21 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>, drawn: &mut 
     let word = if needs(p) { "needs you" } else { pane_word(p) };
     let (gl, gl_c) = glyph(th, p);
     let (rv, rv_c) = th.review_mark(&p.review);
-    let wher = format!(" {} {} {} ", g.dot, crate::pick::clean(&p.wher), g.dot);
-    let room = w.saturating_sub([gl, rv, &wher, word, &age].iter().map(|t| t.width()).sum::<usize>() + 2);
+    let word = format!(" {} {word}", g.dot);
+    let room = w.saturating_sub([gl, rv, &word, &age].iter().map(|t| t.width()).sum::<usize>() + 2);
+    // the session gives way first, then the name, and the state never
+    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
+    let left = room.saturating_sub(name.width() + 3);
+    let wher = match left >= SESSION_MIN.min(wher.width()) {
+        true => format!(" {} {}", g.dot, g.trunc_middle(&wher, left)),
+        false => String::new(),
+    };
+    let name = g.trunc(&name, room - wher.width());
     let name_c = if dimmed(p) { th.meta } else { th.value };
     let title = Line::from(vec![
         Span::styled(gl, Style::new().fg(gl_c)),
         Span::styled(format!("{} ", rv.trim()), Style::new().fg(rv_c)),
-        Span::styled(g.trunc(&row_name(p, g), room), Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
+        Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
         Span::styled(wher, dim),
         Span::styled(word, Style::new().fg(if urgent(p) { th.needs } else { th.meta })),
     ]);
@@ -3358,27 +3366,13 @@ fn wrapped(l: &Line<'static>, w: usize) -> Vec<Line<'static>> {
     rows.into_iter().map(row).collect()
 }
 
-/// A line as the terminal lays it out: a tab pads to the next stop of 8, and a
-/// grapheme holding any other control takes no cell, as ratatui drops it.
+/// A line as the terminal lays it out ([`crate::data::lay_text`]).
 fn lay(l: &Line<'static>) -> Line<'static> {
     let mut col = 0;
     let spans: Vec<Span<'static>> = l
         .spans
         .iter()
-        .map(|sp| {
-            let mut t = String::new();
-            for g in sp.content.graphemes(true) {
-                if g == "\t" {
-                    let n = 8 - col % 8;
-                    t.extend(std::iter::repeat_n(' ', n));
-                    col += n;
-                } else if !g.contains(char::is_control) {
-                    t.push_str(g);
-                    col += g.width();
-                }
-            }
-            Span::styled(t, sp.style)
-        })
+        .map(|sp| Span::styled(crate::data::lay_text(&sp.content, &mut col), sp.style))
         .collect();
     Line::from(spans).style(l.style)
 }

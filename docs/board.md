@@ -430,6 +430,7 @@ longer than the cap keeps the cut). Both apply to the tiles' previews too.
 A line too long for the side goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
+A border, from a frame line to a frame line, is always one row, also with a title in it.
 A tile's preview (`v`) does not wrap (#354): a line cut at the tile's edge ends in `›` (`>` in ascii), measured per
 grapheme as it is drawn, and a preview taller than the tile keeps its newest rows, the last on the
 tile's bottom row.
@@ -584,7 +585,8 @@ and not the other.
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
-`r review`, `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
+`r review`, `w show live` or `w hide live` in a window of 96 columns or more,
+`d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
