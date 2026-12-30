@@ -93,7 +93,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and the lines you select in the viewer |
+| `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 
 The light values are the same names with `_light` added, for example
