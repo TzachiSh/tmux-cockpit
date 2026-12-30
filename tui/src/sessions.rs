@@ -20,6 +20,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
+use std::cell::OnceCell;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::mpsc;
@@ -35,6 +36,32 @@ const REFRESH: Duration = Duration::from_secs(2);
 const LEAD: usize = 4;
 /// Before a waiting session's age in the widest rows (#225).
 const WAITING: &str = "waiting ";
+/// After the name of your own session.
+const HERE: &str = " (here)";
+
+/// A row of the list after its name.
+struct Cells {
+    agents: String,
+    windows: String,
+    /// another client is on it
+    others: bool,
+    waits: bool,
+    age: String,
+}
+
+/// How wide the columns after the names are ([`View::cols`]).
+#[derive(Default)]
+struct Cols {
+    agents: usize,
+    windows: usize,
+    /// a row has the sign of another client
+    others: bool,
+    age: usize,
+    /// a waiting session's age says "waiting "
+    label: bool,
+    /// how many of the two counts are shown: the agents, then the windows
+    counts: usize,
+}
 
 pub struct Args {
     pub needs: bool,
@@ -550,7 +577,59 @@ impl View {
         ]
     }
 
-    fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
+    /// What the columns after the names say of session `s`.
+    fn cells(&self, s: &Sess, th: &Theme) -> Cells {
+        let here = self.mine(s);
+        let agents = s.agents();
+        // #225: a waiting session's age is how long it has waited, not since it was used
+        let wait = s.wait(self.now).filter(|_| !here);
+        Cells {
+            agents: if agents == 0 {
+                th.g.dash.to_string()
+            } else {
+                plural(agents, "agent")
+            },
+            windows: plural(s.wins.len(), "window"),
+            others: s.attached > usize::from(here),
+            waits: wait.is_some(),
+            age: if here {
+                String::new()
+            } else {
+                fmt_age(wait.unwrap_or_else(|| s.age(self.now)))
+            },
+        }
+    }
+
+    /// The columns after the names, each as wide as its longest text, so the names have the rest of `w`. A name needs
+    /// 14 cells to afford both counts, and 10 for the agents alone. The label "waiting " stands only where it cuts
+    /// no name.
+    fn cols(&self, w: usize, th: &Theme) -> Cols {
+        let all: Vec<Cells> = self.sess.iter().map(|s| self.cells(s, th)).collect();
+        let widest = |of: fn(&Cells) -> &String| all.iter().map(|c| of(c).width()).max().unwrap_or(0);
+        let mut c = Cols {
+            agents: widest(|c| &c.agents),
+            windows: widest(|c| &c.windows),
+            others: all.iter().any(|c| c.others),
+            ..Default::default()
+        };
+        let waits = all.iter().filter(|c| c.waits).map(|c| WAITING.len() + c.age.width()).max();
+        let age = widest(|c| &c.age);
+        let labelled = waits.map_or(age, |n| n.max(age));
+        let name = |s: &Sess| pick::clean(&s.name).width() + if self.mine(s) { HERE.len() } else { 0 };
+        let name = self.sess.iter().map(name).max().unwrap_or(0);
+        let last = |age: usize| LEAD + 1 + 2 * usize::from(c.others) + age;
+        let (one, both) = (c.agents + 2, c.agents + c.windows + 4);
+        c.label = waits.is_some() && w >= last(labelled) + both + name.max(14);
+        c.age = if c.label { labelled } else { age };
+        c.counts = match () {
+            () if w >= last(c.age) + both + 14 => 2,
+            () if w >= last(c.age) + one + 10 => 1,
+            () => 0,
+        };
+        c
+    }
+
+    fn line(&self, i: usize, sel: bool, w: usize, cols: &Cols, th: &Theme) -> Line<'static> {
         let s = &self.sess[i];
         let here = self.mine(s);
         let meta = Style::new().fg(th.meta);
@@ -559,39 +638,27 @@ impl View {
             None => (" ", th.meta),
         };
         let digit = s.num.unwrap_or(' ');
-        let others = s.attached.saturating_sub(usize::from(here));
-        let att = if others > 0 { if th.g.ascii { "@" } else { "◉" } } else { " " };
-        // #225: a waiting session's age is how long it has waited, not since it was used
-        let wait = s.wait(self.now);
-        let age = if here {
-            String::new()
-        } else {
-            fmt_age(wait.unwrap_or_else(|| s.age(self.now)))
+        let c = self.cells(s, th);
+        let att = match (cols.others, c.others) {
+            (false, _) => "",
+            (_, true) if th.g.ascii => "@ ",
+            (_, true) => "◉ ",
+            _ => "  ",
         };
-        let (na, nw) = (s.agents(), s.wins.len());
-        // wide first; the name needs 14 cells to afford both counts, 10 the agents alone.
-        // The "waiting " label takes 8 more on top of the wide tier, and widens every row's
-        // age slot to keep the columns: a popup too narrow for it keeps the wide tier
-        // without the label, so the label goes before the counts and the name shrink.
-        // Your own session prints no age, so its wait asks for no label.
-        let wide = LEAD + 14 + 28;
-        let label = w >= wide + WAITING.len() && self.sess.iter().any(|x| x.since().is_some() && !self.mine(x));
-        let slot = if label { WAITING.len() + 5 } else { 5 };
-        let ag = if na == 0 { th.g.dash.to_string() } else { plural(na, "agent") };
-        let right = if w >= wide {
-            let age = if label && wait.is_some() && !here {
-                format!("{WAITING}{age}")
-            } else {
-                age
-            };
-            format!("{ag:<9} {:<9} {att} {age:>slot$}", plural(nw, "window"))
-        } else if w >= LEAD + 10 + 18 {
-            format!("{ag:<9} {att} {age:>5}")
+        let age = if cols.label && c.waits {
+            format!("{WAITING}{}", c.age)
         } else {
-            format!("{att} {age:>5}")
+            c.age
         };
+        let mut right = format!("{att}{age:>0$}", cols.age);
+        if cols.counts > 1 {
+            right = format!("{:<1$}  {right}", c.windows, cols.windows);
+        }
+        if cols.counts > 0 {
+            right = format!("{:<1$}  {right}", c.agents, cols.agents);
+        }
         let room = w.saturating_sub(LEAD + right.width() + 1);
-        let tag = if here { " (here)" } else { "" };
+        let tag = if here { HERE } else { "" };
         let name = th.g.trunc(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
         let used = LEAD + name.width() + tag.len();
         let pad = w.saturating_sub(used + right.width());
@@ -642,7 +709,8 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     let (text, marks) = v.preview(th, pw);
     (v.pick.preview, v.pick.marks) = (Some(text), marks);
-    let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
+    let cols = OnceCell::new();
+    let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, cols.get_or_init(|| v.cols(w, th)), th);
     let look = Look {
         hints: Some(v.hints(area)),
         row: Some(&row),

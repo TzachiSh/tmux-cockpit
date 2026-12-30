@@ -241,19 +241,19 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 ```
  Find: ▏
  5 sessions · ▲1 ✕1 ●1
-▎1 ▲ api                1 agent       45s │ api · 2 windows
- 2 ✕ ops                1 agent        5s │  0 ▲ claude (current) waiting for you
- 3 ● web                1 agent   ◉    1m │       Run rm -rf build/ before the
- 4   docs               —              4m │       tests?
- 5 ✓ cockpit (here)     1 agent           │  1   shell no agent
+▎1 ▲ api                   1 agent    45s │ api · 2 windows
+ 2 ✕ ops                   1 agent     5s │  0 ▲ claude (current) waiting for you
+ 3 ● web                   1 agent  ◉  1m │       Run rm -rf build/ before the
+ 4   docs                  —           4m │       tests?
+ 5 ✓ cockpit (here)        1 agent        │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
 you, `✕` failed, `●` running, `✓` done, `○` idle, blank for no agent), the name,
-agent and window counts (`1 agent   2 windows` at 48 columns of list or more, `1 agent`
-down to 34, none below), `◉` when another client is attached, and the time since
-the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). A pane is an agent when its command's basename is in `@cockpit_agents_glob`
+agent and window counts, `◉` when another client is attached, and the time since
+the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). Each column after the name is as wide as its longest text, and the names have the rest.
+Both counts stand where that leaves a name 14 cells, the agents alone where it leaves 10. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
 (`./claude` is `claude`, #840), the test `agent-state` uses, so a stale `@panestate` on a
 shell is not believed. A pane whose claude waits for an answer behind a shell or a pager counts as an
 agent too (#3036).
