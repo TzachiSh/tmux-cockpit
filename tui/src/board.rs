@@ -259,9 +259,17 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     }
     if let Some(c) = v.confirm {
         let rows = c.rows(area, &v.th.g);
-        let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c.yes, rows), String::new());
+        let mut hints = confirm_hints(&v.th.g, c.yes, rows);
+        if c.all.is_some() {
+            // `y` could mean either: it is the agent's
+            hints
+                .iter_mut()
+                .filter(|(k, _)| k == "y")
+                .for_each(|(_, v)| *v = "this agent".into());
+        }
+        let mut drawn = frame(f, area, v, hints, String::new());
         let yes = format!("{} {}", c.verb(), c.target);
-        let all = c.all.as_ref().map(|s| format!("{} every idle one in session {s}", c.verb()));
+        let all = c.all.as_ref().map(|s| format!("{} {}", c.verb(), idle_in(s)));
         let mut answers = vec![chrome::NO];
         answers.extend([Some(&yes), all.as_ref()].into_iter().flatten().map(|text| chrome::Answer {
             text,
@@ -3843,21 +3851,25 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         return Err(format!("nothing to restart in {session}: {why}"));
     }
     let mut text = if n == 1 {
-        format!("Restart 1 idle claude in {session}? It resumes its session.")
+        format!("Restart 1 idle agent in session {session}?")
     } else {
-        format!("Restart {n} idle claudes in {session}? Each resumes its session.")
+        format!("Restart {n} idle agents in session {session}?")
     };
+    if !unmarked.is_empty() || !skip.is_empty() {
+        text.push('\n');
+    }
     match unmarked.as_slice() {
         [] => {}
-        [a] => text.push_str(&format!(" Can't tell if {a} has unsent text: it would be lost.")),
-        [a, b] => text.push_str(&format!(" Can't tell if {a} and {b} have unsent text: it would be lost.")),
+        [a] => text.push_str(&format!("Can't tell if {a} has unsent text: it would be lost.")),
+        [a, b] => text.push_str(&format!("Can't tell if {a} and {b} have unsent text: it would be lost.")),
         [a, b, rest @ ..] => text.push_str(&format!(
-            " Can't tell if {a}, {b} and {} more have unsent text: it would be lost.",
+            "Can't tell if {a}, {b} and {} more have unsent text: it would be lost.",
             rest.len()
         )),
     }
     if !skip.is_empty() {
-        text.push_str(&format!(" Skipped: {skip}."));
+        let gap = if unmarked.is_empty() { "" } else { " " };
+        text.push_str(&format!("{gap}Skipped: {skip}."));
     }
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
@@ -3905,10 +3917,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
 /// text typed after the question leaves the pane), and `background` for the doubt.
 pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
-    let mut text = format!(
-        "restart {} and resume its conversation? Unsent text in its prompt is lost.",
-        p.full_label().spelled("·")
-    );
+    let mut text = format!("Restart {} in session {}?\nUnsent text is lost.", p.called(), session(p));
     if doubt {
         text.push_str(&format!(" {BG_LOST}"));
     }
@@ -4024,7 +4033,7 @@ pub struct Confirm {
     pub verb: &'static str,
     /// `y`'s verb in the footer
     pub yes: &'static str,
-    /// the target as the board names it, which the row of the yes ends with
+    /// the target in few words, which the row of the yes ends with
     pub target: String,
     /// The row that is lit: 0 is "No, go back", 1 the yes, and 2 the yes to `all`. A new question lights the
     /// no again.
@@ -4046,6 +4055,11 @@ pub struct Confirm {
 pub struct Reading {
     pub seq: u64,
     pub since: Instant,
+}
+
+/// What the row of the yes to `session`'s question names.
+fn idle_in(session: &str) -> String {
+    format!("every idle agent in {session}")
 }
 
 /// #2880: what a confirm of `e` says while its question is read.
@@ -4105,14 +4119,10 @@ impl Confirm {
             }],
             verb: e.verb,
             yes: e.label,
-            // #460: a bound pane by its job, as its row names it (no mark: no glyphs here);
-            // the place and the rest through the label, so both are cleaned (#1409)
-            target: {
-                let mut name = p.full_label();
-                if !p.job.is_empty() {
-                    name.title = p.job.clone();
-                }
-                name.spelled("·")
+            // #460: a bound pane with no name by its job, as its row names it
+            target: match (p.role.is_empty(), p.job.is_empty()) {
+                (true, false) => crate::pick::clean(&p.job),
+                _ => p.called(),
             },
             lit: 0,
             all: None,
@@ -4130,7 +4140,7 @@ impl Confirm {
             targets: vec![],
             verb: e.verb,
             yes: e.label,
-            target: session.to_string(),
+            target: idle_in(session),
             lit: 0,
             all: None,
             ask: checking(e),
@@ -4267,7 +4277,12 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         Ok(Some(ask)) if o.sure.as_ref() == Some(&ask.text) => Landed::Exit(o.exit()),
         Ok(Some(ask)) => {
             let new = if o.sure.take().is_some() { CHANGED } else { "" };
-            (o.ask, o.reading, o.lit) = (format!("{new}{}", ask.text), None, 0);
+            // #3281: with a row for the session the question asks about both
+            let text = match (&o.all, ask.text.split_once('\n')) {
+                (Some(s), Some((_, rest))) => format!("{} {}, or every idle agent in session {s}?\n{rest}", o.verb(), o.target),
+                _ => ask.text,
+            };
+            (o.ask, o.reading, o.lit) = (format!("{new}{text}"), None, 0);
             // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => o.targets = targets,
@@ -5543,9 +5558,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(c) = &mut confirm {
             match confirm_key(k, c.rows(here, &th.g)) {
                 // a tap on a hint that is not lit yet only lights the yes, as one on its row does
-                Some(Answer::Yes) if tapped && c.lit == 0 => c.lit = 1,
+                Some(Answer::Yes) if tapped && k.code != KeyCode::Enter && c.lit != 1 => c.lit = 1,
                 // #3281: the session's row asks for all of it
-                Some(Answer::Yes) if c.lit == 2 => {
+                Some(Answer::Yes) if c.lit == 2 && k.code == KeyCode::Enter => {
                     if let (Some(s), Some(e)) = (c.all.take(), extra('R')) {
                         read_seq += 1;
                         checking_drawn = false;

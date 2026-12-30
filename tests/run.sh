@@ -3714,19 +3714,19 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
-until_cap "$RH" "$RHW" '*Restart every idle one in session h*' ||
-    bad "R on a row of h offers all of its session" "Restart every idle one in session h" "$(rh_cap)"
+until_cap "$RH" "$RHW" '*Restart every idle agent in h*' ||
+    bad "R on a row of h offers all of its session" "Restart every idle agent in h" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
 sleep 0.85                    # a new question takes no Enter for 0.75 s
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
 rhask="R for the session asks about its two idle claudes and counts the busy one"
-if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+if until_cap "$RH" "$RHW" '*Restart 2 idle agents in session h?*'; then
     case "$(rh_cap)" in
         *'1 busy'*) ok "$rhask" ;;
         *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
     esac
 else
-    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+    bad "$rhask" "Restart 2 idle agents in session h? ..." "$(rh_cap)"
 fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
 POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||

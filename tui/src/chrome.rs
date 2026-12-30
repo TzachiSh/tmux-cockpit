@@ -691,10 +691,10 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
-/// The question's lines in `body`, no wider than text that reads well.
+/// The question's lines in `body`, no wider than text that reads well. A new line of `say` starts a line.
 fn asked(g: &Glyphs, say: &str, body: Rect) -> Vec<String> {
     let say = if g.ascii { say.replace('·', g.dot) } else { say.to_string() };
-    wrap(&say, usize::from(body.width.min(86)))
+    say.split('\n').flat_map(|l| wrap(l, usize::from(body.width.min(86)))).collect()
 }
 
 /// #2671: whether the whole question and its `n` rows show in `body`. Where they do not, [`choice`] says so in
@@ -703,7 +703,8 @@ pub fn choice_fits(g: &Glyphs, say: &str, n: usize, body: Rect) -> bool {
     asked(g, say, body).len() + n <= usize::from(body.height)
 }
 
-/// A question with a row for each answer, which show while `lit` says which is lit.
+/// A question with a row for each answer, which show while `lit` says which is lit. What `say` has after its
+/// first new line is dim.
 #[derive(Clone, Copy)]
 pub struct Choice<'a> {
     pub say: &'a str,
@@ -725,11 +726,17 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     if say.len() + 1 + rows.len() <= usize::from(body.height) {
         say.push(String::new());
     }
-    let text = Style::new().fg(th.value);
+    let (text, dim) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+    let first = if fits {
+        asked(g, c.say.split('\n').next().unwrap_or_default(), body).len()
+    } else {
+        say.len()
+    };
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|l| Line::styled(format!("{}{l}", " ".repeat(margin)), text))
+        .enumerate()
+        .map(|(i, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), if i < first { text } else { dim }))
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
@@ -738,7 +745,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
         let name = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let name = g.trunc_middle(&name, room);
+        let name = g.trunc(&name, room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{name}", " ".repeat(margin.saturating_sub(1))), bold(text)),
@@ -746,7 +753,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         if !r.note.is_empty() {
             let gap = wide.saturating_sub(name.width()) + 3;
             let note = g.trunc(r.note, room.saturating_sub(name.width() + gap));
-            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(Style::new().fg(th.meta))));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(dim)));
         }
         if let Some(row) = at.rows().nth(lines.len()) {
             drawn.add(row, Hit::Answer(i));
