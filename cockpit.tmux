@@ -815,9 +815,11 @@ fi
 menu_lit='bg=themeblue,fg=themeblack'
 
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
-# or a menu of the user's own keeps its look. With the bar off the colours are tmux's or the user's, and their blue
-# may not show on their background, so the line keeps its colour. popup_open, kill-menu and the move menu read the
-# flags from an option.
+# or a menu of the user's own keeps its look. With the bar off tmux's theme colours are its own or the user's, and the
+# text that cockpit draws in a popup can't be read on their background. So a popup gets cockpit's background, text and
+# blue by their values, for the light or the dark of its client (#3305). A menu can't: its style takes no format, and
+# tmux draws its text in its own colour, so its line keeps its colour too. popup_open, kill-menu and the move menu read
+# the flags from an option, the popup's as a format of the client.
 corners=$(tmux show-option -gqv @cockpit_popup_corners)
 frame() {                     # <popup or menu>
     local look=""
@@ -825,7 +827,15 @@ frame() {                     # <popup or menu>
     [ "$bar" = off ] || ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
     printf '%s' "${look# }"
 }
-tmux set-option -g @cockpit_popup_frame "$(frame popup)"
+popup_frame=$(frame popup)
+if [ "$bar" = off ] && is_stock popup-style bg=themedarkgrey,fg=themewhite; then
+    ground='bg=#{?#{E:@cockpit_look_light},#{E:@cockpit_window_bg_light},#{E:@cockpit_window_bg}}'
+    colours="-s $ground#,fg=#{E:@cockpit_look_fg}"
+    ! is_stock popup-border-style bg=themedarkgrey,fg=themelightgrey ||
+        colours="$colours -S $ground#,fg=#{?#{E:@cockpit_look_light},#{@thm_accent_light},#{@thm_accent}}"
+    popup_frame="$popup_frame #{?#{E:@cockpit_look_plain},,$colours}"
+fi
+tmux set-option -g @cockpit_popup_frame "$popup_frame"
 # In the border the name is bold in the text's colour, and the fact dim. On a border colour that is not cockpit's
 # both have that one.
 title_style() { case $1 in *-S*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;; *) name='#[bold]' fact='' ;; esac; }
