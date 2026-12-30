@@ -192,9 +192,11 @@ Some ranges you can mark with `#[range=control|N]…#[norange]`:
 - `control|1` opens the menu;
 - `control|0` opens the sessions screen.
 
-`4` to `6` are free for you. tmux uses `7` and `8`. `9` is `[x]`: cockpit takes it from tmux on any
-pane's border, and asks as above. Only a floating pane with an idle shell, or whose program has
-ended, closes with no question.
+`4` to `6` are free for you. tmux uses `7`. `8` is `[z]`: cockpit takes it from tmux, and it acts
+when you let go, on the pane you pressed. If you bind the root `MouseDown1Control8` yourself, your
+binding stays. `9` is `[x]`: cockpit takes it from tmux on any pane's border, replaces a root
+`MouseDown1Control9` of your own, and asks as above. Only a floating pane with an idle shell, or
+whose program has ended, closes with no question.
 
 ```tmux
 set -g @cockpit_statusbar off
