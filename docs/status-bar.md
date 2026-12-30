@@ -84,7 +84,8 @@ light value. Set any of them before the `run-shell` line to override it.
 |---|---|---|---|
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
-| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, menus, popups, the panel |
+| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab |
+| `@thm_window` | `#16181d` | `#f7f7f5` | menus, popups, the panel. When you set only `@thm_surface`, they take that colour too. The light ones go the same way |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` |
@@ -93,7 +94,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
 | `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
-| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, 3.0 / 3.1 on surface |
+| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
@@ -103,6 +104,10 @@ tmux 3.8 has ten theme colour slots, and the plugin points each one at a role
 own light or dark set:
 
 - An unknown terminal background counts as dark.
+- The current tab's fill, `@thm_surface`, has no slot, as the ten are taken. Its format picks the light or the dark
+  value as tmux picks the set for that client. Where the slots hold no role, on 16 colours, with `theme terminal` and
+  with `NO_COLOR`, the tab has the fill of the menus.
+- tmux draws the track of a pane's scrollbar and the frame of its tree's preview on `@thm_window` too.
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
 - When the environment sets `NO_COLOR`, every slot is set to `default`.
