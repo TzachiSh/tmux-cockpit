@@ -239,7 +239,7 @@ pub static ALL: [Setting; 78] = [
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
-    colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the lines you select in the viewer and the lit row of tmux's lists.", "#3a4252", When::Drawn),
+    colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists.", "#3a4252", When::Drawn),
     colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),

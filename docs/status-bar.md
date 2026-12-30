@@ -114,12 +114,13 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and in tmux's copy mode, the lines you select in the viewer, the lit row of tmux's lists |
+| `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 
 tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
-cockpit's bar on they have cockpit's colours (#3238): a message, a prompt and what a search finds are text on
-`@thm_surface`, the match you are on and the mark are `@thm_accent`, and marked text is on `@thm_sel`. The options are
+cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
+`@thm_surface`, marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
+`@thm_accent`. The options are
 `message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
 `copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
 it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
