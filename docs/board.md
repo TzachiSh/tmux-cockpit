@@ -81,7 +81,7 @@ rows, and the key line. In its popup the border says `board`, and in a window of
 starts with `Board`. The first row is the agent count, how many are waiting for you and
 how many are in error, and `stale` while reads fail. When it does not fit,
 whole parts drop, never a cut word: the agent count first, then a kept filter,
-then the error and needs counts, and `stale` last.
+then the count of errors, then how many are waiting for you, and `stale` last.
 
 While `@cockpit_poll_err` is set, the line ends with why the agent view cannot
 poll, in red, as the agent states and jobs may be old
@@ -92,8 +92,8 @@ poll, in red, as the agent states and jobs may be old
  3 agents, 1 waiting for you, ✕ agent view cannot poll: no claude on PATH
 ```
 
-Its message is cut to fit beside `stale`, and the part drops before
-`stale` alone. A failed read keeps the message of the last good one, and
+It is cut to fit beside the count of those waiting for you and `stale`, and where it still
+does not fit, it drops before these two. A failed read keeps the message of the last good one, and
 only `stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph, the pane's name and its session, what the agent does as a
@@ -196,7 +196,7 @@ as fit under the done line, and the selected agent too where there is room for b
 narrows as you type. Find reads each agent's session, window index, window
 name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `error`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
-those fields, ignoring case. It is a substring narrowing, with no fuzzy
+those fields, ignoring case, and in the state word from the start of one of its words. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
 `explore` finds the agents running an Explore subagent. A part
 with no match hides. The matches keep the digits they had, and the count at the end of the key line is

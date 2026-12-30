@@ -14,7 +14,7 @@ The `tm` picker is `cockpit-tui sessions` (#245, #228), not fzf. See
 ```sh
 tm <name>     attach to <name>, creating it if missing
 tm            pick a session; a name nothing matches + Enter creates it
-tm --needs    the picker, only the sessions waiting on you or in error
+tm --needs    the picker, only the sessions waiting for you or in error
 tm -k [name]  kill sessions (no name = pick one: ^X, then y)
 tm -l         list sessions
 tm -r         pick a layout save to restore: Enter restores it, s saves now

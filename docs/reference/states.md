@@ -490,11 +490,11 @@ rows. Better than a row that lies about which agent it names. It draws the card 
 of cockpit's screens share: `Make the window larger or rotate`, and `esc close`. Under it
 only `q`, `esc` and `^L` act. Any other key is dropped, since nobody can see what it would do.
 
-**`a` on a tile that is not waiting on you:** one line in the footer row for
+**`a` on a tile that is not waiting for you:** one line in the footer row for
 2 s, replacing the key hints.
 
 ```
- work:2 is not waiting on you — Enter opens it, /btw asks it while it works
+ work:2 is not waiting for you — Enter opens it, /btw asks it while it works
 ```
 
 **No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken

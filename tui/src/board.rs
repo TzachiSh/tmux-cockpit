@@ -414,7 +414,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
         parts.push((1, format!("{n} agent{}", plural(n)), th.meta));
     }
     if needs > 0 {
-        parts.push((4, format!("{needs} {WAITS_FOR_YOU}"), th.needs));
+        parts.push((5, format!("{needs} {WAITS_FOR_YOU}"), th.needs));
     }
     if errors > 0 {
         parts.push((3, format!("{errors} error{}", plural(errors)), th.needs));
@@ -429,8 +429,9 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
     }
     if !v.poll_err.is_empty() {
         let head = format!("{} agent view cannot poll: ", th.g.error);
-        let room = w.saturating_sub(head.width() + stale_w);
-        parts.push((5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.needs));
+        let count_w = parts.iter().find(|p| p.0 == 5).map_or(0, |p| p.1.width() + sep.width());
+        let room = w.saturating_sub(count_w + stale_w);
+        parts.push((4, th.g.trunc(&format!("{head}{}", v.poll_err), room), th.needs));
     }
     while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
@@ -1862,7 +1863,7 @@ pub(crate) fn pane_word(p: &Pane) -> &'static str {
 /// D7: every space-separated term is a substring, ignoring case, of one of
 /// the session, the window index, the window name, the title, the bound job a
 /// viewer row draws in its place (#460), the pane's name (#1409), its project, folder and worktree
-/// (#3064), the state word, the text its row shows, the message or doing line, or a subagent's type or description (#313). An empty
+/// (#3064), the text its row shows, the message or doing line, or a subagent's type or description (#313). An empty
 /// filter matches everything.
 pub fn find_match(p: &Pane, filter: &str) -> bool {
     let (word, row) = (pane_word(p), does(p));
@@ -1880,7 +1881,6 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
         &project,
         &folder,
         facts::worktree(&p.loc),
-        word,
         &row,
         &p.msg,
         &p.doing,
@@ -1892,7 +1892,7 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
     filter
         .to_lowercase()
         .split_whitespace()
-        .all(|t| hay.contains(t) || p.subs_unread.is_some())
+        .all(|t| hay.contains(t) || word.split(' ').any(|w| w.starts_with(t)) || p.subs_unread.is_some())
 }
 
 /// The longest filter the field takes; a `filter` line holds it whole.
@@ -6232,7 +6232,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 AskGo::NotWaiting => {
                     let msg = format!(
-                        "{} is not waiting on you {} Enter opens it, /btw asks it while it works",
+                        "{} is not {WAITS_FOR_YOU} {} Enter opens it, /btw asks it while it works",
                         p.wher, th.g.dot
                     );
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));

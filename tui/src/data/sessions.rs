@@ -44,7 +44,7 @@ pub struct Win {
     /// session is killed (#3050).
     pub kept: bool,
     pub agents: usize,
-    /// Agent panes waiting on you.
+    /// Agent panes waiting for you.
     pub waiting: usize,
     /// Agent panes at work.
     pub running: usize,
@@ -135,7 +135,7 @@ impl Sess {
         self.wins.iter().filter(|w| w.agents > 0).map(|w| w.state).min()
     }
 
-    /// Waiting on you, or failed: the band that sorts first.
+    /// Waiting for you, or failed: the band that sorts first.
     pub fn urgent(&self) -> bool {
         matches!(self.state(), Some(State::NeedsInput | State::Error))
     }

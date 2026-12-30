@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Jump to the next pane whose agent is waiting on you, across every session.
+# Jump to the next pane whose agent is waiting for you, across every session.
 #   tmux-jump PANE CLIENT   the pane and the client the key was pressed in, both required
 set -u
 
