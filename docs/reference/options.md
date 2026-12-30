@@ -101,6 +101,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_popup_width` | unset | **Popup width.** The most columns a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_popup_height` | unset | **Popup height.** The most rows a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_corners` | `round` | **Corners.** The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay. | round or square | after a reload |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
@@ -322,7 +323,7 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | `prefix + r` | the board, the same one `prefix + w` opens; `r` on a row reviews that agent's uncommitted diff (replaces stock `refresh-client`). `@cockpit_review_key` rebinds, `off` restores stock; `@cockpit_review_window on` opens a window instead of the popup |
 | `prefix + i` | one screen for the pane you are on: cwd, the git root the review diffs, state, review mark, review base, session id and review dir. It replaces stock window info, `@cockpit_info_key` rebinds, `off` restores stock. The board's `i` draws the same screen |
 | `prefix + f` | the panel: ask a text-only `claude -p` about this pane and paste the answer back into it ([docs/panel.md](../panel.md)). It needs the `cockpit-tui` binary and replaces stock `find-window`. `@cockpit_panel_key` rebinds, `off` restores stock |
-| `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
+| `prefix + w` | the board: a list of every agent pane, who needs you first, and `v` shows them as live tiles. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
 | `prefix + R` | reload the tmux config, the file tmux actually loaded, XDG included. `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu. The client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`). `@cockpit_move_key` rebinds, `off` restores stock. Also `prefix + a M` |
 | `prefix + y` | the accounts picker: a row per account with its login's email and what is left of its 5-hour and weekly allowance, a closed one too; `1` to `9` or ↵ opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. `@cockpit_start_key` rebinds, `off` disables. See [Accounts](../accounts.md#accounts), and tmux-yank and prefix + y below when you use tmux-yank |
@@ -366,6 +367,7 @@ set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
 set -g @cockpit_branch_key     b       # the branch popup; off disables
 set -g @cockpit_start_key      y       # the accounts picker; off disables
+set -g @cockpit_popup_corners  square  # round unless set
 set -g @cockpit_popup_width    80%     # the most a popup takes; unset, each fits its screen
 set -g @cockpit_popup_height   80%
 ```

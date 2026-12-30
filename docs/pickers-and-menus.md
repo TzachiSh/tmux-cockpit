@@ -62,7 +62,7 @@ the cockpit table's `o` and a tap on the path on the pane border open `cockpit-t
 popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
-`.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
+`.ignore` and git's global excludes hide (shown entries are drawn dim, but for the lit one; `.git` is
 never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
 the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses
@@ -250,8 +250,10 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --fact api --header 'switch to' --preview notes.txt
 ```
+
+`--fact` shows only in the border of a cockpit popup, dim after the title. In a plain window it is left out.
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
 display, and a line with no key is skipped. The chosen key is the only thing on
@@ -368,6 +370,16 @@ menu's Switch branch row stands in. The **path** beside it (`control|2`), the co
 With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
 [status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
 its own, so it never takes over the click that selects a window.
+
+## The frame of popups and menus
+
+Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
+in the text's colour, and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+next-3.9 a popup is a pane, whose corners tmux draws square.
+
+What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
+other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
+these when it loads. With `@cockpit_statusbar off` the border keeps its colour too, as the colours are yours then.
 
 ## The menus
 

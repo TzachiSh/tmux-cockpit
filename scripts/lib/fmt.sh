@@ -240,9 +240,9 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, or a name
-# or a number as tmux takes them. One is empty when its role holds none of these, and all are with NO_COLOR
-# and when tmux does not answer.
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, colour0 to
+# colour255, and the 16 names from black to brightwhite. One is empty when its role holds anything else, and all
+# are with NO_COLOR and when tmux does not answer.
 thm_sgr() {                   # <role>...
     local role fmt='' got c n i
     local -a all names=(black red green yellow blue magenta cyan white)
@@ -295,7 +295,7 @@ esc_close() {                 # [text]
         done <<< "$1"
         printf '\033[0m'
     fi
-    printf '\n%sesc%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
+    printf '\n%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break
@@ -337,11 +337,17 @@ esc_close() {                 # [text]
 # COCKPIT_POPUP_CLIENT tells the program in it whose popup it is: cockpit-tui names each view in the border
 # (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
 # its own with cockpit-tui border.
+# NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
+# dim. Its look is @cockpit_popup_frame, _name and _fact, which the load writes. The title ends in a space,
+# so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
-popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e "COCKPIT_POPUP_CLIENT=$1")
-  local said
-  shift 5
+popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
+  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said frame
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
+    -T " #{@cockpit_popup_name}$name#[nobold]${fact:+  #{@cockpit_popup_fact\}$fact} ")
+  read -ra frame <<< "$(tmux show-option -gqv @cockpit_popup_frame)"
+  args+=(${frame[@]+"${frame[@]}"})
+  shift 6
   while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
   shift
   said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)

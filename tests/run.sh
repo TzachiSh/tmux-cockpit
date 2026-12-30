@@ -3670,15 +3670,15 @@ unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
-echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
-# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
-# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+echo "== R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on h:2, the row for
+# all of session h in its question, y on the session's question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
 # bash named claude holding a session of its own, its transcript under the account .claude-2 in the
 # block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
 # none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
 # typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
 # claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
-if need_tmux "R on a session header"; then :; else
+if need_tmux "R for a session"; then :; else
 # A socket name of its own: the review-gate block above ends a server on cockpit-rh-<pid>, and
 # run.sh alone runs every block in one shell, so a new server there is a second one (#573).
 RH="cockpit-rhr-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
@@ -3726,15 +3726,20 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
-rhask="R on the header asks about its two idle claudes and counts the busy one"
-if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
+until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
+    bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
+sleep 0.85                    # a new question takes no Enter for 0.75 s
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
+rhask="R for the session asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart 2 idle agents in session h?*'; then
     case "$(rh_cap)" in
         *'1 busy'*) ok "$rhask" ;;
         *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
     esac
 else
-    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+    bad "$rhask" "Restart 2 idle agents in session h? ..." "$(rh_cap)"
 fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
 POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
@@ -5668,7 +5673,7 @@ PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --
     </dev/null >/dev/null 2>&1
 ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
 is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
-   " Review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   " Review#[nobold]  requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
@@ -5924,7 +5929,7 @@ printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine --token sk
 HOME="$SSD" CLAUDE_CONFIG_DIR='' "$DIR/install.sh" --hooks --only=hooks >/dev/null 2>&1
 ss_all=$(jq -cS . "$SSF"); jq 'del(.hooks.SubagentStop)' "$SSF" > "$SSD/less"; cat "$SSD/less" > "$SSF"; rm -f "$SSF".bak-*
 for _ in 1 2 3 4 5 6; do
-    sso capture-pane -p | grep -q '┌─' || break   # the popup, whichever view its border names
+    sso capture-pane -p | grep -q '[┌╭]─' || break   # the popup, whichever view its border names
     sso send-keys Escape; sleep 0.7
 done
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
@@ -6728,7 +6733,7 @@ is "a click opens a window named for the file, literally, and nothing in the nam
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 # A .md file: the viewer's popup title (-T) and code's run-shell expand formats too. No client
 # is attached, so a tmux in front answers the client list and logs the -T it is handed for the
-# popup: with every ## taken out, a # left in it is live, and tmux would run its #(). Every
+# popup: with every ## taken out, a #( left in it is live, and tmux would run it. Every
 # other call goes to the real tmux. code is a stub that logs its argv, found on the server's
 # PATH as the run-shell job finds it, so that road runs on the real server and the marker
 # says whether its #() ran.
@@ -6751,7 +6756,7 @@ sleep 0.5    # a #() job, had one started, runs in the background
 oxt=$(sed 's/##//g' "$OXD/title" 2>/dev/null)
 is "a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell" \
    "title clean, code ran, absent" \
-   "$(case $oxt in '') echo 'no popup' ;; *'#'*) echo "title live [$oxt]" ;; *) echo 'title clean' ;; esac), $(
+   "$(case $oxt in '') echo 'no popup' ;; *'#('*) echo "title live [$oxt]" ;; *) echo 'title clean' ;; esac), $(
       [ -s "$OXD/code.argv" ] && echo 'code ran' || echo 'no code'), $(
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 end_block "$OXD" -L "$OX"
