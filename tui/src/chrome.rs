@@ -644,24 +644,22 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 }
 
 /// One option as [`question`] draws it: the label, the mark before it, and the note wrapped in full
-/// under it. The badge goes after the label. The fact stands at the right end of a label of one line,
-/// and else has a row under it. The warning is right under these, before the note, so that a long note
+/// under it. The fact stands at the right end of a label of one line, and else has a row under it. The warning is right under these, before the note, so that a long note
 /// never hides it. The bar parts (a name, the bar, a number) go on lines of their own at the end, joined
 /// by a space; the bar follows the name when `bar_full`, the width of the question's largest bar, fits
 /// after it, and starts the next line otherwise, so every option's bar starts at one column.
-/// The panel passes no note, fact, warning or bar.
+/// The panel passes no note, warning or bar.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
-    pub badge: Option<String>,
     pub fact: Option<&'static str>,
     pub warning: Option<Span<'static>>,
     pub bar: Vec<Span<'static>>,
     pub bar_full: usize,
 }
 
-/// A [`Row`] as drawn. The first `head` of its lines are its label, badge, fact and warning.
+/// A [`Row`] as drawn. The first `head` of its lines are its label, fact and warning.
 pub struct Tile {
     pub lines: Vec<Line<'static>>,
     pub head: usize,
@@ -890,15 +888,6 @@ pub fn question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: 
             let mark = if r.mark.is_empty() { String::new() } else { format!("{} ", r.mark) };
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
-            if let Some(badge) = &r.badge {
-                // after the label's last line while it fits, else wrapped under the label
-                let last = out.len() - 1;
-                if out[last].width() + 2 + badge.width() <= tw {
-                    out[last].spans.push(Span::styled(format!("  {badge}"), Style::new().fg(th.accent)));
-                } else {
-                    out.extend(many(badge, tw, &pad, Style::new().fg(th.accent)));
-                }
-            }
             if let Some(fact) = r.fact {
                 let gap = tw.saturating_sub(out[0].width() + fact.width());
                 if out.len() == 1 && gap >= 2 {

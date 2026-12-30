@@ -80,7 +80,7 @@ file and the answer to a private temp file for the paste.
   by itself, and what was sent. Its one button is Cancel. It is not lit, so an `Enter` ends
   no call: `⇥` lights it, and `esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
-  row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
+  row: Claude's options, with "Recommended" on the one it prefers, "Something
   else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
   row, and a digit its own row at once. The line under the rows says what the lit one does
   and costs, so a digit of a row that pays only lights it while that line says another
