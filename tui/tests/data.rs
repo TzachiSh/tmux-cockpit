@@ -422,7 +422,10 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         poll_err: "",
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
-    t.draw(|f| board::render(f, f.area(), &v)).unwrap();
+    t.draw(|f| {
+        board::render(f, f.area(), &v);
+    })
+    .unwrap();
     t
 }
 

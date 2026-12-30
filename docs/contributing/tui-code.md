@@ -15,8 +15,8 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
   wedges the parser and swallows all later input, and tmux emits exactly that
   family around a popup. Keep an exit that does not route through Escape
   parsing: `^C` in the panel, `q` on the other screens.
-- **No mouse on the board.** The panel takes it in every mode, and turns it
-  off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
+- **A screen that takes the mouse turns it off on every exit path.** With tmux's `mouse off`, capture takes
+  the terminal's text selection away. A list, the board and the hints read taps through `chrome::Taps`.
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage

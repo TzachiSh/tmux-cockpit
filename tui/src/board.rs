@@ -3,7 +3,7 @@
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
 use crate::buttons::Wait;
-use crate::chrome::{self, Areas, Shell, wrap};
+use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::{
@@ -12,7 +12,7 @@ use crate::data::{
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
 use ansi_to_tui::IntoText;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -173,25 +173,25 @@ pub fn too_small(area: Rect) -> bool {
     chrome::too_small(area, LEAST)
 }
 
-pub fn render(f: &mut Frame, area: Rect, v: &View) {
+pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     // #2880: a confirm whose question is still read shows once its read has run SHOWN_AFTER
     let v = &View {
         confirm: v.confirm.filter(|c| c.shown(Instant::now())),
         ..*v
     };
-    if chrome::small(f, area, v.th, LEAST).is_some() {
-        return;
+    if let Some(card) = chrome::small(f, area, v.th, LEAST) {
+        return card;
     }
     if let Some(top) = v.help {
         let ks = match v.confirm {
             Some(_) => confirm_help_rows(),
             None => help_rows(&v.th.g, v.list.is_some()),
         };
-        chrome::help(f, area, v.th, &ks, top);
-        return;
+        return chrome::help(f, area, v.th, &ks, top).2;
     }
     if v.panes.is_empty() {
-        let at = frame(f, area, v, vec![], String::new());
+        let drawn = frame(f, area, v, vec![], String::new());
+        let at = chrome::areas(area, true);
         // a board that never read its agents can't say that there are none
         if v.lost {
             lost(f, at.body, v);
@@ -199,25 +199,27 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
             let say = wrap("No agents yet. Start claude in any pane, and it shows up here.", at.cols());
             f.render_widget(Paragraph::new(say.join("\n")).style(Style::new().fg(v.th.meta)), at.body);
         }
-        return;
+        return drawn;
     }
     if let Some(c) = v.confirm {
         let rows = c.rows(area, &v.th.g);
-        let at = frame(f, area, v, confirm_hints(&v.th.g, c, rows), String::new());
-        return question(f, rows_of(area), at.body, v.th, c, rows);
+        let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c, rows), String::new());
+        question(f, rows_of(area), chrome::areas(area, true).body, v.th, c, rows, &mut drawn);
+        return drawn;
     }
-    match v.list {
+    let drawn = match v.list {
         Some(nav) => list_board(f, area, v, nav),
         None => grid_board(f, area, v),
-    }
+    };
     if v.lost {
         lost(f, chrome::areas(area, true).body, v);
     }
+    drawn
 }
 
 /// Draws the frame of the board: its first row, and the key line with `hints` before `?` and `esc`, or the note in
 /// its place. A confirm's and the find's hints name their own.
-fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Areas {
+fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Drawn {
     let note = v.note.filter(|_| v.confirm.is_none());
     // no action works then, but a question and the find field keep their own keys
     if v.lost && v.confirm.is_none() {
@@ -232,13 +234,23 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    shell.draw(f, area, v.th);
+    let mut drawn = shell.draw(f, area, v.th);
     let at = chrome::areas(area, true);
     header(f, at.first, v);
     if let Some(n) = note {
-        f.render_widget(note_line(v.th, n, usize::from(at.keys.width)), at.keys);
+        let line = note_line(v.th, n, usize::from(at.keys.width));
+        if n.failed {
+            let wide = DISMISS.len() as u16;
+            let on = Rect {
+                x: at.keys.x + (line.width() as u16).saturating_sub(wide),
+                width: wide,
+                ..at.keys
+            };
+            drawn.add(on.intersection(at.keys), Hit::Key(KeyCode::Esc.into()));
+        }
+        f.render_widget(line, at.keys);
     }
-    at
+    drawn
 }
 
 /// The body with the margin left of it, where the lit row's mark stands.
@@ -251,7 +263,7 @@ fn rows_of(area: Rect) -> Rect {
     }
 }
 
-fn grid_board(f: &mut Frame, area: Rect, v: &View) {
+fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     let ord = order(v.panes);
     let g = grid(area, ord.len());
     // View.top is caller-supplied and the terminal can shrink under it
@@ -262,14 +274,15 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) {
     let sel = v.sel.min(ord.len() - 1);
     let p = &v.panes[ord[sel]];
     let count = format!("{} of {}", sel + 1, ord.len());
-    let at = frame(f, area, v, keys_on(v, Focus::Agent(needs(p)), Some(p)), count);
+    let mut drawn = frame(f, area, v, keys_on(v, Focus::Agent(needs(p)), Some(p)), count);
     // the tiles have frames of their own, so they take the margin too
     let all = Rect {
         x: area.x,
         width: area.width,
-        ..at.body
+        ..chrome::areas(area, true).body
     };
-    tiles(f, all, v, &ord, &g);
+    tiles(f, all, v, &ord, &g, &mut drawn);
+    drawn
 }
 
 /// The first row: "Board" where no border says it, then the counts.
@@ -347,7 +360,10 @@ fn keys_on(v: &View, focus: Focus, p: Option<&Pane>) -> Vec<(String, String)> {
     ks
 }
 
-/// A failure note ends with its way out, `esc dismiss`, which the cut never
+/// The way out of a failure note.
+const DISMISS: &str = "esc dismiss";
+
+/// A failure note ends with its way out, [`DISMISS`], which the cut never
 /// takes (D20). It starts with the glyph tier's cross.
 fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
@@ -355,15 +371,12 @@ fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
         return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
     }
     let tail = format!(" {} ", g.dot);
-    let text = g.trunc(
-        &format!("{} {}", g.error, n.text),
-        w.saturating_sub(tail.width() + "esc dismiss".width()),
-    );
+    let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
     Line::from(vec![
         Span::styled(text, Style::new().fg(th.error)),
         Span::styled(tail, Style::new().fg(th.value)),
-        Span::styled("esc", Style::new().fg(th.accent)),
-        Span::styled(" dismiss", Style::new().fg(th.value)),
+        Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
+        Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
     ])
 }
 
@@ -461,7 +474,7 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     out
 }
 
-fn tiles(f: &mut Frame, area: Rect, v: &View, ord: &[usize], g: &Grid) {
+fn tiles(f: &mut Frame, area: Rect, v: &View, ord: &[usize], g: &Grid, drawn: &mut Drawn) {
     let rows = Layout::vertical(vec![Constraint::Ratio(1, g.rows_shown as u32); g.rows_shown]).split(area);
     for (r, row) in rows.iter().enumerate() {
         let cells = Layout::horizontal(vec![Constraint::Ratio(1, g.cols as u32); g.cols]).split(*row);
@@ -469,6 +482,9 @@ fn tiles(f: &mut Frame, area: Rect, v: &View, ord: &[usize], g: &Grid) {
             // the printed number is absolute, the one Act::Tile resolves
             let k = (v.top + r) * g.cols + c;
             let Some(&i) = ord.get(k) else { continue };
+            if !v.lost {
+                drawn.add(*cell, Hit::Row(k));
+            }
             // a short pvs is "not fetched yet" and draws nothing; a stored
             // None is a failed capture and says so
             let pv = v.pvs.get(i).map(|o| o.as_deref());
@@ -835,9 +851,9 @@ fn lost(f: &mut Frame, body: Rect, v: &View) {
 
 /// Drawn before the first fetch, which is slow enough that a black popup reads
 /// as a hang.
-pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
-    if chrome::small(f, area, th, LEAST).is_some() {
-        return;
+pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
+    if let Some(card) = chrome::small(f, area, th, LEAST) {
+        return card;
     }
     let name = if chrome::named() { "" } else { "Board" };
     let shell = Shell {
@@ -845,10 +861,11 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
         hints: vec![],
         count: String::new(),
     };
-    shell.draw(f, area, th);
-    let at = chrome::areas(area, true);
+    let drawn = shell.draw(f, area, th);
     let say = format!("Reading the agents{}", th.g.ellipsis);
-    f.render_widget(Line::styled(say, Style::new().fg(th.meta)), at.body);
+    let body = chrome::areas(area, true).body;
+    f.render_widget(Line::styled(say, Style::new().fg(th.meta)), body);
+    drawn
 }
 
 /// The `?` rows for the layout on screen (D2): the key table by group, then
@@ -1353,6 +1370,17 @@ fn follow(sel: usize, top: usize, g: &Grid) -> usize {
     } else {
         top
     }
+}
+
+/// A wheel notch on the tiles: one row of them, and the selection stays on screen.
+fn wheel(down: bool, sel: usize, n: usize, g: &Grid, top: usize) -> (usize, usize) {
+    let top = if down {
+        (top + 1).min(g.rows.saturating_sub(g.rows_shown))
+    } else {
+        top.saturating_sub(1)
+    };
+    let row = (sel / g.cols).clamp(top, top + g.rows_shown - 1);
+    ((row * g.cols + sel % g.cols).min(n.saturating_sub(1)), top)
 }
 
 /// Clamp the selection and viewport to a pane count; the worker and the key
@@ -1909,6 +1937,9 @@ pub struct Nav {
     room: usize,
 }
 
+/// A wheel notch on the list, in rows.
+const WHEEL: usize = 3;
+
 /// The list rows a screen of `area` shows.
 pub fn list_room(area: Rect) -> usize {
     chrome::areas(area, true).rows()
@@ -2206,6 +2237,31 @@ impl Nav {
             Some(Row::Agent(i)) => Some(&ps[*i]),
             _ => None,
         }
+    }
+
+    /// A tap on row `i` of the list selects it, a tree line its agent. True when it was selected already.
+    pub fn tap(&mut self, i: usize, ps: &[Pane], room: usize) -> bool {
+        self.room = self.fit(room);
+        let rows = self.rows(ps);
+        let (was, r) = (self.find(&rows, ps), lift(&rows, i.min(rows.len().saturating_sub(1))));
+        self.put(&rows, ps, r);
+        self.clamp(&rows, self.room);
+        r == was
+    }
+
+    /// A wheel notch scrolls the list, and the selection stays on screen.
+    pub fn wheel(&mut self, down: bool, ps: &[Pane], room: usize) {
+        self.room = self.fit(room);
+        let (rows, room) = (self.rows(ps), self.room.max(1));
+        let r = self.find(&rows, ps);
+        let top = view_top(&rows, self.top, r, room);
+        self.top = if down {
+            (top + WHEEL).min(rows.len().saturating_sub(room))
+        } else {
+            top.saturating_sub(WHEEL)
+        };
+        self.put(&rows, ps, r.clamp(self.top, self.top + room - 1));
+        self.clamp(&rows, room);
     }
 
     /// One key on the list, `room` rows on screen (D4, D6).
@@ -2905,7 +2961,7 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
     Line::from(spans)
 }
 
-fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
+fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let th = v.th;
     let gs = groups(v.panes);
     let room = nav.fit(list_room(area)).max(1);
@@ -2938,7 +2994,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
     } else {
         keys_on(v, nav.focus(v.panes), nav.pane(v.panes))
     };
-    frame(f, area, v, hints, count);
+    let mut drawn = frame(f, area, v, hints, count);
     let body = rows_of(area);
     // D1: at 96 columns and over the selection's pane takes the right of the body
     let (mut inner, side) = match list_w(area.width) {
@@ -2998,6 +3054,10 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
             })
             .collect();
         f.render_widget(Paragraph::new(lines), inner);
+        // with tmux lost its words stand over the last rows, and no agent can be reached
+        for (at, k) in inner.rows().zip(top..last).filter(|_| !v.lost) {
+            drawn.add(at, Hit::Row(k));
+        }
     }
     if let Some(side) = side {
         let i = match rows.get(r) {
@@ -3006,6 +3066,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
         };
         side_pane(f, side, v, i);
     }
+    drawn
 }
 
 // ------------------------------------------------ the right pane (D1, #284)
@@ -4575,7 +4636,7 @@ fn asked(g: &Glyphs, c: &Confirm, body: Rect) -> Vec<String> {
 
 /// The confirm in the list's place: the question, and a row for each answer while `lit` says which is lit
 /// ([`Confirm::rows`]). `rows` is `body` with its margin.
-fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit: Option<bool>) {
+fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit: Option<bool>, drawn: &mut Drawn) {
     let g = &th.g;
     let mut say = asked(g, c, body);
     // a question cut would hide what a yes loses: below its height the board asks for room
@@ -4595,6 +4656,9 @@ fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit:
         let lit = lit == Some(i == 1);
         let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
         let gap = " ".repeat(margin.len().saturating_sub(1));
+        if let Some(at) = rows.rows().nth(lines.len()) {
+            drawn.add(at, Hit::Answer(i));
+        }
         lines.push(Line::from(vec![
             chrome::lit(th, lit),
             Span::styled(format!("{gap}{}", g.trunc_middle(a, usize::from(body.width))), st),
@@ -5383,8 +5447,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // a kept filter comes back kept: the list narrowed, the field closed
     nav.filter = saved.filter.unwrap_or_default();
     let push = Push::start();
-    // no text box to paste into: the board keeps the input it always had
-    let mut term = match crate::backend::init(false, false) {
+    // no text box to paste into
+    let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {
             // Push::start() already listed the channel and exit() skips Drop
@@ -5418,6 +5482,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let clock = Instant::now();
     let ms = || clock.elapsed().as_millis() as u64;
     let mut wait = Wait::default();
+    let mut taps = Taps::default();
     wait.frame((false, None), ms(), 0);
     if o.select.is_none() {
         wait.end();
@@ -5511,6 +5576,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sessions = s.sessions;
                 }
                 poll_err = s.poll_err;
+                // the tiles stand by state, so the selected one can move
+                let on = order(&panes).get(sel).map(|&i| panes[i].id.clone());
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
                     None => panes = s.panes,
@@ -5556,6 +5623,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
                 nav.settle(&panes, list_room(here));
+                // by identity, as the list (D5). One that is gone leaves its place to the next
+                if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
+                    sel = tile_of(&panes, &id);
+                }
                 let was = top;
                 (sel, top, _) = fit(here, panes.len(), sel, top);
                 // the restored selection can sit below the first fetch's viewport
@@ -5611,7 +5682,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if dirty && !loaded && stale_shown.is_none() {
             // the first fetch can take most of a second, and a popup that is a
             // blank rectangle until it returns reads as a hang
-            if term.draw(|f| loading(f, f.area(), &th)).is_ok() {
+            if taps.draw(&mut term, |f| loading(f, f.area(), &th)).is_ok() {
                 dirty = false;
             }
         }
@@ -5642,13 +5713,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
             };
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them
-            match term.draw(|f| {
-                render(f, f.area(), &v);
-                if let Some(o) = &overlay {
-                    o.render(f, f.area(), &th);
-                }
+            match taps.draw(&mut term, |f| {
+                let board = render(f, f.area(), &v);
+                overlay.as_ref().map_or(board, |o| o.render(f, f.area(), &th))
             }) {
-                Ok(_) => {
+                Ok(()) => {
                     let here = area(term.size().unwrap_or_default());
                     let asks = confirm.as_ref().map(|c| (c.ask.clone(), c.rows(here, &th.g).is_some()));
                     wait.frame((help.is_some(), asks), ms(), 0);
@@ -5660,6 +5729,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     if reads.good.is_some()
                         && let Some(t) = unpainted.take()
                     {
+                        // the double tap that opened the board jumps nowhere
+                        wait.guard_taps(ms());
                         if !panes.is_empty() {
                             log(&format!(
                                 "board first rows {}ms, {} subagent files opened",
@@ -5680,25 +5751,18 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
 
         // short, because this poll is also how soon a finished fetch is drawn
-        let ev = match event::poll(Duration::from_millis(50)) {
-            Ok(true) => match crate::backend::read() {
-                Ok(e) => Some(e),
-                Err(e) if transient(&e) => None,
-                Err(_) => break,
-            },
-            Ok(false) => {
-                if !wait.over() {
-                    wait.no_input(ms(), crate::backend::wake_unread());
-                }
-                None
-            }
-            Err(e) if transient(&e) => None,
+        let got = match taps.next(Some(Duration::from_millis(50))) {
+            Ok(got) => got,
+            Err(e) if transient(&e) => Some(Input::Nothing),
             Err(_) => break,
         };
+        if got.is_none() && !(wait.over() && wait.takes_tap()) {
+            wait.no_input(ms(), crate::backend::wake_unread());
+        }
         // a push only pulls the next fetch forward, so a missed wake costs one
         // second and never a hang; a resize to a new size recaptures now
         let size = || area(term.size().unwrap_or_default());
-        let resize = matches!(ev, Some(Event::Resize(..))).then(size);
+        let resize = matches!(got, Some(Input::Nothing)).then(size);
         if let Some(here) = resize {
             nav.settle(&panes, list_room(here));
         }
@@ -5708,10 +5772,59 @@ pub fn run(o: &Opts) -> Option<Exit> {
             ask(k, here, sel, top, list, &pick);
         }
         dirty |= t.redraw;
-        let Some(Event::Key(k)) = ev else { continue };
-        if k.kind != KeyEventKind::Press {
-            continue;
-        }
+        let room = list_room(here);
+        let mut tapped = taps.tapped();
+        let k = match got {
+            Some(Input::Key(k)) => k,
+            Some(Input::Row(i)) => {
+                // a question that is not drawn yet has the keys already
+                if !wait.takes_tap() || confirm.is_some() {
+                    continue;
+                }
+                dirty = true;
+                note = note.filter(|n| n.ttl.is_some());
+                let lit = if list {
+                    nav.tap(i, &panes, room)
+                } else {
+                    std::mem::replace(&mut sel, i) == i
+                };
+                if !lit {
+                    continue;
+                }
+                if list && nav.field {
+                    nav.find_act(FindKey::Keep, &panes, room);
+                }
+                tapped = true;
+                KeyCode::Enter.into()
+            }
+            Some(Input::Answer(i)) => {
+                let Some(c) = &mut confirm else { continue };
+                let Some(lit) = c.rows(here, &th.g) else { continue };
+                dirty = true;
+                c.lit = i == 1;
+                if lit != c.lit {
+                    continue;
+                }
+                tapped = true;
+                KeyCode::Enter.into()
+            }
+            Some(Input::Mouse(m)) => {
+                let down = m.kind == MouseEventKind::ScrollDown;
+                let covered = confirm.is_some() || help.is_some() || overlay.is_some() || too_small(here) || panes.is_empty();
+                if !(down || m.kind == MouseEventKind::ScrollUp) || covered {
+                    continue;
+                }
+                dirty = true;
+                if list {
+                    nav.wheel(down, &panes, room);
+                } else {
+                    (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
+                    ask(Kind::Look, here, sel, top, list, &pick);
+                }
+                continue;
+            }
+            Some(Input::Nothing) | None => continue,
+        };
         dirty = true;
         let here = area(term.size().unwrap_or_default());
         if too_small(here) {
@@ -5733,12 +5846,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
             help = chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
             continue;
         }
-        if k.code == KeyCode::Enter && !wait.takes_enter(ms()) {
+        if k.code == KeyCode::Enter && !tapped && !wait.takes_enter(ms()) {
             continue;
         }
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
         if let Some(c) = &mut confirm {
             match confirm_key(k, c.rows(here, &th.g)) {
+                // a tap on a hint that is not lit yet only lights the yes, as one on its row does
+                Some(Answer::Yes) if tapped && !c.lit => c.lit = true,
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
                     if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
