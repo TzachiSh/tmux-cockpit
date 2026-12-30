@@ -400,7 +400,7 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
     );
     let pane = r.tmux(&["display-message", "-p", "-t", "=s;:0.0", "#{pane_id}"]);
     let set = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["workdir", "--pane", &pane, "--set", &x_s])
+        .args(["workdir", "--set", &x_s, &pane])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
         .env("XDG_STATE_HOME", r.dir.join("state"))
         .env_remove("TMUX")
