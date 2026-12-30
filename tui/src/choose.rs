@@ -4,22 +4,23 @@
 //! A key that came before the screen could be read answers nothing. It is judged as the panel judges its Enter, by
 //! [`Input`] and [`Wait`], and [`Pace`] tells a paste from a press.
 use crate::buttons::{TAP_GUARD_MS, Wait};
-use crate::chrome::{self, Drawn, Hit, Shell};
+use crate::chrome::{self, Answer, Drawn, Hit, Shell};
 use crate::panel::input::Input;
-use crate::panel::view::{Came, Pace, many, plain};
+use crate::panel::view::{Came, Pace};
 use crate::theme::{Glyphs, Theme};
 use crate::{backend, out, pick};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthStr;
 
 const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
+
+/// Whether `area` shows the whole question and its `n` rows.
+pub fn fits(g: &Glyphs, question: &str, n: usize, area: Rect) -> bool {
+    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, n, chrome::areas(area, true).body)
+}
 
 struct Row {
     key: char,
@@ -82,9 +83,14 @@ impl Screen {
         ks
     }
 
-    fn shown(&self, area: Rect) -> Shown {
+    /// Whether the window has no room for the question with its rows.
+    fn too_small(&self, g: &Glyphs, area: Rect) -> bool {
+        !fits(g, &self.question, self.rows.len(), area)
+    }
+
+    fn shown(&self, g: &Glyphs, area: Rect) -> Shown {
         match self.help {
-            _ if chrome::too_small(area, LEAST) => Shown::TooSmall,
+            _ if self.too_small(g, area) => Shown::TooSmall,
             Some(_) => Shown::Help,
             None => Shown::Question,
         }
@@ -99,7 +105,7 @@ impl Screen {
     fn key(&mut self, g: &Glyphs, k: KeyEvent, area: Rect) -> Option<usize> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let back = k.code == KeyCode::Esc || ctrl && k.code == KeyCode::Char('c');
-        if chrome::too_small(area, LEAST) {
+        if self.too_small(g, area) {
             return back.then_some(0);
         }
         if let Some(top) = self.help {
@@ -142,47 +148,23 @@ impl Screen {
             count: String::new(),
         }
         .draw(f, area, th);
+        let rows: Vec<Answer> = self
+            .rows
+            .iter()
+            .map(|r| Answer {
+                key: Some(r.key),
+                text: &r.text,
+                note: &r.note,
+            })
+            .collect();
         let body = chrome::areas(area, true).body;
-        // the lit row's mark stands in the margin, so the rows' keys stand under the question
-        let at = Rect {
-            x: area.x,
-            width: body.right().saturating_sub(area.x),
-            ..body
+        let ask = chrome::Choice {
+            say: &self.question,
+            rows: &rows,
+            lit: Some(self.lit),
         };
-        let margin = " ".repeat(usize::from(body.x - area.x));
-        let mut lines = vec![];
-        if body.y == area.y + 1 {
-            lines.push(plain("")); // a low window has no empty row under its title
-        }
-        lines.extend(many(&self.question, usize::from(at.width), &margin, Style::new().fg(th.value)));
-        lines.push(plain(""));
-        for (i, row) in at.rows().skip(lines.len()).take(self.rows.len()).enumerate() {
-            drawn.add(row, Hit::Answer(i));
-        }
-        let wide = self.rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
-        for (i, r) in self.rows.iter().enumerate() {
-            lines.push(self.row(th, r, i == self.lit, wide, usize::from(at.width)));
-        }
-        f.render_widget(Paragraph::new(lines), at);
+        chrome::choice(f, area, body, th, &ask, &mut drawn);
         drawn
-    }
-
-    fn row(&self, th: &Theme, r: &Row, lit: bool, wide: usize, w: usize) -> Line<'static> {
-        let head = format!(" {}  ", r.key);
-        let text = format!("{}{}", r.text, " ".repeat(wide - r.text.width()));
-        let text = th.g.trunc(&text, w.saturating_sub(1 + head.width()));
-        let left = w.saturating_sub(1 + head.width() + text.width() + 3);
-        let name = Style::new().fg(th.value);
-        let (name, note) = if lit {
-            (name.add_modifier(Modifier::BOLD), name.add_modifier(Modifier::BOLD))
-        } else {
-            (name, Style::new().fg(th.meta))
-        };
-        Line::from(vec![
-            chrome::lit(th, lit),
-            Span::styled(format!("{head}{text}"), name),
-            Span::styled(format!("   {}", th.g.trunc(&r.note, left)), note),
-        ])
     }
 }
 
@@ -208,13 +190,12 @@ pub fn main(args: &[String]) -> i32 {
             Ok(drawn) => drawn.area,
             Err(e) => break Err(e),
         };
-        wait.frame(s.shown(area), ms(), TAP_GUARD_MS);
+        wait.frame(s.shown(&th.g, area), ms(), TAP_GUARD_MS);
         let (at, k) = match input.next(&mut wait, None) {
             Ok(Some((at, Event::Key(k)))) if k.kind != KeyEventKind::Release => (at, k),
             Ok(Some((at, Event::Mouse(m)))) => {
                 let down = m.kind == MouseEventKind::Down(MouseButton::Left);
-                if down && wait.takes_tap() {
-                    wait.guard_taps(at); // the second half of a double tap chooses nothing
+                if down && wait.press(at, true) {
                     let chosen = match drawn.at(&m) {
                         Some(Hit::Answer(i)) => s.tap(i),
                         Some(Hit::Key(k)) => s.key(&th.g, k, area),
@@ -247,6 +228,17 @@ pub fn main(args: &[String]) -> i32 {
             break Ok(s.rows[i].key);
         }
     };
+    // the rest of a double tap or a double Enter must not reach the program behind this one
+    let mut quiet = Wait::<()>::default();
+    quiet.guard_taps(ms());
+    while chosen.is_ok() && !quiet.takes_tap() {
+        match input.next(&mut quiet, None) {
+            Ok(Some((at, Event::Key(_)))) => quiet.guard_taps(at),
+            Ok(Some((at, Event::Mouse(m)))) if matches!(m.kind, MouseEventKind::Down(_)) => quiet.guard_taps(at),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
     input.end(reader);
     drop(term);
     backend::restore(backend::Screen::Tty, false);

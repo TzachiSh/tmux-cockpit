@@ -715,7 +715,7 @@ kills nothing and asks again, with `This changed meanwhile:` in front and the no
 
 A question too long for the body is never shown cut: the board says
 `Make the window taller to read the whole question. It takes no yes until then.`, and `y` does
-nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
+nothing until it fits (`chrome::choice_fits`, #2671). The footer lists those keys only (D19):
 `Enter back  y kill  ↑↓ move  ? keys  esc back`. While it is open a refresh
 keeps the rows as they were, so none moves, folds or goes. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
