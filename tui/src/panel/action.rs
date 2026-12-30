@@ -1,11 +1,12 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! state read back at `--resume` ([`HIDE_HEAD`], #278): a panel closed, or left
 //! with an action that comes back to it.
-use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Run, Shown, View, boundary, written};
+use super::app::{Action, App, Aside, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Past, Run, Shown, View, boundary, written};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::reuse::Reuse;
+use super::unfinished::Unfinished;
 use crate::board::read_small;
 use serde_json::{Map, Value, json};
 use std::io::Write;
@@ -13,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const HIDE_HEAD: &str = "cockpit-panel-state 11";
+const HIDE_HEAD: &str = "cockpit-panel-state 14";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -192,6 +193,10 @@ pub struct Hidden {
     pub reuse: Option<Reuse>,
     /// The answer a draft was made from (#2979).
     pub compose_back: Option<View>,
+    /// The last answer that the panel went on from, which the box leads back to.
+    pub past: Option<Past>,
+    /// The form that Esc left ([`App::unfinished`]).
+    pub unfinished: Option<Unfinished>,
     /// The words of the one-line boxes that Esc left.
     pub asides: Vec<Aside>,
     /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
@@ -255,6 +260,8 @@ pub fn held(app: &App) -> Hidden {
         reuse: app.reuse.clone().filter(|_| changes),
         run,
         compose_back,
+        past: app.past.clone(),
+        unfinished: app.unfinished.clone(),
         asides: app.asides.clone(),
         gone: app.gone.clone(),
         view,
@@ -322,6 +329,8 @@ impl Hidden {
             fill: None,
             reuse: None,
             compose_back: None,
+            past: self.past,
+            unfinished: self.unfinished,
             asides: self.asides,
             gone: self.gone,
             entry: None,
@@ -352,6 +361,8 @@ impl Hidden {
             reuse,
             // the answer is in the run
             compose_back: _,
+            past,
+            unfinished,
             asides,
             gone,
             // settings and where its text is from, no work
@@ -395,7 +406,9 @@ impl Hidden {
         // a change has the text and the words for it in its turn
         let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
         let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
-        let left = asides.iter().map(|a| &a.text).chain(gone).map(String::as_str);
+        let last = past.as_ref().map(|p| ("last answer", conversation(&p.run, &View::Compose)));
+        let led = past.iter().flat_map(|p| &p.asides);
+        let left = asides.iter().chain(led).map(|a| &a.text).chain(gone).map(String::as_str);
         let lines = [typed].into_iter().chain(left);
         let lines: Vec<_> = lines.filter(|t| !t.trim().is_empty()).collect();
         let name = if lines.len() > 1 { "typed lines" } else { "typed line" };
@@ -405,6 +418,8 @@ impl Hidden {
             screen,
             earlier.map(|b| ("earlier text", written(&b.view))),
             talk,
+            last,
+            unfinished.as_ref().map(|f| (f.name(), f.plain())),
         ];
         all.into_iter().flatten().filter(|(_, text)| !text.trim().is_empty()).collect()
     }
@@ -456,6 +471,8 @@ impl Hidden {
             fill,
             reuse,
             compose_back,
+            past,
+            unfinished,
             asides,
             gone,
             entry,
@@ -473,13 +490,19 @@ impl Hidden {
             "view": view_out(view)?,
             "run": run.as_ref().map(run_out),
             "entry": entry,
-            "asides": asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect::<Vec<_>>(),
+            "asides": asides_out(asides),
         });
         if !gone.is_empty() {
             j["gone"] = json!(gone);
         }
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
+        }
+        if let Some(p) = past {
+            j["past"] = json!([run_out(&p.run), asides_out(&p.asides)]);
+        }
+        if let Some(f) = unfinished {
+            j["unfinished"] = f.state(|v| view_out(&screen(v)))?;
         }
         if let Some(b) = compose_back {
             j["compose_back"] = view_out(b)?;
@@ -736,6 +759,22 @@ fn ask_in(s: &str) -> Result<super::ask::AskCode, String> {
         return Err("the ask's path or repo has a control, bidi or separator character".into());
     }
     Ok(a)
+}
+
+fn asides_out(asides: &[Aside]) -> Value {
+    asides.iter().map(|a| json!([kind_out(a.kind), a.about, a.text])).collect()
+}
+
+fn asides_in(all: Vec<Value>) -> Result<Vec<Aside>, String> {
+    let one = |a| {
+        let [kind, about, words] = tuple(a)?;
+        Ok(Aside {
+            kind: kind_in(&text(kind)?)?,
+            about: text(about)?,
+            text: text(words)?,
+        })
+    };
+    all.into_iter().map(one).collect()
 }
 
 fn run_out(r: &Run) -> Value {
@@ -1081,16 +1120,26 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             Some((text(dir)?, some(repo)?, some(from)?))
         }
     };
-    let mut asides = vec![];
-    for a in o.list("asides")? {
-        let [kind, about, words] = tuple(a)?;
-        let (kind, about, text) = (kind_in(&text(kind)?)?, text(about)?, text(words)?);
-        // only its conversation leads back to such a box
-        if kind != InputKind::Explain && run.is_none() {
-            return Err("words for a conversation that is not there".into());
-        }
-        asides.push(Aside { kind, about, text });
+    let asides = asides_in(o.list("asides")?)?;
+    // only its conversation leads back to such a box
+    if run.is_none() && asides.iter().any(|a| a.kind != InputKind::Explain) {
+        return Err("words for a conversation that is not there".into());
     }
+    let past = match o.0.remove("past") {
+        None => None,
+        Some(v) => {
+            let [run, asides] = tuple(v)?;
+            let (run, asides) = (run_in(run)?, asides_in(list(asides)?)?);
+            if !run.flow.is_qa() || !run.answered() {
+                return Err("a last answer with none".into());
+            }
+            Some(Past { run, asides })
+        }
+    };
+    let unfinished = match o.0.remove("unfinished") {
+        None => None,
+        Some(v) => Some(Unfinished::restore(v, |v| view_in(v, true)).map_err(|e| format!("its unfinished form: {e}"))?),
+    };
     let gone = match o.0.remove("gone") {
         None => vec![],
         Some(v) => list(v)?.into_iter().map(text).collect::<Result<_, _>>()?,
@@ -1159,6 +1208,8 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         fill,
         reuse,
         compose_back,
+        past,
+        unfinished,
         asides,
         gone,
         entry,

@@ -309,8 +309,6 @@ pub struct Screen {
     pub can_ask: bool,
     /// the launcher named the pane whose basket `a` adds to (`COCKPIT_BASKET_PANE`)
     pub can_add: bool,
-    /// the popup's border names the file, so no first row does while it has the room
-    pub named: bool,
 }
 
 impl Screen {
@@ -336,7 +334,6 @@ impl Screen {
             held: None,
             can_ask: false,
             can_add: false,
-            named: false,
         }
     }
 
@@ -711,13 +708,7 @@ impl Screen {
     }
 
     fn areas(&self, area: Rect) -> chrome::Areas {
-        chrome::areas(area, self.titled(area))
-    }
-
-    /// Whether the first row names the file: the border names another view, or would cut the end of the name,
-    /// as tmux cuts nowhere else. 4 for its line and a space at each end.
-    fn titled(&self, area: Rect) -> bool {
-        !self.named || render::cols(&self.name) + 4 > usize::from(area.width)
+        chrome::room(area)
     }
 }
 
@@ -761,15 +752,14 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
 fn ink_style(th: &Theme, i: Ink) -> Style {
     let mut s = match i.kind {
         Kind::Text => Style::new().fg(th.value),
-        Kind::Heading(1) => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
-        Kind::Heading(2) => Style::new().fg(th.accent),
-        Kind::Heading(_) => Style::new().fg(th.value),
+        Kind::Heading(1) => chrome::heading(th).add_modifier(Modifier::UNDERLINED),
+        Kind::Heading(_) => chrome::heading(th),
         Kind::Quote => Style::new().fg(th.quote).add_modifier(Modifier::ITALIC),
         Kind::Code(r) => crate::panel::view::role_style(th, r, Style::new().fg(th.value)),
         Kind::Inline => Style::new().fg(th.sky),
         Kind::Link => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
         Kind::Url | Kind::Meta => Style::new().fg(th.meta),
-        Kind::Bullet => Style::new().fg(th.accent),
+        Kind::Bullet => Style::new().fg(th.value),
         Kind::Frame => Style::new().fg(th.faint),
     };
     if i.bold {
@@ -850,11 +840,11 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     h
 }
 
-/// The frame over `area`, with `room` rows for the file.
-fn shell<'a>(s: &'a Screen, g: &Glyphs, area: Rect, room: usize) -> chrome::Shell<'a> {
+/// The frame, with `room` rows for the file.
+fn shell<'a>(s: &'a Screen, g: &Glyphs, room: usize) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: s.titled(area).then_some((s.name.as_str(), "")),
+        title: Some((&s.name, "")),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
@@ -875,7 +865,7 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
     let room = w.saturating_sub(2 + render::cols(&count));
     let shown = th.g.trunc_left(text, room);
     Line::from(vec![
-        Span::styled("/", Style::new().fg(th.accent)),
+        Span::styled("/", Style::new().fg(th.meta)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(th.g.cursor, Style::new().fg(th.accent)),
         Span::styled(count, Style::new().fg(th.meta)),
@@ -899,7 +889,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let mut shell = shell(s, &th.g, area, room);
+    let mut shell = shell(s, &th.g, room);
     if s.field.is_some() || s.note.is_some() {
         shell.hints.clear();
         shell.count.clear();
@@ -952,15 +942,14 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
             }
             f.render_widget(Span::styled(th.g.active, st), Rect::new(inner.x - 1, y, 1, 1));
             if th.sel != Color::Reset {
-                f.buffer_mut()
-                    .set_style(Rect::new(inner.x, y, inner.width, 1), Style::new().bg(th.sel));
+                crate::panel::view::marked(f.buffer_mut(), Rect::new(inner.x, y, inner.width, 1), th);
             }
         }
     }
     let w = usize::from(at.keys.width);
     let said = match (&s.field, &s.note) {
         (Some((text, _)), _) => field_line(th, s, text, w),
-        (None, Some(n)) => Line::styled(th.g.trunc(n, w), Style::new().fg(th.needs)),
+        (None, Some(n)) => Line::styled(th.g.trunc(n, w), chrome::said(th, n, th.value)),
         _ => return drawn,
     };
     f.render_widget(Paragraph::new(said), at.keys);
@@ -1008,12 +997,11 @@ pub fn main(args: &[String]) -> i32 {
     let m = mode(&name, doc.as_deref().unwrap_or(""));
     let mut s = Screen::new(&name, doc, opts).with_mode(m);
     s.can_ask = can_ask(std::env::var("COCKPIT_VIEW_ASK").ok().as_deref());
-    s.named = chrome::named();
     s.back = std::env::var("COCKPIT_VIEW_BACK").as_deref() == Ok("1");
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));
     s.can_add = pane.is_some();
-    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref());
+    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref(), &th);
     if let Some(n) = line {
         s = s.at_line(n);
     }
@@ -1051,15 +1039,15 @@ pub fn main(args: &[String]) -> i32 {
 /// The run loop's half of a key: `a` adds to the basket of `pane` and `y`
 /// copies, each leaving a note, and the viewer stays (`None`); any
 /// other way out is handed back.
-pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>) -> Option<Out> {
+pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>, th: &Theme) -> Option<Out> {
     match o {
         Out::Stay => None,
         Out::Add(l) => {
-            s.note = Some(add_note(path, l, pane));
+            s.note = Some(said(th, add_note(path, l, pane)));
             None
         }
         Out::Copy(l) => {
-            s.note = Some(copy_note(path, l, pane));
+            s.note = Some(said(th, copy_note(path, l, pane)));
             None
         }
         o => Some(o),
@@ -1079,33 +1067,33 @@ fn ref_of(path: &Path, lines: Lines) -> Result<crate::refs::Ref, String> {
     crate::refs::Ref::new(path, lines, None).map_err(|e| e.to_string())
 }
 
+/// The note of an action that did what it said, or after the error's mark why it did not.
+fn said(th: &Theme, done: Result<String, String>) -> String {
+    done.unwrap_or_else(|why| format!("{} {why}", th.g.error))
+}
+
 /// `a`: add to the pane's basket, and the note that says how it went.
-fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let Some(pane) = pane else { return "no pane to add for".into() };
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
+fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let Some(pane) = pane else {
+        return Err("no pane to add for".into());
     };
+    let r = ref_of(path, lines)?;
     let shown = crate::basket::shown(Some(pane), &r);
-    match crate::basket::add(pane, r) {
-        Ok((n, true)) => format!("added {shown} ({n} in the basket)"),
-        Ok((n, false)) => format!("{shown} is in the basket already ({n})"),
-        Err(e) => e,
-    }
+    Ok(match crate::basket::add(pane, r)? {
+        (n, true) => format!("added {shown} ({n} in the basket)"),
+        (n, false) => format!("{shown} is in the basket already ({n})"),
+    })
 }
 
 /// `y`: the ref's text to the clipboard, and the note. A file that text cannot name is not
 /// copied, as the text would name another file or none.
-fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
+fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let r = ref_of(path, lines)?;
     if let Err(why) = r.text_ok() {
-        return format!("not copied: {why}");
+        return Err(format!("not copied: {why}"));
     }
     let text = crate::basket::shown(pane, &r);
-    crate::backend::copy(&text, &text).unwrap_or_else(|why| why)
+    crate::backend::copy(&text, &text)
 }
 
 fn usage(why: &str) -> i32 {

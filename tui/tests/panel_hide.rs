@@ -520,7 +520,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 14\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -578,6 +578,61 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let j = json(&hide_body(&a, NOW).unwrap());
         let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).reuse.unwrap();
         assert_eq!(back.plain(), a.reuse.unwrap().plain(), "{keys:?}");
+    }
+    // #3238: Esc on a form goes to the list at once. The row says it is not finished and opens it again, in
+    // the next panel too. A second one, or another text in its file, sends its words to a tmux buffer
+    for n in ["mine", "other"] {
+        std::fs::write(d.join(format!("{n}.json")), template(n, "3")).unwrap();
+    }
+    let open = |a: &mut App, name: &str, by: Do| {
+        a.saved.as_mut().unwrap().pick(&Key::Template(global(name)));
+        act(a, by);
+    };
+    let marked = |a: &App| {
+        let rows = a.saved.as_ref().unwrap().lines(80, &Theme::fixed());
+        let rows = rows.iter().map(|(l, _)| l.to_string());
+        rows.filter(|l| l.contains("not finished")).collect::<Vec<_>>()
+    };
+    for by in [Do::Use, Do::Rework] {
+        let mut a = app("bash");
+        a.templates = Some(d.to_path_buf());
+        act(&mut a, Do::Saved);
+        let typed = |a: &mut App| {
+            if by == Do::Use {
+                typ(a, "77")
+            } else {
+                key(a, KeyCode::Char(' '))
+            }
+            let plain = a.fill.as_ref().map(|f| f.plain());
+            let plain = plain.or(a.reuse.as_ref().map(Reuse::plain)).unwrap();
+            key(a, KeyCode::Esc);
+            assert_eq!(a.view, View::Saved, "{by:?}");
+            plain
+        };
+        open(&mut a, "mine", by);
+        let first = typed(&mut a);
+        assert!(marked(&a).len() == 1 && marked(&a)[0].contains("mine"), "{:?}", marked(&a));
+        let (_s, p) = saved(&a, "unfinished");
+        let mut b = app("bash");
+        b.templates = a.templates.clone();
+        b.unhide_in(read_hidden(&p, "%3", NOW + 5).unwrap(), None);
+        act(&mut b, Do::Saved);
+        open(&mut b, "mine", by);
+        assert_eq!(
+            b.fill.as_ref().map(|f| f.plain()).or(b.reuse.as_ref().map(Reuse::plain)),
+            Some(first.clone())
+        );
+        key(&mut b, KeyCode::Esc);
+        open(&mut b, "other", by);
+        let second = typed(&mut b);
+        assert!(marked(&b).len() == 1 && marked(&b)[0].contains("other"), "{:?}", marked(&b));
+        assert_eq!(b.gone, [first.clone()]);
+        std::fs::write(d.join("other.json"), template("other", "4")).unwrap();
+        key(&mut b, KeyCode::Esc);
+        act(&mut b, Do::Saved);
+        assert!(marked(&b).is_empty() && b.unfinished.is_none());
+        assert_eq!(b.gone, [first, second]);
+        std::fs::write(d.join("other.json"), template("other", "3")).unwrap();
     }
 }
 
@@ -713,13 +768,20 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut b, KeyCode::Esc);
                 }
                 assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view);
-                key(&mut b, KeyCode::Esc);
+                // #3238: Esc goes to the box at once, and the answer opens again from there, with its box's
+                // words and by a later panel too
                 key(&mut b, KeyCode::Esc);
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
-                // as the event loop does: the typed line is held until a buffer has it
-                assert_eq!(b.puts_by().is_some(), *top == "typed", "{at}");
-                b.put_by(Ok("its-buffer".into()));
-                assert_eq!(held(&b).names().is_empty(), !under.ends_with("draft"), "{at}");
+                assert!(b.puts_by().is_none() && held(&b).names().ends_with("last answer"), "{at}");
+                put(&d, &hide_body(&b, NOW).expect("kept"));
+                let mut c = app("bash");
+                c.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+                act(&mut c, Do::Reopen);
+                assert!(matches!(c.view, View::Answer { .. }), "{at}: {:?}", c.view);
+                assert_eq!((&c.run, &c.asides), (&a.run, &b.past.as_ref().unwrap().asides), "{at}");
+                act(&mut c, Do::Follow);
+                let left = if *top == "typed" { "why" } else { "" };
+                assert!(matches!(&c.view, View::Input { text, .. } if text == left), "{at}: {:?}", c.view);
             }
         }
     }
@@ -1174,13 +1236,14 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
     };
     type Go = (InputKind, &'static str, fn(&mut App));
     let goes: [Go; 3] = [
-        (InputKind::FollowUp, "a new text from an answer", |a| {
+        (InputKind::FollowUp, "a newer answer", |a| {
             asked(a);
             open_box(a, InputKind::FollowUp);
             typ(a, "left in FollowUp");
+            (0..2).for_each(|_| key(a, KeyCode::Esc));
+            asked(a);
+            assert!(a.gone.is_empty(), "the last answer is still the older one");
             key(a, KeyCode::Esc);
-            act(a, Do::Edit);
-            key(a, KeyCode::Enter);
         }),
         (InputKind::Other, "another question", |a| {
             a.reply(Ok("<question>Which user?</question><option>a</option>".into()))
@@ -1250,7 +1313,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 14\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();

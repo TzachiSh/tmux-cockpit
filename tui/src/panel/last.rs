@@ -1,6 +1,6 @@
 //! The pane's last lines in the panel (#3238): one row over the text, which opens them, makes them
 //! larger and hides them. Each panel opens with them hidden.
-use super::redact::redact_clean;
+use super::redact::redact_rows;
 use super::view::wrap;
 use crate::theme::Theme;
 use ratatui::layout::Rect;
@@ -247,7 +247,7 @@ fn name(th: &Theme, mark: &str, of: &str, room: usize) -> String {
 
 /// The rows of a `screen`: its secrets hidden, with no empty line and without the box Claude Code is typed into.
 fn rows(screen: &str, claude: bool, w: usize) -> Vec<String> {
-    let clean = redact_clean(screen).0;
+    let clean = redact_rows(screen).0;
     let lines: Vec<&str> = clean.split('\n').map(str::trim_end).filter(|l| !l.is_empty()).collect();
     let lines = if claude { without_box(&lines) } else { &lines };
     lines.iter().flat_map(|l| wrapped(l, w)).collect()

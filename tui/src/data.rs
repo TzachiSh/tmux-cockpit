@@ -14,6 +14,8 @@ pub mod sessions;
 // the subagent tree (#313)
 pub mod subagents;
 pub mod transcript;
+// what a tool call does, in plain words (#3281)
+pub(crate) mod words;
 // the one rule for a pane's work folder (#1343)
 pub mod workdir;
 use workdir::Candidates;
@@ -1196,6 +1198,17 @@ impl Drop for ReadPass {
     }
 }
 
+/// A part of the board (#3281), in the order they stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    /// who waits for you, or failed
+    Needs,
+    #[default]
+    Running,
+    /// done, idle or ended
+    Done,
+}
+
 /// Declared in rank order: the derived `Ord` is the fleet sort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
@@ -1273,6 +1286,8 @@ pub struct Pane {
     pub review: String,
     /// What its open panel does, empty with none (Field::Panel)
     pub panel: String,
+    /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
+    pub kind: &'static str,
     pub doing: String,
     pub said: String,
     pub asked: String,
@@ -1298,6 +1313,10 @@ pub struct Pane {
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
+    /// #3281: the part of the board it stands in, and the digit that picks it there, 0 for none. The
+    /// board's own: no read sets them.
+    pub part: Part,
+    pub num: u8,
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
@@ -1306,9 +1325,8 @@ pub struct Pane {
     /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
-    /// #454: the last tool_use (`doing`) came back with `is_error`: a denial or a
-    /// failed command. A done row then shows `said` instead.
-    pub doing_failed: bool,
+    /// #3281: the process of the claude that `doing`'s message goes to, until [`name_messages`] has named it
+    pub doing_to: String,
     /// #1330 A2: the model of the newest main-thread model call: `opus` for a
     /// `claude-opus-…` id, else the raw id cleaned; never a guessed name
     pub model: String,
@@ -1335,7 +1353,7 @@ pub struct Pane {
     pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
-    /// The ask popup opens from it and closes when it goes or another takes its place
+    /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
@@ -1657,6 +1675,7 @@ impl Hash for Pane {
             pid,
             review,
             panel,
+            kind,
             doing,
             said,
             asked,
@@ -1670,9 +1689,11 @@ impl Hash for Pane {
             subs,
             subs_unread,
             ended,
+            part,
+            num,
             job,
             agent_name,
-            doing_failed,
+            doing_to: _,
             model,
             ctx,
             role,
@@ -1689,7 +1710,7 @@ impl Hash for Pane {
             job, agent_name, model, role,
         ]
         .hash(h);
-        (state, subs_n, ended, doing_failed, ctx, account).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1774,6 +1795,16 @@ impl Pane {
             .map_or(NO_TITLE, |s| s.as_str())
     }
 
+    /// The shortest name for it in a sentence: the one its agent was given, else [`Pane::label`], cleaned.
+    pub fn called(&self) -> String {
+        crate::pick::clean(if self.role.is_empty() { self.label() } else { &self.role })
+    }
+
+    /// What it does on one line, the kind and the text.
+    pub fn does(&self) -> String {
+        words::line(self.kind, &self.doing)
+    }
+
     /// How a message or a title names the pane (#1407): its `session:window`, its name
     /// (#1409) and its [`Pane::label`], cleaned for the terminal. The %id stays for the log.
     pub fn full_label(&self) -> Label {
@@ -1854,19 +1885,25 @@ fn read_tail(f: &mut File, len: u64, cap: u64) -> std::io::Result<Vec<String>> {
 }
 
 /// The one place doing/said/asked are built, so the one place to clean them, by
-/// [`crate::pick::clean`]: a TAB would split a `--rows` record, U+2028 or U+2029 would split
+/// [`words::safe`]: a secret would stand on the screen (claim 5), a TAB would split a `--rows` record, U+2028 or U+2029 would split
 /// it for a reader that splits at every line break, and a bidi control in model-written text
 /// would reorder the row (#453, #1887).
 fn first_line(s: &str) -> String {
     let one = s.trim().lines().next().unwrap_or("");
-    crate::pick::clean(one).trim().to_string()
+    words::safe(one)
 }
 
 /// What the tail says, held as timestamps rather than ages: the ages move every
 /// second, these do not, so only these are worth caching.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Facts {
-    tool: String,
+    /// the newest tool call, and how it stands
+    call: Option<words::Call>,
+    call_end: words::End,
+    /// the API's error that ended the turn, `""` for none
+    failed: String,
+    /// the calls that have no result yet
+    open: Vec<words::Call>,
     text: String,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
@@ -1879,8 +1916,6 @@ struct Facts {
     cwd: String,
     /// the newest open AskUserQuestion read whole (#1506), `None` when none is open
     ask: Option<crate::ask::model::Ask>,
-    /// #454: the newest tool_use's result came back with `is_error`
-    tool_failed: bool,
     /// #1330 A3: the newest turn row is the interrupt marker, nothing after it
     interrupted: bool,
     /// #1330 A2: the newest main-thread model call's model and context
@@ -1992,9 +2027,9 @@ fn read_facts(path: &str) -> Facts {
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
 /// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
-/// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
+/// and the cwd. `asks` is @panestate_ask, the call a permission is asked for. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
-fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
+fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
@@ -2013,10 +2048,19 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
     {
         p.msg = q;
+    } else if p.state == State::NeedsInput
+        && let Some(q) = words::asked(&fa.open, asks)
+    {
+        p.msg = q;
+    } else if p.state == State::NeedsInput && p.msg.is_empty() && asks.starts_with('/') {
+        p.msg = "a permission".into();
+    } else if p.state == State::Error && !fa.failed.is_empty() {
+        p.msg = fa.failed;
     }
     p.ask = fa.ask;
-    p.doing = fa.tool;
-    p.doing_failed = fa.tool_failed;
+    if let Some(c) = &fa.call {
+        (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
+    }
     p.model = fa.model;
     p.ctx = fa.ctx;
     p.said = fa.text;
@@ -2771,6 +2815,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
     // #3112: DescAuto, 1 when cockpit gave Desc, for a layout save. Last, so no reader of Subs to Beside moves.
     "\u{1f}#{?#{@cockpit_desc_auto},1,}",
+    // #3281: Ask the call a permission is asked for, `<subagent>/<tool>`, which the hooks write. Last, so no
+    // reader of Subs to DescAuto moves.
+    concat!("\u{1f}", clean_option!("@panestate_ask")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2833,6 +2880,7 @@ pub enum Field {
     Panel,
     Beside,
     DescAuto,
+    Ask,
 }
 
 impl Field {
@@ -2842,7 +2890,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::DescAuto.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Ask.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -2908,9 +2956,6 @@ pub fn list_panes() -> Result<Vec<Pane>, String> {
 #[derive(Default)]
 pub struct Fleet {
     pub panes: Vec<Pane>,
-    /// every tmux session name off the read, agents or not: a session always holds a pane, so
-    /// these are all of them
-    pub sessions: std::collections::BTreeSet<String>,
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
@@ -2961,7 +3006,7 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
     t0.elapsed().saturating_sub(OPTION_TIME.get().saturating_sub(o0))
 }
 
-/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
+/// `list_panes`, plus `@cockpit_poll_err` off the same read ([`Fleet`]), off
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
@@ -2980,7 +3025,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         e => ReadFail::Listing(listing_why(e)),
     })?;
     parts.list = spent(start);
-    let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
     let (mut procs_t, mut skipped) = (None, 0);
@@ -3004,13 +3048,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         }
         poll_err = f[Field::PollErr.i()];
-        // `session:window`; a session name never holds a `:` (tmux swaps it)
-        sessions.insert(
-            f[Field::Wher.i()]
-                .rsplit_once(':')
-                .map_or(f[Field::Wher.i()], |(s, _)| s)
-                .to_string(),
-        );
         let Some((mut p, live_by)) = row_pane(&f, &mut procs_t, true) else {
             continue;
         };
@@ -3036,14 +3073,27 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
+    name_messages(&mut ps);
     ps.sort_by_key(|p| p.state);
     parts.options = OPTION_TIME.get().saturating_sub(start.1);
     Ok(Fleet {
         panes: ps,
-        sessions,
         poll_err: poll_err.to_string(),
         parts,
     })
+}
+
+/// #3281: a message to an address, which holds the process of the claude that gets it, says that agent's name.
+/// One whose claude has ended is not named, as another process may have its number now.
+fn name_messages(ps: &mut [Pane]) {
+    for i in 0..ps.len() {
+        let to = std::mem::take(&mut ps[i].doing_to);
+        let it = |p: &&Pane| !p.ended && p.claude.split(':').next() == Some(to.as_str());
+        let Some(p) = ps.iter().find(it).filter(|_| !to.is_empty()) else {
+            continue;
+        };
+        ps[i].doing = words::named(&ps[i].doing, &p.called());
+    }
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
@@ -3156,7 +3206,7 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
     if p.other {
         return other_candidates(f);
     }
-    let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], roots);
+    let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], f[Field::Ask.i()], roots);
     Candidates {
         transcript_cwd,
         active,
@@ -3498,7 +3548,7 @@ fn agent_work(mut p: Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Option<(
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
         state: p.state.as_str().to_string(),
-        doing: p.doing,
+        doing: p.does(),
         asked: p.asked,
         model: p.model,
     };

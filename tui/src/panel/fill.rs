@@ -42,6 +42,15 @@ impl Here {
     }
 }
 
+/// What became of the file of the template `id` since it held `file`, none when it still does.
+pub fn became(id: &Id, file: &str, templates: Option<&Path>) -> Option<&'static str> {
+    match read_small(&id.file(templates?), FILE_MAX) {
+        Ok(now) if now == file => None,
+        Ok(_) => Some("changed"),
+        Err(_) => Some("was deleted or cannot be read"),
+    }
+}
+
 impl Fill {
     /// The template `id`, whose file holds `file`, in the window `here`. What it does not know
     /// leaves its box empty: the template's own is another project's.
@@ -113,11 +122,7 @@ impl Fill {
 
     /// What became of the template's file since it was opened: this goes on with the text it had.
     pub fn stale(&self, templates: Option<&Path>) -> Option<String> {
-        let what = match read_small(&self.id().file(templates?), FILE_MAX) {
-            Ok(now) if now == self.from.1 => return None,
-            Ok(_) => "changed",
-            Err(_) => "was deleted or cannot be read",
-        };
+        let what = became(self.id(), &self.from.1, templates)?;
         Some(format!(
             "the template {} {what} meanwhile: this is the text it had",
             self.id().title()

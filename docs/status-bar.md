@@ -31,7 +31,7 @@ happening.
   corner:**
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
     reversed accent block of the same width, so you can see the prefix is on;
-  - the session name, which opens the sessions screen;
+  - the session's [number](#session-numbers) and its name, which opens the sessions screen;
   - `▲ elsewhere` while an agent in another session needs you. If none does
     but one has failed, it shows `✕ elsewhere`.
 - **The active pane's border shows, on the right:**
@@ -61,6 +61,27 @@ The layout is the same on every device. A touch client
 - tabs at least 5 cells wide;
 - a padded corner on a pane at least 40 columns wide.
 
+## Session numbers
+
+Each session has a number from 1 to 9 (#3287). It stands before the session's name on the border and in the
+[sessions screen](layouts.md#tm-and-layout-saves). A new session gets the lowest number that is free and keeps it
+until it closes. The first load numbers the sessions that are open, the oldest first. While nine sessions have the
+nine numbers, a tenth has none and shows none. A reload gives it one that is free by then.
+
+`prefix 0`, a session's number and a window's number go there: `prefix 0 2 5` is window 5 of session 2. While
+`prefix 0` waits, the bar lists the sessions with their numbers. The session's number switches at once, so the
+window's may be left out. That wait ends after 2 seconds, and the one for the session's number after 5, so a digit
+typed later is text again. Any other key ends it too: after a session's number it goes to the pane, or does what you
+bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the
+bar only ends the wait. A number that is not there moves nothing, and the bar says so.
+
+`prefix 0` is tmux's own key for window 0. So cockpit takes it only where `base-index` is not 0 when it loads,
+where you have not bound it yourself, and where no other key of cockpit's is on it. When you take another key of
+cockpit's off `0`, the second reload gives it to the numbers. `@cockpit_go_key` sets another key, or this one anyway,
+and `off` leaves it to tmux. `prefix 1` to `9` are tmux's, as before.
+
+A bar or a script of your own reads the number from the session's option `@cockpit_num`.
+
 ## Options
 
 Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
@@ -89,12 +110,23 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and what tmux's search finds in copy mode |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, a line that warns, and what tmux's search finds in copy mode |
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
+| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and the lines you select in the viewer |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
+| `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
+| `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
+| `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
+| `@thm_code_number` | `#f5a97f` | `#fe640b` | a number |
+| `@thm_code_comment` | `#6e738d` | `#6c6f85` | a comment |
+
+The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
+takes its colours from the same sets, but may give a word another one of them. Some stand out less from
+the background than cockpit's other text does. A comment on a light terminal is darker here than in the
+review, where it is too weak to read well. All text in the lines
+you mark is in `@thm_fg`, as no other colour can be read on `@thm_sel`.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.

@@ -1,6 +1,5 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
-use super::again::About;
 use super::app::{
     App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
     boundary, written,
@@ -229,8 +228,6 @@ struct Body {
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
     cells: Vec<Cell>,
-    /// An armed answer's two ways, drawn big above the tap buttons in tablet mode.
-    big: Vec<(String, Tap)>,
 }
 
 /// A rect a tap lands on, recorded by [`render`] every frame.
@@ -240,7 +237,7 @@ pub struct Hit {
     pub tap: Tap,
 }
 
-/// Under 28 columns the armed Answer's esc hint or the title's pane id is cut;
+/// Under 28 columns the title's pane id is cut;
 /// under 7 rows Explain's heading leaves no body row.
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
@@ -338,11 +335,13 @@ fn command(th: &Theme, cmd: &str, lang: &str, w: usize, indent: &str, st: Style)
 
 pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
     match r {
-        Role::Plain => st,
-        Role::Keyword => st.fg(th.accent),
-        Role::Str => st.fg(th.done),
-        Role::Comment | Role::Fence => st.fg(th.meta),
-        Role::Number => st.fg(th.running),
+        Role::Prose => st,
+        Role::Fence => st.fg(th.meta),
+        Role::Plain => st.fg(th.code.text),
+        Role::Keyword => st.fg(th.code.keyword),
+        Role::Str => st.fg(th.code.string),
+        Role::Number => st.fg(th.code.number),
+        Role::Comment => st.fg(th.code.comment),
     }
 }
 
@@ -483,46 +482,6 @@ fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
     Rect::new(x as u16, y as u16, w as u16, h as u16)
 }
 
-/// The big pair, `w` wide, for the top rows: the buttons that open them sit at
-/// the bottom, so a double tap never lands on yes. Hits are relative to its top left.
-fn bigs(th: &Theme, b: &Body, w: usize, big_tall: bool) -> (Vec<Line<'static>>, Vec<Hit>) {
-    let (mut lines, mut hits) = (vec![], vec![]);
-    if !b.big.is_empty() {
-        let n = b.big.len();
-        let each = w.saturating_sub(n - 1) / n;
-        let mut rows: Vec<Line<'static>> = vec![];
-        for (i, (label, tap)) in b.big.iter().enumerate() {
-            // the last one takes the columns the division left over
-            let bw = if i + 1 == n { w.saturating_sub(i * (each + 1)) } else { each };
-            let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-            let one = if big_tall {
-                let width = bw.saturating_sub(4);
-                let text = th.g.trunc(label, width);
-                boxed(th, i == 0, vec![Line::styled(format!("{text:^width$}"), st)], bw)
-            } else {
-                let width = bw.saturating_sub(2);
-                let text = th.g.trunc(label, width);
-                vec![Line::styled(format!("[{text:^width$}]"), st)]
-            };
-            hits.push(Hit {
-                at: rect(i * (each + 1), 0, bw, one.len()),
-                tap: *tap,
-            });
-            for (r, l) in one.into_iter().enumerate() {
-                match rows.get_mut(r) {
-                    Some(row) => {
-                        row.spans.push(Span::raw(" "));
-                        row.spans.extend(l.spans);
-                    }
-                    None => rows.push(l),
-                }
-            }
-        }
-        lines.extend(rows);
-    }
-    (lines, hits)
-}
-
 /// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
 /// bottom rows. Hits are relative to the rows' top left.
 fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
@@ -581,31 +540,21 @@ fn row_hints(does: &str, keys: &str, own: &[(&str, &str)]) -> Vec<(String, Strin
 }
 
 /// A list to pick from: each name, with its note beside it while that fits whole, else under it.
-/// `button`: the lit entry is filled as a lit button is.
-fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool, button: bool) {
+fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool) {
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
     let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
     for (i, (name, note)) in all.iter().enumerate() {
         let on = i == sel;
-        let (mark, st) = if on {
-            (th.g.active, Style::new().fg(th.accent).add_modifier(Modifier::BOLD))
-        } else {
-            (" ", Style::new().fg(th.value))
-        };
-        let fill = on && button;
-        let (mark, st) = if fill { (th.lit_mark(), th.lit()) } else { (mark, st) };
-        let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };
-        let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
+        let name = th.g.trunc(&format!(" {name:<wide$}"), tw.saturating_sub(1));
+        let mut rows = vec![Line::from(vec![
+            crate::chrome::lit(th, on),
+            Span::styled(name, crate::chrome::name(th, on)),
+        ])];
         if rows[0].width() + 3 + note.width() <= tw {
-            rows[0].spans.push(Span::styled(format!("   {note}"), note_st));
+            rows[0].spans.push(Span::styled(format!("   {note}"), meta));
         } else {
-            rows.extend(many(note, tw, "    ", note_st));
-        }
-        if fill {
-            for l in &mut rows {
-                l.spans.push(Span::styled(" ".repeat(tw.saturating_sub(l.width())), note_st));
-            }
+            rows.extend(many(note, tw, "    ", meta));
         }
         let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
         if on {
@@ -707,6 +656,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
+            let now = if e.typed.is_some() { format!("{now}, not finished") } else { now };
             let mut rows = lead(many(&format!("\"{old}\" {now}"), w, "  ", st), &format!("{mark} "));
             rows.extend(many(&e.why, w, "     ", meta));
             rows
@@ -718,6 +668,11 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 (false, _) if plan.clash(i).is_some() => ("taken back:", flat(&e.old)),
                 (false, true) => ("taken back, stays:", flat(&e.first)),
                 (false, false) => ("taken back, stays:", flat(&e.old)),
+            };
+            let was = if e.typed.is_some() {
+                format!("not finished, {was}")
+            } else {
+                was.into()
             };
             let named = name(e);
             let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
@@ -775,12 +730,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         gives: 0,
         taps: vec![],
         cells: vec![],
-        big: vec![],
     };
     // a tall tile's text sits inside its box
     let tw = if tall { w.saturating_sub(4) } else { w };
     let asks = app.again();
-    let asked = |a: &About| asks.is_some_and(|q| q.about == *a);
     let note = app.note.as_ref().map(|n| (&n.level, &n.text));
     // a question's words are drawn from the question, so they are there as long as it is
     if let Some((level, text)) = asks.map(|q| (&Level::Warn, &q.words)).or(note) {
@@ -837,7 +790,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Kinds { sel } => {
             let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall, false);
+            choices(&mut b, th, &rows, *sel, w, tall);
             b.lines.push(plain(""));
             b.lines.extend(many(
                 "This choice is for one text. The next one is the usual kind again.",
@@ -925,7 +878,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     note: String::new(),
                     mark: " ".to_string(),
                     badge: best.then(|| "(Claude suggests this)".to_string()),
-                    meta: vec![],
+                    fact: None,
+                    warning: None,
                     bar: vec![],
                     bar_full: 0,
                 })
@@ -933,11 +887,11 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // a tall option's box takes w - tw columns, as for every other tile
             // while the keys are on the pane's last lines no answer is lit
             let lit = if app.last.lit.is_some() { usize::MAX } else { *sel };
-            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, lit, w, w - tw);
+            let (head, options) = crate::chrome::question(th, &r.question, &rows, lit, w, tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
-            for (i, rows) in options.into_iter().enumerate() {
-                let t = push_entry(&mut b, th, tall, i == lit, rows, w, Tap::Pick(i));
+            for (i, option) in options.into_iter().enumerate() {
+                let t = push_entry(&mut b, th, tall, i == lit, option.lines, w, Tap::Pick(i));
                 if i == *sel {
                     b.sel = Some(t);
                 }
@@ -1052,7 +1006,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let all = app.more(back);
             let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), x.line.replace('·', g.dot))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall, true);
+            choices(&mut b, th, &rows, *sel, w, tall);
             b.footer = row_hints(&does, g.key_updown, &[]);
         }
         View::Basket { sel } => {
@@ -1356,18 +1310,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
             }
             b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
-            let armed = asked(&About::Discard);
-            if armed && app.tablet {
-                // the esc chip becomes keep it in place, so a second tap on back keeps;
-                // n is a key Answer leaves unbound, and discard is up top, away from it
-                for p in b.footer.iter_mut().filter(|p| p.0 == "esc") {
-                    *p = ("n".into(), "keep it".into());
-                }
-                let k = |c| Tap::Key(KeyEvent::from(c));
-                b.big = vec![("discard it".into(), k(KeyCode::Esc)), ("keep it".into(), k(KeyCode::Char('n')))];
-            } else if armed {
-                b.footer = pills(&[("esc", "again discards it"), ("any other key", "keeps it")]);
-            }
             b.scroll = *scroll;
             b.count = true;
         }
@@ -1532,9 +1474,8 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
-    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
+fn small(f: &mut Frame, area: Rect, th: &Theme) {
+    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
@@ -1659,14 +1600,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[2].clone(),
             s(&ud, "pick a change"),
             s("space", "take the change back, or put it in again"),
+            s("^Z", "open the change with the words you left in it"),
             scroll,
             help,
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the saved prompts, asks when you changed something"
+                    "back to the saved prompts, your changes are kept"
                 } else {
-                    "back to the text, asks when there are changes"
+                    "back to the text, the changes are kept"
                 },
             ),
             s("^C", "close the panel; the changes are kept"),
@@ -1687,9 +1629,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the saved prompts, asks when you typed"
+                        "back to the saved prompts, your answers are kept"
                     } else {
-                        "back to the changes"
+                        "back to the changes, what you typed is kept"
                     },
                 ),
                 s("^C", "close the panel; what you typed is kept"),
@@ -1838,11 +1780,6 @@ fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Page {
 }
 
 impl Page {
-    /// The big pair, 3 rows tall only while the body keeps half of the `all` rows.
-    fn top(&self, th: &Theme, w: usize, all: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
-        bigs(th, &self.body, w, self.chips.0.len() + 3 <= all / 2)
-    }
-
     /// The rows of the text.
     fn text(&self) -> usize {
         self.body.head.len() + self.body.lines.len()
@@ -1933,7 +1870,7 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
         let asks = page.asks.len() + usize::from(!page.asks.is_empty());
         under = under.max(asks + rows);
     }
-    let rows = page.top(th, cols, ALL).0.len() + text + under + page.chips.0.len();
+    let rows = text + under + page.chips.0.len();
     let help = app.help.map_or(0, |_| help_rows(app, th, cols).len());
     crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, true))
 }
@@ -1995,7 +1932,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
-        small(f, area, app, th);
+        small(f, area, th);
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
         app.last.at.set(Rect::ZERO);
@@ -2009,8 +1946,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let at = &frame;
     let (inner, w, all) = (at.body, at.cols(), at.rows());
     let mut page = measure(app, th, w, tick, app.tablet);
-    let mut up = page.top(th, w, all);
-    let mut pads = up.0.len() + page.chips.0.len();
+    let mut pads = page.chips.0.len();
     // tall tiles only while every row of the view fits: never a scroll they caused
     let text = page.text();
     let line = match app.view {
@@ -2020,8 +1956,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let tall = app.tablet && text + line + pads <= all;
     if app.tablet && !tall {
         page = measure(app, th, w, tick, false);
-        up = page.top(th, w, all);
-        pads = up.0.len() + page.chips.0.len();
+        pads = page.chips.0.len();
     }
     let mut room = all.saturating_sub(pads);
     // reads them at this width
@@ -2161,17 +2096,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         },
     };
     let hints = shell.draw_at(f, area, &frame, th);
-    let (tops, top_hits) = up;
-    let high = Rect {
-        height: (tops.len() as u16).min(inner.height),
-        ..inner
-    };
-    f.render_widget(Paragraph::new(tops), high);
-    let inner = Rect {
-        y: inner.y + high.height,
-        height: inner.height - high.height,
-        ..inner
-    };
     let lasts = Rect {
         height: last_n as u16,
         ..inner
@@ -2231,7 +2155,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
                 let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));
                 let cell = Rect::new(at.x + *col as u16, y, (to - col) as u16, 1);
-                f.buffer_mut().set_style(cell.intersection(at), marks(th));
+                marked(f.buffer_mut(), cell.intersection(at), th);
             }
         }
     }
@@ -2297,7 +2221,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..h
         })
     };
-    hits.extend(place(top_hits, high));
     hits.extend(place(pad_hits, low));
     hits.retain(|h| !h.at.is_empty());
     (total, room, hits)
@@ -2309,12 +2232,16 @@ pub fn hit(hits: &[Hit], x: u16, y: u16) -> Option<Tap> {
     hits.iter().find(|h| h.at.contains(p)).map(|h| h.tap)
 }
 
-/// How marked text looks.
-fn marks(th: &Theme) -> Style {
-    match th.sel {
-        Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
-        sel => Style::new().bg(sel),
-    }
+/// Draws the cells of `at` as marked text, all of it in the colour of the text: the others are made for the
+/// window's background, and can't be read on that of the mark.
+pub(crate) fn marked(buf: &mut Buffer, at: Rect, th: &Theme) {
+    buf.set_style(
+        at,
+        match th.sel {
+            Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
+            sel => Style::new().fg(th.value).bg(sel),
+        },
+    );
 }
 
 /// Marks the rows of a drag on the frame just drawn, and returns their text.
@@ -2332,7 +2259,7 @@ fn mark(buf: &mut Buffer, area: Rect, rows: std::ops::RangeInclusive<u16>, th: &
             x += s.width().max(1) as u16;
         }
         text.push(line.trim_end().to_string());
-        buf.set_style(Rect::new(area.x, y, area.width, 1), marks(th));
+        marked(buf, Rect::new(area.x, y, area.width, 1), th);
     }
     text.join("\n").trim_matches('\n').to_string()
 }

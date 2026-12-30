@@ -5,7 +5,7 @@ use super::app::{Cleared, edit};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub label: String,
     /// Shown while it is empty.
@@ -17,7 +17,7 @@ pub struct Line {
     pub cleared: Cleared,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Boxes {
     pub all: Vec<Line>,
     /// A box, or past them the buttons after the first.
@@ -86,6 +86,14 @@ impl Boxes {
     /// Something was typed.
     pub fn touched(&self) -> bool {
         self.all.iter().any(|l| l.text != l.was)
+    }
+
+    /// For a person to read, when nobody kept it.
+    pub fn plain(&self) -> String {
+        self.all
+            .iter()
+            .map(|l| format!("\nnot kept yet, {}: {}", l.label, l.text))
+            .collect()
     }
 
     /// The text of the box `i`, without the blanks around it. Empty when there is no such box.

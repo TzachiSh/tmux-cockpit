@@ -123,7 +123,7 @@ Field for field:
 id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
+subs_n, subs, ended, job, agent_name, doing_to, model, ctx: Option<u64>,
 role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>,
 other: bool
 ```
@@ -133,7 +133,7 @@ and the whole allowance, which change every tick and would defeat the redraw gat
 `ask` by its `use_id` alone, as `msg` holds the text drawn.
 
 **`ask`:** the open main-thread AskUserQuestion, read whole by the transcript fold, the rule
-`data::transcript::open_ask` names (#1506). The board's ask popup opens from it, so the board
+`data::transcript::open_ask` names (#1506). The board's question window opens from it, so the board
 reads no transcript at the key.
 
 **`other`:** what a claude's hooks left in the pane is not of the program in front (`other_in_front`,
@@ -153,9 +153,8 @@ command or process asks again at once, so an agent that exits under an unchanged
 foreground, such as an editor, reads ended up to 10 s late. When the flag flips,
 tui.log gets one line,
 `fleet ended-flip pane=%N ended=true|false live_by=command|tree|none cmd="..." pid=...`. An
-ended agent sorts after the live agents of its group and never counts as needing you: the
-needs count, `u`, the hot band, a fold's kept rows and the error count all skip it. A group
-header counts it under `◌`, last, and find reads its state word as `ended`.
+ended agent stands under the board's done line and never counts as needing you: the
+needs count, `u` and the error count all skip it. The done line counts it as ended, and find reads its state word as `ended`.
 
 **`model` and `ctx`:** from the newest main-thread assistant row with usage.
 `ctx` is input plus cache_read plus cache_creation tokens, never output. A row
@@ -317,9 +316,9 @@ Neither returns an empty string for a failure. A `None` from `preview` renders
 as one line, `capture failed`, never a blank tile: an empty preview and a dead
 pane are different facts and a blank tile tells you which one it is.
 
-**The transcript reader:** `data::transcript` (`file`, `doing`, `tail`) is a library
+**The transcript reader:** `data::transcript` (`file`, `doing`) is a library
 module the board and the info screen read in-process. There is no `transcript`
-subcommand and no shell shim. It is byte-identical to the jq reader it replaced,
+subcommand and no shell shim. It reads the rows as the jq reader it replaced did,
 with two changes: a row whose `message` is not an object is
 skipped where jq failed the whole read, and
 `<bash-input>`, `<bash-stdout>` and `<bash-stderr>` prompts are dropped like the
@@ -342,7 +341,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `buttons` | the button row (#3117): the buttons with one lit and the line that says what it does, what it sends and what it costs, wrapped to the width, the keys that move the light, and `Wait`, which says when a loop's screen takes an Enter or a tap. The panel uses both |
-| `chrome` | what the screens share: the frame of a screen (`Shell`: first row, text's room, key line, count, with no border of its own, #3238), its "too small" card (`small`), what a frame drew that takes a tap and where (`Drawn`), a screen's draw and input with the taps on it (`Taps`), the key that a hint names (`pressed`), the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |
+| `chrome` | what the screens share: the frame of a screen (`Shell`: first row, text's room, key line, count, with no border of its own, #3238), the name of the open view in a popup's border (`name_border`), its "too small" card (`small`), what a frame drew that takes a tap and where (`Drawn`), a screen's draw and input with the taps on it (`Taps`), the key that a hint names (`pressed`), a heading's style (`heading`), the name of a row, blue and bold when lit (`name`), the colour of a line that says what failed or warns (`said`), the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the question window's preview) and the `… N more lines` line (`more`, the panel's body and the question window's preview) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, which also removes the scans' scratch folders, and whose `restore_now()` hands the terminal back with async-signal-safe calls only. `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which the poller has `wake_make` make |
@@ -360,7 +359,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files; `panel::history` the kept copy of each text it writes (#2920), `panel::saved` the one list of them and of the templates (#3193), `panel::project` what counts as one project, for it and the templates (#3030), `panel::shelf` the templates' folder: list, count and delete (#2922), `panel::fill` a template filled in for a pane (#2923), `panel::again` the one question that a second press answers (#2962), `panel::reuse` the changes that make a template of a text or edit a saved one (#3124, #3164), `panel::template` a template and its file (#2922) |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, unwired, nothing calls it. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock`. For files kept by a count, `stamped`, the time at the front of a name, `keep_count`, the option that sets the count, and `remove_names` |
-| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it; `ask::popup` is the board's read-only ask popup (#1506) |
+| `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it; `ask::popup` is the board's question window, to read only (#1506) |
 | `msg` | `cockpit-tui msg send`, `msg read`, `msg list`, `msg who` and `msg to` (epic #1573): one agent session's message to another, in a private store under XDG state, a session's unread messages (#2670), the start note that counts them for a resumed or cleared session (#2672), and the sessions that can receive one ([Messages between sessions](../reference/states.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last`, `layout pinned` and `layout every`: the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](../layouts.md#layout-saves)). `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](../layouts.md#the-plan-of-a-restore), [The restore](../layouts.md#the-restore)) |
 | `settings` | the one table of cockpit's settings (#3119): option, name, group, what it does, allowed values, default, when a change counts, and whether a screen may change it; `cockpit-tui settings`, which prints it, and below it what a screen only shows: environment variables, files by their existence, and fixed limits (`SHOWN`). The board takes its colour defaults from it. The defaults of `cockpit.tmux` and `statusbar.conf` stay in those files, and the module's test compares them |
