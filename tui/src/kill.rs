@@ -165,7 +165,7 @@ pub fn pane(id: &str, shown: Option<&Pane>) -> Result<Option<(Ask, bool)>, Strin
         Some(p) if agents == 1 && front => {
             let needs = p.state == State::NeedsInput;
             let word = if needs { "needs you" } else { crate::board::pane_word(p) };
-            let does = Some(crate::board::does(p)).filter(|d| !d.is_empty());
+            let does = Some(pick::clean(&crate::board::does(p))).filter(|d| !d.is_empty());
             a.does = format!("{} {}", th.glyph(p.state).0, does.unwrap_or_else(|| word.into()));
         }
         _ if agents == 1 && front => a.ends.push(format!("{} runs in it.", b.front.as_deref().unwrap_or("An agent"))),
