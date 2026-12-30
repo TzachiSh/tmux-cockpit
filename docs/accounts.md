@@ -71,8 +71,8 @@ pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that f
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is used and the share used. A window that is low has a `⚠`,
 and where the row has room its end says `resets in 48m`, or `runs out in 2h` for one that runs ahead of its pace.
-Where it has none, as on a phone, the low window says the time to its reset in the place of its bar,
-`⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+Where it has none, the time to the reset stands behind the share, `⚠ 5h ━━━━━━━━━─ 92% 48m`. With no room for that
+either, as on a phone, the time stands in the place of the bar, `⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut in the middle.

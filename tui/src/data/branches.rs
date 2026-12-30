@@ -4,6 +4,7 @@
 //! A git that fails is said, never read as empty output: each reader takes as an answer only the
 //! exits its command gives one (#2582).
 use super::gitsafe::{BRANCH, OnBranch, PROBE_WAIT, SCAN_WAIT, Said, branch_said, git_said_within, in_no_repo, said_why};
+use super::{fmt_age, sessions};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,15 +51,18 @@ fn refs(dir: &str, ns: &str) -> Result<Vec<(String, String)>, String> {
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)%09%(committerdate:relative)",
+            "--format=%(refname)%09%(committerdate:unix)",
             ns,
         ],
     )?;
+    let now = sessions::now();
     Ok(out
         .lines()
         .filter_map(|l| {
-            let (r, age) = l.split_once('\t')?;
-            Some((r.strip_prefix(ns)?.strip_prefix('/')?.to_string(), age.to_string()))
+            let (r, at) = l.split_once('\t')?;
+            // a date git cannot read has no age
+            let age = at.parse().map_or(String::new(), |at| fmt_age(now.saturating_sub(at)));
+            Some((r.strip_prefix(ns)?.strip_prefix('/')?.to_string(), age))
         })
         .collect())
 }
