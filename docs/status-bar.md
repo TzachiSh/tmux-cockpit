@@ -87,8 +87,8 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, menus, popups |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
-| `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `✕` |
+| `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar |
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
@@ -98,7 +98,7 @@ light value. Set any of them before the `run-shell` line to override it.
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
 
-tmux 3.8 has ten theme colour slots, and the plugin points each one at a role
+tmux 3.8 has ten theme colour slots, and the plugin points each one but cyan at a role
 (`dark-theme-red` reads `@thm_needs`, and so on). That gives each client its
 own light or dark set:
 
@@ -108,8 +108,7 @@ own light or dark set:
 - When the environment sets `NO_COLOR`, every slot is set to `default`.
 - With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
   own (or yours) stay.
-- On a 16-colour client the slots fall back to ANSI: error is magenta, so it
-  never shares yellow with running.
+- On a 16-colour client the slots fall back to ANSI.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): light when its terminal reports a
