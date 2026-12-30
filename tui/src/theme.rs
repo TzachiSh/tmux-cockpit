@@ -19,8 +19,8 @@ pub struct Theme {
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
-    /// frames, rules, separators, the fill of small buttons, and of text the file names git ignores and
-    /// the account names not checked yet (@thm_faint, 3:1)
+    /// frames, rules, separators, and of text the file names git ignores and the account names not checked
+    /// yet (@thm_faint, 3:1)
     pub faint: Color,
     /// behind the text marked in the panel and the lines selected in the viewer (@thm_sel)
     pub sel: Color,
@@ -29,7 +29,7 @@ pub struct Theme {
 }
 
 /// The colours of code in the viewer and the panel (@thm_code_*). They are Catppuccin's, Macchiato in the dark
-/// and Latte in the light, as revdiff has them in a review. Some hold less than 4.5:1.
+/// and Latte in the light, but for the light comment, which is darker. Some hold less than 4.5:1.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Code {
     pub text: Color,
@@ -222,12 +222,9 @@ impl Theme {
         st.add_modifier(Modifier::BOLD)
     }
 
-    /// A button of one row that is not lit. `sel` is too close to the background to show where it ends.
-    pub fn unlit(&self) -> Style {
-        match self.faint {
-            Color::Reset => Style::new().fg(self.value),
-            fill => Style::new().fg(ink(fill)).bg(fill),
-        }
+    /// What stands before the lit button's name. The fill says it is lit, and with no colour this does too.
+    pub fn lit_mark(&self) -> &'static str {
+        if self.accent == Color::Reset { self.g.lit } else { " " }
     }
 
     /// Per-state glyph and colour, on an urgency ramp.
