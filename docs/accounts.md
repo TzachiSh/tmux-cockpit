@@ -68,21 +68,23 @@ pane, and the board then names no account for that pane
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
-opens the accounts picker, a row per account: its name, the email of its login, then for the
-5-hour and the weekly window a bar of what is left, the share left and the time to the window's
-reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
+5-hour and the weekly window a bar of what is used and the share used. A window that is low has a `⚠`,
+and where the row has room its end says `resets in 48m`, or `runs out in 2h` for one that runs ahead of its pace.
+Where it has none, as on a phone, the low window says the time to its reset in the place of its bar,
+`⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
 only draws the email. A long email is cut in the middle.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
-Narrower than that, the header shows the selected account and its email, or `no email`, in place
-of the column titles. With no email on any account there is no email column. An account with no
+Narrower than that, the title shows the selected account's email, or `no email`, in place of
+`start Claude as`. With no email on any account there is no email column. An account with no
 email, or none left once its control and bidi characters are
 dropped, shows a dash. One whose global config cannot be read, or is not JSON, shows `email unknown`
-in its place, in the column or the header, and the reason is logged in `tmux-cockpit/tui.log` as
-`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_done` above its
-warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
-`@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
+in its place, in the column or the title, and the reason is logged in `tmux-cockpit/tui.log` as
+`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_done` while it has room, `@thm_error` when it is low, which is at its
+warning line ([Allowance warnings](#allowance-warnings)) or ahead of its pace, and `@thm_needs` when it is used up. The
+toolbar under Claude Code's text box goes by the same rules. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
 asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
 answer comes, but for the lit one, a folder that is not logged in says `not logged in` in place of its windows, and one
@@ -100,8 +102,7 @@ Code's managed settings, set `apiKeyHelper` is not asked either: claude would an
 helper's key, not the folder's login. Its row says `login unknown`, and the logged reason names
 the file (#2606). So does a settings file that cannot be read or is no JSON, whose reason is
 `cannot tell whether <file> sets apiKeyHelper: <why>`.
-On a narrow client the bars shrink, then go, then the reset times go
-too. `1` to `9`, or Enter on a row, opens a new window in the pane's work folder, the one the board
+On a narrow client the bars go from 10 cells to 5, then only the numbers stay. `1` to `9`, or Enter on a row, opens a new window in the pane's work folder, the one the board
 shows, and for a shell pane its `@cockpit_dir` when that is a folder, else its cwd (#2467),
 running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
 is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
@@ -729,22 +730,26 @@ is your own risk call.
 
 ## Allowance warnings
 
-A tile shows what is left of its agent's 5-hour and weekly allowance. A window takes the warning
-colour, `@thm_error`, when the share left is at or under its line:
+A tile, the accounts and the toolbar say what is used of the 5-hour and the weekly limit. A window
+takes the warning colour, `@thm_error`, from the share its line gives. The option holds the share that is
+LEFT there, so 10 warns from 90% used, and 3 from 97% used:
 
 ```tmux
-set -g @cockpit_warn_5h 10
-set -g @cockpit_warn_7d 3
+set -g @cockpit_warn_5h 10    # 10% left, 90% used
+set -g @cockpit_warn_7d 3     # 3% left, 97% used
 ```
 
+- The settings screen shows and takes the share used: 90 there saves 10.
 - A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value
   is refused: that window takes no warning colour, and the board's log (`COCKPIT_LOG`) says why.
 - The board reads each line at the first allowance it reads. A value already read, a refused one
   too, stays until the board restarts, so a change shows on the next board.
 - A read that fails gives that window no warning colour. It is tried again at the next allowance
   the board reads, and the log says so once.
-- A weekly figure says `ahead`, as in ` 7d 34% 3d ahead `, when its used share is 15 points or
-  more over the share of the week gone since its reset, both as of the reading. That is the rule
-  [claude-swap](https://github.com/realiti4/claude-swap) uses. The mark waits 24 hours after a
-  reset, when any use would read as far ahead.
-- Nothing on the board projects when an allowance runs out.
+- A window that runs ahead of its pace takes the warning colour too: its used share is 15 points or
+  more over the share of its time gone since its reset, both as of the reading. That is the rule
+  [claude-swap](https://github.com/realiti4/claude-swap) uses. It waits 24 hours after a weekly reset and 30
+  minutes after a 5-hour one, when any use would read as far ahead. A tile's weekly figure then says
+  `ahead`, as in ` 7d 66%, ahead, resets in 3d `.
+- A window that is used up takes `@thm_needs`.
+- The board does not say when an allowance runs out.

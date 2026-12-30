@@ -468,10 +468,11 @@ fn opus_84k() -> String {
 /// 2h10m and 30 s of slack, so the countdown reads 2h10m however long the fetch takes.
 const R5: i64 = 2 * HOUR + 10 * 60 + 30;
 
-/// #1600: what is left of each window and the time to its reset show before the model and
+/// #1600: what is used of each window and the time to its reset show before the model and
 /// the context.
 #[test]
 fn the_allowance_shows_before_the_model_and_context_on_the_card() {
-    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 60);
-    assert!(foot.contains(" 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
+    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 80);
+    let whole = " 5h 42% used, resets in 2h10m · 7d 18%, resets in 3d · opus · 84k ";
+    assert!(foot.contains(whole), "{foot}");
 }

@@ -566,7 +566,7 @@ impl Screen {
                 all.push(cancel());
             }
             (View::Box(_, text, ..), _, Some(s)) => {
-                let make = Act::Make(Do::Set(s.option, text.clone()));
+                let make = Act::Make(Do::Set(s.option, s.typed(text)));
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
                 all.push(cancel());
             }
@@ -667,7 +667,7 @@ impl Screen {
         if e.hides.is_some() && matches!(self.view, View::List) {
             View::Both(s)
         } else if words.is_empty() {
-            let text = e.raw.clone().unwrap_or_default();
+            let text = s.typed(e.raw.as_deref().unwrap_or_default());
             let end = text.len();
             View::Box(s, text, end, None)
         } else {
@@ -2050,7 +2050,7 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
 
 fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Saw), String> {
     let now = crate::data::every_global()?;
-    let mut wrong = super::wrong(&now);
+    let mut wrong = super::wrong(&now, "the share used");
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
     let saw = saved::saw(now);
