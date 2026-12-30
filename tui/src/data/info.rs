@@ -63,6 +63,8 @@ pub struct Facts {
     pub branch: Option<String>,
     pub state: String,
     pub msg: String,
+    /// the names of the choices, for `msg` that is an open AskUserQuestion's
+    pub choices: Vec<String>,
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
     pub agent: bool,
     /// #2976: the agent is not Claude Code's ([`Pane::other`](super::Pane::other)): it has neither
@@ -427,8 +429,8 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     let (doing, ask) = tr.as_deref().map(doing_rows).unwrap_or_default();
     x.doing = doing;
     // #453: the hook's text is generic; an open question says what is owed
-    if let Some(q) = ask.filter(|_| x.state == "needs-input") {
-        x.msg = q;
+    if let Some((q, choices)) = ask.filter(|_| x.state == "needs-input") {
+        (x.msg, x.choices) = (q, choices);
     }
     // #500: root, base and the review dir follow the work dir, as `prefix r` does
     // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
@@ -486,12 +488,15 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
 }
 
 /// The transcript's doing / said / asked, left out quietly when unreadable, and
-/// the open AskUserQuestion's question, cleaned at its source.
-fn doing_rows(path: &std::path::Path) -> (Vec<Doing>, Option<String>) {
+/// the open AskUserQuestion's question with its choices, cleaned at its source.
+fn doing_rows(path: &std::path::Path) -> (Vec<Doing>, Option<(String, Vec<String>)>) {
     let Some(text) = super::transcript::doing(path) else {
         return (vec![], None);
     };
-    let ask = text.lines().find_map(|l| l.strip_prefix("ask\t")).map(String::from);
+    let ask = text.lines().find_map(|l| l.strip_prefix("ask\t")).map(|l| {
+        let mut f = l.split('\t').map(String::from);
+        (f.next().unwrap_or_default(), f.collect())
+    });
     let rows = text
         .lines()
         .filter_map(|l| {
