@@ -171,16 +171,16 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, and tmux's messages and prompts. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_window` | unset | **Windows.** Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you, or that failed, and any error. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, and what tmux's search finds. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_sel` | `#3a4252` | **Marked text.** Behind the text you mark in the panel and the lines you select in the viewer. | #rrggbb | at the next opening of a screen |
+| `@thm_sel` | `#3a4252` | **Marked text.** Behind the text you mark in the panel and in tmux's copy mode, the lines you select in the viewer and the lit row of tmux's lists. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, small buttons, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
@@ -193,7 +193,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_sel_light` | `#c8d1df` | **Marked text, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
+| `@thm_sel_light` | `#c8d1df` | **Marked text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 
 <!-- /settings -->

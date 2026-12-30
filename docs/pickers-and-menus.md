@@ -383,7 +383,7 @@ these when it loads. With `@cockpit_statusbar off` the border keeps its colour t
 
 ### prefix + M: move a window between sessions
 
-One row per other session, plus `new session…` which asks for a name. Stock
+One row per other session, plus `New session…` which asks for a name. Stock
 `prefix + .` moves the window but leaves you behind in the old session, and if
 that window was the session's last, tmux destroys the session and detaches
 you: you are out of tmux. This binding switches the client first, then moves,
