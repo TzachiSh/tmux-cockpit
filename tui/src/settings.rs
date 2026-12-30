@@ -164,11 +164,12 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 74] = [
+pub static ALL: [Setting; 75] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
+    key("@cockpit_go_key", "Go to a session", "Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
     key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),

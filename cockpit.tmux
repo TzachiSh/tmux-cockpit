@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -414,6 +414,11 @@ mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 brk=$(key @cockpit_branch_key b)
+gk=$(key @cockpit_go_key 0)
+# 0 is tmux's window 0, so with no option set cockpit takes it only where no window has that number, and while it is
+# tmux's own or cockpit's.
+if [ -z "$(keyopt @cockpit_go_key)" ] && { [ "$(tmux show-option -gv base-index)" = 0 ] || ! { owned go 0 ||
+    [ "$(tmux -N list-keys -T prefix -F '#{key_command}' -- 0 2>/dev/null)" = "select-window -t :=0" ]; }; }; then gk=""; fi
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
@@ -425,7 +430,7 @@ brk=$(key @cockpit_branch_key b)
 # and tmux binds a key holding a space (' ', 'M- '), whose record then split (#1229).
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
      review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak"
-     branch "$brk")
+     branch "$brk" go "$gk")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -608,6 +613,66 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 #{S:#{W:#{P:#{?#{@cockpit_for},wait-for -S cockpit-for-#{pane_id} ; \
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
+
+# Session numbers (#3287). The hook gives a new session its number inside the server, with no program between the read
+# and the write, so no two sessions get the same one. A load gives one to each session that has none, the oldest first.
+free='' list=''
+for d in 9 8 7 6 5 4 3 2 1; do
+    free="#{?#{m:*<$d>*,#{S:<#{@cockpit_num}>}},$free,$d}"
+    list="#{S:#{?#{==:#{@cockpit_num},$d},#{E:@cockpit_go_name},}}$list"
+done
+tmux set-option -g @cockpit_num_free "$free"
+tmux set-hook -g 'session-created[13]' \
+    'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\""'
+tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
+
+# prefix 0, a session's number, a window's number. The session's switches at once, and the window's may be left out.
+# Each wait is a key table that ends by itself, so a digit typed later is text again. The end is for the client whose
+# last key is still the one that began the wait. Any other key goes to the pane, and one of the root table, such as an
+# Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which loses the mouse and the start mark of a
+# paste, so only the keys that are bound there when cockpit loads get it.
+go_end() {                    # <seconds>
+    printf '%s' "run-shell -b -d $1 -C \"if-shell -F '##{&&:##{==:##{client_activity},#{client_activity}},##{m:cockpit-go*,##{client_key_table}}}' 'switch-client -T root'\""
+}
+if [ -n "$gk" ]; then
+    skey go "$gk" <<EOF || gk=""
+bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
+    switch-client -T cockpit-go
+    display-message -d 5000 "#[fill=themeblack]$list"
+    $(go_end 5)
+}
+EOF
+fi
+for t in window none; do tmux unbind-key -a -q -T "cockpit-go-$t"; done   # a key you bind no more
+no_num='display-message "cockpit: no session has that number"'
+{
+    for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
+bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
+    run-shell -C "switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'"
+    switch-client -T cockpit-go-window
+    $(go_end 2)
+} {
+    switch-client -T cockpit-go-none
+    $no_num
+    $(go_end 2)
+}
+bind-key -T cockpit-go-window $d if-shell -F '#{W:#{?#{==:#{window_index},$d},1,}}' {
+    select-window -t :=$d
+} {
+    display-message "cockpit: no window $d in #{session_name}"
+}
+bind-key -T cockpit-go-none $d $no_num
+EOF
+    done
+    roots=$(tmux -N list-keys -T root -F '#{key_string}' 2>/dev/null)
+    for t in window none; do
+        echo "bind-key -T cockpit-go-$t Any if-shell -F '#{!=:#{mouse_x},}' 'send-keys -M' 'send-keys'"
+        while IFS= read -r k; do
+            case $k in ''|Any|[1-9]|Mouse*|Wheel*|SecondClick*|DoubleClick*|TripleClick*) continue ;; esac
+            echo "bind-key -T cockpit-go-$t -- $(shq "$(cockpit_key_arg "$k")") send-keys -K"
+        done <<< "$roots"
+    done
+} | tmux source-file -
 
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
