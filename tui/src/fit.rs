@@ -31,6 +31,11 @@ pub fn cells(v: &str, whole: u32) -> Option<u32> {
     Some(u32::try_from(cells).unwrap_or(u32::MAX))
 }
 
+/// The width of a popup as wide as a list's, on a client of `w` columns.
+pub fn width(w: u32) -> u32 {
+    if w < WIDE_FROM { w } else { WIDTH }
+}
+
 /// The width from [`WIDE_FROM`] on, the height, and the least that the screen works in, with no border: under it
 /// the screen draws its "too small" card. 1 by 1 for a program that has no card.
 fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {

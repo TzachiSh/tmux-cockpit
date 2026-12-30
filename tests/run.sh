@@ -3548,15 +3548,16 @@ KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec s
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
 '$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
-until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
+until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *No, go back*' ||
     bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
         "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
 until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "the menu asks again when another agent is in front by its y" 0 \
-    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it? (y/n)*'; echo $?)"
+    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it?*No, go back*'; echo $?)"
 "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+sleep 0.9   # a new question takes no key for 750 ms
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
@@ -3578,7 +3579,7 @@ is "the [x] of a floating pane closes that idle shell at once, and no other pane
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
-    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
+    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell?*No, go back*'; echo $?) \
 $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 # #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
 kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
