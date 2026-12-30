@@ -157,7 +157,7 @@ impl Screen {
         lines.extend(many(&self.question, usize::from(at.width), &margin, Style::new().fg(th.value)));
         lines.push(plain(""));
         for (i, row) in at.rows().skip(lines.len()).take(self.rows.len()).enumerate() {
-            drawn.add(row, Hit::Row(i));
+            drawn.add(row, Hit::Answer(i));
         }
         let wide = self.rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
         for (i, r) in self.rows.iter().enumerate() {
@@ -216,9 +216,9 @@ pub fn main(args: &[String]) -> i32 {
                 if down && wait.takes_tap() {
                     wait.guard_taps(at); // the second half of a double tap chooses nothing
                     let chosen = match drawn.at(&m) {
-                        Some(Hit::Row(i)) => s.tap(i),
+                        Some(Hit::Answer(i)) => s.tap(i),
                         Some(Hit::Key(k)) => s.key(&th.g, k, area),
-                        None => None,
+                        Some(Hit::Row(_)) | None => None,
                     };
                     if let Some(i) = chosen {
                         break Ok(s.rows[i].key);

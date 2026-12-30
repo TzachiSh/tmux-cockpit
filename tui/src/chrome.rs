@@ -77,6 +77,8 @@ pub enum Hit {
     Key(KeyEvent),
     /// a row of a list, counted in those shown
     Row(usize),
+    /// an answer of a question, which may end something
+    Answer(usize),
 }
 
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
@@ -93,7 +95,7 @@ impl Drawn {
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
         self.0.iter().filter_map(|(at, hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
-            Hit::Row(_) => None,
+            Hit::Row(_) | Hit::Answer(_) => None,
         })
     }
 
@@ -151,16 +153,21 @@ pub enum Input {
     Key(KeyEvent),
     /// a tap on this row: [`crate::pick::Pick::tap`] says whether it chooses it
     Row(usize),
+    /// a tap on this answer: the first one lights it, and the next one gives it
+    Answer(usize),
     /// anything else of the mouse
     Mouse(MouseEvent),
     /// nothing to do but to draw again: the window changed, or a tap came too soon
     Nothing,
 }
 
-/// A screen's draw and its input. A tap is judged by the last frame that was drawn. The second half of a double tap
-/// presses no hint that the first half brought up: hints that just changed take no tap for [`TAP_GUARD_MS`].
+/// A screen's draw and its input. A tap is judged by the last frame that was drawn. Taps in a burst count as one on
+/// a hint or an answer, as these may end something: a tap on one starts [`TAP_GUARD_MS`] in which no hint and no
+/// answer takes another, and so do hints that just changed. Each press that falls into that time starts it again,
+/// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
 pub struct Taps {
     drawn: Drawn,
+    tapped: bool,
     wait: Wait<Vec<(Rect, KeyEvent)>>,
     born: Instant,
 }
@@ -169,6 +176,7 @@ impl Default for Taps {
     fn default() -> Self {
         Self {
             drawn: Drawn::default(),
+            tapped: false,
             wait: Wait::default(),
             born: Instant::now(),
         }
@@ -189,6 +197,11 @@ impl Taps {
         Ok(())
     }
 
+    /// Whether the key that came last was a tap on its hint.
+    pub fn tapped(&self) -> bool {
+        self.tapped
+    }
+
     /// What came next, or None when nothing did for `most`.
     pub fn next(&mut self, most: Option<Duration>) -> io::Result<Option<Input>> {
         match self.read(most) {
@@ -198,6 +211,7 @@ impl Taps {
     }
 
     fn read(&mut self, most: Option<Duration>) -> io::Result<Option<Input>> {
+        self.tapped = false;
         let end = most.map(|m| Instant::now() + m);
         loop {
             let left = end.map(|e| e.saturating_duration_since(Instant::now()));
@@ -214,12 +228,24 @@ impl Taps {
         }
         Ok(Some(match backend::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
-            Event::Mouse(m) => match self.drawn.at(&m) {
-                Some(Hit::Key(k)) if self.wait.takes_tap() => Input::Key(k),
-                Some(Hit::Key(_)) => Input::Nothing,
-                Some(Hit::Row(i)) => Input::Row(i),
-                None => Input::Mouse(m),
-            },
+            Event::Mouse(m) => {
+                let hit = self.drawn.at(&m);
+                let first = self.wait.takes_tap();
+                let pressed = matches!(m.kind, MouseEventKind::Down(_));
+                if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
+                    self.wait.guard_taps(self.ms());
+                }
+                match hit {
+                    Some(Hit::Row(i)) => Input::Row(i),
+                    Some(Hit::Key(k)) if first => {
+                        self.tapped = true;
+                        Input::Key(k)
+                    }
+                    Some(Hit::Answer(i)) if first => Input::Answer(i),
+                    Some(_) => Input::Nothing,
+                    None => Input::Mouse(m),
+                }
+            }
             _ => Input::Nothing,
         }))
     }

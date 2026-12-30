@@ -713,10 +713,17 @@ keeps the rows as they were, so none moves, folds or goes. If the target's pane 
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
-**No mouse on the board.** It is a screen you hold for seconds, and its keys do
-all of it. With tmux's `mouse off`, capture would also take your terminal's text
-selection away while the board is open. The panel captures the mouse, and copies
-what you drag over itself: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
+**Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
+what `Enter` does there: it goes to the agent, or folds the session. A click on a line of a
+subagent tree is one on its agent. A click on a hint of the key line presses its key. The wheel scrolls
+the list by three rows and the tiles by one, and the selection stays on screen.
+
+On the confirm a click on the row that is not lit lights it, and a second one answers. So the yes takes two
+clicks, on its row or on `y`'s hint, and a double or a triple click counts as one. While tmux does not
+answer, the rows take no click.
+
+The board takes the mouse while it is open, so hold **shift** to mark text with your terminal. See
+[Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The return trip
 
