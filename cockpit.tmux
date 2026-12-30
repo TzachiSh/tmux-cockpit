@@ -552,11 +552,17 @@ for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Cont
 done
 # [z] and [u] (8) and [x] (9) act at the release, and only at one whose press was on the same button of the same
 # pane, by the same client: a press may change what is under the mouse, and its release is then for none of it
-# (#3359). A drag's end elsewhere ends the press. One here counts as a press, as tmux may have taken a press for it.
+# (#3359). A drag's end elsewhere ends the press. One here is the release of a press that moved on the button,
+# or else it may be a press that tmux took for a drag's end, which its own release then follows.
 who='#{client_name} #{pane_id}'
-for at in 8 9; do
-    tmux bind-key -n "MouseDragEnd1Control$at" "${drag_out[@]}" '\;' set-option -gF @cockpit_press "$at $who"
-done
+border_tap() {                # <8 or 9> <what a tap does>
+    local act="set-option -gu @cockpit_press ; $2"
+    # without drag_out's first command, which ends the press
+    tmux bind-key -n "MouseDragEnd1Control$1" if-shell -F "#{==:$1 $who,#{@cockpit_press}}" "$act" \
+        "set-option -gF @cockpit_press 'lost $1 $who'" '\;' "${drag_out[@]:4}"
+    tmux bind-key -N "$(cockpit_key_note clicks)" -n "MouseUp1Control$1" \
+        if-shell -F "#{==:$1 $who,#{s/^lost //:@cockpit_press}}" "$act"
+}
 # The same lost press on a pane or a border (#53) is caught on its release. While the flag
 # is set, tmux 3.8's server-client.c turns the press into a drag end, which stock forwards
 # unbound, and its release then arrives as MouseUp1Pane or MouseUp1Border. A real drag's
@@ -588,11 +594,13 @@ if err='' && read_keys clicks root; then
     done
     ! free_key MouseDown1Status ||
         tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Status "set-option -gu @cockpit_drag_end${REPLY:+ ; $REPLY}"
-    # with your own on the press, [z] is all yours
-    if free_key MouseDown1Control8; then
-        tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Control8 set-option -gF @cockpit_press "8 $who" \; \
-            bind-key -n MouseUp1Control8 if-shell -F "#{==:8 $who,#{@cockpit_press}}" 'set-option -gu @cockpit_press ; resize-pane -Z'
-    else tmux unbind-key -q -n MouseUp1Control8; fi
+    # with your own on the press or the release, [z] is all yours
+    if free_key MouseUp1Control8; then
+        if free_key MouseDown1Control8; then
+            tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Control8 set-option -gF @cockpit_press "8 $who"
+            border_tap 8 'resize-pane -Z'
+        else tmux unbind-key -q -n MouseUp1Control8; fi
+    fi
     tmux set-option -g @cockpit_links "$links"
 else
     dmsg "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
@@ -1261,8 +1269,7 @@ done
 tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2 \; \
     bind-key -n MouseDown1Control9 set-option -gF @cockpit_press "9 $who"
 if [ -n "$kill_ok" ]; then
-    tmux bind-key -n MouseUp1Control9 if-shell -F "#{==:9 $who,#{@cockpit_press}}" "set-option -gu @cockpit_press ;
-        run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
+    border_tap 9 "run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
 else
     tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
         "tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
