@@ -1,5 +1,5 @@
 //! The button row (#3117): one button lit, and under the row a line that says what the lit one
-//! does, what it sends and what it costs. A screen brings its buttons and keeps which one is lit.
+//! does and what it costs. A screen brings its buttons and keeps which one is lit.
 use crate::panel::view::many;
 use crate::theme::Theme;
 use crossterm::event::KeyCode;

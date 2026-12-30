@@ -21,7 +21,7 @@ file and the answer to a private temp file for the paste.
   text or hint from them. `^J` or `alt-Enter` makes a new line, but not in an empty box. The line under the buttons
   names the model and says that it is one paid call, where that call stops if it has a limit, and how many
   secrets it hides. `F1` says in a whole
-  sentence everything that goes out: your words, the parts of the pane, and the files by name. The title says what you write: a prompt on a Claude
+  sentence everything of yours that goes out: your words, the talk so far, the parts of the pane, and the files by name. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind. After it comes
   the pane's name, and on a pane without Claude the program it runs.
   `⇥` goes to "More", which has the rest:

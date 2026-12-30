@@ -3,8 +3,8 @@
 use super::action::{Hidden, held, sanitize, sent, under, under_box};
 use super::again::{About, Again};
 use super::boxes::Boxes;
-use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
-use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
+use super::capture::{Capture, REPO_BUDGET, Repo, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
+use super::envelope::{ChangesPart, Envelope, Flow, OutType, Part, RefItem, Role, Turn, build_refs, parts, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
 use super::last::{Last, Size};
@@ -575,26 +575,78 @@ impl Run {
         (k, k + self.ahead.len())
     }
 
-    /// What the next call costs, with a guess when it is one. A write that asks with no questions left
-    /// makes one more by itself, once ([`App::write_now`]).
-    fn cost(&self, guess: bool) -> Cost {
+    /// What its call costs. A write that asks with no questions left makes one more by itself, once
+    /// ([`App::write_now`]).
+    fn cost(&self) -> Cost {
         let told = self.turns.last().is_some_and(|t| t.text.ends_with(WRITE_NOW));
-        let last = guess || self.rounds >= self.max;
-        if last && !told && matches!(self.flow, Flow::Write { .. }) {
+        if self.rounds >= self.max && !told && matches!(self.flow, Flow::Write { .. }) {
             COST_TWO
         } else {
             COST
         }
     }
 
-    /// What the call of a change costs: it takes one of the questions that are left.
-    fn cost_of_change(&self) -> Cost {
-        if self.rounds + 1 >= self.max { COST_TWO } else { COST }
+    /// The person's `text` goes with the next call.
+    fn say(&mut self, text: String) {
+        self.turns.push(Turn { role: Role::User, text });
+        self.pending_turn = true;
+    }
+
+    /// `text` is the answer to the last question.
+    fn answer(&mut self, text: String) {
+        if self.flow.is_qa() {
+            self.log.push((true, text.clone()));
+        }
+        self.say(text);
+    }
+
+    /// Claude decides the question on screen and those of its batch still to come, in one call.
+    fn guess(&mut self) {
+        self.guessed_from = Some(self.rounds);
+        self.rounds = self.max;
+        for q in &self.ahead {
+            self.turns.push(Turn {
+                role: Role::User,
+                text: BEST_GUESS.into(),
+            });
+            self.turns.push(Turn {
+                role: Role::Assistant,
+                text: asked(q),
+            });
+        }
+        self.answer(BEST_GUESS.into());
+    }
+
+    /// `text` is one more question about the answer.
+    fn follow(&mut self, text: String) {
+        self.log.push((true, text.clone()));
+        self.say(text);
+        self.rounds = 0;
+        self.qstack.clear();
+        self.ahead.clear();
+    }
+
+    /// One more round of the write with `what` to change in the text `was`. It takes a question from the
+    /// budget, but never past it: the owner's own word is not refused at zero.
+    fn change(&mut self, what: &str, was: &str) {
+        self.say(change_turn(what, was));
+        self.guessed_from = Some(self.rounds);
+        self.rounds = (self.rounds + 1).min(self.max);
+    }
+
+    /// The same write again as a prompt, for `chosen`. The answers given to Claude's questions go along, so
+    /// it asks none of them again.
+    fn as_prompt(&mut self, chosen: &str) {
+        if let Flow::Write { out, .. } = &mut self.flow {
+            *out = OutType::Prompt;
+        }
+        self.model = route(&self.flow, chosen).model;
     }
 
     /// The question on screen and those of its batch still to come, in words.
     pub fn left(&self) -> String {
         match self.ahead.len() {
+            0 => "this question".into(),
             1 => "this and 1 more question".into(),
             k => format!("this and {k} more questions"),
         }
@@ -607,6 +659,30 @@ impl Run {
             _ => self.log.iter().rfind(|(you, _)| *you).map_or("", |(_, t)| t),
         }
     }
+}
+
+/// What `turns` hold, for the sentence on what a call for `flow` sends.
+fn said(flow: &Flow, turns: &[Turn]) -> Vec<String> {
+    if flow.is_qa() {
+        let what = if turns.len() == 1 {
+            "your question"
+        } else {
+            "all that you and Claude said here"
+        };
+        return vec![what.into()];
+    }
+    let mut all = vec![];
+    match turns.iter().filter(|t| t.role == Role::Assistant).count() {
+        0 => {}
+        1 => all.push("Claude's question with the answer".into()),
+        _ => all.push("Claude's questions with the answers".into()),
+    }
+    match turns.iter().filter(|t| t.text.starts_with(CHANGE)).count() {
+        0 => {}
+        1 => all.extend(["your change".into(), "the text before it".into()]),
+        n => all.extend([format!("your {n} changes"), "the texts before them".into()]),
+    }
+    all
 }
 
 /// How the turn of a change begins. The old text is in it.
@@ -1311,6 +1387,9 @@ impl App {
             r.of.get_or_insert_with(|| of.clone());
         }
         self.kept = h.kept;
+        if matches!(under_box(&self.view), View::ExplainAsk { .. }) {
+            self.look_ahead();
+        }
         self.lit = self.first_lit();
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
@@ -3092,7 +3171,7 @@ impl App {
         if r.text.len() > reuse::SENT_MAX {
             let kb = reuse::SENT_MAX / 1024;
             self.reuse_over();
-            return self.say(Level::Error, format!("not sent: the text is over {kb} KB"));
+            return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
         }
         r.asking = true;
         self.busy_back = Some(std::mem::replace(&mut self.view, View::Busy));
@@ -3558,7 +3637,7 @@ impl App {
                 self.basket.push(rf.clone());
                 if let Err(e) = crate::basket::add(&self.pane, rf) {
                     let why = format!("the ref goes with these words only, not in the pane's basket: {e}");
-                    self.say(Level::Warn, why);
+                    self.say(Level::Error, why);
                 }
             }
         }
@@ -3664,78 +3743,70 @@ impl App {
         self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
     }
 
-    /// What the run's next call sends and costs, as [`App::costs_of`] says it.
-    fn costs(&self, own: &str, model: &str) -> (String, String) {
-        let run = self.run.as_ref();
-        run.map(|r| self.costs_of(&r.flow, &r.turns, own, model, r.cost(false)))
-            .unwrap_or_default()
+    /// What the run's next call sends and costs, once `step` made it ready to go, as the button's own act
+    /// does.
+    fn costs(&self, step: impl FnOnce(&mut Run)) -> (String, String) {
+        let Some(mut r) = self.run.clone() else { return Default::default() };
+        step(&mut r);
+        self.costs_of(&r)
     }
 
-    /// The same for a change of the text on screen.
-    fn change_costs(&self) -> (String, String) {
-        let Some(r) = &self.run else { return Default::default() };
-        self.costs_of(&r.flow, &r.turns, "your words, this text", &r.model, r.cost_of_change())
-    }
-
-    /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
-    /// button that starts it: its line, and the whole sentence.
-    fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str, cost: Cost) -> (String, String) {
-        let mut more = vec![];
-        let mut sent = vec![own.to_string()];
-        let agent = *flow == Flow::Explain && self.cap.agent.is_some();
-        if flow.sends_screen() {
-            let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-            let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
-            // as the envelope has it: a write names the folder, and what is known of an agent has it too
-            let folder = if flow.sends_repo() || agent { ", folder" } else { "" };
-            sent.push(format!("this pane's name{folder} and screen ({lines}, {hidden} hidden)"));
-        }
-        if agent {
-            sent.push("what its agent does and was asked".into());
-        }
-        if self.changes_part(flow).is_some() {
-            sent.push("the list of what changed".into());
-        }
-        // git may still be reading it, and the call waits for it
-        if flow.sends_repo() && self.cap.repo.try_get().is_none_or(|r| !r.is_empty()) {
-            sent.push("the git state".into());
-        }
-        let old = turns.iter().filter(|t| t.text.starts_with(CHANGE)).count();
-        match old {
-            0 => {}
-            1 => sent.push("the text before your change".into()),
-            n => sent.push(format!("the texts before your {n} changes")),
-        }
-        let refs = self.write_refs(flow);
-        if !refs.is_empty() {
-            let mut names: Vec<_> = refs.iter().take(3).map(|r| crate::pick::clean(&r.text)).collect();
-            if refs.len() > 3 {
-                names.push(format!("{} more", refs.len() - 3));
+    /// What the call of `r` sends and costs, for the button that starts it: its line, and the whole
+    /// sentence. It names the parts that the request is written from ([`parts`]).
+    fn costs_of(&self, r: &Run) -> (String, String) {
+        let flow = &r.flow;
+        let (refs, changes) = (self.write_refs(flow), self.changes_part(flow));
+        let holds = parts(flow, &self.cap, &r.turns, 0, &refs, changes.as_ref(), Repo::try_get);
+        // the person's own words come first
+        let (mut own, mut sent, mut hidden) = (vec![], vec![], 0);
+        for part in &holds {
+            match *part {
+                Part::Request(_) | Part::Text(_) => own.push("your words".to_string()),
+                Part::Talk(turns) => own.extend(said(flow, turns)),
+                Part::Code(a) => {
+                    hidden += a.hidden;
+                    let at = crate::pick::clean(&a.at);
+                    sent.push(format!("the lines you picked ({at}, {} hidden)", saved::count(a.hidden, "secret")));
+                }
+                Part::Screen(_) => {
+                    hidden += self.screen_hidden;
+                    let lines = saved::count(self.screen_lines(), "line");
+                    let secrets = saved::count(self.screen_hidden, "secret");
+                    sent.push(format!("this pane's name and screen ({lines}, {secrets} hidden)"));
+                }
+                Part::Window => sent.push("its folder".into()),
+                Part::Repo => sent.push("the git state".into()),
+                Part::Refs(refs) => {
+                    let mut names: Vec<_> = refs.iter().take(3).map(|r| crate::pick::clean(&r.text)).collect();
+                    if refs.len() > 3 {
+                        names.push(format!("{} more", refs.len() - 3));
+                    }
+                    sent.push(format!("the file names in your basket ({})", names.join(", ")));
+                }
+                Part::Agent(_) => sent.push("its folder, what its agent does and was asked".into()),
+                Part::Changes(_) => sent.push("the list of what changed".into()),
+                // the panel's own words to Claude, with nothing in them that is not named above
+                Part::OutType(_) | Part::Session(_) | Part::QuestionsLeft(_) => {}
             }
-            sent.push(format!("the file names in your basket ({})", names.join(", ")));
         }
-        let last = sent.pop().unwrap_or_default();
-        let what = if sent.is_empty() {
+        own.append(&mut sent);
+        let last = own.pop().unwrap_or_default();
+        let what = if own.is_empty() {
             last
         } else {
-            format!("{} and {last}", sent.join(", "))
+            format!("{} and {last}", own.join(", "))
         };
-        let reads = match flow {
-            Flow::Ask(_) => " It may read the project's files and the web.",
-            _ if self.explores(flow) => " It may read the project's files.",
-            _ => "",
+        let (may, reads) = match flow {
+            Flow::Ask(_) => (Some("may read files and the web"), " It may read the project's files and the web."),
+            _ if self.explores(flow) => (Some("may read files"), " It may read the project's files."),
+            _ => (None, ""),
         };
-        match flow {
-            Flow::Ask(_) => more.push("may read files and the web".into()),
-            _ if reads.is_empty() => {}
-            _ => more.push("may read files".into()),
-        }
+        let mut more: Vec<String> = may.into_iter().map(Into::into).collect();
         if !refs.is_empty() {
             more.push(saved::count(refs.len(), "file name"));
         }
-        if flow.sends_screen() {
-            more.extend(hides(self.screen_hidden));
-        }
+        more.extend(hides(hidden));
+        let (cost, model) = (r.cost(), &r.model);
         let limit = self.profile_for(flow).budget_usd;
         let (each, stops) = limit.map_or_else(Default::default, |usd| {
             let each = if cost == COST { "" } else { "each " };
@@ -3747,13 +3818,6 @@ impl App {
         )
     }
 
-    /// What a first question about the screen sends and costs.
-    fn explain_costs(&self, own: &str) -> (String, String) {
-        let flow = Flow::Explain;
-        let model = route(&flow, self.chosen()).model;
-        self.costs_of(&flow, &[], own, &model, COST)
-    }
-
     fn button(&self, act: Do, view: &View) -> Button<Do> {
         let steps = matches!(view, View::Steps { .. });
         let (mut whole, mut now) = (String::new(), String::new());
@@ -3763,16 +3827,12 @@ impl App {
         };
         let (name, line): (&'static str, String) = match act {
             Do::Write => {
-                let flow = self.write_flow();
-                (
-                    self.kind().verb,
-                    paid(self.costs_of(&flow, &[], "your words", &self.write_route().model, COST)),
-                )
+                let run = self.write_run();
+                (self.kind().verb, paid(self.costs_of(&run)))
             }
             Do::Fix => {
-                let flow = Flow::Fix { draft: self.draft.clone() };
-                let model = route(&flow, self.chosen()).model;
-                ("Fix my spelling only", paid(self.costs_of(&flow, &[], "your words", &model, COST)))
+                let run = self.fix_run();
+                ("Fix my spelling only", paid(self.costs_of(&run)))
             }
             Do::AsIs => {
                 let place = if self.on_claude() { "Claude's box" } else { "the pane" };
@@ -3893,28 +3953,24 @@ impl App {
             }
             Do::Copy if matches!(view, View::Ask { .. }) => ("Copy", "Copies the text into a tmux buffer and comes back here.".into()),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
-            Do::Prompt => ("Write it as a prompt", paid(self.costs("your words", &self.write_route().model))),
-            Do::Again if matches!(view, View::Reuse { .. }) && self.reuse.as_ref().is_some_and(|r| !r.asked()) => {
-                let of = self.reuse.as_ref().map(|r| (self.reuse_sends(&r.here, r.secrets()), r.secrets()));
-                let (sends, hidden) = of.unwrap_or_default();
-                let says = format!("Finds more words that change, and yours stay. {sends} {}", COST.1);
-                ("Ask Claude", paid((short(&self.reuse_model(), COST.0, hides(hidden)), says)))
+            Do::Prompt => ("Write it as a prompt", paid(self.costs(|r| r.as_prompt(self.chosen())))),
+            Do::Again if matches!(view, View::Reuse { .. }) => {
+                let (sends, hidden) = self.reuse.as_ref().map_or_else(Default::default, |r| {
+                    let n = r.secrets();
+                    (self.reuse_sends(&r.here, n), n)
+                });
+                let (name, does) = if self.reuse.as_ref().is_some_and(Reuse::asked) {
+                    ("Try again", "Replaces these changes.")
+                } else {
+                    ("Ask Claude", "Finds more words that change, and yours stay.")
+                };
+                let says = format!("{does} {sends} {}", COST.1);
+                (name, paid((short(&self.reuse_model(), COST.0, hides(hidden)), says)))
             }
-            Do::Again if matches!(view, View::Reuse { .. }) => (
-                "Try again",
-                paid((
-                    short(&self.reuse_model(), COST.0, []),
-                    format!(
-                        "Replaces these changes. Sends the same text to {} again. {}",
-                        self.reuse_model(),
-                        COST.1
-                    ),
-                )),
-            ),
-            Do::Again => ("Write it again", paid(self.costs("your words", self.asks()))),
+            Do::Again => ("Write it again", paid(self.costs(|_| {}))),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
-                let (line, says) = self.change_costs();
+                let (line, says) = self.costs(|r| r.change("", ""));
                 ("Change it", paid((line, format!("{asks} {says}"))))
             }
             Do::Edit if matches!(view, View::Answer { .. }) && self.run.as_ref().is_some_and(|r| r.ready.is_none()) => (
@@ -4095,7 +4151,7 @@ impl App {
             }
             Do::Answer(i) => ("", paid(self.answer_line(i))),
             Do::Quick(i) => match QUICK.get(i) {
-                Some((name, _)) => (name, paid(self.explain_costs("this question"))),
+                Some((name, q)) => (name, paid(self.costs_of(&self.explain_run(q, name)))),
                 None => (OWN_WORDS, FREE.into()),
             },
             Do::This(i) => (self.kinds()[i].name, "It holds for one text.".into()),
@@ -4106,19 +4162,10 @@ impl App {
                     InputKind::Explain
                 };
                 match kind {
-                    InputKind::Other => ("Answer", paid(self.answers_with("your answer", false))),
-                    InputKind::Change => ("Change it", paid(self.change_costs())),
-                    InputKind::Explain => ("Ask", paid(self.explain_costs("your question"))),
-                    InputKind::FollowUp => {
-                        let more = self.run.as_ref().is_some_and(|r| !r.log.is_empty());
-                        let ask = self.run.as_ref().is_some_and(|r| matches!(r.flow, Flow::Ask(_)));
-                        let own = match (more, ask) {
-                            (false, _) => "your question and the lines you picked",
-                            (_, true) => "your question, the lines you picked and the talk so far",
-                            _ => "your question, the talk so far",
-                        };
-                        ("Ask", paid(self.costs(own, self.asks())))
-                    }
+                    InputKind::Other => ("Answer", paid(self.answer_costs())),
+                    InputKind::Change => ("Change it", paid(self.costs(|r| r.change("", "")))),
+                    InputKind::Explain => ("Ask", paid(self.costs_of(&self.explain_run("", "")))),
+                    InputKind::FollowUp => ("Ask", paid(self.costs(|r| r.follow(String::new())))),
                 }
             }
             Do::Follow => ("Ask more", FREE.into()),
@@ -4131,13 +4178,7 @@ impl App {
                 "Asks first, then empties the basket. The files themselves stay.".into(),
             ),
             Do::Cancel => ("Cancel", "Stops the call, which may be paid already. With keys: esc.".into()),
-            Do::Retry => {
-                let qa = self.run.as_ref().is_some_and(|r| r.flow.is_qa());
-                (
-                    "Try again",
-                    paid(self.costs(if qa { "your question" } else { "your words" }, self.asks())),
-                )
-            }
+            Do::Retry => ("Try again", paid(self.costs(|_| {}))),
             Do::Return => {
                 let back = self.busy_back.as_ref();
                 let name = match back {
@@ -4527,12 +4568,8 @@ impl App {
             Do::Prompt => {
                 self.round(self.view.clone());
                 let chosen = self.chosen();
-                // the answers given to Claude's questions go along, so it asks none of them again
                 if let Some(r) = self.run.as_mut() {
-                    if let Flow::Write { out, .. } = &mut r.flow {
-                        *out = OutType::Prompt;
-                    }
-                    r.model = route(&r.flow, chosen).model;
+                    r.as_prompt(chosen);
                 }
                 (self.out, self.compose_back) = (OutType::Prompt, None);
                 self.busy(self.view.clone());
@@ -4767,33 +4804,42 @@ impl App {
         if self.need_draft() {
             // a write is a run of its own: the answer behind a draft made from it is the last answer now
             self.compose_back = None;
-            let flow = self.write_flow();
-            self.start(flow, vec![], vec![], ROUNDS_WRITE, View::Compose);
+            self.start(self.write_run(), View::Compose);
         }
     }
 
     fn fix(&mut self) {
         if self.need_draft() {
             self.compose_back = None;
-            self.start(Flow::Fix { draft: self.draft.clone() }, vec![], vec![], 0, View::Compose);
+            self.start(self.fix_run(), View::Compose);
         }
     }
 
     fn explain(&mut self, question: &str, shown: &str, back: View) {
+        // the screen with the questions started it, unless an answer drew that list since
+        self.look_ahead();
+        self.start(self.explain_run(question, shown), back);
+    }
+
+    fn write_run(&self) -> Run {
+        self.new_run(self.write_flow(), vec![], vec![], ROUNDS_WRITE)
+    }
+
+    fn fix_run(&self) -> Run {
+        self.new_run(Flow::Fix { draft: self.draft.clone() }, vec![], vec![], 0)
+    }
+
+    fn explain_run(&self, question: &str, shown: &str) -> Run {
         let turns = vec![Turn {
             role: Role::User,
             text: question.into(),
         }];
-        // the row under the box started it, unless a hidden panel came back on the questions
-        self.look_ahead();
-        self.start(Flow::Explain, turns, vec![(true, shown.into())], ROUNDS_EXPLAIN, back);
+        self.new_run(Flow::Explain, turns, vec![(true, shown.into())], ROUNDS_EXPLAIN)
     }
 
-    fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
+    fn new_run(&self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize) -> Run {
         let model = route(&flow, self.chosen()).model;
-        self.end_run();
-        self.before = None;
-        self.run = Some(Run {
+        Run {
             flow,
             turns,
             rounds: 0,
@@ -4808,7 +4854,13 @@ impl App {
             pending_turn: false,
             guessed_from: None,
             of: None,
-        });
+        }
+    }
+
+    fn start(&mut self, run: Run, back: View) {
+        self.end_run();
+        self.before = None;
+        self.run = Some(run);
         self.busy(back);
     }
 
@@ -5081,7 +5133,7 @@ impl App {
     /// Nothing is sent until the question is.
     pub fn ask_open(&mut self, a: super::ask::AskCode) {
         let back = View::Compose;
-        self.start(Flow::Ask(a), vec![], vec![], 0, back.clone());
+        self.start(self.new_run(Flow::Ask(a), vec![], vec![], 0), back.clone());
         self.pending = false;
         self.building = None;
         self.busy_back = None;
@@ -5561,14 +5613,7 @@ impl App {
 
     fn send(&mut self, answer: String, from: View) {
         let Some(r) = self.run.as_mut() else { return };
-        if r.flow.is_qa() {
-            r.log.push((true, answer.clone()));
-        }
-        r.turns.push(Turn {
-            role: Role::User,
-            text: answer,
-        });
-        r.pending_turn = true;
+        r.answer(answer);
         self.busy(from);
     }
 
@@ -5656,21 +5701,9 @@ impl App {
             _ if i == n => self.open_box(InputKind::Other, View::Question { sel: i, scroll: None }),
             _ if i == n + 1 => {
                 if let Some(r) = self.run.as_mut() {
-                    r.guessed_from = Some(r.rounds);
-                    r.rounds = r.max;
-                    // the batch's later questions get the guess too, in this one call
-                    for q in &r.ahead {
-                        r.turns.push(Turn {
-                            role: Role::User,
-                            text: BEST_GUESS.into(),
-                        });
-                        r.turns.push(Turn {
-                            role: Role::Assistant,
-                            text: asked(q),
-                        });
-                    }
+                    r.guess();
                 }
-                self.send(BEST_GUESS.into(), View::Question { sel: 0, scroll: None });
+                self.busy(View::Question { sel: 0, scroll: None });
             }
             _ => {}
         }
@@ -5685,26 +5718,22 @@ impl App {
     /// The line of row `i` of the question on screen, and the whole sentence of a paid one.
     fn answer_line(&self, i: usize) -> (String, String) {
         let Some(r) = &self.run else { return Default::default() };
-        let guess = i > r.options.len();
-        let own = match r.ahead.len() {
-            0 if guess => "that Claude decides".into(),
-            0 => "your answer".into(),
-            _ => format!("that Claude decides {}", r.left()),
-        };
         if i == r.options.len() {
             return (FREE.into(), String::new());
         }
-        self.answers_with(&own, guess)
+        if i > r.options.len() {
+            let (line, says) = self.costs(Run::guess);
+            return (line, format!("Claude decides {}. {says}", r.left()));
+        }
+        self.answer_costs()
     }
 
-    /// What an answer to the question on screen does and costs, `own` its words in the sentence when it is sent.
-    fn answers_with(&self, own: &str, guess: bool) -> (String, String) {
-        let Some(r) = &self.run else { return Default::default() };
-        if guess || r.ahead.is_empty() {
-            let own = format!("{own}, the talk so far");
-            return self.costs_of(&r.flow, &r.turns, &own, &r.model, r.cost(guess));
+    /// What an answer to the question on screen does and costs.
+    fn answer_costs(&self) -> (String, String) {
+        match self.run.as_ref().map_or(0, |r| r.ahead.len()) {
+            0 => self.costs(|r| r.answer(String::new())),
+            n => (format!("Nothing is sent yet. {n} more to go."), String::new()),
         }
-        (format!("Nothing is sent yet. {} more to go.", r.ahead.len()), String::new())
     }
 
     /// Whether Esc on a question goes to one before it.
@@ -5822,7 +5851,7 @@ impl App {
                 self.say_too(Level::Info, format!("in tmux buffer {b}: words you left unfinished"));
             }
             Err(why) => self.say_too(
-                Level::Warn,
+                Level::Error,
                 format!("words you left unfinished are in no tmux buffer yet, the next panel here tries again: {why}"),
             ),
         }
@@ -5862,12 +5891,7 @@ impl App {
                         InputKind::Change => self.change(t, from),
                         InputKind::FollowUp => {
                             if let Some(r) = self.run.as_mut() {
-                                r.log.push((true, t.clone()));
-                                r.turns.push(Turn { role: Role::User, text: t });
-                                r.rounds = 0;
-                                r.qstack.clear();
-                                r.ahead.clear();
-                                r.pending_turn = true;
+                                r.follow(t);
                             }
                             self.busy(from);
                         }
@@ -5898,21 +5922,13 @@ impl App {
     }
 
     /// One more round of the write with what should change as a turn, `from` its box over the text.
-    /// It takes a question from the budget, but never past it: the owner's own word is not refused
-    /// at zero.
     fn change(&mut self, what: String, from: View) {
         let was = written(under_box(&from));
         self.round(from.clone());
         let Some(r) = self.run.as_mut() else {
             return self.view = from;
         };
-        r.turns.push(Turn {
-            role: Role::User,
-            text: change_turn(&what, &was),
-        });
-        r.guessed_from = Some(r.rounds);
-        r.rounds = (r.rounds + 1).min(r.max);
-        r.pending_turn = true;
+        r.change(&what, &was);
         self.busy(from);
     }
 

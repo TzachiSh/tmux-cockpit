@@ -1,10 +1,11 @@
 //! The user prompt sent on stdin: tagged parts joined by blank lines.
 use super::action::sanitize;
 use super::ask::AskCode;
-use super::capture::{Capture, session_state};
+use super::capture::{Capture, Repo, Session, session_state};
 use super::redact::{added, redact_clean, redact_rows};
 use super::request::read_denied;
-use crate::data::workdir::Source;
+use crate::data::AgentFacts;
+use crate::data::workdir::{Source, WorkDir};
 use crate::refs::Ref;
 use std::path::Path;
 
@@ -79,7 +80,7 @@ pub struct Turn {
     pub text: String,
 }
 
-/// The tags the envelope wraps text in: every tag [`build_refs`] opens, so
+/// The tags the envelope wraps text in: every tag [`write_part`] opens, so
 /// [`esc`] escapes a spaced closer of each.
 pub const SECTIONS: [&str; 16] = [
     "screen",
@@ -180,7 +181,7 @@ pub fn build_counted(flow: &Flow, cap: &Capture, turns: &[Turn], questions_left:
 }
 
 /// The envelope and its hidden secrets, counted by where they were.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Envelope {
     pub text: String,
     pub screen_hidden: usize,
@@ -313,9 +314,8 @@ const AGENT_TEXT_MAX: usize = 300;
 /// the model are the agent's, so they are redacted, cleaned and escaped as the screen is,
 /// and the secrets they hid come back with it. `doing` and `asked` keep their first
 /// [`AGENT_TEXT_MAX`] characters, cut after the redaction so a cut never splits a secret
-/// out of its match. `None` without the board's facts.
-fn agent_part(cap: &Capture) -> Option<(String, usize)> {
-    let a = cap.agent.as_ref()?;
+/// out of its match.
+fn agent_part(a: &AgentFacts, work: &WorkDir) -> (String, usize) {
     let state = if a.state.is_empty() { "unknown" } else { &a.state };
     let attr = |s: &str| esc(s).replace('"', "&quot;");
     let mut head = format!("<agent state=\"{}\"", attr(&sanitize(state)));
@@ -334,9 +334,9 @@ fn agent_part(cap: &Capture) -> Option<(String, usize)> {
     };
     line("doing", &a.doing, AGENT_TEXT_MAX, "");
     line("asked", &a.asked, AGENT_TEXT_MAX, "");
-    let src = format!(" ({})", cap.work.source.as_str());
-    line("work folder", &cap.work.dir, usize::MAX, &src);
-    Some((format!("{head}>\n{body}</agent>"), hidden))
+    let src = format!(" ({})", work.source.as_str());
+    line("work folder", &work.dir, usize::MAX, &src);
+    (format!("{head}>\n{body}</agent>"), hidden)
 }
 
 /// Explain's what-changed list as its request carries it (#1633): the heading
@@ -398,103 +398,169 @@ pub fn build_refs(
     refs: &[RefItem],
     changes: Option<&ChangesPart>,
 ) -> Envelope {
-    let (screen, name, on_screen) = redact_screen(cap);
-    let (mut screen_hidden, mut repo_hidden, mut turns_hidden) = (0, 0, 0);
-    let screen = esc(&screen);
-    let (name, cmd) = (esc(&name), esc(&sanitize(&cap.cmd)));
-    // A `"` in a window name would end the attribute early.
-    let window = format!("{name} · {cmd}").replace('"', "&quot;");
-    let mut parts = Vec::new();
+    let mut e = Envelope::default();
+    let parts = parts(flow, cap, turns, questions_left, refs, changes, |r| Some(r.get()));
+    let texts: Vec<_> = parts.iter().map(|p| write_part(p, cap, &mut e)).collect();
+    e.text = texts.join("\n\n");
+    e
+}
+
+/// One thing that a call sends. [`write_part`] writes each into the request and the panel names each under
+/// `F1` ([`super::app::App`]'s `costs_of`), both with a match on every kind: a new one compiles in neither
+/// until it has its text and its name.
+#[derive(Clone, Copy, Debug)]
+pub enum Part<'a> {
+    /// The pane's screen with the window's name, and what stands for an empty one.
+    Screen(&'static str),
+    /// The window with the pane's folder and work folder.
+    Window,
+    Repo,
+    Refs(&'a [RefItem]),
+    /// The words to write from.
+    Request(&'a str),
+    OutType(OutType),
+    /// The words to fix.
+    Text(&'a str),
+    Code(&'a AskCode),
+    /// What Claude Code does there, read off the screen.
+    Session(Session),
+    Agent(&'a AgentFacts),
+    Changes(&'a ChangesPart),
+    /// Never empty.
+    Talk(&'a [Turn]),
+    QuestionsLeft(usize),
+}
+
+/// What a call for `flow` after `turns` sends, in its order. `repo` reads the repo block, `None` while git
+/// has it: that one counts as sent.
+pub fn parts<'a>(
+    flow: &'a Flow,
+    cap: &'a Capture,
+    turns: &'a [Turn],
+    questions_left: usize,
+    refs: &'a [RefItem],
+    changes: Option<&'a ChangesPart>,
+    repo: fn(&Repo) -> Option<&str>,
+) -> Vec<Part<'a>> {
+    let mut all = Vec::new();
     if flow.sends_screen() {
-        let empty = screen.is_empty() && matches!(flow, Flow::Write { .. });
-        let shown = if empty { "(empty)" } else { &screen };
-        parts.push(format!("<screen window=\"{window}\">\n{shown}\n</screen>"));
-        screen_hidden = on_screen;
+        let write = matches!(flow, Flow::Write { .. });
+        all.push(Part::Screen(if write { "(empty)" } else { "" }));
     }
     match flow {
         Flow::Write { draft, out } => {
-            let (path, path_hidden) = redact_clean(&cap.path);
-            let (work, work_hidden) = window_work(cap);
-            screen_hidden += path_hidden + work_hidden;
-            parts.push(format!("<window>{name} · {cmd} · {}{work}</window>", esc(&path)));
-            let repo = if flow.sends_repo() { cap.repo.get() } else { "" };
-            if !repo.is_empty() {
-                // Its commit messages and file names carry secrets as a screen
-                // does. The window's name and path are redacted above; a ref
-                // and an Ask's path are not (the list before this function).
-                let (repo, n) = redact_clean(repo);
-                repo_hidden = n;
-                parts.push(format!("<repo>\n{}\n</repo>", esc(&repo)));
+            all.push(Part::Window);
+            if flow.sends_repo() && repo(&cap.repo).is_none_or(|r| !r.is_empty()) {
+                all.push(Part::Repo);
             }
             if !refs.is_empty() {
-                parts.push(refs_part(refs));
+                all.push(Part::Refs(refs));
             }
-            parts.push(format!("<request>{}</request>", esc(&sanitize(draft))));
+            all.push(Part::Request(draft));
             if *out != OutType::Auto {
-                parts.push(format!("<output_type>{}</output_type>", out.as_str()));
+                all.push(Part::OutType(*out));
             }
         }
-        Flow::Fix { draft } => parts.push(format!("<text>{}</text>", esc(&sanitize(draft)))),
+        Flow::Fix { draft } => all.push(Part::Text(draft)),
         // the code, never the screen: the question is about the file (#365)
-        Flow::Ask(a) => {
+        Flow::Ask(a) => all.push(Part::Code(a)),
+        Flow::Explain => {
+            all.extend(session_state(&cap.screen, &cap.cmd, cap.agent.is_some()).map(Part::Session));
+            all.extend(cap.agent.as_ref().map(Part::Agent));
+            all.extend(changes.map(Part::Changes));
+        }
+    }
+    if !turns.is_empty() {
+        all.push(Part::Talk(turns));
+    }
+    if !matches!(flow, Flow::Fix { .. }) {
+        all.push(Part::QuestionsLeft(questions_left));
+    }
+    all
+}
+
+/// `part` as the request has it. The secrets it hid are added to `e`'s counts.
+fn write_part(part: &Part, cap: &Capture, e: &mut Envelope) -> String {
+    let cmd = || esc(&sanitize(&cap.cmd));
+    match *part {
+        Part::Screen(empty) => {
+            let (screen, name, hidden) = redact_screen(cap);
+            e.screen_hidden += hidden;
+            // A `"` in a window name would end the attribute early.
+            let window = format!("{} · {}", esc(&name), cmd()).replace('"', "&quot;");
+            let screen = if screen.is_empty() { empty.into() } else { esc(&screen) };
+            format!("<screen window=\"{window}\">\n{screen}\n</screen>")
+        }
+        Part::Window => {
+            // the screen's part counted the name's
+            let (name, _) = redact_clean(&cap.name);
+            let (path, path_hidden) = redact_clean(&cap.path);
+            let (work, work_hidden) = window_work(cap);
+            e.screen_hidden += path_hidden + work_hidden;
+            format!("<window>{} · {} · {}{work}</window>", esc(&name), cmd(), esc(&path))
+        }
+        Part::Repo => {
+            // Its commit messages and file names carry secrets as a screen
+            // does. The window's name and path are redacted above; a ref
+            // and an Ask's path are not (the list before [`build_refs`]).
+            let (repo, n) = redact_clean(cap.repo.get());
+            e.repo_hidden += n;
+            format!("<repo>\n{}\n</repo>", esc(&repo))
+        }
+        Part::Refs(refs) => refs_part(refs),
+        Part::Request(draft) => format!("<request>{}</request>", esc(&sanitize(draft))),
+        Part::OutType(out) => format!("<output_type>{}</output_type>", out.as_str()),
+        Part::Text(draft) => format!("<text>{}</text>", esc(&sanitize(draft))),
+        Part::Code(a) => {
             // ask::load cleaned and redacted each line before it cut any; a
             // state file's code is done here too, counting only what is new
             let (code, _) = redact_clean(&a.code);
-            repo_hidden = a.hidden + added(&a.code, &code);
+            e.repo_hidden += a.hidden + added(&a.code, &code);
             let lines = format!("{}-{}", a.asked.0, a.asked.1);
             // ask::load refused a name with a control character; a `"` would end the attribute
             let path = a.path.replace('"', "&quot;");
             let code = esc(&code);
             let path = esc(&path);
-            parts.push(format!("<code path=\"{path}\" lines=\"{lines}\">\n{code}\n</code>"));
+            let code = format!("<code path=\"{path}\" lines=\"{lines}\">\n{code}\n</code>");
             let (s0, s1) = a.shown;
             let tail = "Read the file for the rest</truncated>";
             if a.shown != a.asked {
                 let short = if a.cut { format!(", line {s1} cut short") } else { String::new() };
                 let shown = format!("lines {s0}-{s1} of {lines} are shown{short}");
-                parts.push(format!("<truncated>{shown}; {tail}"));
+                format!("{code}\n\n<truncated>{shown}; {tail}")
             } else if a.cut {
-                parts.push(format!("<truncated>line {s1} is cut short; {tail}"));
+                format!("{code}\n\n<truncated>line {s1} is cut short; {tail}")
+            } else {
+                code
             }
         }
-        Flow::Explain => {
-            if let Some(st) = session_state(&cap.screen, &cap.cmd, cap.agent.is_some()) {
-                parts.push(format!(
-                    "<session app=\"claude-code\" state=\"{}\">The window runs Claude Code; it {}.</session>",
-                    st.as_str(),
-                    st.text()
-                ));
-            }
-            if let Some((part, n)) = agent_part(cap) {
-                screen_hidden += n;
-                parts.push(part);
-            }
-            if let Some(c) = changes {
-                let (part, n) = changes_part(c);
-                repo_hidden += n;
-                parts.push(part);
-            }
+        Part::Session(st) => format!(
+            "<session app=\"claude-code\" state=\"{}\">The window runs Claude Code; it {}.</session>",
+            st.as_str(),
+            st.text()
+        ),
+        Part::Agent(a) => {
+            let (text, n) = agent_part(a, &cap.work);
+            e.screen_hidden += n;
+            text
         }
-    }
-    if !turns.is_empty() {
-        let lines: Vec<String> = turns
-            .iter()
-            .map(|t| {
-                let role = if t.role == Role::User { "user" } else { "assistant" };
-                let (text, n) = redact_rows(&t.text);
-                turns_hidden += n;
-                format!("<turn role=\"{role}\">{}</turn>", esc(&text))
-            })
-            .collect();
-        parts.push(format!("<conversation>\n{}\n</conversation>", lines.join("\n")));
-    }
-    if !matches!(flow, Flow::Fix { .. }) {
-        parts.push(format!("<questions_left>{questions_left}</questions_left>"));
-    }
-    Envelope {
-        text: parts.join("\n\n"),
-        screen_hidden,
-        repo_hidden,
-        turns_hidden,
+        Part::Changes(c) => {
+            let (text, n) = changes_part(c);
+            e.repo_hidden += n;
+            text
+        }
+        Part::Talk(turns) => {
+            let lines: Vec<String> = turns
+                .iter()
+                .map(|t| {
+                    let role = if t.role == Role::User { "user" } else { "assistant" };
+                    let (text, n) = redact_rows(&t.text);
+                    e.turns_hidden += n;
+                    format!("<turn role=\"{role}\">{}</turn>", esc(&text))
+                })
+                .collect();
+            format!("<conversation>\n{}\n</conversation>", lines.join("\n"))
+        }
+        Part::QuestionsLeft(n) => format!("<questions_left>{n}</questions_left>"),
     }
 }
