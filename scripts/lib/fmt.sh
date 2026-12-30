@@ -349,6 +349,8 @@ esc_close() {                 # [text]
 # NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
 # dim. Its look is @cockpit_popup_frame, _name and _fact, which the load writes. The title ends in a space,
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
+# tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
+# escaped here unless fesc did it.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said frame
@@ -357,7 +359,10 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
   read -ra frame <<< "$(tmux show-option -gqv @cockpit_popup_frame)"
   args+=(${frame[@]+"${frame[@]}"})
   shift 6
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    case $1 in *'\;') args+=("$1") ;; *) args+=("$(cockpit_key_arg "$1")") ;; esac
+    shift
+  done
   shift
   said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
   [ -z "$said" ] && return 0

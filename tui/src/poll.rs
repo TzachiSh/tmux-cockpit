@@ -7,7 +7,7 @@
 
 pub(crate) mod tick;
 
-use crate::branch::{fesc, semi_esc};
+use crate::branch::fesc;
 use crate::data::agents::{E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, all_digits};
 use crate::data::{global_option, listing_why, slot_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
@@ -700,7 +700,7 @@ fn start(dir: Option<&str>) -> Result<(), String> {
                 return Ok(());
             }
             if have.is_empty() {
-                tmux_set(&["set-option", "-g", &opt, &semi_esc(d.to_string())]);
+                tmux_set(&["set-option", "-g", &opt, d]);
                 published = Some(key.clone());
             }
             start_cmd(exe, Some((d, &key)))

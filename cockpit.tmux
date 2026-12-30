@@ -135,6 +135,12 @@ while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
 home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g')
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
+# Whether the tmux option $1 is as tmux ships it: its value is $2. What the user has set stays, so cockpit gives its
+# own look only then. An empty value is the user's too, and a read that fails says nothing, so both leave it alone.
+is_stock() {
+    local v
+    v=$(tmux show-option -gv "$1" 2>/dev/null) && [ "$v" = "$2" ]
+}
 # --- status line and borders -----------------------------------------------------
 # What this part sets, with the bar on, it can take back (#3114). For each tmux option that the load
 # changes, @cockpit_bar_set_<option> keeps cockpit's value and @cockpit_bar_had_<option> the one
@@ -168,6 +174,7 @@ tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
     set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
+    set -- "$@" set-option -gq @cockpit_no_color 1 ';' set-option -gq @cockpit_no_color 1 ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
@@ -273,6 +280,23 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
         "$ours") ;;
         "$stock"|*@cockpit_window_name*) tmux set-option -g automatic-rename-format "$ours" ;;
     esac
+fi
+# tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for a running agent. They
+# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238).
+if [ "$bar" != off ]; then
+    look() { ! is_stock "$1" "$2" || tmux set-option -g "$1" "$3"; }    # <option> <tmux's value> <cockpit's>
+    marked='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_marked},fg=#{E:@cockpit_look_fg}'
+    message='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_message},fg=#{E:@cockpit_look_fg}'
+    lit='#{E:@cockpit_look_attr},bg=themeblue,fg=themeblack'
+    # a prompt inside a pane fills no more than its own cells
+    fill='#{?#{m/r:(^|#,)IS(PANE|MODE)($|#,),#{prompt_flags}},,fill='
+    look message-style "bg=themeyellow,fg=themeblack,${fill}themeyellow}" "$message,$fill#{E:@cockpit_look_message}}"
+    look message-command-style "bg=themeblack,fg=themeyellow,${fill}themeblack}" "$message,$fill#{E:@cockpit_look_message}}"
+    look mode-style noattr,bg=themeyellow,fg=themeblack "noattr,$marked"
+    look copy-mode-match-style bg=themecyan,fg=themeblack "$marked"
+    look copy-mode-current-match-style bg=thememagenta,fg=themeblack "#{?#{E:@cockpit_look_plain},underscore#,,}$lit"
+    look copy-mode-mark-style bg=themeyellow,fg=themeblack "$lit"
+    look copy-mode-current-line-number-style fg=themeyellow fg=themeblue
 fi
 bar_opts | bar_keep "$bar_was"
 
@@ -790,13 +814,6 @@ fi
 # menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
 menu_lit='bg=themeblue,fg=themeblack'
 
-# Whether the tmux option $1 is as tmux ships it: its value is $2, or this tmux has no such option. What the user
-# has set stays, so cockpit gives its own look only then.
-is_stock() {
-    local v
-    v=$(tmux show-option -gqv "$1")
-    [ -z "$v" ] || [ "$v" = "$2" ]
-}
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
 # or a menu of the user's own keeps its look. With the bar off the colours are tmux's or the user's, and their blue
 # may not show on their background, so the line keeps its colour. popup_open, kill-menu and the move menu read the
@@ -843,7 +860,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
     set -gu @cockpit_move_tap
 }
 EOF
@@ -921,9 +938,9 @@ row 'Move window to a session…' M "$mk"
 # pressed, and the client's current pane then is the one named.
 tmux set-option -g @cockpit_rename_cmd "$(shq "$DIR/scripts/tmux-rename")"
 Q_REN='##{@cockpit_rename_cmd}'
-rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
+rows+=('Rename window' ',' "command-prompt -p 'New name for this window:' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
 Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{E:@cockpit_at}' '#{client_name}'\\\""
-rows+=('Name this pane' n "set -gF -t '#{E:@cockpit_at}' @cockpit_rename_to '##{@cockpit_role}' ; command-prompt -p '(pane name)' -I '##{@cockpit_rename_to}' \"$Q_NAME\"")
+rows+=('Name this pane' n "set -gF -t '#{E:@cockpit_at}' @cockpit_rename_to '##{@cockpit_role}' ; command-prompt -p 'Name of this pane:' -I '##{@cockpit_rename_to}' \"$Q_NAME\"")
 # How many panes a window has but cockpit's own (#3062), read when the menu opens and by kill-menu. A
 # border or a tab must not read it: it walks the window's panes.
 tmux set-option -g @cockpit_panes '#{n:#{P:#{?#{E:@cockpit_own},,x}}}'
@@ -945,7 +962,7 @@ rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Skills and MCP servers…' u 'switch-client -T cockpit ; send-keys -K u')
-rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
+rows+=('Rename session' '$' "command-prompt -p 'New name for this session:' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
