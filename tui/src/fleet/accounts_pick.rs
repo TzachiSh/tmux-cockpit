@@ -176,6 +176,7 @@ impl View {
             .collect();
         let opts = pick::Opts {
             title: "Start claude as".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,

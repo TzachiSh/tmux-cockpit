@@ -798,12 +798,14 @@ is_stock() {
     [ -z "$v" ] || [ "$v" = "$2" ]
 }
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
-# or a menu of the user's own keeps its look. popup_open, kill-menu and the move menu read them from an option.
+# or a menu of the user's own keeps its look. With the bar off the colours are tmux's or the user's, and their blue
+# may not show on their background, so the line keeps its colour. popup_open, kill-menu and the move menu read the
+# flags from an option.
 corners=$(tmux show-option -gqv @cockpit_popup_corners)
 frame() {                     # <popup or menu>
     local look=""
     [ "$corners" = square ] || ! is_stock "$1-border-lines" single || look="-b rounded"
-    ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
+    [ "$bar" = off ] || ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
     printf '%s' "${look# }"
 }
 tmux set-option -g @cockpit_popup_frame "$(frame popup)"
