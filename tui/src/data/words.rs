@@ -2,6 +2,8 @@
 //! works on. The one place that names a call, for the board, `info` and Explain. The text is an agent's, so
 //! each goes through [`safe`].
 
+use crate::panel::redact::{HIDDEN, redact_clean};
+use crate::pick::clean;
 use serde_json::Value;
 
 /// Who gets a message whose address names no agent the board knows.
@@ -11,25 +13,38 @@ const ANOTHER: &str = "another agent";
 const ASK: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";
 
-/// The most characters of a call's words, but for a message, which [`whole`] cuts.
-const MOST: usize = 300;
-
 /// A line of text as cockpit may show it: secrets hidden (claim 5), then made safe to draw on one line.
 pub(crate) fn safe(line: &str) -> String {
-    crate::pick::clean(&crate::panel::redact::redact_clean(line).0).trim().to_string()
+    clean(&redact_clean(line).0).trim().to_string()
 }
 
-/// The most characters of a [`whole`] text.
-const WHOLE: usize = 2000;
+/// The most characters of a text that is kept.
+const MOST: usize = 2000;
 
-/// All of `text` on one line, each of its lines [`safe`] and a blank between them.
+/// All of `text` on one line. The secrets go before the lines are parted, as a private key or the value under
+/// `password:` has its sign on another line, and again once they stand on one, as only then `--token` has its value.
+fn flat(text: &str) -> String {
+    let hidden = redact_clean(text).0;
+    let lines: Vec<String> = hidden
+        .lines()
+        .map(|l| clean(l).trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    redact_clean(&lines.join(" ")).0
+}
+
+/// `text`, its secrets hidden already, in [`MOST`] characters, with `…` where it goes on. A `[hidden]` stays whole.
+fn cut(text: String) -> String {
+    let Some((end, _)) = text.char_indices().nth(MOST) else {
+        return text;
+    };
+    let whole = text.match_indices(HIDDEN).find(|(at, h)| (at + 1..at + h.len()).contains(&end));
+    format!("{}\u{2026}", &text[..whole.map_or(end, |(at, _)| at)])
+}
+
+/// [`flat`], [`cut`].
 pub(crate) fn whole(text: &str) -> String {
-    let lines: Vec<String> = text.lines().map(safe).filter(|l| !l.is_empty()).collect();
-    let all = lines.join(" ");
-    match all.char_indices().nth(WHOLE) {
-        Some((i, _)) => format!("{}\u{2026}", &all[..i]),
-        None => all,
-    }
+    cut(flat(text))
 }
 
 /// How a call ended, when that is worth a word: [`End::of`] reads it from the row of its result.
@@ -85,7 +100,7 @@ impl Call {
             "WebFetch" => ("Web", host(&field("url"))),
             "SendMessage" => {
                 let who = addressee(&field("to"), &mut to);
-                let says = input["message"].as_str().map(whole).unwrap_or_default();
+                let says = input["message"].as_str().map(flat).unwrap_or_default();
                 ("Message", format!("to {who}{}{says}", if says.is_empty() { "" } else { ": " }))
             }
             "Agent" | "Task" => ("Helper", field("description")),
@@ -99,11 +114,7 @@ impl Call {
         Call {
             name: name.into(),
             kind,
-            what: if name == "SendMessage" {
-                what
-            } else {
-                what.chars().take(MOST).collect()
-            },
+            what: cut(what),
             to,
         }
     }
@@ -201,8 +212,10 @@ fn tool(name: &str) -> String {
 }
 
 /// The line of a shell command that says what it is for: from the first one that is no `cd`, `set`, `unset`,
-/// `export`, `exit`, comment or variable. A command of nothing else is its first line.
+/// `export`, `exit`, comment or variable. A command of nothing else is its first line. The secrets go first, as the
+/// sign of one may stand in a line that is skipped.
 fn command(c: &str) -> String {
+    let c = &redact_clean(c).0;
     let mut at = 0;
     while at < c.len() {
         let rest = &c[at..];
@@ -262,33 +275,43 @@ mod tests {
     /// its call nor in what was said and asked.
     #[test]
     fn an_agents_words_hold_no_secret() {
-        let key = format!("sk-ant-{}", "a1B2".repeat(8));
+        let body = "a1B2".repeat(8);
+        let key = format!("sk-ant-{body}");
+        // a secret of more than one line, with the line that tells it above it
+        let block = format!("this:\n-----BEGIN RSA PRIVATE KEY-----\n{body}\n{body}\n-----END RSA PRIVATE KEY-----");
+        let under = format!("this\npassword:\n{body}");
         let f = std::env::temp_dir().join(format!("words-{}.jsonl", std::process::id()));
-        for (name, input) in [
-            (
-                "Bash",
-                json!({"command": format!("cd /x && curl -H 'x-api-key: {key}' https://x.dev")}),
-            ),
-            ("Bash", json!({"command": "x", "description": format!("Log in with {key}")})),
-            ("Grep", json!({"pattern": key})),
-            ("SendMessage", json!({"to": "Cart", "message": format!("use {key}")})),
-            (
-                "AskUserQuestion",
-                json!({"questions": [{"question": format!("Is {key} right?"), "options": []}]}),
-            ),
-        ] {
-            let said = json!({"type": "text", "text": format!("I use {key}")});
-            let call = json!({"type": "tool_use", "id": "t1", "name": name, "input": input});
-            let rows = [
-                json!({"type": "user", "version": "2.1.300", "message": {"content": format!("take {key}")}}),
-                json!({"type": "assistant", "message": {"content": [said, call]}}),
-            ];
-            std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
-            let fa = super::super::read_facts(f.to_str().unwrap());
-            let info = super::super::transcript::doing(&f).unwrap();
-            let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
-            for shown in [&board, &info] {
-                assert!(!shown.contains("a1B2") && shown.matches("[hidden]").count() >= 3, "{name}: {shown}");
+        for key in [&key, &block, &under] {
+            for (name, input) in [
+                (
+                    "Bash",
+                    json!({"command": format!("cd /x && curl -H 'x-api-key: {key}' https://x.dev")}),
+                ),
+                ("Bash", json!({"command": format!("# {}\nmake", key.replacen("this:\n", "", 1))})),
+                ("Bash", json!({"command": "x", "description": format!("Log in with {key}")})),
+                ("Grep", json!({"pattern": key})),
+                ("SendMessage", json!({"to": "Cart", "message": format!("use {key}")})),
+                (
+                    "AskUserQuestion",
+                    json!({"questions": [{"question": format!("Is {key} right?"), "options": [{"label": format!("Not {key}")}, {"label": "Yes"}]}]}),
+                ),
+            ] {
+                let said = json!({"type": "text", "text": format!("I use {key}")});
+                let call = json!({"type": "tool_use", "id": "t1", "name": name, "input": input});
+                let rows = [
+                    json!({"type": "user", "version": "2.1.300", "message": {"content": format!("take {key}")}}),
+                    json!({"type": "assistant", "message": {"content": [said, call]}}),
+                ];
+                std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
+                let fa = super::super::read_facts(f.to_str().unwrap());
+                let info = super::super::transcript::doing(&f).unwrap();
+                let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
+                for shown in [&board, &info] {
+                    assert!(
+                        !shown.contains("a1B2") && (key.contains('\n') || shown.contains("[hidden]")),
+                        "{name}: {shown}"
+                    );
+                }
             }
         }
         std::fs::remove_file(&f).unwrap();

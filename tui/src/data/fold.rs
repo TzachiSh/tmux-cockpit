@@ -159,10 +159,11 @@ impl Fold {
                             let all = b["text"].as_str().unwrap_or("");
                             let t = first_line(all);
                             if !t.is_empty() {
+                                let all = words::whole(all);
                                 if failed {
-                                    self.failed = Some((off, t.clone()));
+                                    self.failed = Some((off, all.clone()));
                                 }
-                                self.text = Some((off, (t, words::whole(all))));
+                                self.text = Some((off, (t, all)));
                             }
                         }
                         _ => {}

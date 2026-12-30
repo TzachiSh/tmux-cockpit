@@ -458,7 +458,7 @@ fn keys_on(v: &View, p: Option<&Pane>, wide: bool) -> Vec<(String, String)> {
         // all are done and hidden, so no key has an agent to act on
         ks.retain(|(k, _)| ["/", "?", "esc"].contains(&k.as_str()));
     }
-    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after `a`
+    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after the second key
     if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
     {
