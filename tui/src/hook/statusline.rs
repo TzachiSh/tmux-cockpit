@@ -3,9 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{
-    Allowance, FIVE, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, WEEK, Window, clean_option_of, runs_out, tmux_write, warn_line,
-};
+use crate::data::{Allowance, Lines, Payer, RL_FROM, RL_OWN, ROLE, WARN_AT, Window, clean_option_of, tmux_write, warn_line};
 use crate::name::{TITLED, Whose, kept, same, whose};
 use crate::poll::tick::job_mark;
 use crate::settings::CONTEXT_FROM;
@@ -18,8 +16,9 @@ use unicode_width::UnicodeWidthStr;
 const NAME_W: usize = 24;
 /// The same for the account's name.
 const ACCOUNT_W: usize = 8;
-/// A bar's cells, and those of one in a line that has no room for all its parts.
-const BAR: [usize; 2] = [10, 6];
+/// A bar's cells, those of one in a line that has no room for all its parts, and none where the limits
+/// have no room beside such bars. The number always stays.
+const BAR: [usize; 3] = [10, 5, 0];
 
 /// What the payload says, by the names of
 /// <https://code.claude.com/docs/en/statusline>, "Available data".
@@ -145,14 +144,6 @@ pub fn room(cols: Option<&str>) -> usize {
         .map_or(usize::MAX, |c| c.saturating_sub(4))
 }
 
-/// The cells of a bar of `n` for `used` percent that are used. None at 0 alone and all at 100 alone.
-fn cells(used: u8, n: usize) -> usize {
-    match usize::from(used) {
-        used @ (0 | 100..) => used.min(100) * n / 100,
-        used => ((used * n + 50) / 100).clamp(1, n - 1),
-    }
-}
-
 /// The local day and time of unix second `at`. No day where that is the day of `now`.
 fn clock(at: u64, now: u64) -> Option<(Option<&'static str>, String)> {
     let local = |s: u64| {
@@ -170,19 +161,17 @@ fn clock(at: u64, now: u64) -> Option<(Option<&'static str>, String)> {
     Some((other.then_some(*day), format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)))
 }
 
-/// What comes next for the window `w` of `kind` that is low or runs ahead of its pace, read at `now`,
-/// or None for one that is neither. The day alone for a week that runs out: a point of its share
-/// moves the guess by hours.
-fn next(w: Window, kind: (u64, u64), now: u64) -> Option<String> {
+/// What comes next for the window `w` that is low, read at `now`, or None for one that is not. The day alone
+/// for a `week` that runs out: a point of its share moves the guess by hours.
+fn next(w: Window, week: bool, now: u64) -> Option<String> {
     let said = |at| match clock(at, now)? {
         (Some(day), time) => Some(format!("{day} {time}")),
         (None, time) => Some(time),
     };
-    let out = runs_out(w, 0, kind).filter(|_| w.used < 100).map(|s| now + s);
-    let words = match out {
-        Some(at) if kind == WEEK => clock(at, now).map(|(day, _)| format!("runs out {}", day.unwrap_or("today"))),
+    let words = match w.runs_out().map(|s| now + s) {
+        Some(at) if week => clock(at, now).map(|(day, _)| format!("runs out {}", day.unwrap_or("today"))),
         Some(at) => said(at).map(|t| format!("runs out {t}")),
-        None if w.warn || w.used == 100 => said(now + w.left).map(|t| format!("resets {t}")),
+        None if w.low() => said(now + w.left).map(|t| format!("resets {t}")),
         None => return None,
     };
     Some(words.unwrap_or_default())
@@ -200,7 +189,7 @@ pub struct Look {
 
 impl Look {
     /// The roles the line draws in.
-    const ROLES: [&str; 4] = ["@thm_fg", "@thm_faint", "@thm_error", "@thm_needs"];
+    const ROLES: [&str; 4] = ["@thm_done", "@thm_faint", "@thm_error", "@thm_needs"];
 
     /// The options [`Look::from_said`] reads first, in its order, before [`Payer::OPTIONS`].
     const OPTIONS: [&str; 5] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d", "@cockpit_links", "mouse"];
@@ -316,35 +305,34 @@ pub fn mark(payload: &[u8]) -> Option<String> {
 }
 
 impl Seen {
-    /// The parts of the line with bars of `n` cells, each in its place, but for the model: the context
-    /// and each limit as far as used, one that is low with a mark and in a colour, and what comes next
-    /// for it.
+    /// The parts of the line with bars of `n` cells, each in its place, but for the model: how much of the
+    /// context and of each limit is used, one that is low with a mark and in a colour, and what comes next
+    /// for it. The word "used" stands once, on the part that stays at any width.
     fn parts(&self, n: usize, look: &Look) -> Vec<Part> {
         let (th, g) = (&look.th, &look.th.g);
         let mut parts = vec![];
         let mut put = |rank: [u8; 3], name: &str, used: u8, next: Option<String>| {
-            let on = cells(used, n);
-            let off = if g.ascii { g.bar_track } else { "░" };
             let link = |words: &str| (name != "context").then(|| (ACCOUNTS, words.to_string()));
-            let (full, free) = (g.eighths[8].repeat(on), off.repeat(n - on));
-            let Some(next) = next else {
-                let text = vec![(format!("{name} "), Color::Reset), (full, th.value), (free, th.faint)];
-                return parts.push(Part {
-                    rank: rank[1],
-                    joined: false,
-                    text,
-                    link: link(name),
-                });
+            let low = next.is_some();
+            let c = th.limit(used, low);
+            let ((full, free), gap) = (g.bar(used, n), if n > 0 { " " } else { "" });
+            let (mark, words) = if low {
+                (format!("{} ", g.warn), c)
+            } else {
+                (String::new(), Color::Reset)
             };
-            let c = if used == 100 { th.needs } else { th.error };
-            let text = vec![(format!("{} {name} {full}{free}", g.warn), c)];
             parts.push(Part {
-                rank: rank[0],
+                rank: rank[usize::from(!low)],
                 joined: false,
-                text,
+                text: vec![
+                    (format!("{mark}{name} "), words),
+                    (full, c),
+                    (free, th.faint),
+                    (format!("{gap}{used}%"), words),
+                ],
                 link: link(name),
             });
-            if !next.is_empty() {
+            if let Some(next) = next.filter(|n| !n.is_empty()) {
                 parts.push(Part {
                     rank: rank[2],
                     joined: true,
@@ -359,9 +347,12 @@ impl Seen {
         }
         let open = Allowance::parse(&self.rl, self.now, look.lines).filter(|_| look.payer.limits());
         let [five, week] = open.map_or([None; 2], |a| [a.five, a.week]);
-        for (rank, name, w, kind) in [([1, 3, 5], "5h", five, FIVE), ([2, 4, 6], "7d", week, WEEK)] {
+        for (rank, name, w) in [([1, 3, 5], "5h", five), ([2, 4, 6], "7d", week)] {
             let Some(w) = w else { continue };
-            put(rank, name, w.used, next(w, kind, self.now));
+            put(rank, name, w.used, next(w, name == "7d", self.now));
+        }
+        if let Some((s, _)) = parts.iter_mut().min_by_key(|p| p.rank).and_then(|p| p.text.last_mut()) {
+            s.push_str(" used");
         }
         parts
     }
@@ -418,16 +409,19 @@ impl Seen {
     }
 
     /// The line in `w` columns: what fits ([`Seen::fitted`]), with short bars only where they let more in, a part or more of
-    /// a name. A worker's marker `mark` stands for the first dot, and leads a line that has none.
+    /// a name, and with none only where they let in more of the limits. A worker's marker `mark` stands for the first dot, and leads a line that has none.
     pub fn line(&self, w: usize, look: &Look, mark: Option<&str>) -> String {
         // the marker may lead, with its space
         let w = w.saturating_sub(if mark.is_some() { 2 } else { 0 });
-        let [long, short] = BAR.map(|n| self.fitted(n, w, look));
+        let [long, short, none] = BAR.map(|n| self.fitted(n, w, look));
+        let limits = |p: &[Part]| p.iter().filter(|p| p.rank < u8::MAX).count();
         let says = |p: &[Part]| (p.len(), p.last().map_or(0, Part::width));
-        let parts = if width(&long) <= w && says(&long) >= says(&short) {
+        let parts = if width(&long) <= w && says(&long) >= says(&short) && limits(&long) >= limits(&none) {
             long
-        } else {
+        } else if width(&short) <= w && limits(&short) >= limits(&none) {
             short
+        } else {
+            none
         };
         let (mut line, mut mark) = (String::new(), mark);
         for (i, p) in parts.iter().enumerate() {
@@ -583,22 +577,23 @@ mod tests {
         };
         let half = used(52, 42);
         let name = "eu.anthropic.claude-fable-5-2-20261104-v1:0 (1M context)";
-        let short = "context ███░░░ · 5h ███░░░ · 7d █░░░░░";
-        let whole = "context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2\n";
+        let short = "context ━━╸── 52% used · 5h ━━─── 42% · 7d ╸──── 18%";
+        let whole = "context ━━━━━───── 52% used · 5h ━━━━────── 42% · 7d ━╸──────── 18% · Fable 5.2\n";
         assert_eq!(line("Fable 5.2", &half, "106", None), whole);
         assert_eq!(line("Fable 5.2", &half, "106", Some("M")), whole.replacen('·', "M", 1));
-        assert_eq!(line(name, &half, "106", None), format!("{short} · {name}\n"));
-        assert_eq!(line(name, &half, "72", None), format!("{short} · eu.anthropic.… (1M context)\n"));
-        assert_eq!(line("Fable 5.2", &half, "44", None), format!("{short}\n"));
-        assert_eq!(line("Fable 5.2", &half, "20", Some("M")), "M context ███░░░\n");
+        assert_eq!(line(name, &half, "115", None), format!("{short} · {name}\n"));
+        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.… (1M context)\n"));
+        assert_eq!(line("Fable 5.2", &half, "56", None), format!("{short}\n"));
+        // a phone has the numbers alone
+        assert_eq!(line("Fable 5.2", &half, "44", None), "context 52% used · 5h 42% · 7d 18%\n");
+        assert_eq!(line("Fable 5.2", &half, "22", Some("M")), "M context 52% used\n");
         assert_eq!(
             line("Fable 5.2", &used(1, 100), "44", None),
-            "context █░░░░░ · ⚠ 5h ██████ · 7d █░░░░░\n"
+            "context 1% used · ⚠ 5h 100% · 7d 18%\n"
         );
-        assert_eq!(
-            line("Fable 5.2", &used(99, 0), "44", None),
-            "⚠ context █████░ · 5h ░░░░░░ · 7d █░░░░░\n"
-        );
+        assert_eq!(line("Fable 5.2", &used(99, 0), "44", None), "⚠ context 99% used · 5h 0% · 7d 18%\n");
+        // a limit that is used up stays beside a full context
+        assert_eq!(line("Fable 5.2", &used(99, 100), "42", None), "⚠ context 99% used · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
         assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
         // a worker's marker takes two columns of the room
@@ -607,11 +602,11 @@ mod tests {
         let (week, five) = (half.replace("five_hour", "gone"), half.replace("seven_day", "gone"));
         assert_eq!(
             line("Fable 5.2", &week, "106", None),
-            "context █████░░░░░ · 7d ██░░░░░░░░ · Fable 5.2\n"
+            "context ━━━━━───── 52% used · 7d ━╸──────── 18% · Fable 5.2\n"
         );
         assert_eq!(
             line("Fable 5.2", &five, "106", None),
-            "context █████░░░░░ · 5h ████░░░░░░ · Fable 5.2\n"
+            "context ━━━━━───── 52% used · 5h ━━━━────── 42% · Fable 5.2\n"
         );
         // the week at 98% is under its line of 3% left
         // with the day where the time zone puts one between
@@ -619,10 +614,10 @@ mod tests {
             (Some(day), time) => format!("{day} {time}"),
             (None, time) => time,
         };
-        let low = format!("context █████░░░░░ · ⚠ 7d █████████░ resets {}", at(60));
+        let low = format!("context ━━━━━───── 52% used · ⚠ 7d ━━━━━━━━━╸ 98% resets {}", at(60));
         assert_eq!(line("Fable 5.2", &week.replace(":18", ":98"), "106", None), low + " · Fable 5.2\n");
         let full = line("Fable 5.2", r#""context_window":{"used_percentage":80}"#, "106", None);
-        assert_eq!(full, "⚠ context ████████░░ /compact soon · Fable 5.2\n");
+        assert_eq!(full, "⚠ context ━━━━━━━━── 80% used /compact soon · Fable 5.2\n");
         // two hours into the 5 and two days into the week, 15 points too fast and a little less
         let pace = |five: u8, week: u8| {
             let says = used(52, five).replace(":18", &format!(":{week}"));
@@ -630,14 +625,14 @@ mod tests {
             line("Fable 5.2", &(says + r#","effort":{"level":"high"}"#), "209", None)
         };
         let (out, day) = (at(7200 * 45 / 55), clock(172800 * 55 / 45, 0).unwrap().0.unwrap());
-        let fast = format!("⚠ 5h ██████░░░░ runs out {out} · ⚠ 7d █████░░░░░ runs out {day}");
-        assert_eq!(pace(55, 45), format!("context █████░░░░░ · {fast} · Fable 5.2 high\n"));
-        let calm = "context █████░░░░░ · 5h █████░░░░░ · 7d ████░░░░░░ · Fable 5.2 high\n";
+        let fast = format!("⚠ 5h ━━━━━╸──── 55% runs out {out} · ⚠ 7d ━━━━╸───── 45% runs out {day}");
+        assert_eq!(pace(55, 45), format!("context ━━━━━───── 52% used · {fast} · Fable 5.2 high\n"));
+        let calm = "context ━━━━━───── 52% used · 5h ━━━━━───── 54% · 7d ━━━━────── 43% · Fable 5.2 high\n";
         assert_eq!(pace(54, 43), calm);
         // the bar stays long where a short one lets no more in
         let says = r#""context_window":{"used_percentage":52},"effort":{"level":"xhigh"}"#;
-        assert_eq!(line("Fable 5.2", says, "35", None), "context █████░░░░░ · Fable 5.2\n");
-        assert_eq!(line("Fable 5.2", says, "36", None), "context ███░░░ · Fable 5.2 xhigh\n");
+        assert_eq!(line("Fable 5.2", says, "43", None), "context ━━━━━───── 52% used · Fable 5.2\n");
+        assert_eq!(line("Fable 5.2", says, "44", None), "context ━━╸── 52% used · Fable 5.2 xhigh\n");
         // the account, and no limit where nobody knows whose it is
         let on = |cols: &str, payer: Payer| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week},"effort":{{"level":"high"}}}}"#);
@@ -648,14 +643,20 @@ mod tests {
             name: Some("work-billing".into()),
             answered,
         };
-        assert_eq!(on("106", login(true)), format!("context █████░░░░░ · 7d ██░░░░░░░░ · {end}"));
-        assert_eq!(on("106", login(false)), format!("context █████░░░░░ · {end}"));
+        assert_eq!(
+            on("106", login(true)),
+            format!("context ━━━━━───── 52% used · 7d ━╸──────── 18% · {end}")
+        );
+        assert_eq!(on("106", login(false)), format!("context ━━━━━───── 52% used · {end}"));
         assert_eq!(
             on("106", Payer::Billed("work-billing".into())),
-            format!("context █████░░░░░ · {end}")
+            format!("context ━━━━━───── 52% used · {end}")
         );
-        assert_eq!(on("106", Payer::Unknown), "context █████░░░░░ · Fable 5.2 high\n");
-        assert_eq!(on("56", login(true)), "context ███░░░ · 7d █░░░░░ · Fable 5.2 · work-…lling\n");
+        assert_eq!(on("106", Payer::Unknown), "context ━━━━━───── 52% used · Fable 5.2 high\n");
+        assert_eq!(
+            on("67", login(true)),
+            "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-…lling\n"
+        );
         // the numbers go first, the servers' before the skills', and none is a 0
         let on = |cols: &str, used| {
             let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
@@ -665,11 +666,11 @@ mod tests {
             };
             seen.line(room(Some(cols)), &Look::shipped(OURS), None)
         };
-        let short = "context ███░░░ · 7d █░░░░░ · Fable 5.2";
-        assert_eq!(on("62", [3, 2]), format!("{short} · skills 3 · mcp 2\n"));
-        assert_eq!(on("54", [3, 2]), format!("{short} · skills 3\n"));
-        assert_eq!(on("44", [3, 2]), format!("{short}\n"));
-        assert_eq!(on("54", [0, 2]), format!("{short} · mcp 2\n"));
+        let short = "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2";
+        assert_eq!(on("73", [3, 2]), format!("{short} · skills 3 · mcp 2\n"));
+        assert_eq!(on("65", [3, 2]), format!("{short} · skills 3\n"));
+        assert_eq!(on("55", [3, 2]), format!("{short}\n"));
+        assert_eq!(on("61", [0, 2]), format!("{short} · mcp 2\n"));
         // each limit and number is a link where a click on it works
         let p = format!(r#"{{"model":{{"display_name":"Fable 5.2"}},{week}}}"#);
         let seen = Seen {
@@ -681,8 +682,8 @@ mod tests {
         look.links = true;
         let linked = plain
             .replace(
-                "7d ██░░░░░░░░",
-                "\x1b]8;;cockpit:accounts\x1b\\\x1b[4m7d\x1b[24m ██░░░░░░░░\x1b]8;;\x1b\\",
+                "7d ━╸──────── 18%",
+                "\x1b]8;;cockpit:accounts\x1b\\\x1b[4m7d\x1b[24m ━╸──────── 18%\x1b]8;;\x1b\\",
             )
             .replace("skills 3", "\x1b]8;;cockpit:used\x1b\\\x1b[4mskills 3\x1b[24m\x1b]8;;\x1b\\");
         assert_eq!(seen.line(99, &look, None), linked);

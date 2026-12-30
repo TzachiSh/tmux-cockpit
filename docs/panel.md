@@ -56,6 +56,8 @@ file and the answer to a private temp file for the paste.
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
     before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
+  - "Back to the answer" comes first, once you left an answer. It opens that conversation again, with the
+    words you left in its box, and says what you asked. The panel keeps the newest one, also after "Put in pane".
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
@@ -99,8 +101,8 @@ file and the answer to a private temp file for the paste.
   `Esc` goes back and leaves your words in the box, until you send or delete them. A panel that closes
   keeps them too. After "Put in pane" or "Send now" the next panel opens on the answer or the text whose
   box has them, and on its own box for a question about the screen. From the first question about code,
-  which has nothing to go back to, they go in the panel's own box. When their box is gone, as a new
-  conversation starts, the questions are over or Claude asks another one instead, they go to a tmux
+  which has nothing to go back to, they go in the panel's own box. When their box is gone, as a newer
+  answer takes the last one's place, the questions are over or Claude asks another one instead, they go to a tmux
   buffer, not to the clipboard. A note names it: `in tmux buffer cockpit-unsent-...: words left in a box that is gone`. When tmux does not
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
@@ -137,7 +139,7 @@ file and the answer to a private temp file for the paste.
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
-  on an Explain answer asks once before it drops the conversation.
+  on an answer goes to the box, and "Back to the answer" there opens it again.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
   the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
@@ -632,7 +634,7 @@ is.
   through symlinks: if it now holds a character the text cannot carry, the ref
   stays out of the basket and a warning says why (#1886). Esc there is back at
   the answer with its thread kept (D3); a write or a spelling fix from there is a run of its
-  own and ends the thread, so esc after it goes to the board. An Explain's
+  own, and the box has "Back to the answer" after it. An Explain's
   answer has the same (#1571): its template is the question, then the answer's first
   paragraph, and it puts nothing in the basket. Nothing is pasted or sent.
 - **The prompt** is `ask-code.txt`, overridden like the others.
@@ -1195,7 +1197,7 @@ Explain shows it (`panel::look`):
 ## The panel on a small screen
 
 The panel is built down to 28x7, the floor measured over every view: under 28
-columns the armed Answer's `esc` hint or the title's pane id is cut, and under 7
+columns the title's pane id is cut, and under 7
 rows Explain's heading leaves no body row. Tablet mode has its own floor,
 28x12: its buttons take rows of their own, and it is the smallest size where
 every view keeps its heading, 2 or more body rows, its note and every button
@@ -1358,9 +1360,6 @@ In tablet mode:
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
-- **An armed Answer** gets a big `discard it`
-  (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
-  `[ keep it ]` in place. Its note names "discard it".
 
 At 40x20, a phone in portrait, a send of two lines:
 
@@ -1437,7 +1436,7 @@ pane brings it back, for a day.
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
-  the box or on the list of questions, with no words, or on steps that are all in the pane. One exception: the
+  the box or on the list of questions, with no words and no last answer, or on steps that are all in the pane. One exception: the
   "Saved prompts" list opens on the box again.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
@@ -1450,7 +1449,8 @@ pane brings it back, for a day.
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and
   the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
   `back where you left it: words and text`. The names are `typed line` (of a one-line box, also after `Esc` left it) or `typed lines`, `words` (of the box),
-  `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `reusable text`, and
+  `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `last answer` (the one
+  "Back to the answer" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
@@ -1459,6 +1459,9 @@ pane brings it back, for a day.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
+  An answer keeps the program, the folder and the claude that it was for. Only a text that goes out from the
+  answer is checked against them. A panel that kept nothing but the last answer is for the pane as it is now,
+  so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
   `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
@@ -1500,14 +1503,16 @@ It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
-the question it answers, or nothing. Five more
+the question it answers, or nothing. Six more
 keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
-when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
+when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from;
+`past`, the last answer's conversation and the words left in its boxes; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
