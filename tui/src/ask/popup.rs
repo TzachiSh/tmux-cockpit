@@ -80,7 +80,7 @@ fn shown(top: usize, r: &Range<usize>, rows: usize) -> usize {
 pub enum Step {
     Stay,
     Close,
-    /// open the pane, as `↵` on its row does
+    /// open the pane, as `Enter` on its row does
     Jump,
 }
 
@@ -180,7 +180,7 @@ fn preview(th: &Theme, text: &str, pad: usize, w: usize, most: usize) -> Vec<Lin
 fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
     vec![
-        kv("↵", "open the pane to answer"),
+        kv("Enter", "open the pane to answer"),
         kv("↑ ↓ j k", "move, and scroll a long option"),
         kv("← → ⇥ ⇧⇥", "change question"),
         kv("i", "the risks of the answers"),
