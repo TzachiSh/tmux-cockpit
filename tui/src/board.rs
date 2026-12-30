@@ -47,6 +47,8 @@ pub struct View<'a> {
     pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
+    /// [`by_number`]
+    pub go: Option<&'a (String, String)>,
     /// seconds since the last good read, while reads fail or hang
     pub stale: Option<u64>,
     /// tmux has not answered for long enough to say so over the tiles (D16)
@@ -280,11 +282,15 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         return card;
     }
     if let Some(top) = v.help {
-        let ks = match v.confirm {
-            Some(c) => confirm_help_rows(c.all.is_some()),
-            None => help_rows(&v.th.g, v.list.is_some()),
+        let list = v.list.is_some();
+        let (ks, marks) = match v.confirm {
+            Some(c) => (confirm_help_rows(c.all.is_some()), vec![]),
+            None => (
+                help_rows(v.th, list, v.go),
+                legend(v.th, list).into_iter().map(|(_, color, _)| color).collect(),
+            ),
         };
-        return chrome::help(f, area, v.th, &ks, top).2;
+        return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
     let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
     if v.panes.is_empty() {
@@ -536,7 +542,7 @@ fn keys_on(v: &View, p: Option<&Pane>, wide: bool) -> Vec<(String, String)> {
     if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
     {
-        let verb = if nav.trees.contains(&p.id) { "hide" } else { "tree" };
+        let verb = if nav.trees.contains(&p.id) { "hide" } else { "subagents" };
         ks.insert(2.min(ks.len()), ("s".into(), verb.into()));
     }
     if let Some(nav) = v.list.filter(|n| !n.filtering())
@@ -1103,7 +1109,8 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
 
 /// The `?` rows for the layout on screen (D2): the key table by group, then
 /// what each glyph means.
-pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
+pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(String, String)> {
+    let g = &th.g;
     let head = |t: &str| (String::new(), t.to_string());
     let mut out = vec![];
     for (grp, title) in [(Grp::Move, "move"), (Grp::Act, "act on the selected agent"), (Grp::View, "view")] {
@@ -1139,30 +1146,65 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
             .map(|(k, v)| (names(g, k).replace('⌫', g.key_bksp), v.to_string())),
         );
     }
+    if let Some((prefix, key)) = go {
+        out.push((String::new(), String::new()));
+        out.push(head(&format!("from anywhere, after {prefix}")));
+        out.push((format!("{key} 2 5"), "open window 5 of session 2".into()));
+        out.push((format!("{key} 2"), "open session 2".into()));
+    }
     out.push((String::new(), String::new()));
     out.push(head(if list { "on a row" } else { "on a tile" }));
-    let mut legend = vec![
-        (g.needs, WAITS_FOR_YOU),
-        (g.error, "error"),
-        (g.running, "running"),
-        (g.done, "done"),
-        (g.idle, "idle"),
-        (g.ended, "ended, or a subagent with no recorded end (may still run)"),
-        (g.review_pending, "review pending"),
-        (g.review_sent, "review sent"),
-        (g.panel, "an open panel, with what its call does; ? is a question for you there"),
+    out.extend(legend(th, list).into_iter().map(|(k, _, v)| (k.to_string(), v.to_string())));
+    out
+}
+
+/// What each mark of a row or a tile means, the last rows of [`help_rows`], in the color that it has there.
+fn legend(th: &Theme, list: bool) -> Vec<(&'static str, ratatui::style::Color, &'static str)> {
+    let g = &th.g;
+    let state = |s: State, says: &'static str| {
+        let (mark, color) = th.glyph(s);
+        (mark, color, says)
+    };
+    let review = |r: &str, says: &'static str| {
+        let (mark, color) = th.review_mark(r);
+        (mark, color, says)
+    };
+    let mut all = vec![
+        state(State::NeedsInput, WAITS_FOR_YOU),
+        state(State::Error, "failed"),
+        state(State::Running, "running"),
+        state(State::Done, "done"),
+        state(State::Unknown, "idle"),
+        (
+            g.ended,
+            th.meta,
+            if list { "ended. For a subagent: it may still run" } else { "ended" },
+        ),
+        review("pending", "changes for you to review"),
+        review("sent", "your review waits in its box for Enter"),
+        (g.panel, th.meta, "a panel is open. ? means that it asks you something"),
     ];
     if list {
-        legend.extend([
-            (g.sub, "subagents running, failed; s opens the tree"),
-            (if g.ascii { SUB_STOP.1 } else { SUB_STOP.0 }, "stopped by you"),
-            (if g.ascii { SUB_IDLE.1 } else { SUB_IDLE.0 }, "an idle teammate (between turns)"),
+        all.extend([
+            (g.sub, th.running, "its subagents: how many run and failed. s shows them"),
+            (if g.ascii { SUB_STOP.1 } else { SUB_STOP.0 }, th.meta, "stopped by you"),
+            (
+                if g.ascii { SUB_IDLE.1 } else { SUB_IDLE.0 },
+                th.meta,
+                "a teammate that waits for its next task",
+            ),
         ]);
     }
-    legend.extend([(g.active, "the selection"), (pane_mark(g), "tmux's active pane")]);
-    legend.push((NOT_UPDATED, "tmux does not answer, so what you see is old"));
-    out.extend(legend.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    out
+    all.push(("5m", th.meta, "for how long, such as waiting or running"));
+    if list {
+        all.push((DIRTY.trim(), th.meta, "has uncommitted changes"));
+    }
+    all.extend([
+        (g.active, th.accent, if list { "the row you are on" } else { "the tile you are on" }),
+        (pane_mark(g), th.accent, "the pane you came from"),
+        (NOT_UPDATED, th.error, "tmux does not answer, so what you see is old"),
+    ]);
+    all
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1292,7 +1334,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "u",
-        desc: "next blocked",
+        desc: "next one that waits for you",
         grp: Grp::Move,
         acts: &[Act::NextNeeds],
         hint: "",
@@ -1356,7 +1398,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "s",
-        desc: "open / close its subagent tree",
+        desc: "show or hide its subagents",
         grp: Grp::Act,
         acts: &[Act::Tree],
         hint: "",
@@ -4037,7 +4079,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'x',
         label: "kill",
-        help: "kill its pane, after a confirm; on an ended agent, close the pane",
+        help: "kill it, asks first; close its pane if it has ended",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
         confirm: kill_ask,
@@ -4061,7 +4103,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'o',
         label: "resume",
-        help: "on an ended agent: claude --resume its session in a new pane",
+        help: "resume an ended one in a new pane",
         verb: "resume",
         confirm: resume_ask,
         // the session the row showed; the wrapper resumes only if the pane holds it still
@@ -4075,7 +4117,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'm',
         label: "switch",
-        help: "move its claude to the next open account, through the account mod or a restart",
+        help: "switch it to the next open account",
         verb: "switch",
         confirm: switch_ask,
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
@@ -4094,7 +4136,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'R',
         label: "restart",
-        help: "restart and resume its claude, or every idle claude in its session, after a confirm",
+        help: "restart it, or all idle ones in its session; asks first",
         verb: "restart",
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
@@ -4955,7 +4997,7 @@ pub fn confirm_hints(g: &Glyphs, yes: &str, no: &str, rows: Option<usize>) -> Ve
 /// `?` on the confirm: its keys, and nothing it would ignore. `both`: it has a row for the session too.
 pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
     [
-        ("", "on the confirm"),
+        ("", "on a question"),
         ("Enter", "take the lit row"),
         ("↑ ↓ j k", "move"),
         ("y", if both { "this agent" } else { "yes, do it" }),
@@ -5724,6 +5766,35 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
     }
 }
 
+/// tmux's prefix in words and the key that opens a window by its numbers after it, where cockpit has bound one.
+fn by_number() -> Option<(String, String)> {
+    let said = crate::data::tmux(&["display-message", "-p", "#{prefix}\u{1f}#{@cockpit_go_bound}"])?;
+    let (prefix, key) = said.trim_end_matches('\n').split_once('\u{1f}')?;
+    if prefix.is_empty() || prefix == "None" || key.is_empty() {
+        return None;
+    }
+    Some((key_words(prefix), key_words(key)))
+}
+
+/// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.
+fn key_words(key: &str) -> String {
+    let (mut out, mut rest, mut ctrl) = (String::new(), key, false);
+    while let Some((m, word)) = [("C-", "Ctrl+"), ("M-", "Alt+"), ("S-", "Shift+")]
+        .into_iter()
+        .find(|(m, _)| rest.len() > m.len() && rest.starts_with(m))
+    {
+        ctrl |= m == "C-";
+        out.push_str(word);
+        rest = &rest[m.len()..];
+    }
+    // with Alt alone a capital is another key
+    if ctrl && rest.len() == 1 {
+        out + &rest.to_uppercase()
+    } else {
+        out + rest
+    }
+}
+
 pub fn run(o: &Opts) -> Option<Exit> {
     // #2876: the board's start, until its first rows are drawn
     let mut unpainted = Some(Instant::now());
@@ -5743,6 +5814,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         .unwrap_or_default()
         .trim()
         .to_string();
+    let go = by_number();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
     let mut note = o.note.as_ref().and_then(|h| {
@@ -6036,6 +6108,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 active: &active,
                 note: note.as_ref(),
                 help,
+                go: go.as_ref(),
                 stale,
                 lost: reads.lost(now),
                 never: reads.good.is_none(),
@@ -6171,7 +6244,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // key but a scroll key closes it
             let ks = match &confirm {
                 Some(c) => confirm_help_rows(c.all.is_some()),
-                None => help_rows(&th.g, list),
+                None => help_rows(&th, list, go.as_ref()),
             };
             help = chrome::help_scroll(k.code, t, &ks, screen(here));
             continue;
@@ -6353,7 +6426,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             (Act::Jump | Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
             // #313: a tree that would get no line
             (Act::Tree, Some(p)) if !p.subs.is_empty() && !nav.shows(&panes, &p.id) => {
-                let msg = format!("{} {} no room for its subagent tree", p.wher, th.g.dot);
+                let msg = format!("{} {} no room for its subagents", p.wher, th.g.dot);
                 note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
             }
             (Act::Extra(c), Some(p)) => {

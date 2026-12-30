@@ -567,17 +567,17 @@ pub fn scroll(code: KeyCode, top: usize, bottom: usize, room: usize) -> Option<u
 
 /// The lines of the help `ks` in a window over `area`, each with its key. A row with an empty key is a heading. A text
 /// that is too long goes on under itself, as nothing else shows the rest of it.
-fn help_lines(ks: &[(String, String)], area: Rect) -> Vec<(&str, String)> {
+fn help_lines(ks: &[(String, String)], area: Rect) -> Vec<(usize, &str, String)> {
     let w = usize::from(help_text(area).width);
     let kw = key_width(ks);
     let mut out = vec![];
-    for (k, v) in ks {
+    for (n, (k, v)) in ks.iter().enumerate() {
         let room = if k.is_empty() { w } else { w.saturating_sub(kw + 2) };
         for (i, l) in wrap(v, room).into_iter().enumerate() {
             match k.is_empty() {
-                true => out.push(("", l)),
+                true => out.push((n, "", l)),
                 // a blank is no heading's key, so the line keeps the look of its row
-                false => out.push((if i == 0 { k.as_str() } else { " " }, l)),
+                false => out.push((n, if i == 0 { k.as_str() } else { " " }, l)),
             }
         }
     }
@@ -598,6 +598,12 @@ pub fn help_scroll(code: KeyCode, top: usize, ks: &[(String, String)], area: Rec
 /// would clip the rows it exists to show.
 /// Returns the count of its lines and the rows shown, to clamp the scroll by, and what takes a tap.
 pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top: usize) -> (usize, usize, Drawn) {
+    help_marks(f, area, th, ks, &[], top)
+}
+
+/// [`help`] whose last rows explain marks and no keys, each in its color of `marks`.
+pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], marks: &[Color], top: usize) -> (usize, usize, Drawn) {
+    let keys = ks.len() - marks.len();
     let all = help_lines(ks, area);
     let (total, rows) = (all.len(), help_room(area));
     let top = top.min(total.saturating_sub(rows));
@@ -620,12 +626,13 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         .into_iter()
         .skip(top)
         .take(rows)
-        .map(|(k, v)| {
+        .map(|(n, k, v)| {
             if k.is_empty() {
                 return Line::styled(v, heading(th));
             }
+            let color = n.checked_sub(keys).map_or(th.accent, |i| marks[i]);
             Line::from(vec![
-                Span::styled(format!("{k}{}  ", " ".repeat(kw - k.width())), Style::new().fg(th.accent)),
+                Span::styled(format!("{k}{}  ", " ".repeat(kw - k.width())), Style::new().fg(color)),
                 Span::styled(v, Style::new().fg(th.value)),
             ])
         })

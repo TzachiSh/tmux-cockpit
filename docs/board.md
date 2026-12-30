@@ -321,10 +321,10 @@ prompt.
 `s` opens the selected agent's tree under its row.
 Trees never open on their own, and which are open is kept in
 memory only, not in `board.state`, and a tree whose subagents all go (`/clear`)
-shuts, so the next session's do not open it. The footer offers `s tree`, or
+shuts, so the next session's do not open it. The footer offers `s subagents`, or
 `s hide` when the tree is open, only where the tree gets a line: not in
 a list too long to leave a row spare. There `s` opens
-nothing and says `no room for its subagent tree` for 2 seconds:
+nothing and says `no room for its subagents` for 2 seconds:
 
 ```
 │ Waiting for you                                                                                  │
@@ -884,7 +884,7 @@ j k  ↑ ↓  row
 ⇥ ⇧⇥      next / previous agent
 1-9       agent by its number, which stays while the board is open
 g G       first / last
-u         next blocked
+u         next one that waits for you
 [ ]       scroll a screenful
 n p       next / previous session
 
@@ -902,19 +902,28 @@ v         tiles / list
 ^L        sort again
 q esc     close the board
 
+from anywhere, after Ctrl+Space
+0 2 5     open window 5 of session 2
+0 2       open session 2
+
 on a row
 ▲         waiting for you
-✕         error
+✕         failed
 ●         running
 ✓         done
 ○         idle
-◆         review pending
-↵         review sent
-▎         the selection
-◂         tmux's active pane
+◆         changes for you to review
+↵         your review waits in its box for Enter
+5m        for how long, such as waiting or running
+dirty     has uncommitted changes
+▎         the row you are on
+◂         the pane you came from
 not updated  tmux does not answer, so what you see is old
 esc back
 ```
+
+The rows on the numbers stand there only while cockpit has a key for them
+([Session numbers](status-bar.md#session-numbers)), and name your own prefix and key. Each mark has the color that it has on a row.
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
 pages.
