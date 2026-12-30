@@ -1,5 +1,6 @@
 //! Secrets blanked before a screen leaves the box. Hand-matched so the crate
 //! takes no regex dependency; each matcher mirrors one of type-panel's patterns.
+use super::action::sanitize;
 use super::{boundary_at, boundary_before, ci, skip_ws};
 use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
@@ -28,27 +29,24 @@ const PASSES: [(&str, Matcher); 10] = [
 
 /// The text with every secret replaced, and how many were.
 pub fn redact(text: &str) -> (String, usize) {
-    let mut n = 0;
-    let mut s = text.to_string();
-    for (_, m) in PASSES {
-        s = pass(&s, &mut n, m);
-    }
-    (s, n)
+    let mut t = Search::new(text);
+    t.all();
+    hide(text, t.found, str::to_string)
 }
 
 /// The kind of each secret [`redact`] would hide in `text`, in words.
 pub fn kinds(text: &str) -> Vec<&'static str> {
-    let mut s = text.to_string();
-    let mut found = vec![];
+    let mut t = Search::new(text);
+    let mut kinds = vec![];
     for (kind, m) in PASSES {
-        let new = pass(&s, &mut 0, m);
+        let was = t.text.clone();
+        t.pass(m);
         // a marker behind `password:` matches too, and there is nothing left to hide
-        if new != s && !found.contains(&kind) {
-            found.push(kind);
+        if t.text != was && !kinds.contains(&kind) {
+            kinds.push(kind);
         }
-        s = new;
     }
-    found
+    kinds
 }
 
 /// [`redact`] for text from outside the code (#936): the raw text, then the text
@@ -57,45 +55,142 @@ pub fn kinds(text: &str) -> Vec<&'static str> {
 /// only the cleaned text joins them; one between a word and a key is the
 /// boundary the matchers need, and only the raw text has it. A key split after
 /// its first run already matched has its head hidden by the first pass, and
-/// [`absorb`] hides the tail the cleaning would join to the marker. A key
-/// both glued and split by such controls is missed by both passes. The count is
-/// the first pass's and the markers the second adds, so a key the first hid,
-/// matched again as `token=[hidden]`, is not counted twice.
+/// [`Search::clean`] hides the tail the cleaning would join to the marker. A key
+/// both glued and split by such controls is missed by both passes.
 pub fn redact_clean(text: &str) -> (String, usize) {
-    let (raw, n) = redact(text);
-    let (clean, _) = redact(&super::action::sanitize(&absorb(&raw)));
-    let added = added(&raw, &clean);
-    (clean, n + added)
+    hide(text, cleaned(text), sanitize)
 }
 
 /// [`redact_clean`] for text that may come from a terminal (#3301). A program that wraps its own text breaks a long
 /// key into rows, with an indent before each, and no matcher reads on over that. So each key is looked for over the
-/// breaks too, then in the rows as they are. It is hidden on each of its rows, and is one secret in the count.
+/// breaks too. It is hidden on each of its rows, and is one secret in the count.
 pub fn redact_rows(text: &str) -> (String, usize) {
-    let mut rows: Vec<String> = text.split('\n').map(String::from).collect();
-    let mut gone: Vec<(usize, Range<usize>)> = vec![];
-    let mut n = 0;
+    let mut found = cleaned(text);
+    let mut from = 0;
+    let rows: Vec<_> = (text.split('\n'))
+        .map(|row| {
+            let at = from..from + row.len();
+            from = at.end + 1;
+            at
+        })
+        .collect();
     for i in 0..rows.len() {
         // a value under its name, `Bearer` or `token:`, may be broken itself
-        for key in [false, true].into_iter().flat_map(|under| broken(&rows[i..], under)) {
-            let key: Vec<_> = key.into_iter().map(|(row, at)| (i + row, at)).collect();
-            let met = |k: &(usize, Range<usize>)| gone.iter().any(|g| g.0 == k.0 && g.1.start < k.1.end && k.1.start < g.1.end);
-            n += usize::from(!key.iter().any(met));
-            gone.extend(key);
+        for under in [false, true] {
+            found.extend(broken(text, &rows[i..], under));
         }
     }
-    // from the last one, so the others keep their places
-    gone.sort_by_key(|(row, at)| (*row, at.start));
-    gone.dedup_by(|b, a| {
-        let same = a.0 == b.0 && b.1.start < a.1.end;
-        a.1.end = if same { a.1.end.max(b.1.end) } else { a.1.end };
+    hide(text, found, sanitize)
+}
+
+fn cleaned(text: &str) -> Vec<Found> {
+    let mut t = Search::new(text);
+    t.all();
+    t.clean();
+    t.all();
+    t.found
+}
+
+/// A part of the untouched text to hide.
+struct Found {
+    at: Range<usize>,
+    /// It is the rest of a key that counts where it starts: on a row above, or before what the cleaning drops.
+    rest: bool,
+}
+
+/// Every search says what to hide of the untouched text, and all of it is hidden here at once. So none of them can
+/// take the name or the start by which another finds its key. `clean` is for the text between.
+fn hide(text: &str, mut found: Vec<Found>, clean: fn(&str) -> String) -> (String, usize) {
+    found.sort_by_key(|f| f.at.start);
+    found.dedup_by(|b, a| {
+        let same = b.at.start < a.at.end;
+        if same {
+            (a.at.end, a.rest) = (a.at.end.max(b.at.end), a.rest && b.rest);
+        }
         same
     });
-    for (row, at) in gone.into_iter().rev() {
-        rows[row].replace_range(at, HIDDEN);
+    let (mut out, mut from) = (String::with_capacity(text.len()), 0);
+    for f in &found {
+        out += &clean(&text[from..f.at.start]);
+        out += HIDDEN;
+        from = f.at.end;
     }
-    let (clean, more) = redact_clean(&rows.join("\n"));
-    (clean, n + more)
+    (out + &clean(&text[from..]), found.iter().filter(|f| !f.rest).count())
+}
+
+/// The passes over a text. Each reads the markers of those before it, and what it finds is a place in the untouched text.
+struct Search {
+    text: String,
+    /// The place of each byte of `text`, and of its end, in the untouched one. A marker's is where its secret starts.
+    from: Vec<usize>,
+    found: Vec<Found>,
+}
+
+impl Search {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            from: (0..=text.len()).collect(),
+            found: vec![],
+        }
+    }
+
+    fn all(&mut self) {
+        PASSES.iter().for_each(|(_, m)| self.pass(*m));
+    }
+
+    fn pass(&mut self, m: Matcher) {
+        let mut hits = vec![];
+        let mut i = 0;
+        while let Some(c) = self.text[i..].chars().next() {
+            let hit = m(&self.text, i);
+            i = hit.map_or(i + c.len_utf8(), |(_, end)| end);
+            hits.extend(hit.map(|(keep, end)| (keep..end, HIDDEN)));
+        }
+        self.replace(hits);
+    }
+
+    /// Drops what the cleaning drops, and the tail of each split key: after a [`HIDDEN`] marker, characters the
+    /// cleaning drops and the key characters behind them, as often as they alternate. Text right after a marker,
+    /// with nothing the cleaning drops between, stays: it was there before the key was hidden.
+    fn clean(&mut self) {
+        let dropped = |c: char| sanitize(c.encode_utf8(&mut [0; 4])).is_empty();
+        let mut hits = vec![];
+        let mut i = 0;
+        while let Some(c) = self.text[i..].chars().next() {
+            let marker = self.text[i..].starts_with(HIDDEN);
+            let start = i;
+            i += if marker { HIDDEN.len() } else { 0 };
+            let end = i;
+            loop {
+                let gone: usize = self.text[i..].chars().take_while(|&c| dropped(c)).map(char::len_utf8).sum();
+                if gone == 0 {
+                    break;
+                }
+                i += gone + if marker { run(&self.text, i + gone, tok) } else { 0 };
+            }
+            if i > end {
+                hits.push(if marker { (start..i, HIDDEN) } else { (start..i, "") });
+            } else if !marker {
+                i += c.len_utf8();
+            }
+        }
+        let known = self.found.len();
+        self.replace(hits);
+        self.found[known..].iter_mut().for_each(|f| f.rest = true);
+    }
+
+    /// Puts the text of each hit in its place. A marker's place is found.
+    fn replace(&mut self, hits: Vec<(Range<usize>, &str)>) {
+        for (at, to) in hits.into_iter().rev() {
+            let place = self.from[at.start]..self.from[at.end];
+            self.text.replace_range(at.clone(), to);
+            self.from.splice(at, vec![place.start; to.len()]);
+            if !to.is_empty() {
+                self.found.push(Found { at: place, rest: false });
+            }
+        }
+    }
 }
 
 /// The most rows that one key is looked for in: 1,800 characters of it on the narrowest panel.
@@ -108,142 +203,95 @@ const ROWS: usize = 64;
 /// The first word of the row under a whole key can be hidden with it, as nothing tells the two apart.
 ///
 /// `under`: the first row ends in whole words, so its line break stays.
-fn broken(rows: &[String], under: bool) -> Vec<Vec<(usize, Range<usize>)>> {
+fn broken(text: &str, rows: &[Range<usize>], under: bool) -> Vec<Found> {
     // what can be on either side of a break in a key. A `/` starts the path of a list more often
     let ends = |b: u8| tok(b) || b".+=/".contains(&b);
     let starts = |b: u8| ends(b) && b != b'/';
+    let blank = |c: char| c.is_whitespace();
     let (mut all, mut parts): (String, Vec<(usize, Range<usize>)>) = (String::new(), vec![]);
     let mut edge = 0;
     for pair in rows.windows(2).take(ROWS) {
-        let (up, low) = inside(&pair[0], &pair[1]);
-        let (a, b) = (&pair[0][up.clone()], &pair[1][low.clone()]);
-        let end = |row: &str, at: &Range<usize>| row[..at.end].width();
-        let (to, next) = (end(&pair[0], &up), end(&pair[1], &low));
-        if under && parts.is_empty() {
-            if a.is_empty() || b.is_empty() {
-                break;
-            }
-            (all, edge) = (format!("{a}\n{b}"), next);
-            parts = vec![(0, up), (a.len() + 1, low)];
-            continue;
-        }
-        let whole = under && parts.len() == 2 || !a.contains(char::is_whitespace);
-        let goes_on = parts.is_empty() || to == edge && whole;
-        if !goes_on || next > to || !a.bytes().last().is_some_and(ends) || !b.bytes().next().is_some_and(starts) {
+        let (up, low) = inside(text, &pair[0], &pair[1]);
+        let (a, b) = (&text[up.clone()], &text[low.clone()]);
+        let (to, next) = (text[pair[0].start..up.end].width(), text[pair[1].start..low.end].width());
+        if a.is_empty() || b.is_empty() {
             break;
         }
         if parts.is_empty() {
-            edge = to;
             all.push_str(a);
+            edge = to;
             parts.push((0, up));
+            if under {
+                (all, edge) = (all + "\n" + b, next);
+                parts.push((all.len() - b.len(), low));
+                continue;
+            }
+        }
+        let whole = parts.len() == 1 + usize::from(under) || !a.contains(blank);
+        if to != edge || !whole || next > to {
+            break;
         }
         let from = all.len();
         all.push_str(b);
+        // the value of a name can have any character
+        let named = || {
+            (0..from).any(|i| {
+                all.is_char_boundary(i)
+                    && [key_value, flag]
+                        .iter()
+                        .any(|m| m(&all, i).is_some_and(|(keep, end)| keep < from && end > from))
+            })
+        };
+        if !(a.bytes().last().is_some_and(ends) && b.bytes().next().is_some_and(starts) || named()) {
+            all.truncate(from);
+            break;
+        }
         parts.push((from, low));
     }
-    if parts.is_empty() {
-        return vec![];
-    }
-    let first = parts[1].0;
+    let Some(&(first, _)) = parts.get(1) else { return vec![] };
     let mut keys: Vec<Range<usize>> = vec![];
     // a private key's block is found over its lines as it is
     for (_, m) in PASSES.iter().filter(|(_, m)| !std::ptr::fn_addr_eq(*m, pem as Matcher)) {
         let mut i = 0;
-        while i < first {
-            match m(&all, i) {
-                Some((keep, end)) => {
-                    if end > first {
-                        keys.push(keep..end);
-                    }
-                    i = end.max(i + 1);
-                }
-                None => i += 1,
-            }
-            while !all.is_char_boundary(i) {
-                i += 1;
-            }
+        while let Some(c) = all[i..].chars().next().filter(|_| i < first) {
+            let hit = m(&all, i);
+            i = hit.map_or(i + c.len_utf8(), |(_, end)| end);
+            keys.extend(hit.filter(|(_, end)| *end > first).map(|(keep, end)| keep..end));
         }
     }
-    keys.sort_by_key(|k| k.start);
-    keys.dedup_by(|b, a| {
-        let same = b.start < a.end;
-        a.end = if same { a.end.max(b.end) } else { a.end };
-        same
-    });
-    let on = |k: &Range<usize>| -> Vec<(usize, Range<usize>)> {
-        let part = |(row, (from, at)): (usize, &(usize, Range<usize>))| {
+    let on = |k: Range<usize>| {
+        let part = |(from, at): &(usize, Range<usize>)| {
             let (s, e) = (k.start.max(*from), k.end.min(from + at.len()));
-            (s < e).then(|| (row, at.start + s - from..at.start + e - from))
+            let at = (s < e).then(|| at.start + s - from..at.start + e - from)?;
+            Some(Found { at, rest: s > k.start })
         };
-        parts.iter().enumerate().filter_map(part).collect()
+        parts.iter().filter_map(part).collect::<Vec<_>>()
     };
-    keys.iter().map(on).collect()
+    keys.into_iter().flat_map(on).collect()
 }
 
-/// What two rows hold, each without the blanks around it and without the line of a box or a quote that both have at
-/// the same side.
-fn inside(up: &str, low: &str) -> (Range<usize>, Range<usize>) {
+/// What two rows of `s` hold, each without the blanks around it and without the line of a box or a quote that both
+/// have at the same side.
+fn inside(s: &str, up: &Range<usize>, low: &Range<usize>) -> (Range<usize>, Range<usize>) {
     let bar = |c: &char| "│┃|▌▎▏".contains(*c);
-    let text = |s: &str, at: Range<usize>| {
+    let text = |at: Range<usize>| {
         let t = &s[at.clone()];
         let from = at.start + t.len() - t.trim_start().len();
         from..from + t.trim().len()
     };
-    let (mut a, mut b) = (text(up, 0..up.len()), text(low, 0..low.len()));
-    let left = up[a.clone()].chars().next().filter(bar);
-    if left.is_some() && left == low[b.clone()].chars().next() {
-        let n = left.map_or(0, char::len_utf8);
-        (a, b) = (text(up, a.start + n..a.end), text(low, b.start + n..b.end));
+    let (mut a, mut b) = (text(up.clone()), text(low.clone()));
+    if let Some(c) = s[a.clone()].chars().next().filter(bar).filter(|c| s[b.clone()].starts_with(*c)) {
+        (a, b) = (text(a.start + c.len_utf8()..a.end), text(b.start + c.len_utf8()..b.end));
     }
-    let right = up[a.clone()].chars().next_back().filter(bar);
-    if right.is_some() && right == low[b.clone()].chars().next_back() {
-        let n = right.map_or(0, char::len_utf8);
-        (a, b) = (text(up, a.start..a.end - n), text(low, b.start..b.end - n));
+    if let Some(c) = s[a.clone()].chars().next_back().filter(bar).filter(|c| s[b.clone()].ends_with(*c)) {
+        (a, b) = (text(a.start..a.end - c.len_utf8()), text(b.start..b.end - c.len_utf8()));
     }
     (a, b)
-}
-
-/// The raw text with the tail of each split key dropped: after a [`HIDDEN`]
-/// marker, characters the cleaning drops and the key characters behind them,
-/// as often as they alternate. Text right after a marker, with nothing the
-/// cleaning drops between, stays: it was there before the key was hidden.
-fn absorb(s: &str) -> String {
-    let dropped = |c: char| super::action::sanitize(c.encode_utf8(&mut [0; 4])).is_empty();
-    let (mut out, mut rest) = (String::with_capacity(s.len()), s);
-    while let Some(k) = rest.find(HIDDEN) {
-        out.push_str(&rest[..k + HIDDEN.len()]);
-        rest = &rest[k + HIDDEN.len()..];
-        loop {
-            let gone: usize = rest.chars().take_while(|&c| dropped(c)).map(char::len_utf8).sum();
-            if gone == 0 {
-                break;
-            }
-            rest = &rest[gone + run(rest, gone, tok)..];
-        }
-    }
-    out + rest
 }
 
 /// The [`HIDDEN`] markers `after` has over `before`.
 pub fn added(before: &str, after: &str) -> usize {
     after.matches(HIDDEN).count().saturating_sub(before.matches(HIDDEN).count())
-}
-
-fn pass(s: &str, n: &mut usize, m: Matcher) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while let Some(c) = s[i..].chars().next() {
-        if let Some((keep, end)) = m(s, i) {
-            out.push_str(&s[i..keep]);
-            out.push_str(HIDDEN);
-            *n += 1;
-            i = end;
-        } else {
-            out.push(c);
-            i += c.len_utf8();
-        }
-    }
-    out
 }
 
 fn run(s: &str, i: usize, f: impl Fn(u8) -> bool) -> usize {
@@ -434,7 +482,7 @@ fn flag(s: &str, i: usize) -> Option<(usize, usize)> {
     word.then(|| value(s, keep))?
 }
 
-/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret or already hidden.
+/// The value at `keep`, a word or what its quotes hold, unless it is too short for a secret.
 fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
     let (from, to) = match s[keep..].chars().next() {
         // a quoted value: inside its quotes, whole
@@ -445,5 +493,5 @@ fn value(s: &str, keep: usize) -> Option<(usize, usize)> {
             (keep, keep + len)
         }
     };
-    (s[from..to].chars().count() >= 4 && s[from..to] != *HIDDEN).then_some((from, to))
+    (s[from..to].chars().count() >= 4).then_some((from, to))
 }

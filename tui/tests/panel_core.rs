@@ -83,6 +83,23 @@ fn each_token_shape_is_hidden() {
     // a long value under its name
     let under = redact_rows("Authorization: Bearer\n  abcdefghijklmnopqrstu\n  vwxyz0123456789 end");
     assert_eq!(under, ("Authorization: Bearer\n  [hidden]\n  [hidden] end".into(), 1));
+    for (rows, want, n) in [
+        ("password: abcd!\n  $efgh:ij\n", "password: [hidden]\n  [hidden]\n", 1),
+        // the row under a whole key can have one of its own, found by a name or a start
+        ("token: abcdefgh1234\nsecret: hunter22", "token: [hidden]\n[hidden] [hidden]", 2),
+        (
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefgh1\neyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefgh2",
+            "[hidden]\n[hidden]",
+            2,
+        ),
+        (
+            "API_KEY=sk-ant-api03-abcdefghijklmnop\n-----BEGIN RSA PRIVATE KEY-----\nMIIx\nabc",
+            "API_KEY=[hidden]\n[hidden]",
+            2,
+        ),
+    ] {
+        assert_eq!(redact_rows(rows), (want.into(), n));
+    }
     for list in [
         "src/a.rs\n  src/bb.rs\n",
         "0123456789abcdef\nabc1234 Fix it\ndef5678\n",
