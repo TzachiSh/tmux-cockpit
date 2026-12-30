@@ -1109,7 +1109,7 @@ the board's `L` in the board's own popup.
                                      │   there (shell)
                                      │ restore 2 of 4 panes, 1 already
                                      │   there or running, 1 fail
- Enter restore  s save now  ↑↓ move  F1 keys  esc close          1 of 4
+ Enter restore  s save now  ↑↓ move  ? keys  esc close           1 of 4
 ```
 
 - **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
@@ -1132,7 +1132,7 @@ the board's `L` in the board's own popup.
   picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
   else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
   then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
-  PgUp PgDn, Home End and the wheel move. Esc, `q` and ^C close it. F1 lists the keys. The
+  PgUp PgDn, Home End and the wheel move. Esc, `q` and ^C close it. `?` lists the keys. The
   screen goes only once each save `s` asked for is done: the process exits next, which would
   end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
