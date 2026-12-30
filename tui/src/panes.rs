@@ -97,7 +97,7 @@ fn names(args: &[String]) -> Option<Vec<usize>> {
 
 /// The rows of [`main`]. With state, review or runs asked, the agent list is read first and an
 /// unread or empty list refuses ([`data::agents_read`], [`data::agents_named`]), as resume does:
-/// those fields would say no pane runs an agent, tmux-jump would say no agent needs you, and
+/// those fields would say no pane runs an agent, tmux-jump would say no agent is waiting for you, and
 /// writes_elsewhere would read no session as live.
 fn listed(asked: &[usize]) -> Result<String, String> {
     if asked.iter().any(|&at| matches!(NAMES[at], "state" | "review" | "runs")) {

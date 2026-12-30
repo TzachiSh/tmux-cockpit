@@ -208,7 +208,7 @@ keys and clicks work while it is open:
 
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
 - It is on the screen only while it is the active pane. Go to another pane of the window, with a
-  key, a click beside the panel or `prefix u` to an agent that needs you, and the panel moves out of
+  key, a click beside the panel or `prefix u` to an agent that is waiting for you, and the panel moves out of
   view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
   draws it for one moment before it is out of view again.
 - The pane's border says that its panel is open, and what its call does, and so does the pane's row on
