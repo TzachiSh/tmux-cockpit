@@ -812,13 +812,19 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     f.render_widget(Paragraph::new(head_lines(p, inner.width as usize, hdr as usize, th)), hd);
 
     // the screen rules (#354, #284): the newest rows, the last on
-    // the bottom row, and a long line wrapped, but in few rows cut, so that the choices
-    // of a question keep their first one. A failed capture says
+    // the bottom row, and a long line wrapped, but cut in few rows and on an agent that waits,
+    // so that the choices of its question keep their first one. A failed capture says
     // so, never a blank body, or a gone pane and a quiet one look the same.
     if pv.is_none() {
         return;
     }
-    let screen = screen_lines(pv, body.height as usize, body.width as usize, body.height >= WRAP_MIN, th);
+    let screen = screen_lines(
+        pv,
+        body.height as usize,
+        body.width as usize,
+        body.height >= WRAP_MIN && p.state != State::NeedsInput,
+        th,
+    );
     let mut para = Paragraph::new(screen);
     if dimmed(p) {
         // expressed twice: a terminal that ignores DIM still gets the meta title

@@ -1874,7 +1874,7 @@ impl Label {
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
-/// confirm or a title. The board's row, tile and header are `board::row_label`'s. The name goes
+/// confirm or a title. The board's row and tile are `board::row_label`'s, and the live side's header `board::who_line`'s. The name goes
 /// first and never stands in for the title. A shell's title is its window's name, which may be the
 /// pane's own (#3064): that is said once.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {

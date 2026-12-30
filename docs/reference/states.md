@@ -271,8 +271,8 @@ The toolbar shows limits by the same rule, and the board draws none on a pane wi
 its limits come with the first answer after it. A payload with no such time never counts, and
 `tui.log` says so once for each claude.
 
-It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
-status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
+It also writes the session's name to `@cockpit_title`, the title the
+status line and the pane border show for a pane with no description (#2091, #3064), and the board's rows and tiles for one with no name either. The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
@@ -288,7 +288,7 @@ The name is one the user gave with `--name` or `/rename`, the pane's name, which
 (#3151, "A session has its pane's name" below), or a title Claude Code generates from the first prompt
 (https://code.claude.com/docs/en/sessions, "Name your sessions"). Claude Code generates none for a session that
 has a name. The verb takes the name cockpit gave, the one in `@cockpit_titled`, as no title, and so any title that
-is the pane's name in other letters or with spaces, since the pane shows it already. So a pane with a name and no description shows its folder there.
+is the pane's name in other letters or with spaces, since the pane shows it already. So a pane with a name and no description shows its folder on the status line and the border. The board shows the name alone.
 
 The page says when the name can change on the pane: "Your script runs once when a session starts,
 including when you resume one", then again when a new assistant message arrives, when `/compact`

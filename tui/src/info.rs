@@ -15,8 +15,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-/// The label column: `reviews in` is the longest word, and a space after it.
-const LABEL_W: usize = 11;
+/// The label column: `description` is the longest word, and a space after it.
+const LABEL_W: usize = 12;
 /// Narrower than this the label column eats the value.
 pub const MIN_W: u16 = 40;
 pub const MIN_H: u16 = 8;
@@ -53,7 +53,11 @@ fn state_of(x: &Facts) -> Option<State> {
 /// `label value` rows, a long value wrapped under its own column. `script`: in the words of [`text`], which stay as
 /// they are for the scripts that read them, and else in the screen's.
 fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> {
-    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd)), ("folder", x.cwd.clone())];
+    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd))];
+    if x.desc != x.title {
+        r.push(("description", x.desc.clone()));
+    }
+    r.push(("folder", x.cwd.clone()));
     if let Some(d) = &x.dir {
         let note = if x.dir_missing { "@cockpit_dir, missing" } else { "@cockpit_dir" };
         r.push(("set to", format!("{d}  ({note})")));
@@ -62,6 +66,9 @@ fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> 
     if !x.work.is_empty() {
         let source = if script { x.source.as_str() } else { x.source.said() };
         r.push(("works in", format!("{}  ({source})", crate::pick::clean(&x.work))));
+    }
+    if let Some(p) = &x.project {
+        r.push(("project", p.clone()));
     }
     r.push(("repo", x.root.clone()));
     if let Some(b) = &x.branch {

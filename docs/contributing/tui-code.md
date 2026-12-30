@@ -230,8 +230,8 @@ the job, as far as the message keeps its 8.
 
 **`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
 `cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
-dropped; `""` for a pane with none. The row, the tile and the pane header draw it first,
-`name · session`, by `row_label` in `tui/src/board.rs` (#3064,
+dropped; `""` for a pane with none. The row and the tile draw it first,
+`name · session`, by `row_label` in `tui/src/board.rs`, and the live side's header `name · session:window`, by `who_line` (#3064,
 [board.md](../board.md)). The
 info screen and the panel name a pane by its label, `session:window
 · name · title`, place and title cleaned of control and bidi characters. A named

@@ -149,8 +149,8 @@ the pane you came from. The selection is
 `▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of an agent or a
 session that has no room is cut at its end, with `…`. A branch is cut in its middle, as two of them often differ only at the end.
 
-**How a pane is named.** A row, a tile and the live side have the name and the session, `Builder · shop`. A pane with
-no name shows its title there. The description, the project and the folder stand in [the info screen](#the-info-screen),
+**How a pane is named.** A row and a tile have the name and the session, `Builder · shop`, and the live side the name and the
+window, `Builder · shop:0`. A pane with no name shows its title there. The description, the project and the folder stand in [the info screen](#the-info-screen),
 and find reads them.
 In the list the name's column is as wide as the widest name and session, up to two fifths of the row, or half of it
 where a done agent has one line in a narrow list. The session is cut first, to 6 cells, then it goes, and the name is
@@ -441,7 +441,7 @@ A line too long for the side goes on in the next row (`data::wrap_row`), which c
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
 A border, from a frame line to a frame line, is always one row, also with a title in it.
-A tile's preview (`v`) wraps in the same way with five rows or more for the screen. With fewer a long line is
+A tile's preview (`v`) wraps in the same way with five rows or more for the screen. With fewer, or on an agent that waits for you, a long line is
 cut and ends in `›` (`>` in ascii), measured per grapheme as it is drawn, so that the first choices stay in it. One taller than the tile keeps its newest rows, the last on the
 tile's bottom row.
 A done, idle or ended agent's screen is dim, as its tile is. A capture that
@@ -978,10 +978,10 @@ no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 screen) and `data::info` (the facts). Both are in the module table, in
 [docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
-It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
+It shows, in this order, and leaves out what is not there: `pane`, `description` (`@cockpit_desc`, whole, when it is not the title), `folder` (the pane's cwd),
 `set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
 as `<dir>  (<source>)`, the work dir (#452) and in words where it comes from, `set for this pane`, `its last commands ran
-there`, `Claude's folder` or `the pane's folder` (#1355), `repo` (the git root), `branch` when HEAD is on one,
+there`, `Claude's folder` or `the pane's folder` (#1355), `project` (the repo's name, when the git root's folder has another, as in a worktree), `repo` (the git root), `branch` when HEAD is on one,
 `state` with its mark and `@panestate_msg` or the whole question, `choices` of that question, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
