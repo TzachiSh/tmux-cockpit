@@ -153,7 +153,7 @@ command or process asks again at once, so an agent that exits under an unchanged
 foreground, such as an editor, reads ended up to 10 s late. When the flag flips,
 tui.log gets one line,
 `fleet ended-flip pane=%N ended=true|false live_by=command|tree|none cmd="..." pid=...`. An
-ended agent stands under the board's done line and never counts as needing you: the
+ended agent stands under the board's done line and never counts as waiting for you: the
 needs count, `u` and the error count all skip it. The done line counts it as ended, and find reads its state word as `ended`.
 
 **`model` and `ctx`:** from the newest main-thread assistant row with usage.

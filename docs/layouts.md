@@ -24,7 +24,7 @@ tm --save     save the layout now
 tm --saves    the saves, newest first
 ```
 
-Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: the session's number, the
+Each row reads `1 ▲ api-gateway  2 agents  2 windows  ◉  5m12s`: the session's number, the
 worst agent state in the session (`▲` waiting for you, `✕` error, `●` running, `✓`
 done, `○` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions waiting for you come first, the
@@ -241,18 +241,18 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 ```
  Find: ▏
  5 sessions · ▲1 ✕1 ●1
-▎1 ▲ api                  1a 2w       45s │ api · 2 windows
- 2 ✕ ops                  1a 1w        5s │  0 ▲ claude (current) waiting for you
- 3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
- 4   docs                 - 2w      4m12s │       tests?
- 5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
+▎1 ▲ api                1 agent       45s │ api · 2 windows
+ 2 ✕ ops                1 agent        5s │  0 ▲ claude (current) waiting for you
+ 3 ● web                1 agent   ◉ 1m05s │       Run rm -rf build/ before the
+ 4   docs               —           4m12s │       tests?
+ 5 ✓ cockpit (here)     1 agent           │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
 you, `✕` error, `●` running, `✓` done, `○` idle, blank for no agent), the name,
-agent and window counts (`1 agent  2 wins` at 47 columns of list or more, `1a 2w`
-down to 32, none below), `◉` when another client is attached, and the time since
+agent and window counts (`1 agent   2 windows` at 48 columns of list or more, `1 agent`
+down to 34, none below), `◉` when another client is attached, and the time since
 the session was last used, in `data::fmt_dur`'s format (`45s`, `1m05s`, `4m12s`,
 `1h03m`). A pane is an agent when its command's basename is in `@cockpit_agents_glob`
 (`./claude` is `claude`, #840), the test `agent-state` uses, so a stale `@panestate` on a
