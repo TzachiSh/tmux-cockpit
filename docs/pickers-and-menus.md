@@ -283,6 +283,8 @@ screen is the card "Make the window larger or rotate".
 The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`. In one of cockpit's
 popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
 `3 of 12`. A path too long for its row is cut in the middle.
+On every screen the names of agents, sessions, accounts, templates and skills are cut at the end, and
+branches, models and paths keep their end.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`

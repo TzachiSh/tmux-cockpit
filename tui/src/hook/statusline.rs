@@ -359,7 +359,7 @@ impl Seen {
 
     /// The parts the line has in `w` columns with bars of `n` cells: [`Seen::parts`], then the model, its thinking level, the
     /// account and the numbers of what the session used. Where not all fits, the parts come in by rank until one does not fit. The model is the last but its level, and its name is
-    /// cut at its end, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
+    /// cut in the middle, to [`NAME_W`] columns or more, or to any where it is alone. The part of the lowest rank stays at any width, the context when there is
     /// one.
     fn fitted(&self, n: usize, w: usize, look: &Look) -> Vec<Part> {
         // what comes after the limits has no rank: it comes in only where they all fit
@@ -383,7 +383,7 @@ impl Seen {
         }
         let left = free(&parts);
         if kept && (self.model.width() <= left || left >= NAME_W || parts.is_empty()) {
-            parts.push(grey(false, look.th.g.trunc(&self.model, left)));
+            parts.push(grey(false, look.th.g.trunc_middle(&self.model, left)));
             // the account comes before the level, which stands between it and the model
             let left = left.saturating_sub(self.model.width());
             if level > 0 && level + named <= left {
@@ -582,7 +582,7 @@ mod tests {
         assert_eq!(line("Fable 5.2", &half, "106", None), whole);
         assert_eq!(line("Fable 5.2", &half, "106", Some("M")), whole.replacen('·', "M", 1));
         assert_eq!(line(name, &half, "115", None), format!("{short} · {name}\n"));
-        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.claude-fable-…\n"));
+        assert_eq!(line(name, &half, "86", None), format!("{short} · eu.anthropic.… (1M context)\n"));
         assert_eq!(line("Fable 5.2", &half, "56", None), format!("{short}\n"));
         // a phone has the numbers alone
         assert_eq!(line("Fable 5.2", &half, "44", None), "context 52% used · 5h 42% · 7d 18%\n");
@@ -595,9 +595,9 @@ mod tests {
         // a limit that is used up stays beside a full context
         assert_eq!(line("Fable 5.2", &used(99, 100), "42", None), "⚠ context 99% used · ⚠ 5h 100%\n");
         assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "44", None), "Fable 5.2\n");
-        assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthropic.cl…\n");
+        assert_eq!(line(name, r#""rate_limits":null"#, "20", None), "eu.anthr…ontext)\n");
         // a worker's marker takes two columns of the room
-        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fable 5…\n");
+        assert_eq!(line("Fable 5.2", r#""rate_limits":null"#, "14", Some("M")), "M Fabl…5.2\n");
         // a plan can have one limit alone
         let (week, five) = (half.replace("five_hour", "gone"), half.replace("seven_day", "gone"));
         assert_eq!(

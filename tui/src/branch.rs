@@ -93,9 +93,9 @@ fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
     let (name, held) = match held.filter(|_| room > 2 * NAME_MIN) {
         Some(held) => {
             let (a, b) = share(name.width(), held.width(), room - 1);
-            (th.g.trunc(&name, a), format!(" {}", th.g.trunc_middle(&held, b)))
+            (th.g.trunc_middle(&name, a), format!(" {}", th.g.trunc_middle(&held, b)))
         }
-        None => (th.g.trunc(&name, room.saturating_sub(here.len())), here.to_string()),
+        None => (th.g.trunc_middle(&name, room.saturating_sub(here.len())), here.to_string()),
     };
     let meta = Style::new().fg(th.meta);
     let gap = " ".repeat(w.saturating_sub(name.width() + held.width() + age.width()));
@@ -146,7 +146,7 @@ impl Ui {
         self.pick.header = self
             .note
             .clone()
-            .unwrap_or_else(|| format!("On {} in {}", g.trunc(&on, a), g.trunc_middle(&self.folder, b)));
+            .unwrap_or_else(|| format!("On {} in {}", g.trunc_middle(&on, a), g.trunc_middle(&self.folder, b)));
         self.pick.clamp(area);
     }
 
