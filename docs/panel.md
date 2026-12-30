@@ -58,15 +58,19 @@ file and the answer to a private temp file for the paste.
   - "Ask about this screen" is Explain.
   - "Back to the answer" comes first, once you left an answer. It opens that conversation again, with the
     words you left in its box, and says what you asked. The panel keeps one, until you leave a newer answer.
-- **This pane's last lines** are one closed row over the buttons, each time a panel opens. `F2` or a click on the row
-  opens the last 6 lines of the pane. `F2` again or "Larger" shows as many as fit, and once more or "Close" closes them.
-  `Tab` reaches the words in the row after the last button, and `Enter` does the lit one. The wheel over the lines
-  scrolls them, as do `PgUp` and `PgDn` while a word of the row is lit.
+- **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
+  click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
+  at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
+  `Enter` does the lit one. The wheel over the lines scrolls them, as do `PgUp` and `PgDn` while a word of the row is lit.
   - The first box, "Ask more", "Change it", Claude's questions and a result have the row.
   - The lines are the text a call would send, wrapped, with its secrets hidden. Empty lines and Claude Code's own input
     box are left out. A pane with no text has no row.
+  - A click on a word leaves the keys in the text box, or on the button or the answer that was lit.
   - The box and the buttons keep their place in a low window. The rows to start from give theirs to the open lines, and
     where not even the row fits it is left out.
+  - In tablet mode no button loses its box to the lines. Where both do not fit, the lines open on a screen of their own,
+    with one box under them that goes back. So do `Enter` and `Esc`, and a letter or a paste goes on in the text box.
+    Nothing there sends or pays. Where the row has no room, a small "last lines" at the bottom opens them.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
@@ -103,7 +107,8 @@ file and the answer to a private temp file for the paste.
   take them, the note says so, and they stay with what the panel holds: the next one on the pane tries again.
 - A result has a row of buttons with one lit. `Tab` or `→` lights the next one,
   `Shift+Tab` or `←` the one before, and `Enter` does the lit one. The
-  lit one is filled with `@thm_accent`, and the others are plain words, in brackets with no colour. In
+  lit one is filled with `@thm_accent`, and the others are plain words. With no colour the lit one is reversed with a
+  `▸`, and the others are in brackets. In
   [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
   line under them, with 8 rows left for a longer text. The line under the row
   says what it does, what it sends and what it costs. "Put in pane" does not press
@@ -187,7 +192,13 @@ newline, and right-to-left letters such as Hebrew or Arabic stay. Secrets are
 looked for both before and after this cleaning, so a key with a direction
 control inside it is hidden whole, and so is a key that a direction control
 joins to the word before it. A key that direction controls both join to the
-word before it and split inside is missed. Only a closing tag such as
+word before it and split inside is missed. A program that wraps its own text
+breaks a long key into rows. The panel looks for a key over such breaks in the
+screen, the earlier turns and an agent's own words, and hides it on each row
+(#3301). The first word of the row under a whole key can be hidden with it. A
+key with no name before it is missed there when its rest starts with a character
+that few keys have, such as `/`, and so is one that a direction control splits
+too. Only a closing tag such as
 `</screen>` is escaped in what the panel sends: an opening tag stays as
 written, since it cannot end a section.
 
@@ -1219,7 +1230,7 @@ The panel has the frame of cockpit's other screens (`chrome::Shell`) and draws n
 pane's. The title is in that border, the view's name in bold and then the pane or a short fact. The panel writes both to
 its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
 so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
-The pane has the background and the text colour of tmux's popups: `@thm_surface` and `@thm_fg`, or your own theme's with
+The pane has the background and the text colour of tmux's popups: `@thm_window` and `@thm_fg`, or your own theme's with
 `@cockpit_statusbar off`.
 
 **The panel is as high as its text** and stands in the middle of the window. From 100 columns it is 92 wide, else as wide
@@ -1248,7 +1259,7 @@ At 40x12 (a phone in portrait), Steps:
       $ git pull
  ▎2 Build again
       $ cargo build --release
- ▸ Put in pane      Send now
+   Put in pane      Send now
    Change it        More ▾
  Puts the text in Claude's box and
  comes back here. You press Enter there
@@ -1374,7 +1385,7 @@ Send 2 lines to bash? It runs each line
 at once.
 
 ╭───────────────╮   ╭─────────────────╮
-│ ▸ No, go back │   │  Yes, run them  │
+│   No, go back │   │  Yes, run them  │
 ╰───────────────╯   ╰─────────────────╯
 
 Nothing is sent.
@@ -1621,8 +1632,8 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
-- **The name** is in the popup's border. A name too long for it, and one in a popup that names another
-  view, stands in the first row, cut in the middle.
+- **The name** is in the popup's border, also in the files' popup and the path picker's. A name too long for it
+  is cut in the middle. In a window it is the first row.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
