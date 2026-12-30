@@ -1,16 +1,14 @@
-//! The board's contracts on TestBackend: the fold that never hides an urgent row and
-//! the strict read of its state file. No tmux, no clock, no env: every fixture is
+//! The board's contracts: who needs you on top with no row that moves, and the strict read of
+//! its state file. No tmux, no clock, no env: every fixture is
 //! a literal.
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 
-use cockpit_tui::board::{self, Nav, Row, Sel};
+use cockpit_tui::board::{self, Row};
 
 use cockpit_tui::data::Pane;
 
 use fake::Scratch;
-
-use std::collections::BTreeSet;
 
 fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     Pane {
@@ -50,6 +48,10 @@ fn board_state_is_read_strictly() {
         std::fs::write(&p, body).unwrap();
         assert!(board::read_state(&p).is_err(), "{why}");
     }
+    // a file from before #3281, with a folded session, still loads
+    std::fs::write(&p, "cockpit-board-state 1\nsel %1\nfold api\nfilter web\n").unwrap();
+    let old = board::read_state(&p).unwrap().unwrap();
+    assert_eq!((old.sel.as_deref(), old.filter.as_deref()), (Some("%1"), Some("web")));
     // oversize, even with a good head
     let mut big = String::from("cockpit-board-state 1\n");
     big.push_str(&"x".repeat(board::STATE_MAX as usize));
@@ -128,20 +130,13 @@ fn fleet() -> Vec<Pane> {
     ps
 }
 
-fn folds(ss: &[&str]) -> BTreeSet<String> {
-    ss.iter().map(|s| s.to_string()).collect()
-}
-
-/// The list as text: `[api]` for a header, the pane id for an agent.
-fn shown(ps: &[Pane], f: &BTreeSet<String>) -> Vec<String> {
-    board::rows(ps, f)
-        .into_iter()
-        .map(|r| match r {
-            Row::Head(s) => format!("[{s}]"),
-            Row::Agent(i) => ps[i].id.clone(),
-            r => format!("{r:?}"),
-        })
-        .collect()
+/// The list as text: a part's line, and each agent's digit and pane id.
+fn shown(ps: &[Pane]) -> Vec<String> {
+    let say = |r| match r {
+        Row::Agent(i) => format!("{} {}", ps[i].num, ps[i].id),
+        r => format!("{r:?}"),
+    };
+    board::rows(ps, "").into_iter().map(say).collect()
 }
 
 fn set(ps: &mut [Pane], id: &str, state: &str) {
@@ -149,41 +144,55 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
     p.state = state.into();
 }
 
-fn nav_on(ps: &[Pane], sel: Sel, f: &[&str], room: usize) -> Nav {
-    let mut n = Nav::new(sel, folds(f));
-    n.settle(ps, room);
-    n
-}
-
-/// D4, #3281: who needs you stands on top, a fold hides no row that came to need you since, no row moves
-/// before the rows are sorted again, and nothing unfolds by itself.
+/// Claim 7, #3281: who needs you stands on top when the board opens. While it is open no row changes its
+/// place or its digit, and one under the done line that starts to wait comes in above that line.
 #[test]
-fn a_fold_never_hides_an_urgent_row_and_never_opens_by_itself() {
-    let mut ps = board::sorted(fleet());
-    let all = ["api", "infra", "web", "ml"];
-    assert_eq!(
-        shown(&ps, &folds(&all)),
-        ["Needs", "%3", "%7", "%11", "[api]", "[infra]", "[ml]", "[web]"]
-    );
-    let mut nav = nav_on(&ps, Sel::Head("ml".into()), &all, 20);
-    // the next read: one in a folded session waits, one that waited goes on, and a session is new
+fn who_needs_you_is_on_top_and_no_row_moves() {
+    let ps = board::sorted(fleet());
+    let opened = [
+        "Part(Needs)",
+        "1 %3",
+        "2 %7",
+        "3 %11",
+        "Part(Running)",
+        "4 %4",
+        "5 %5",
+        "6 %12",
+        "7 %14",
+        "8 %8",
+        "Part(Done)",
+        "9 %6",
+        "0 %13",
+        "0 %15",
+        "0 %9",
+        "0 %10",
+    ];
+    assert_eq!(shown(&ps), opened);
+    // the next read: one that waited goes on, one that ran is done, a done one waits, and one is new
     let mut read = fleet();
-    set(&mut read, "%15", "needs-input");
     set(&mut read, "%3", "running");
+    set(&mut read, "%4", "done");
+    set(&mut read, "%6", "needs-input");
     read.push(pane("%20", "new:0", "fresh", "running"));
-    ps = board::arrange(&ps, read);
-    nav.settle(&ps, 20);
-    assert_eq!(
-        shown(&ps, &nav.folds),
-        [
-            "Needs", "%3", "%7", "%11", "[api]", "[infra]", "[ml]", "%15", "[web]", "[new]", "%20"
-        ]
-    );
-    assert_eq!(nav.sel, Sel::Head("ml".into()), "the selection stays on its header");
-    // sorted again, the new one is on top and the one that goes on is back in its folded session
-    ps = board::sorted(ps);
-    assert_eq!(
-        shown(&ps, &nav.folds),
-        ["Needs", "%7", "%15", "%11", "[api]", "[infra]", "[ml]", "[new]", "%20", "[web]"]
-    );
+    let ps = board::arrange(&ps, read);
+    let later = [
+        "Part(Needs)",
+        "1 %3",
+        "2 %7",
+        "3 %11",
+        "Part(Running)",
+        "4 %4",
+        "5 %5",
+        "6 %12",
+        "7 %14",
+        "8 %8",
+        "9 %6",
+        "0 %20",
+        "Part(Done)",
+        "0 %13",
+        "0 %15",
+        "0 %9",
+        "0 %10",
+    ];
+    assert_eq!(shown(&ps), later);
 }

@@ -366,7 +366,7 @@ impl View {
         let Mode::Armed { id, lit, sure, .. } = &mut self.mode else {
             return Step::Continue;
         };
-        match board::confirm_key(k, rows) {
+        match board::confirm_key(k, rows.map(usize::from)) {
             // a tap on the yes of the key line lights the row first, as one on the row does
             Some(Answer::Yes) if tapped && !*lit => *lit = true,
             Some(Answer::Yes) => {
@@ -374,7 +374,7 @@ impl View {
                 self.look += 1;
                 return Step::Look(self.look, id.clone());
             }
-            Some(Answer::Light(yes)) => *lit = yes,
+            Some(Answer::Move(yes)) => *lit = yes,
             Some(Answer::Back) => self.mode = Mode::Normal,
             Some(Answer::Help) => self.pick.help = Some(0),
             Some(Answer::Close) => return Step::Cancel,
@@ -529,7 +529,7 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = "Enter";
         match &self.mode {
-            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area)),
+            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area).map(usize::from)),
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]

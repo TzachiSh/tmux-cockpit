@@ -11,7 +11,7 @@ use crate::chrome::{self, Hit};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
-use crate::theme::Theme;
+use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;

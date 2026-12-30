@@ -114,14 +114,14 @@ pub(crate) fn line(kind: &str, text: &str) -> String {
 }
 
 /// What the user is asked for, when `ask`, `@panestate_ask`, says the main thread waits for one of the `open`
-/// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits, and
-/// the text names none. A subagent's ask has the subagent before the `/`, and none of these calls is its.
+/// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits: `None`,
+/// and the row keeps the hook's own text. A subagent's ask has the subagent before the `/`, and none of these calls is its.
 pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     let tool = ask.strip_prefix('/')?;
     let mut of = open.iter().filter(|c| c.name == tool);
     let c = of.next()?;
     if of.next().is_some() {
-        return Some("a permission".into());
+        return None;
     }
     let to = match c.kind {
         "Plan" => return Some("a yes to its plan".into()),

@@ -3657,15 +3657,15 @@ unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
-echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
-# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
-# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+echo "== R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on h:2, the row for
+# all of session h in its question, y on the session's question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
 # bash named claude holding a session of its own, its transcript under the account .claude-2 in the
 # block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
 # none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
 # typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
 # claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
-if need_tmux "R on a session header"; then :; else
+if need_tmux "R for a session"; then :; else
 # A socket name of its own: the review-gate block above ends a server on cockpit-rh-<pid>, and
 # run.sh alone runs every block in one shell, so a new server there is a second one (#573).
 RH="cockpit-rhr-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
@@ -3713,8 +3713,13 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
-rhask="R on the header asks about its two idle claudes and counts the busy one"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
+until_cap "$RH" "$RHW" '*Restart every idle one in session h*' ||
+    bad "R on a row of h offers all of its session" "Restart every idle one in session h" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
+sleep 0.85                    # a new question takes no Enter for 0.75 s
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
+rhask="R for the session asks about its two idle claudes and counts the busy one"
 if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
     case "$(rh_cap)" in
         *'1 busy'*) ok "$rhask" ;;

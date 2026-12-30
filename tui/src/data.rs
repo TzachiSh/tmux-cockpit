@@ -2052,6 +2052,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         && let Some(q) = words::asked(&fa.open, asks)
     {
         p.msg = q;
+    } else if p.state == State::NeedsInput && p.msg.is_empty() && asks.starts_with('/') {
+        p.msg = "a permission".into();
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
