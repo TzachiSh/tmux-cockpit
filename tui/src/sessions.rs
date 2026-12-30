@@ -602,6 +602,7 @@ impl View {
 
     /// The columns after the names, each as wide as its longest text, so the names have the rest of `w`. The
     /// windows and the label "waiting " stand only where they cut no name, and the agents where a name has 10 cells.
+    /// An age has room for `10s` also while each is `9s`, so the columns stay in place as time goes on.
     fn cols(&self, w: usize, th: &Theme) -> Cols {
         let all: Vec<Cells> = self.sess.iter().map(|s| self.cells(s, th)).collect();
         let widest = |of: fn(&Cells) -> &String| all.iter().map(|c| of(c).width()).max().unwrap_or(0);
@@ -611,8 +612,8 @@ impl View {
             others: all.iter().any(|c| c.others),
             ..Default::default()
         };
-        let waits = all.iter().filter(|c| c.waits).map(|c| WAITING.len() + c.age.width()).max();
-        let age = widest(|c| &c.age);
+        let waits = all.iter().filter(|c| c.waits).map(|c| WAITING.len() + c.age.width().max(3)).max();
+        let age = widest(|c| &c.age).max(3);
         let labelled = waits.map_or(age, |n| n.max(age));
         let name = |s: &Sess| pick::clean(&s.name).width() + if self.mine(s) { HERE.len() } else { 0 };
         let name = self.sess.iter().map(name).max().unwrap_or(0);

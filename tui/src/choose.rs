@@ -33,7 +33,7 @@ struct Screen {
     title: String,
     fact: String,
     /// how a long fact is cut
-    kind: fn(&str) -> Fact<'_>,
+    kind: chrome::Kind,
     question: String,
     lost: String,
     esc: String,
@@ -55,7 +55,7 @@ fn parse(args: &[String]) -> Option<Screen> {
     let [title, kind, fact, question, lost, esc, rows @ ..] = args else {
         return None;
     };
-    let kind: fn(&str) -> Fact<'_> = match kind.as_str() {
+    let kind: chrome::Kind = match kind.as_str() {
         "name" => |s| Fact::Name(s),
         "place" => |s| Fact::Place(s),
         _ => return None,

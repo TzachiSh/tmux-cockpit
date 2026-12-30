@@ -305,10 +305,13 @@ pub fn popup() -> Option<String> {
     std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
 }
 
+/// How a screen that holds its fact says what it is.
+pub type Kind = fn(&str) -> Fact<'_>;
+
 /// The dim part of a title, by how it is cut where it is too long.
 #[derive(Clone, Copy, Debug)]
 pub enum Fact<'a> {
-    /// A name or some words, which are known by their start. A window's number at the end, as in `shop:0`, stays.
+    /// A name or some words, which are known by their start. The end that [`ends`] finds stays.
     Name(&'a str),
     /// A folder or a branch, which keeps both ends.
     Place(&'a str),
@@ -322,13 +325,23 @@ impl Fact<'_> {
             Fact::Place(s) => return g.trunc_middle(&crate::pick::clean(s), w),
             Fact::Name(s) => crate::pick::clean(s),
         };
-        match text.rsplit_once(':') {
-            Some((name, win)) if text.width() > w && win.len() < w && win.parse::<u32>().is_ok() => {
-                format!("{}:{win}", g.trunc(name, w - win.len() - 1))
-            }
+        match ends(&text) {
+            (name, end) if text.width() > w && end.width() < w => g.trunc(name, w - end.width()) + end,
             _ => g.trunc(&text, w),
         }
     }
+}
+
+/// The most cells of an end that stays. The panel's border has 12 or more for its fact (`@cockpit_panel_dim`).
+const END_MAX: usize = 10;
+
+/// `text` of a [`Fact::Name`] and its end that a cut keeps: a window's number, as in `shop:0`, or the program that
+/// runs in a pane, as in `for build (zsh)`. The end is empty when there is none, or a long one.
+pub fn ends(text: &str) -> (&str, &str) {
+    let window = text.rfind(':').filter(|i| text[i + 1..].parse::<u32>().is_ok());
+    let program = || text.rfind(" (").filter(|_| text.ends_with(')'));
+    let at = window.or_else(program).filter(|&i| text[i..].width() <= END_MAX);
+    text.split_at(at.unwrap_or(text.len()))
 }
 
 /// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.

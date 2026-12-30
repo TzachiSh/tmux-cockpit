@@ -255,10 +255,12 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
 /// reads a format in them, so each `#` is doubled. Never the pane's own title, which wakes the poller.
 fn write_title(own: &str, name: &str, fact: &str) -> bool {
     let plain = |s: &str| crate::branch::semi_esc(crate::pick::clean(s).replace('#', "##"));
-    let (name, fact) = (plain(name), plain(fact));
+    let (fact, end) = crate::chrome::ends(fact);
+    let (name, fact, end) = (plain(name), plain(fact), plain(end));
     let sets = [
         ("@cockpit_panel_title", Some(name.as_str())),
         ("@cockpit_panel_fact", Some(fact.as_str())),
+        ("@cockpit_panel_end", Some(end.as_str())),
     ];
     crate::data::tmux_write_said(&crate::data::twice_q(own, &sets)).is_ok()
 }
