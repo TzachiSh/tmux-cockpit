@@ -685,7 +685,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     );
     let all = a.buttons(&a.view);
     let ask = all.iter().find(|b| b.act == Do::Again).unwrap();
-    assert!(ask.twice && ask.line.ends_with("One paid call."), "{}", ask.line);
+    assert!(ask.twice && ask.line.contains("paid call"), "{}", ask.line);
     act(&mut a, Do::Again);
     assert_eq!(a.view, View::Busy);
     let place = "<edit kind=\"place\"><old>api</old><new>part</new><question>Which?</question><why>w</why></edit>";

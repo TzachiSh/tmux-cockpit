@@ -114,7 +114,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
+| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 | `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
 | `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
@@ -125,7 +125,8 @@ light value. Set any of them before the `run-shell` line to override it.
 The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
 takes its colours from the same sets, but may give a word another one of them. Some stand out less from
 the background than cockpit's other text does. A comment on a light terminal is darker here than in the
-review, where it is too weak to read well. A comment in the lines you mark is in `@thm_fg`.
+review, where it is too weak to read well. All text in the lines
+you mark is in `@thm_fg`, as no other colour can be read on `@thm_sel`.
 
 tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
 cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
