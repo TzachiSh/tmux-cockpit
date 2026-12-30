@@ -4,7 +4,7 @@
 //! window from a fold over a longer stretch: a fact whose row lies before `ws` is
 //! one the window never saw.
 
-use super::{Facts, State, activein, first_line, rfc3339, transcript};
+use super::{Facts, State, activein, first_line, rfc3339, transcript, words};
 use crate::ask::model::Ask;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -33,7 +33,6 @@ enum Over {
 
 #[derive(Clone, Default)]
 pub(super) struct Fold {
-    tool: At<String>,
     text: At<String>,
     user: At<(String, Option<SystemTime>)>,
     /// the newest assistant row with a timestamp
@@ -49,12 +48,11 @@ pub(super) struct Fold {
     /// An AskUserQuestion is open until a user row carries its tool_result:
     /// answers, dismissals and denials write one, an interrupt does not.
     asks: Vec<(u64, String)>,
-    /// #453, #1506: the newest tool_use's id and, for an AskUserQuestion, the ask read
+    /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
-    last_use: At<(String, Option<Ask>)>,
-    /// #454: the id of the newest tool_use whose tool_result came back with
-    /// `is_error` (a denial or a failed command alike), at that result's row
-    failed: At<String>,
+    last_use: At<(String, words::Call, Option<Ask>)>,
+    /// the id of the newest tool_use that has its tool_result, at that result's row
+    over: At<String>,
     /// #1330 A2: the newest model call's (model, context), from its assistant row
     usage: At<(String, u64)>,
     /// #462: each folder a tool call worked in, the newest call's offset and time, oldest
@@ -89,8 +87,8 @@ impl Fold {
                 for b in c.as_array().into_iter().flatten() {
                     let Some(id) = b["tool_use_id"].as_str() else { continue };
                     self.asks.retain(|(_, a)| a != id);
-                    if b["is_error"].as_bool() == Some(true) {
-                        self.failed = Some((off, id.to_string()));
+                    if self.last_use.as_ref().is_some_and(|(_, (u, _, _))| u == id) {
+                        self.over = Some((off, id.to_string()));
                     }
                 }
                 // trimmed as transcript::typed_text trims it, so the two agree
@@ -139,19 +137,13 @@ impl Fold {
                     match b["type"].as_str() {
                         Some("tool_use") => {
                             let name = b["name"].as_str().unwrap_or("");
-                            // The name alone when no field says more: never a bare `name:`.
-                            let tool = match transcript::pick(name, &b["input"]).map(|(p, s)| (p, first_line(s))) {
-                                Some((p, d)) if !d.is_empty() => format!("{name}: {p}{d}"),
-                                _ => name.to_string(),
-                            };
-                            self.tool = Some((off, tool));
                             let id = b["id"].as_str().unwrap_or_default().to_string();
                             let ask = name == "AskUserQuestion";
                             if ask && !id.is_empty() {
                                 self.asks.push((off, id.clone()));
                             }
                             let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
-                            self.last_use = Some((off, (id, q)));
+                            self.last_use = Some((off, (id, words::Call::read(name, &b["input"]), q)));
                             if let Some(t) = ts {
                                 self.saw_dir(off, name, &b["input"], v["cwd"].as_str().unwrap_or(""), t);
                             }
@@ -190,13 +182,12 @@ impl Fold {
         let (user, user_at) = since(&self.user, ws).cloned().unwrap_or_default();
         let saw = self.saw.is_some_and(|o| o >= ws);
         let over = since(&self.turn_over, ws).copied().unwrap_or_default();
-        let ask = since(&self.last_use, ws).filter(|(id, _)| asks.contains(&id.as_str()));
-        // the newest tool_use is the one that failed: its result was an error (#454)
-        let failed = since(&self.last_use, ws)
-            .zip(since(&self.failed, ws))
-            .is_some_and(|((u, _), f)| u == f);
+        let last = since(&self.last_use, ws);
+        let ask = last.filter(|(id, _, _)| asks.contains(&id.as_str()));
+        let call_over = last.zip(since(&self.over, ws)).is_some_and(|((u, _, _), o)| u == o);
         Facts {
-            tool: since(&self.tool, ws).cloned().unwrap_or_default(),
+            call: last.map(|(_, c, _)| c.clone()),
+            call_over,
             text: since(&self.text, ws).cloned().unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
@@ -212,8 +203,7 @@ impl Fold {
                 _ => State::Running,
             },
             cwd: since(&self.cwd, ws).cloned().unwrap_or_default(),
-            ask: ask.and_then(|(_, q)| q.clone()),
-            tool_failed: failed,
+            ask: ask.and_then(|(_, _, q)| q.clone()),
             interrupted: over == Over::Interrupted,
             model: since(&self.usage, ws).map(|(m, _)| m.clone()).unwrap_or_default(),
             ctx: since(&self.usage, ws).map(|(_, n)| *n),
@@ -382,7 +372,7 @@ pub(super) fn windowed(path: &str, f: &mut File, md: &Metadata, first: u64, max:
         }
     };
     let mut fa = t.view(ws(first), &partial);
-    if fa.tool.is_empty() && fa.text.is_empty() && len > first && first < max {
+    if fa.call.is_none() && fa.text.is_empty() && len > first && first < max {
         if t.base > ws(max) {
             t = fresh(max);
             let Some(p) = t.advance(f) else { return Facts::default() };
