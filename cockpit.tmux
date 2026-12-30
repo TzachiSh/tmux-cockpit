@@ -161,12 +161,13 @@ bar_was=$(bar_opts)
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's), and the current
+# tab's fill is a slot. tmux expands
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
-    set --
+    set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
