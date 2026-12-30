@@ -458,13 +458,12 @@ fn keys_on(v: &View, p: Option<&Pane>, wide: bool) -> Vec<(String, String)> {
         // all are done and hidden, so no key has an agent to act on
         ks.retain(|(k, _)| ["/", "?", "esc"].contains(&k.as_str()));
     }
-    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after `a`
+    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after the second key
     if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
     {
         let verb = if nav.trees.contains(&p.id) { "hide" } else { "tree" };
-        let at = ks.iter().position(|(k, _)| k == "a").map_or(0, |k| k + 1);
-        ks.insert(at, ("s".into(), verb.into()));
+        ks.insert(2.min(ks.len()), ("s".into(), verb.into()));
     }
     if let Some(nav) = v.list.filter(|n| !n.filtering())
         && v.panes.iter().any(|p| p.part == Part::Done)
@@ -506,22 +505,28 @@ fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     ])
 }
 
-/// The footer's hints on the agent `p` from the key table, in priority order: `a` answers a ▲ and asks
-/// anything else (D14), and only the extras `p` is offered (#301).
+/// The footer's hints on the agent `p` from the key table, in priority order: first `Enter`, then the key that fits the
+/// agent, `a` on a ▲ and `r` on a ◆, and only the extras `p` is offered (#301).
 pub fn hints_on(g: &Glyphs, list: bool, p: &Pane) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = KEYS
         .iter()
         .filter(|k| k.on.shown(list) && !k.hint.is_empty())
         .map(|k| {
-            let verb = if k.acts == [Act::Ask] && needs(p) { "answer" } else { k.hint };
             // the key line's own names: Enter, and esc for what closes (#3238)
             let key = match k.keys.split_whitespace().next().unwrap_or(k.keys) {
                 "q" => "esc".to_string(),
                 k => names(g, k),
             };
-            (key, verb.to_string())
+            (key, k.hint.to_string())
         })
         .collect();
+    // the second key fits the agent, and where none does its place stays empty, so that no other key moves
+    let second = match () {
+        _ if needs(p) => ("a", "answer"),
+        _ if p.review == "pending" => ("r", "review"),
+        _ => ("", "       "),
+    };
+    out.insert(1.min(out.len()), (second.0.into(), second.1.into()));
     // #228's actions go last before `?`, so the cut takes them first
     let at = out.iter().position(|(k, _)| k == "?").unwrap_or(out.len());
     let on = EXTRAS.iter().filter(|e| (e.offered)(p));
@@ -1248,7 +1253,7 @@ pub const KEYS: &[Key] = &[
         desc: "answer / ask this agent",
         grp: Grp::Act,
         acts: &[Act::Ask],
-        hint: "ask",
+        hint: "",
         on: On::Both,
     },
     Key {
@@ -1256,7 +1261,7 @@ pub const KEYS: &[Key] = &[
         desc: "review its diff",
         grp: Grp::Act,
         acts: &[Act::Review],
-        hint: "review",
+        hint: "",
         on: On::Both,
     },
     Key {
@@ -1766,6 +1771,8 @@ impl Shown {
         if left > h {
             last -= 1;
             last -= usize::from(matches!(rows.get(last), Some(Row::Text(_))));
+            // a heading over none of its agents would say that it has none
+            last -= usize::from(last > top + 1 && matches!(rows[last - 1], Row::Part(_)));
         }
         Shown { top, last }
     }
@@ -2151,8 +2158,27 @@ impl Nav {
     /// The room the list has on a screen of `area`.
     pub fn list_room(&self, area: Rect) -> Room {
         Room {
-            rows: chrome::areas(area, true).rows(),
+            rows: chrome::areas(area, true).rows() - usize::from(self.foot(area)),
             two: self.list_w(area.width).unwrap_or(area.width) < ONE_LINE_W,
+        }
+    }
+
+    /// The rows that the part at the bottom takes from the list on a board of `area`: its text between two rules, the
+    /// lower one in the empty row over the key line where there is one. None beside the live side, in a low window, or where
+    /// it would leave the list no room for [`FOOT_AGENTS`]. The window's size alone says so, so it does not come and go.
+    fn foot(&self, area: Rect) -> u16 {
+        let border = if chrome::popup().is_some() { 2 } else { 0 };
+        if self.list_w(area.width).is_some() || area.height + border < FOOT_MIN {
+            return 0;
+        }
+        let at = chrome::areas(area, true);
+        let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
+        let each = if area.width < ONE_LINE_W { 2 } else { 1 };
+        // the lines over two parts and the one that says what is below
+        if at.body.height < takes + FOOT_AGENTS * each + 3 {
+            0
+        } else {
+            takes
         }
     }
 
@@ -2599,7 +2625,7 @@ fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec
         }
     }
     if dirty {
-        add(Span::styled(DIRTY, Style::new().fg(th.value)));
+        add(Span::styled(DIRTY, Style::new().fg(th.meta)));
     }
     out
 }
@@ -2830,8 +2856,9 @@ fn text_spans(p: &Pane, kind_w: usize, w: usize, th: &Theme) -> [Span<'static>; 
         _ if p.ended || p.state == State::Unknown => ("", pane_word(p).to_string()),
         _ => doing(p),
     };
+    // an agent that nothing is known of yet still says its state
     let text = if kind.is_empty() && text.is_empty() {
-        th.g.dash.to_string()
+        pane_word(p).to_string()
     } else {
         text
     };
@@ -3143,7 +3170,22 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         keys_on(v, nav.pane(v.panes), list_w(area.width).is_some())
     };
     let mut drawn = frame(f, area, v, hints, count);
-    let body = chrome::with_margin(area, chrome::areas(area, true).body);
+    let mut body = chrome::with_margin(area, chrome::areas(area, true).body);
+    let foot = nav.foot(area);
+    if foot > 0 {
+        body.height -= foot;
+        let text = Rect {
+            x: area.x,
+            y: body.bottom(),
+            width: area.width,
+            height: FOOT + 2,
+        };
+        let p = match rows.get(r) {
+            Some(Row::Agent(i)) => Some(&v.panes[*i]),
+            _ => None,
+        };
+        foot_part(f, text, chrome::areas(area, true).body, p, th);
+    }
     // D1: the live side takes the right of the body
     let (mut inner, side) = match nav.list_w(area.width) {
         Some(lw) => {
@@ -3241,6 +3283,96 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     drawn
 }
 
+// ------------------------------------------------ the part at the bottom (#3281)
+
+/// The rows of its text: the agent, then the rest.
+const FOOT: u16 = 4;
+/// The least rows a window has for it, its border counted.
+const FOOT_MIN: u16 = 20;
+/// The agents that the list keeps room for above it.
+const FOOT_AGENTS: u16 = 5;
+
+/// What the selected agent asks, failed with, does or said, in more rows than its row has: a rule, [`FOOT`] rows and
+/// a rule in `at`, the text in the columns of `text`. A question has its choices in the row under it.
+fn foot_part(f: &mut Frame, at: Rect, text: Rect, p: Option<&Pane>, th: &Theme) {
+    let g = &th.g;
+    let rule = Line::styled(g.plain.horizontal_top.repeat(usize::from(at.width)), Style::new().fg(th.faint));
+    let [top, _, end] = Layout::vertical([Constraint::Length(1), Constraint::Length(FOOT), Constraint::Length(1)]).areas(at);
+    f.render_widget(rule.clone(), top);
+    f.render_widget(rule, end);
+    let Some(p) = p else { return };
+    let w = usize::from(text.width);
+    let (what, words, choices) = foot_words(p, g);
+    let room = usize::from(FOOT) - 1 - usize::from(choices.is_some());
+    let mut said = crate::panel::view::wrap(&words, w);
+    if said.len() > room {
+        let rest = said.split_off(room - 1).join(" ");
+        said.push(g.trunc(&rest, w));
+    }
+    let mut lines = vec![who_line(p, what, w, Style::new().fg(th.meta), th)];
+    lines.extend(said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))));
+    lines.extend(choices.map(|c| Line::styled(g.trunc(&c, w), Style::new().fg(th.value))));
+    f.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            y: at.y + 1,
+            height: FOOT,
+            ..text
+        },
+    );
+}
+
+/// The words of [`foot_part`]: what they are, such as `Failed`, the words, and the choices of a question.
+fn foot_words(p: &Pane, g: &Glyphs) -> (String, String, Option<String>) {
+    if needs(p)
+        && let Some(q) = &p.question
+    {
+        let what = match q.of {
+            1 => "question".into(),
+            n => format!("question 1 of {n}"),
+        };
+        return (what, q.text.clone(), Some(q.choices.join(&format!(" {} ", g.dot))));
+    }
+    let (kind, words) = match p.state {
+        _ if p.ended || p.state == State::Unknown => (pane_word(p), p.said_all.clone()),
+        State::Done if !p.said.is_empty() => ("Said", p.said_all.clone()),
+        _ => doing(p),
+    };
+    // `to Cart: keep 300 ms` of a message
+    match words.split_once(": ").filter(|(to, _)| kind == "Message" && to.starts_with("to ")) {
+        Some((to, says)) => (format!("{kind} {to}"), says.into(), None),
+        None if kind.is_empty() => (pane_word(p).into(), words, None),
+        None => (kind.into(), words, None),
+    }
+}
+
+/// The agent `p` in one line of `w` cells: its marks, its name, where it is, and `word` in `style`. Where it is gives
+/// way first, then the name, and the word never.
+fn who_line(p: &Pane, word: String, w: usize, style: Style, th: &Theme) -> Line<'static> {
+    let g = &th.g;
+    let (gl, gl_c) = glyph(th, p);
+    let (rv, rv_c) = th.review_mark(&p.review);
+    let word = format!(" {} {word}", g.dot);
+    let room = w.saturating_sub([gl, rv, &word].iter().map(|t| t.width()).sum::<usize>() + 1);
+    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
+    let left = room.saturating_sub(name.width() + 3);
+    let wher = match left >= SESSION_MIN.min(wher.width()) {
+        true => format!(" {} {}", g.dot, g.trunc_middle(&wher, left)),
+        false => String::new(),
+    };
+    let name = g.trunc(&name, room.saturating_sub(wher.width()));
+    let name_c = if dimmed(p) { th.meta } else { th.value };
+    // as in the row
+    let bold = if urgent(p) { Modifier::BOLD } else { Modifier::empty() };
+    Line::from(vec![
+        Span::styled(gl, Style::new().fg(gl_c).add_modifier(bold)),
+        Span::styled(format!("{} ", rv.trim()), Style::new().fg(rv_c)),
+        Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
+        Span::styled(wher, Style::new().fg(th.meta)),
+        Span::styled(word, style),
+    ])
+}
+
 // ------------------------------------------------ the live side (D1, #284)
 
 /// D1: from this board width there is room for the live side.
@@ -3293,27 +3425,9 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>, drawn: &mut 
         (State::Unknown, _) | (_, None) => String::new(),
         (_, Some(s)) => fmt_age(s),
     };
-    let word = pane_word(p);
-    let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
-    let word = format!(" {} {word}", g.dot);
-    let room = w.saturating_sub([gl, rv, &word, &age].iter().map(|t| t.width()).sum::<usize>() + 2);
-    // the session gives way first, then the name, and the state never
-    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
-    let left = room.saturating_sub(name.width() + 3);
-    let wher = match left >= SESSION_MIN.min(wher.width()) {
-        true => format!(" {} {}", g.dot, g.trunc_middle(&wher, left)),
-        false => String::new(),
-    };
-    let name = g.trunc(&name, room.saturating_sub(wher.width()));
-    let name_c = if dimmed(p) { th.meta } else { th.value };
-    let title = Line::from(vec![
-        Span::styled(gl, Style::new().fg(gl_c)),
-        Span::styled(format!("{} ", rv.trim()), Style::new().fg(rv_c)),
-        Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
-        Span::styled(wher, dim),
-        Span::styled(word, Style::new().fg(if urgent(p) { th.needs } else { th.meta })),
-    ]);
+    let style = Style::new().fg(if urgent(p) { th.needs } else { th.meta });
+    // a blank before the age
+    let title = who_line(p, pane_word(p).into(), w.saturating_sub(age.width() + 1), style, th);
     let head = [Constraint::Length(1); PANE_HEAD as usize];
     let [who, live, line, body] = Layout::vertical(head.into_iter().chain([Constraint::Min(0)])).areas(inner);
     f.render_widget(title, who);
@@ -3342,7 +3456,7 @@ fn screen_lines(pv: Option<Option<&str>>, h: usize, w: usize, wrap: bool, th: &T
     let text = match pv {
         None => return say("reading the screen \u{2026}", th.meta),
         // a failed capture is a gone pane, never a quiet one (the tiles' rule)
-        Some(None) => return say("capture failed", th.error),
+        Some(None) => return say("capture failed", th.needs),
         Some(Some(t)) => t,
     };
     let lines: Vec<Line<'static>> = text.as_bytes().into_text().unwrap_or_default().lines.iter().map(lay).collect();
