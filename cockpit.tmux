@@ -172,9 +172,9 @@ tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
+[ -z "${NO_COLOR:-}" ] || tmux set-option -gq @cockpit_no_color 1 ';' set-option -gq @cockpit_no_color 1
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
     set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
-    set -- "$@" set-option -gq @cockpit_no_color 1 ';' set-option -gq @cockpit_no_color 1 ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
@@ -816,10 +816,10 @@ menu_lit='bg=themeblue,fg=themeblack'
 
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
 # or a menu of the user's own keeps its look. With the bar off tmux's theme colours are its own or the user's, and the
-# text that cockpit draws in a popup can't be read on their background. So a popup gets cockpit's background, text and
-# blue by their values, for the light or the dark of its client (#3305). A menu can't: its style takes no format, and
+# text that cockpit draws in a popup or in the panel can't be read on their background. So both get cockpit's background,
+# text and blue by their values, for the light or the dark of the client that opens them (#3305). A menu can't: its style takes no format, and
 # tmux draws its text in its own colour, so its line keeps its colour too. popup_open, kill-menu and the move menu read
-# the flags from an option, the popup's as a format of the client.
+# the flags from an option, the popup's as a format of the client, as cockpit-panel reads the panel's.
 corners=$(tmux show-option -gqv @cockpit_popup_corners)
 frame() {                     # <popup or menu>
     local look=""
@@ -827,22 +827,26 @@ frame() {                     # <popup or menu>
     [ "$bar" = off ] || ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
     printf '%s' "${look# }"
 }
-popup_frame=$(frame popup)
-if [ "$bar" = off ] && is_stock popup-style bg=themedarkgrey,fg=themewhite; then
-    ground='bg=#{?#{E:@cockpit_look_light},#{E:@cockpit_window_bg_light},#{E:@cockpit_window_bg}}'
-    colours="-s $ground#,fg=#{E:@cockpit_look_fg}"
-    ! is_stock popup-border-style bg=themedarkgrey,fg=themelightgrey ||
-        colours="$colours -S $ground#,fg=#{?#{E:@cockpit_look_light},#{@thm_accent_light},#{@thm_accent}}"
-    popup_frame="$popup_frame #{?#{E:@cockpit_look_plain},,$colours}"
+popup_frame=$(frame popup) panel_look='-s bg=themedarkgrey,fg=themewhite'
+if [ "$bar" = off ]; then
+    ground='bg=#{E:@cockpit_look_ground},fg=' line='#{E:@cockpit_look_line}'
+    panel_look="-s $ground#{E:@cockpit_look_fg}"
+    if is_stock popup-style bg=themedarkgrey,fg=themewhite; then
+        popup_frame="$popup_frame $panel_look"
+        ! is_stock popup-border-style bg=themedarkgrey,fg=themelightgrey || popup_frame="$popup_frame -S $ground$line"
+    fi
+    ! is_stock pane-border-style fg=themelightgrey || panel_look="$panel_look -R $ground#{E:@cockpit_look_dim}"
+    # shellcheck disable=SC2016  # tmux's own format
+    ! is_stock pane-active-border-style 'fg=#{?pane_modal_flag,themeblue,#{?pane_marked,thememagenta,#{?synchronize-panes,themered,#{?pane_in_mode,themeyellow,themegreen}}}}' ||
+        panel_look="$panel_look -S $ground$line"
 fi
-tmux set-option -g @cockpit_popup_frame "$popup_frame"
+tmux set-option -g @cockpit_popup_frame "$popup_frame" \; set-option -g @cockpit_panel_look "$panel_look"
 # In the border the name is bold in the text's colour, and the fact dim. On a border colour that is not cockpit's
 # both have that one.
 title_style() {               # <the frame's flags>
     case $1 in
         *"-S bg=theme"*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;;
-        *-S*) name='#[fg=#{E:@cockpit_look_fg}]#[bold]'
-              fact='#[fg=#{?#{E:@cockpit_look_plain},themelightgrey,#{?#{E:@cockpit_look_light},#{@thm_dim_light},#{@thm_dim}}}]' ;;
+        *-S*) name='#[fg=#{E:@cockpit_look_fg}]#[bold]' fact='#[fg=#{E:@cockpit_look_dim}]' ;;
         *) name='#[bold]' fact='' ;;
     esac
 }

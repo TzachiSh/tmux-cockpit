@@ -312,6 +312,16 @@ esc_close() {                 # [text]
     printf '\033[?1006l\033[?1000l'
 }
 
+# The flags that the load wrote into OPTION, a format, for CLIENT, in REPLY. They come from its own row, as a format
+# read for a client can answer for another one. Empty for a client that is gone.
+client_look() {               # <client> <option>
+  local who look
+  REPLY=''
+  while IFS=$'\t' read -r who look; do
+    [ "$who" != "$1" ] || REPLY=$look
+  done <<< "$(tmux list-clients -F "#{client_name}"$'\t'"#{E:$2}")"
+}
+
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
 # gives no status that tells a refusal: it waits until the popup closes (tmux 3.8
 # cmd-display-menu.c: cmd_display_popup_exec returns CMD_RETURN_WAIT), and then popup.c's
@@ -344,14 +354,12 @@ esc_close() {                 # [text]
 # escaped here unless fesc did it.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
-  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said who look
+  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
   local -a frame=()
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
     -T " #{E:@cockpit_popup_name}$name#[nobold]${fact:+  #{E:@cockpit_popup_fact\}$fact} ")
-  # from the client's own row: a format read for a client can answer for another one
-  while IFS=$'\t' read -r who look; do
-    [ "$who" != "$1" ] || read -ra frame <<< "$look"
-  done <<< "$(tmux list-clients -F "#{client_name}"$'\t'"#{E:@cockpit_popup_frame}")"
+  client_look "$1" @cockpit_popup_frame
+  read -ra frame <<< "$REPLY"
   args+=(${frame[@]+"${frame[@]}"})
   shift 6
   while [ $# -gt 0 ] && [ "$1" != -- ]; do
