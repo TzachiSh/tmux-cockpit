@@ -15,7 +15,7 @@ use ansi_to_tui::IntoText;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -31,12 +31,12 @@ const MIN_TILE_W: u16 = 48;
 const RAIL_W: usize = 5;
 
 pub struct View<'a> {
+    /// in the order they show ([`arrange`])
     pub panes: &'a [Pane],
-    /// previews, indexed like `panes`, not like the sorted order. `None` is a
+    /// previews, indexed like `panes`. `None` is a
     /// failed capture-pane, which is "the pane is gone", not an empty pane.
     pub pvs: &'a [Option<String>],
     pub th: &'a Theme,
-    /// position in `order()`, not an index into `panes`
     pub sel: usize,
     /// first visible grid row
     pub top: usize,
@@ -132,13 +132,48 @@ fn pane_num(id: &str) -> u64 {
     id.trim_start_matches('%').parse().unwrap_or(u64::MAX)
 }
 
-/// `(state rank, pane id)`. Never a clock: rank changes are rare and
-/// event-driven, ages tick every second and would reorder tiles as you read.
-/// #301: an ended agent sorts after every live one, whatever state it was left in.
-pub fn order(ps: &[Pane]) -> Vec<usize> {
-    let mut o: Vec<usize> = (0..ps.len()).collect();
-    o.sort_by_key(|&i| (ps[i].ended, ps[i].state, pane_num(&ps[i].id)));
-    o
+/// #3281: the agents sorted: who needs you on top, whatever the session, then each session by name.
+/// Inside a group, `(state rank, pane id)`. Only the board's opening, `^L` and going to an agent that
+/// newly waits sort; [`arrange`] is for every other read.
+pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
+    for p in &mut ps {
+        p.raised = urgent(p);
+    }
+    ps.sort_by_cached_key(|p| {
+        let of = if p.raised { "" } else { session(p) };
+        (!p.raised, of.to_string(), p.ended, p.state, pane_num(&p.id))
+    });
+    ps
+}
+
+/// #3281: the panes of a read, each in the place and the group it has in `was`, the panes on screen, so
+/// no row moves under a finger. One that is new, or went to another session, stands last in its session.
+pub fn arrange(was: &[Pane], mut ps: Vec<Pane>) -> Vec<Pane> {
+    if was.is_empty() {
+        return sorted(ps);
+    }
+    let mut out: Vec<Pane> = Vec::with_capacity(ps.len());
+    for o in was {
+        if let Some(i) = ps.iter().position(|p| p.id == o.id && (o.raised || session(p) == session(o))) {
+            out.push(Pane {
+                raised: o.raised,
+                ..ps.remove(i)
+            });
+        }
+    }
+    ps.sort_by_key(|p| pane_num(&p.id));
+    for p in ps {
+        let last = out.iter().rposition(|o| !o.raised && session(o) == session(&p));
+        out.insert(last.map_or(out.len(), |k| k + 1), p);
+    }
+    out
+}
+
+/// #3281: the agents that wait for you since the rows were sorted, which the first line names and `u`
+/// goes to; under a filter, those it keeps.
+fn newly<'p>(ps: &'p [Pane], nav: Option<&Nav>) -> Vec<&'p Pane> {
+    let kept = |p: &Pane| nav.is_none_or(|n| find_match(p, &n.filter));
+    ps.iter().filter(|p| needs(p) && !p.raised && kept(p)).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -236,7 +271,7 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     };
     let mut drawn = shell.draw(f, area, v.th);
     let at = chrome::areas(area, true);
-    header(f, at.first, v);
+    header(f, at.first, v, &mut drawn);
     if let Some(n) = note {
         let line = note_line(v.th, n, usize::from(at.keys.width));
         if n.failed {
@@ -264,16 +299,16 @@ fn rows_of(area: Rect) -> Rect {
 }
 
 fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
-    let ord = order(v.panes);
-    let g = grid(area, ord.len());
+    let n = v.panes.len();
+    let g = grid(area, n);
     // View.top is caller-supplied and the terminal can shrink under it
     let v = &View {
         top: v.top.min(g.rows.saturating_sub(1)),
         ..*v
     };
-    let sel = v.sel.min(ord.len() - 1);
-    let p = &v.panes[ord[sel]];
-    let count = format!("{} of {}", sel + 1, ord.len());
+    let sel = v.sel.min(n - 1);
+    let p = &v.panes[sel];
+    let count = format!("{} of {n}", sel + 1);
     let mut drawn = frame(f, area, v, keys_on(v, Focus::Agent(needs(p)), Some(p)), count);
     // the tiles have frames of their own, so they take the margin too
     let all = Rect {
@@ -281,9 +316,13 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         width: area.width,
         ..chrome::areas(area, true).body
     };
-    tiles(f, all, v, &ord, &g, &mut drawn);
+    tiles(f, all, v, &g, &mut drawn);
     drawn
 }
+
+/// The first line's words for an agent that newly waits (#3281).
+const NEW: &str = "New: ";
+const GOES: &str = "u goes there";
 
 /// The first row: "Board" where no border says it, then the counts.
 /// Parts that do not fit drop whole, never cut mid-word: the agent count
@@ -291,50 +330,75 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
 /// agent view cannot poll (#1738), its message cut to fit beside the
 /// stale age. The stale age goes last, as it is the one that says the rest
 /// may be wrong, and only it says that a read failed.
-fn header(f: &mut Frame, area: Rect, v: &View) {
+fn header(f: &mut Frame, area: Rect, v: &View, drawn: &mut Drawn) {
     let th = v.th;
     let n = v.panes.len();
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
     let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
     let plural = |k: usize| if k == 1 { "" } else { "s" };
     let name = if chrome::named() { "" } else { "Board  " };
-    let sep = ", ";
     let w = usize::from(area.width).saturating_sub(name.width());
-    // (drop rank, text, colour): the lowest rank goes first
+    // (drop rank, what stands before it, text, colour): the lowest rank goes first
+    let sep = ", ";
     let mut parts = vec![];
     if n > 0 {
-        parts.push((1, format!("{n} agent{}", plural(n)), th.meta));
+        parts.push((1, sep, format!("{n} agent{}", plural(n)), th.meta));
     }
     if needs > 0 {
-        parts.push((4, format!("{needs} needs you"), th.needs));
+        parts.push((4, sep, format!("{needs} needs you"), th.needs));
     }
     if errors > 0 {
-        parts.push((3, format!("{errors} error{}", plural(errors)), th.error));
+        parts.push((3, sep, format!("{errors} error{}", plural(errors)), th.error));
+    }
+    // the find field takes the letter as text, and a question knows no `u`
+    let goes = v.confirm.is_none() && !v.lost && !v.list.is_some_and(|n| n.field);
+    // #3281: its row stays where it is, so the first line says who it is. A tap on it is `u`
+    if let [p, more @ ..] = newly(v.panes, v.list).as_slice() {
+        let more = if more.is_empty() {
+            String::new()
+        } else {
+            format!(" +{}", more.len())
+        };
+        parts.push((5, "  ", format!("{NEW}{}{more}", th.g.trunc(&p.called(), 16)), th.needs));
+        if goes {
+            parts.push((0, "  ", GOES.into(), th.meta));
+        }
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
-        parts.push((2, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
+        parts.push((2, sep, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
     }
     let stale = v.stale.filter(|_| !v.never).map(|s| format!("stale {}", fmt_dur(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((6, s, th.error));
+        parts.push((7, sep, s, th.error));
     }
     if !v.poll_err.is_empty() {
         let head = format!("{} agent view cannot poll: ", th.g.error);
         let room = w.saturating_sub(head.width() + stale_w);
-        parts.push((5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
+        parts.push((6, sep, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
     }
-    while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
+    let wide = |ps: &[(u8, &str, String, Color)]| ps.iter().map(|p| p.1.width() + p.2.width()).sum::<usize>();
+    while wide(&parts) > w + parts.first().map_or(0, |p| p.1.width()) {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
             break;
         };
         parts.remove(k);
     }
     let mut spans = vec![Span::styled(name, Style::new().fg(th.value).add_modifier(Modifier::BOLD))];
-    for (i, (_, t, c)) in parts.into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled(sep, Style::new().fg(th.meta)));
+    let mut x = area.x + name.width() as u16;
+    for (i, (_, sep, t, c)) in parts.into_iter().enumerate() {
+        let sep = if i > 0 { sep } else { "" };
+        x += sep.width() as u16;
+        let on = Rect {
+            x,
+            width: t.width() as u16,
+            ..area
+        };
+        x = on.right();
+        if goes && (t.starts_with(NEW) || t == GOES) {
+            drawn.add(on.intersection(area), Hit::Key(KeyCode::Char('u').into()));
         }
+        spans.push(Span::styled(sep, Style::new().fg(th.meta)));
         spans.push(Span::styled(t, Style::new().fg(c)));
     }
     f.render_widget(Line::from(spans), area);
@@ -474,31 +538,21 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     out
 }
 
-fn tiles(f: &mut Frame, area: Rect, v: &View, ord: &[usize], g: &Grid, drawn: &mut Drawn) {
+fn tiles(f: &mut Frame, area: Rect, v: &View, g: &Grid, drawn: &mut Drawn) {
     let rows = Layout::vertical(vec![Constraint::Ratio(1, g.rows_shown as u32); g.rows_shown]).split(area);
     for (r, row) in rows.iter().enumerate() {
         let cells = Layout::horizontal(vec![Constraint::Ratio(1, g.cols as u32); g.cols]).split(*row);
         for (c, cell) in cells.iter().enumerate() {
             // the printed number is absolute, the one Act::Tile resolves
             let k = (v.top + r) * g.cols + c;
-            let Some(&i) = ord.get(k) else { continue };
+            let Some(p) = v.panes.get(k) else { continue };
             if !v.lost {
                 drawn.add(*cell, Hit::Row(k));
             }
             // a short pvs is "not fetched yet" and draws nothing; a stored
             // None is a failed capture and says so
-            let pv = v.pvs.get(i).map(|o| o.as_deref());
-            tile(
-                f,
-                *cell,
-                &v.panes[i],
-                k + 1,
-                pv,
-                k == v.sel,
-                v.panes[i].id == v.active,
-                g.full,
-                v.th,
-            );
+            let pv = v.pvs.get(k).map(|o| o.as_deref());
+            tile(f, *cell, p, k + 1, pv, k == v.sel, p.id == v.active, g.full, v.th);
         }
     }
 }
@@ -1339,7 +1393,7 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
 
 /// Move the selection and pull the viewport after it. Index arithmetic, never
 /// a neighbour graph: the grid is uniform except for a short last row.
-pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane], ord: &[usize]) -> (usize, usize) {
+pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane]) -> (usize, usize) {
     let Some(last) = n.checked_sub(1) else { return (sel, top) };
     let sel = match a {
         // a column move, not a reading-order move: that is what tab is for
@@ -1354,7 +1408,7 @@ pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane], or
         Act::First => 0,
         Act::Last => last,
         Act::Tile(t) => (t.max(1) as usize - 1).min(last),
-        Act::NextNeeds => (1..=n).map(|d| (sel + d) % n).find(|&k| needs(&ps[ord[k]])).unwrap_or(sel),
+        Act::NextNeeds => (1..=n).map(|d| (sel + d) % n).find(|&k| needs(&ps[k])).unwrap_or(sel),
         Act::PageUp => sel.saturating_sub(g.cols * g.rows_shown),
         Act::PageDown => (sel + g.cols * g.rows_shown).min(last),
         _ => sel,
@@ -1429,29 +1483,24 @@ fn urgent(p: &Pane) -> bool {
     matches!(p.state, State::NeedsInput | State::Error) && !p.ended
 }
 
-/// D3: one group per session. Sessions holding a `▲` or `✕` first, then the
-/// rest, each band by name; inside a group, `(state rank, pane id)`. No clock:
-/// a group moves only when it starts or stops needing you.
-pub fn groups(ps: &[Pane]) -> Vec<(&str, Vec<usize>)> {
-    let mut gs: Vec<(&str, Vec<usize>)> = vec![];
-    for i in order(ps) {
-        let s = session(&ps[i]);
-        match gs.iter_mut().find(|(n, _)| *n == s) {
+/// D3, #3281: who needed you when the rows were sorted, then one group per session, all in the order of
+/// `ps`. Each with its header's row.
+fn groups(ps: &[Pane]) -> Vec<(Row, Vec<usize>)> {
+    let mut gs: Vec<(Row, Vec<usize>)> = vec![];
+    for (i, p) in ps.iter().enumerate() {
+        let head = if p.raised { Row::Needs } else { Row::Head(session(p).to_string()) };
+        match gs.iter_mut().find(|(h, _)| *h == head) {
             Some((_, v)) => v.push(i),
-            None => gs.push((s, vec![i])),
+            None => gs.push((head, vec![i])),
         }
     }
-    gs.sort_by_key(|(n, v)| (!v.iter().any(|&i| urgent(&ps[i])), *n));
     gs
-}
-
-/// Every agent in list order, folds ignored: what D5's "first `▲`" reads.
-pub fn list_order(ps: &[Pane]) -> Vec<usize> {
-    groups(ps).into_iter().flat_map(|(_, v)| v).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// #3281: the header over who needs you, always the first row. No key selects it, and it never folds
+    Needs,
     /// a session's header
     Head(String),
     /// an index into the panes
@@ -1689,16 +1738,15 @@ fn lift(rows: &[Row], r: usize) -> usize {
     (0..=r).rev().find(|&k| rows.get(k).is_some_and(|row| !row.tree())).unwrap_or(r)
 }
 
+/// `r`, or the first agent for the row over who needs you, which nothing selects.
+fn on_agent(rows: &[Row], r: usize) -> usize {
+    r + usize::from(rows.get(r) == Some(&Row::Needs))
+}
+
 /// The rows on the list: each header, then its agents. A folded group keeps
 /// every `▲` and `✕` row, so folding never hides an agent waiting on you (D4).
 pub fn rows(ps: &[Pane], folds: &BTreeSet<String>) -> Vec<Row> {
-    let mut out = vec![];
-    for (s, v) in groups(ps) {
-        let shut = folds.contains(s);
-        out.push(Row::Head(s.to_string()));
-        out.extend(v.into_iter().filter(|&i| !shut || urgent(&ps[i])).map(Row::Agent));
-    }
-    out
+    rows_with(ps, folds, "", false)
 }
 
 // ------------------------------------------------ find (D7, D21)
@@ -1770,17 +1818,15 @@ const FILTER_MAX: usize = 200;
 /// hidden. While the field is open (`open`) every group with a match shows
 /// unfolded, its fold kept for later; a kept filter folds as `rows` does.
 pub fn rows_with(ps: &[Pane], folds: &BTreeSet<String>, filter: &str, open: bool) -> Vec<Row> {
-    if filter.trim().is_empty() {
-        return rows(ps, folds);
-    }
+    let open = open && !filter.trim().is_empty();
     let mut out = vec![];
-    for (s, v) in groups(ps) {
+    for (head, v) in groups(ps) {
         let hit: Vec<usize> = v.into_iter().filter(|&i| find_match(&ps[i], filter)).collect();
         if hit.is_empty() {
             continue;
         }
-        let shut = !open && folds.contains(s);
-        out.push(Row::Head(s.to_string()));
+        let shut = !open && matches!(&head, Row::Head(s) if folds.contains(s));
+        out.push(head);
         out.extend(hit.into_iter().filter(|&i| !shut || urgent(&ps[i])).map(Row::Agent));
     }
     out
@@ -1975,6 +2021,10 @@ pub fn view_top(rows: &[Row], top: usize, r: usize, room: usize) -> usize {
     } else if r >= top + room {
         top = r + 1 - room;
     }
+    // the first header has no key of its own, so it shows with the first agent
+    if top == 1 && r < room && rows[0] == Row::Needs {
+        top = 0;
+    }
     // a guard: the budget adds tree lines only to a list that fits, where top is
     // 0, so no list reaches this today; it holds if that rule ever loosens
     if rows.get(top).is_some_and(Row::tree) {
@@ -2056,7 +2106,7 @@ impl Nav {
         if budget == 0 || trees.is_empty() {
             return base;
         }
-        let shut = |i: usize| self.folds.contains(session(&ps[i])) && !(self.field && self.filtering());
+        let shut = |i: usize| !ps[i].raised && self.folds.contains(session(&ps[i])) && !(self.field && self.filtering());
         let sel = match &self.sel {
             Sel::Pane(id) => Some(id.as_str()),
             Sel::Head(_) => None,
@@ -2163,29 +2213,37 @@ impl Nav {
         };
         hit.or_else(|| {
             let (s, k) = &self.at;
-            let h = head(s)?;
+            // no session has an empty name: that place was among who needs you
+            let h = if s.is_empty() {
+                rows.iter().position(|r| *r == Row::Needs)
+            } else {
+                head(s)
+            }?;
             let end = rows[h + 1..]
                 .iter()
                 .position(|r| matches!(r, Row::Head(_)))
                 .map_or(rows.len(), |e| h + 1 + e);
             Some(if h + k < end { h + k } else { h })
         })
-        .unwrap_or(0)
+        .map(|r| on_agent(rows, r))
+        .unwrap_or_else(|| on_agent(rows, 0))
     }
 
     /// Make row `r` the selection, and remember where it sat: a tree line's
     /// agent, as no tree line is selected (#313).
     fn put(&mut self, rows: &[Row], ps: &[Pane], r: usize) {
-        let r = lift(rows, r);
+        let r = on_agent(rows, lift(rows, r));
         let Some(row) = rows.get(r) else { return };
         self.sel = match row {
+            Row::Needs => return,
             Row::Head(s) => Sel::Head(s.clone()),
             Row::Agent(i) | Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => Sel::Pane(ps[*i].id.clone()),
         };
-        let h = rows[..=r].iter().rposition(|r| matches!(r, Row::Head(_))).unwrap_or(0);
-        if let Row::Head(s) = &rows[h] {
-            self.at = (s.clone(), r - h);
-        }
+        let h = rows[..=r].iter().rposition(|r| matches!(r, Row::Head(_) | Row::Needs)).unwrap_or(0);
+        self.at = match &rows[h] {
+            Row::Head(s) => (s.clone(), r - h),
+            _ => (String::new(), r - h),
+        };
         self.row = r;
     }
 
@@ -2200,6 +2258,13 @@ impl Nav {
     pub fn settle(&mut self, ps: &[Pane], room: usize) {
         self.seen.observe(ps);
         self.settle_in(ps, self.fit(room));
+    }
+
+    /// #3281: select agent `id` once the rows were sorted, with the first rows on screen where it fits.
+    pub fn go(&mut self, id: String, ps: &[Pane], room: usize) {
+        self.sel = Sel::Pane(id);
+        (self.top, self.placed) = (0, false);
+        self.settle(ps, room);
     }
 
     /// `settle` with `room` already net of the field.
@@ -2223,6 +2288,7 @@ impl Nav {
     /// The selection's session and whether it is a header.
     fn group_of(&self, rows: &[Row], ps: &[Pane], r: usize) -> Option<(String, bool)> {
         match rows.get(r)? {
+            Row::Needs => None,
             Row::Head(s) => Some((s.clone(), true)),
             Row::Agent(i) | Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => {
                 Some((session(&ps[*i]).to_string(), false))
@@ -2334,6 +2400,7 @@ impl Nav {
         self.put(&rows, ps, t);
         // a digit or `u` that lands in a folded group unfolds it (D4)
         if matches!(a, Act::Tile(_) | Act::NextNeeds)
+            && !matches!(rows[t], Row::Agent(i) if ps[i].raised)
             && let Some((s, _)) = self.group_of(&rows, ps, t)
             && self.folds.remove(&s)
         {
@@ -2914,7 +2981,7 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
                 age_of(&ps[i], s, now),
             )
         }
-        Row::Head(_) | Row::Agent(_) => return Line::default(),
+        Row::Needs | Row::Head(_) | Row::Agent(_) => return Line::default(),
     };
     spans.extend(text);
     spans.push(Span::styled(
@@ -2942,7 +3009,7 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
         }
     }
     if folded {
-        let hid = members.iter().filter(|&&i| !urgent(&ps[i])).count();
+        let hid = members.iter().filter(|&&i| !ps[i].raised && !urgent(&ps[i])).count();
         let lead = if hid > 0 {
             format!(" {hid} folded {}", g.dot)
         } else {
@@ -2968,9 +3035,19 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
     Line::from(spans)
 }
 
+/// #3281: the header over who needs you, whatever the session: the words and the rule, nothing to fold.
+fn needs_row(w: usize, th: &Theme) -> Line<'static> {
+    const SAY: &str = "Needs you";
+    let rule = w.saturating_sub(2 + SAY.width() + 1 + 2);
+    Line::from(vec![
+        Span::raw("  "),
+        Span::styled(SAY, Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {}", th.g.plain.horizontal_top.repeat(rule)), Style::new().fg(th.faint)),
+    ])
+}
+
 fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let th = v.th;
-    let gs = groups(v.panes);
     let room = nav.fit(list_room(area)).max(1);
     let rows = nav.rows_in(v.panes, room);
     let r = nav.find(&rows, v.panes);
@@ -2978,12 +3055,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let top = view_top(&rows, nav.top, r, room);
     let last = rows.len().min(top + room);
     // which agent has the keys, of those the filter keeps
-    let kept: Vec<usize> = gs
-        .iter()
-        .flat_map(|(_, m)| m)
-        .copied()
-        .filter(|&i| !nav.filtering() || find_match(&v.panes[i], &nav.filter))
-        .collect();
+    let kept: Vec<usize> = (0..v.panes.len()).filter(|&i| find_match(&v.panes[i], &nav.filter)).collect();
     let at = rows.get(r).and_then(|row| match row {
         Row::Agent(i) => kept.iter().position(|k| k == i),
         _ => None,
@@ -3030,11 +3102,13 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|(k, row)| {
                 let sel = top + k == r;
                 match row {
+                    Row::Needs => needs_row(w, th),
                     Row::Head(s) => {
-                        let members = gs.iter().find(|(n, _)| n == s).map(|(_, m)| m.as_slice()).unwrap_or(&[]);
+                        // all of the session's, those that stand on top too
+                        let members: Vec<usize> = (0..v.panes.len()).filter(|&i| session(&v.panes[i]) == s).collect();
                         // folded only where the fold applies: the open field shows every group
                         let shut = nav.folds.contains(s) && !(nav.field && nav.filtering());
-                        head_row(s, members, v.panes, shut, sel, w, th)
+                        head_row(s, &members, v.panes, shut, sel, w, th)
                     }
                     Row::Agent(i) => {
                         // the first nine agent rows on screen carry a digit (D6)
@@ -3537,10 +3611,10 @@ pub fn opts(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-/// D5 on open, as a position in `order()`: the pane asked for, else the first
+/// D5 on open, as an index into `ps`: the pane asked for, else the first
 /// `▲`, else the client's pane, else the first row.
-pub fn open_sel(ps: &[Pane], ord: &[usize], want: Option<&str>, active: &str) -> usize {
-    let at = |f: &dyn Fn(&Pane) -> bool| ord.iter().position(|&i| f(&ps[i]));
+pub fn open_sel(ps: &[Pane], want: Option<&str>, active: &str) -> usize {
+    let at = |f: &dyn Fn(&Pane) -> bool| ps.iter().position(f);
     want.and_then(|w| at(&|p| p.id == w))
         .or_else(|| at(&|p| needs(p)))
         .or_else(|| at(&|p| p.id == active))
@@ -3684,7 +3758,7 @@ pub fn kept_folds(folds: &BTreeSet<String>, sessions: &BTreeSet<String>) -> BTre
 
 /// The tile a pane id sits on, `0` when it is gone.
 fn tile_of(ps: &[Pane], id: &str) -> usize {
-    order(ps).iter().position(|&i| ps[i].id == id).unwrap_or(0)
+    ps.iter().position(|p| p.id == id).unwrap_or(0)
 }
 
 /// The list selection as a pane id: a header gives its first agent, which is
@@ -3693,13 +3767,12 @@ fn sel_id(ps: &[Pane], nav: &Nav) -> String {
     if let Some(p) = nav.pane(ps) {
         return p.id.clone();
     }
-    let lo = list_order(ps);
     let first = match &nav.sel {
-        Sel::Head(s) => lo.iter().find(|&&i| session(&ps[i]) == s),
+        Sel::Head(s) => ps.iter().find(|p| session(p) == s),
         // a filter that matches nothing shows no row: the pane is still the selection
-        Sel::Pane(id) => lo.iter().find(|&&i| ps[i].id == *id),
+        Sel::Pane(id) => ps.iter().find(|p| p.id == *id),
     };
-    ps[*first.unwrap_or(&lo[0])].id.clone()
+    first.unwrap_or(&ps[0]).id.clone()
 }
 
 // #228: the one place `i` opens a view. `None` keeps the board open: the info
@@ -4684,10 +4757,8 @@ fn transient(e: &std::io::Error) -> bool {
 #[derive(Clone, Debug)]
 pub struct Want {
     pub area: Rect,
-    pub sel: usize,
-    pub top: usize,
-    /// the tiles are on screen; else the list, which captures `pick` only
-    pub tiles: bool,
+    /// the tiles on screen, each with the rows it draws ([`tiles_of`]); none for the list, which captures `pick`
+    pub tiles: Vec<(String, usize)>,
     /// the list's selected agent, by pane id; `None` on a header
     pub pick: Option<String>,
 }
@@ -4698,23 +4769,24 @@ pub struct Want {
 /// shows (#284), one capture at most. A server that did not answer
 /// list-panes fails every capture too, and the last ones stay.
 pub fn captures(ps: &[Pane], ok: bool, want: &Want) -> Vec<(String, usize)> {
-    if !want.tiles {
+    if want.tiles.is_empty() {
         let rows = pane_rows(want.area);
         return split_pick(ps, ok, want)
             .filter(|_| rows > 0)
             .map(|id| vec![(id.clone(), rows)])
             .unwrap_or_default();
     }
-    let (_, top, g) = fit(want.area, ps.len(), want.sel, want.top);
-    let tile_h = chrome::areas(want.area, true).rows() / g.rows_shown;
+    let there = |id: &str| ok && ps.iter().any(|p| p.id == id);
+    want.tiles.iter().filter(|(id, _)| there(id)).cloned().collect()
+}
+
+/// The tiles a board of `area` shows, and the rows of screen each draws.
+fn tiles_of(ps: &[Pane], area: Rect, sel: usize, top: usize) -> Vec<(String, usize)> {
+    let (_, top, g) = fit(area, ps.len(), sel, top);
+    let tile_h = chrome::areas(area, true).rows() / g.rows_shown;
     let rows = tile_h.saturating_sub(if g.full { 4 } else { 3 }).max(1);
-    let ord = order(ps);
-    let shown = if ok && want.tiles {
-        top * g.cols..ps.len().min((top + g.rows_shown) * g.cols)
-    } else {
-        0..0
-    };
-    shown.map(|k| (ps[ord[k]].id.clone(), rows)).collect()
+    let shown = ps.iter().skip(top * g.cols).take(g.rows_shown * g.cols);
+    shown.map(|p| (p.id.clone(), rows)).collect()
 }
 
 /// A batch's stdout cut at its marks (#492): the chunk each finished capture
@@ -5145,7 +5217,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
         let caps = captures(&fleet.panes, fail.is_none(), want);
-        let pvs = if want.tiles {
+        let pvs = if !want.tiles.is_empty() {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
             caps.into_iter()
@@ -5342,12 +5414,17 @@ impl SubsRead {
     }
 }
 
+/// Each pane's preview, in the order of `ps`. One never fetched draws as an empty body, not as a failed capture.
+fn pvs_of(ps: &[Pane], seen: &HashMap<String, Option<String>>) -> Vec<Option<String>> {
+    ps.iter().map(|p| seen.get(&p.id).cloned().unwrap_or(Some(String::new()))).collect()
+}
+
 /// The pane under the cursor: the list's selection, else the tiles' `sel`.
 fn under(list: bool, nav: &Nav, ps: &[Pane], sel: usize) -> Option<String> {
     if list {
         nav.pane(ps).map(|p| p.id.clone())
     } else {
-        order(ps).get(sel).map(|&i| ps[i].id.clone())
+        ps.get(sel).map(|p| p.id.clone())
     }
 }
 
@@ -5507,28 +5584,26 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (snap_tx, snap_rx) = mpsc::channel::<Snapshot>();
     let first = Want {
         area: area(term.size().unwrap_or_default()),
-        sel,
-        top,
-        tiles: !list,
+        tiles: vec![],
         pick: None,
     };
     // the size the captures were last cut to, which a resize event may not move
     let mut sized = first.area;
     std::thread::spawn(move || worker(want_rx, snap_tx, first));
     // a failed send means the worker is gone, which the snapshot arm notices
-    let want_of = |a: Rect, sel: usize, top: usize, list: bool, pick: &Option<String>| Want {
-        area: a,
-        sel,
-        top,
-        tiles: !list,
-        pick: pick.clone(),
-    };
-    let ask = |kind: Kind, a: Rect, sel: usize, top: usize, list: bool, pick: &Option<String>| {
-        let want = want_of(a, sel, top, list, pick);
-        let _ = want_tx.send(Ask { kind, want });
+    let ask = |kind: Kind, area: Rect, pick: &Option<String>, tiles: &[(String, usize)]| {
+        let (pick, tiles) = (pick.clone(), tiles.to_vec());
+        let _ = want_tx.send(Ask {
+            kind,
+            want: Want { area, tiles, pick },
+        });
     };
     // #284: the agent whose screen the list's right pane shows, as last asked for
     let mut pick: Option<String> = None;
+    // the tiles on screen, as last asked for
+    let mut tiles: Vec<(String, usize)> = vec![];
+    // #3281: `^L` sorts the rows once its read is there
+    let mut sort = false;
     // #1921: where the hook's folders are, and whether one the store refuses went on the footer
     let hook_root = crate::store::state_root(
         std::env::var("XDG_STATE_HOME").ok().as_deref(),
@@ -5583,17 +5658,22 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sessions = s.sessions;
                 }
                 poll_err = s.poll_err;
-                // the tiles stand by state, so the selected one can move
-                let on = order(&panes).get(sel).map(|&i| panes[i].id.clone());
+                // an agent that ends moves the tiles after it, so the selected one can move
+                let on = panes.get(sel).map(|p| p.id.clone());
+                let was = std::mem::take(&mut panes);
                 // D18: a confirm holds the rows still, and closes if its target went
-                match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
-                    None => panes = s.panes,
-                    Some(_) if !ok => {}
-                    Some(Ok(ps)) => panes = ps,
+                match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
+                    None if sort && ok && fetched.is_some() => {
+                        (sort, dirty) = (false, true);
+                        panes = sorted(s.panes);
+                    }
+                    None => panes = arrange(&was, s.panes),
+                    Some(_) if !ok => panes = was,
+                    Some(Ok(ps)) => panes = arrange(&was, ps),
                     Some(Err(msg)) => {
                         confirm = None;
                         note = Some(Note::failed(msg, Instant::now()));
-                        panes = s.panes;
+                        panes = arrange(&was, s.panes);
                         dirty = true;
                     }
                 }
@@ -5608,21 +5688,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
-                // never fetched draws as an empty body, not as a failed capture
-                pvs = panes
-                    .iter()
-                    .map(|p| seen.get(&p.id).cloned().unwrap_or(Some(String::new())))
-                    .collect();
+                pvs = pvs_of(&panes, &seen);
                 let here = area(term.size().unwrap_or_default());
                 if ok
                     && !panes.is_empty()
                     && let Some(w) = want.take()
                 {
-                    // D5 reads "the first ▲" in the order on screen: the list's
-                    let lo = list_order(&panes);
-                    let id = panes[lo[open_sel(&panes, &lo, w.as_deref(), &active)]].id.clone();
-                    sel = tile_of(&panes, &id);
-                    nav.sel = Sel::Pane(id);
+                    sel = open_sel(&panes, w.as_deref(), &active);
+                    nav.sel = Sel::Pane(panes[sel].id.clone());
                 }
                 if let Some(ps) = &fetched_panes {
                     subs.order(ps, under(list, &nav, &panes, sel).as_deref());
@@ -5634,12 +5707,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
                     sel = tile_of(&panes, &id);
                 }
-                let was = top;
                 (sel, top, _) = fit(here, panes.len(), sel, top);
-                // the restored selection can sit below the first fetch's viewport
-                if top != was && !list {
-                    ask(Kind::Look, here, sel, top, list, &pick);
-                }
                 let mut extra = gate_extra(&panes, &pvs);
                 // #1738: a message that comes or goes with the tiles the same redraws too
                 extra.push_str("\u{2}poll");
@@ -5683,7 +5751,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
             let here = area(term.size().unwrap_or_default());
             if repick(&mut pick, pick_of(list, here, &nav, &panes)) {
                 forget(&mut seen, pick.as_deref());
-                ask(Kind::Look, here, sel, top, list, &pick);
+                ask(Kind::Look, here, &pick, &tiles);
+            }
+            // and so do tiles that came into view
+            let now = if list { vec![] } else { tiles_of(&panes, here, sel, top) };
+            if now != tiles {
+                tiles = now;
+                ask(Kind::Look, here, &pick, &tiles);
             }
         }
         if dirty && !loaded && stale_shown.is_none() {
@@ -5776,7 +5850,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         let t = turn(push.pending(), resize, &mut sized);
         let here = size();
         for k in t.asks {
-            ask(k, here, sel, top, list, &pick);
+            ask(k, here, &pick, &tiles);
         }
         dirty |= t.redraw;
         let room = list_room(here);
@@ -5826,7 +5900,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     nav.wheel(down, &panes, room);
                 } else {
                     (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
-                    ask(Kind::Look, here, sel, top, list, &pick);
                 }
                 continue;
             }
@@ -5884,7 +5957,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Back) => {
                     // the rows the confirm held may be old: a fetch, paced
                     confirm = None;
-                    ask(Kind::Soon, here, sel, top, list, &pick);
+                    ask(Kind::Soon, here, &pick, &tiles);
                 }
                 Some(Answer::Help) if !too_small(here) => help = Some(0),
                 Some(Answer::Close) => break,
@@ -5939,7 +6012,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
-                Some(FindKey::Refresh) => ask(Kind::Now, here, sel, top, list, &pick),
+                Some(FindKey::Refresh) => {
+                    sort = true;
+                    ask(Kind::Now, here, &pick, &tiles);
+                }
                 Some(fk) => nav.find_act(fk, &panes, list_room(here)),
                 None => {}
             }
@@ -5951,21 +6027,34 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match a {
                 Act::Quit => break,
                 Act::Help if !too_small(here) => help = Some(0),
-                Act::Refresh => ask(Kind::Now, here, sel, top, list, &pick),
+                Act::Refresh => ask(Kind::Now, here, &pick, &tiles),
                 _ => {}
             }
             continue;
         }
-        let ord = order(&panes);
         let g = grid(here, panes.len());
         let room = list_room(here);
+        // #3281: the one that newly waits comes to the top with the rest, sorted, and is selected
+        if a == Act::NextNeeds
+            && let Some(id) = newly(&panes, list.then_some(&nav)).first().map(|p| p.id.clone())
+        {
+            panes = sorted(std::mem::take(&mut panes));
+            pvs = pvs_of(&panes, &seen);
+            sel = tile_of(&panes, &id);
+            (sel, top, _) = fit(here, panes.len(), sel, 0);
+            nav.go(id, &panes, room);
+            continue;
+        }
         // the agent the act keys work on; `None` on a list header, which offers none
-        let p = if list { nav.pane(&panes) } else { Some(&panes[ord[sel]]) };
+        let p = if list { nav.pane(&panes) } else { Some(&panes[sel]) };
         let id = p.map(|p| p.id.clone()).unwrap_or_default();
         match (a, p) {
             (Act::Quit, _) => break,
             (Act::Help, _) => help = Some(0),
-            (Act::Refresh, _) => ask(Kind::Now, here, sel, top, list, &pick),
+            (Act::Refresh, _) => {
+                sort = true;
+                ask(Kind::Now, here, &pick, &tiles);
+            }
             (Act::Find, _) => nav.open_find(&panes, room),
             (Act::Layout, _) => {
                 // the selection crosses over by identity; a header gives its first agent
@@ -5977,7 +6066,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     nav.settle(&panes, room);
                 }
                 list = !list;
-                ask(Kind::Look, here, sel, top, list, &pick);
             }
             // ↵ on a header toggles its fold (D4)
             (Act::Jump, None) => nav.act(Act::Toggle, &panes, room),
@@ -5995,9 +6083,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 // what the person sees is what is acted on: the rows a filter keeps, and all of a
                 // folded group, as folds hide no agent from the header's count
-                let ps: Vec<Pane> = list_order(&panes)
-                    .into_iter()
-                    .map(|i| &panes[i])
+                let ps: Vec<Pane> = panes
+                    .iter()
                     .filter(|p| session(p) == s && find_match(p, &nav.filter))
                     .cloned()
                     .collect();
@@ -6106,12 +6193,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             },
             _ if list => nav.act(a, &panes, room),
             _ => {
-                let was = top;
-                (sel, top) = moved(a, sel, panes.len(), &g, top, &panes, &ord);
-                // newly visible tiles need a capture now, not at the next second
-                if top != was {
-                    ask(Kind::Look, here, sel, top, list, &pick);
-                }
+                (sel, top) = moved(a, sel, panes.len(), &g, top, &panes);
             }
         }
     }
@@ -6122,7 +6204,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         let id = if list {
             sel_id(&panes, &nav)
         } else {
-            panes[order(&panes)[sel.min(panes.len() - 1)]].id.clone()
+            panes[sel.min(panes.len() - 1)].id.clone()
         };
         let folds = kept_folds(&nav.folds, &sessions);
         let filter = nav.filtering().then(|| nav.filter.clone());

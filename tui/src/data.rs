@@ -1280,6 +1280,8 @@ pub struct Pane {
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
+    /// #3281: it stands on top of the board, among who needs you. The board's own, false in every read.
+    pub raised: bool,
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
@@ -1651,6 +1653,7 @@ impl Hash for Pane {
             subs,
             subs_unread,
             ended,
+            raised,
             job,
             agent_name,
             doing_to: _,
@@ -1670,7 +1673,7 @@ impl Hash for Pane {
             job, agent_name, model, role,
         ]
         .hash(h);
-        (state, subs_n, ended, ctx, account).hash(h);
+        (state, subs_n, ended, raised, ctx, account).hash(h);
         (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1753,6 +1756,11 @@ impl Pane {
             .into_iter()
             .find(|s| !s.is_empty())
             .map_or(NO_TITLE, |s| s.as_str())
+    }
+
+    /// The shortest name for it in a sentence: the one its agent was given, else [`Pane::label`], cleaned.
+    pub fn called(&self) -> String {
+        crate::pick::clean(if self.role.is_empty() { self.label() } else { &self.role })
     }
 
     /// How a message or a title names the pane (#1407): its `session:window`, its name
@@ -3047,7 +3055,7 @@ fn name_messages(ps: &mut [Pane]) {
         let Some(p) = ps.iter().find(it).filter(|_| !to.is_empty()) else {
             continue;
         };
-        let name = crate::pick::clean(if p.role.is_empty() { p.label() } else { &p.role });
+        let name = p.called();
         if let Some(w) = words::named(&ps[i].doing, &name) {
             ps[i].doing = w;
         }
