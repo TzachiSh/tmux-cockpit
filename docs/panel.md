@@ -1302,8 +1302,8 @@ At 40x12 (a phone in portrait), Steps:
   question, drops the scroll.
 - **Tiles** drop their description under 50 columns of text and cut it with an
   ellipsis above. A long option or step note wraps under itself.
-- **The border** gives way in this order: the path, the branch, then the title's second part, which is cut at
-  its end and goes under 12 columns. The `N-M of T` count stands at the right end of the key line, where
+- **The border** gives way in this order: the path, the branch, then the title's second part, which is cut in
+  the middle and goes under 12 columns. The `N-M of T` count stands at the right end of the key line, where
   the hints leave it room. It is never cut.
 
 ## The panel in tablet mode

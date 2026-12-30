@@ -284,7 +284,8 @@ The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--t
 popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
 `3 of 12`. A path too long for its row is cut in the middle.
 On every screen the names of agents, sessions, accounts, templates, skills and MCP servers are cut at the
-end, and branches, models and paths keep both ends. So does the dim part of a title, as it may be a folder.
+end, and branches, models and paths keep both ends. So do a setting's value and the dim part of a title, as they
+may be a path. The one exception is the branch in a pane's border, which is cut at its end.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
