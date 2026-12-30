@@ -115,14 +115,15 @@ fn warning(th: &Theme, tags: &[&Tags]) -> Option<Span<'static>> {
     (!words.is_empty()).then(|| Span::styled(format!("{} {says}", th.g.warn), Style::new().fg(th.error)))
 }
 
-/// An option's bar line, when the question's quantities compare (`eighths` is its bar from [`tags::bars`]): the
-/// qty's name, the bar in the label's colour, one for every option, and the number and unit as the tag wrote them.
+/// An option's bar line: the qty's name, the bar in the label's colour, one for every option, and the number and unit
+/// as the tag wrote them. `eighths` is its bar from [`tags::bars`], `None` where the question's quantities do not
+/// compare: the line has no bar then.
 /// The bar takes no accent, since the longest bar may be on the riskiest option.
 fn bar(th: &Theme, t: &Tags, eighths: Option<u16>) -> Vec<Span<'static>> {
-    let (Some(q), Some(n)) = (&t.qty, eighths) else { return vec![] };
+    let Some(q) = &t.qty else { return vec![] };
     let dim = Style::new().fg(th.meta);
     let mut out = vec![Span::styled(q.name.clone(), dim)];
-    let (e, n) = (&th.g.eighths, usize::from(n));
+    let (e, n) = (&th.g.eighths, usize::from(eighths.unwrap_or(0)));
     let cells = format!("{}{}", e[8].repeat(n / 8), e[n % 8]);
     // a 0, or under a whole cell in the ascii tier, draws no bar, and the number follows the name
     if !cells.is_empty() {
@@ -332,11 +333,8 @@ impl Popup {
             .enumerate()
             .map(|(i, (o, (text, t)))| {
                 let drawn = bars.as_ref().map(|b| b[i]);
-                // a qty leaves the text only where its bar takes its place
-                let note = match (&t.qty, drawn) {
-                    (Some(q), Some(_)) => without(text, &q.group),
-                    _ => text.clone(),
-                };
+                // a qty has a line of its own
+                let note = t.qty.as_ref().map_or_else(|| text.clone(), |q| without(text, &q.group));
                 chrome::Row {
                     label: clean(&o.label),
                     note: clean_lines(&note),

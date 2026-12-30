@@ -306,7 +306,7 @@ printed exactly as sent (a path need not be UTF-8). Only the display is decoded.
 Input is read up to 8 MiB and cut at a line boundary, and the header then ends with
 `(first N rows)`. Bidi and zero-width controls are stripped with the other
 controls, so a row cannot show one name and print another. If stdout cannot be
-written the exit is 2. At the narrowest popup the key line keeps `Enter choose` and
+written the exit is 2. At the narrowest popup the key line keeps `Enter open` and
 `esc close`.
 
 Mouse capture is on for the picker: a list you click is the
