@@ -432,6 +432,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome
             .query
             .is_empty()
             .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
+        ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)
 }

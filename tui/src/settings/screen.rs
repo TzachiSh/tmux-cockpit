@@ -1195,7 +1195,7 @@ impl Screen {
         let first = if of.is_empty() { 0 } else { 2 };
         Line::from(vec![
             Span::styled(line.repeat(2), faint),
-            Span::styled(format!(" {name} "), Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {name} "), chrome::heading(th)),
             Span::styled(line.repeat(first), faint),
             Span::styled(of.clone(), meta),
             Span::styled(line.repeat(left.saturating_sub(first + of.width())), faint),
