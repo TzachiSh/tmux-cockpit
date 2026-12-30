@@ -4695,7 +4695,7 @@ ams_board_gone() {
 }
 amsa=$(mktmpd)
 ams_board "$amsa" || bad "the board opens on the pane" "Board  1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m   # --select shows an idle agent under the done line (#3281)
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"

@@ -25,7 +25,8 @@ The board renders and decides. It never acts. It writes one line,
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
-After `r` review the board comes back on the same pane. A review leaves no note: the client's
+After `r` the board comes back on the same agent, and so it does after `R`, `m`, `o`, a cancelled `L` and `v`. When that agent
+is done by now, the done agents show on this board, and the choice kept for the next one stays as it is. A review leaves no note: the client's
 status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
 there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
@@ -102,7 +103,7 @@ kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill
 and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
 `in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`.
-With two open calls of the same tool the hooks don't tell which one waits, so it says `a permission`. A `✕` shows
+With two open calls of the same tool the hooks don't tell which one waits, so it shows what the hook gave, such as `Bash: rm`. A `✕` shows
 `Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
 the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
@@ -129,10 +130,11 @@ the agents that wait for you, then the ones that failed. Each part is sorted by 
 window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
-The agents under the done line are hidden at first. `d`, or a click on the line, shows them below it, one
+The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
 row each, and hides them again. They get their digits when they show, after the ones above, so no other row
-changes. What you chose is kept for the next board. A hidden agent that starts to need you or to work comes in above the line. Find
-shows a match under the line whether they are hidden or not. A hidden agent's open subagent tree goes with it, and
+changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to need you or to work comes in above the line. Find
+shows a match under the line whether they are hidden or not. It gets a digit when `↵` keeps the filter, as a digit in
+the field is text, and `esc` on it shows the done agents. A hidden agent's open subagent tree goes with it, and
 is open again when it shows.
 
 The order is set when the board opens (`board::sorted`). While it is open no row changes its place
@@ -140,7 +142,8 @@ The order is set when the board opens (`board::sorted`). While it is open no row
 above the done line, and so does one under that line that starts to need you or to work again. The counts
 in the first row are always true, and the done line counts only what stands under it. The next time the
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
-digits start from 1, and the selection stays on its agent.
+digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
+closed done line.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
@@ -623,8 +626,8 @@ cockpit knows` (an idle claude with no session id, or bound to a job), `with typ
 draft mark of `1`), `that may run a background command`, `would lose part of its session`,
 `with a bill a restart can't make again`, `with flags cockpit can't pass on`, `in a sandbox` (#3037) and `unreadable`. The first unreadable one is
 named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
-has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
-filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. The
+has a line for each pane skipped for a reason. Panes that run no claude are not counted. The agents under a closed
+done line count too, as they are the idle ones (#3281). Under a filter `R` takes only the rows the filter keeps. The
 pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
@@ -792,7 +795,7 @@ whose hook counts none:
 
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
-plain `prefix w` opens on the same pane while it exists. A `--select %N` wins over
+plain `prefix w` opens on the same pane while it exists, or on the first row when that one is under a closed done line. A `--select %N` wins over
 the file. Without either, or when
 the pane is gone, the board opens on the first `▲`, else the client's pane,
 else the first tile. The file is written on every exit, created new beside it

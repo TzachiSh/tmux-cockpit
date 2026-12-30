@@ -170,7 +170,17 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     ];
     // the done ones are one line, with a digit only once they show
     assert_eq!(shown(&ps, false), opened[..11]);
-    board::number_done(&mut ps, &mut last);
+    // coming back to a done one shows them on this board, and the choice for the next one stays
+    let mut nav = board::Nav::new(String::new());
+    board::number_done(&mut ps, Some(&nav), &mut last);
+    assert_eq!(shown(&ps, true)[11], "0 %6");
+    nav.reveal(&ps, "%9".into());
+    nav.settle(&ps, 30);
+    assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
+    // no digit while a sort is due
+    board::number_done(&mut ps, Some(&nav), &mut None);
+    assert_eq!(shown(&ps, true)[11], "0 %6");
+    board::number_done(&mut ps, Some(&nav), &mut last);
     assert_eq!(shown(&ps, true), opened);
     // the next read: one that waited goes on, one that ran is done, a done one waits, and one is new
     let mut read = fleet();
