@@ -359,10 +359,11 @@ impl Pick {
         chrome::room(area)
     }
 
-    /// The frame's title. The fact is for a popup's border alone, as the line under the search says it too.
+    /// The frame's title. In a list with a search the fact is for a popup's border alone, as the line under the
+    /// search says it too.
     pub fn titled(&self) -> Option<(&str, &str)> {
-        let fact = chrome::popup().map_or("", |_| self.fact.as_str());
-        Some((&self.title, fact))
+        let said = !self.filter || chrome::popup().is_some();
+        Some((&self.title, if said { self.fact.as_str() } else { "" }))
     }
 
     /// The row lit of those shown, as "3 of 12".

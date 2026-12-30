@@ -194,23 +194,23 @@ JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pa
 `@panestate_ctx` and prints the toolbar, one line under Claude Code's text box (#3238):
 
 ```
-context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
+context ━━━━━───── 52% used · 5h ━━━━────── 42% · 7d ━╸──────── 18% · Fable 5.2
 ```
 
-Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. By
-the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
+Each bar and its number say what is used, as the board and the accounts picker do. A bar goes in steps of half a
+cell and is full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 6 where that lets more in, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
+cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
-The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
+The used part of a bar is in `@thm_done` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
 `@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
 `@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit that runs ahead of its
 pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, and the day alone for the week, as one point of its
 share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_out` in `tui/src/data.rs`): 15 points or more over the
-share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The board and the
-accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
+share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The accounts picker
+goes by the same rules and says `runs out in 2h`. The board says `ahead`, for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
 After the model comes the thinking level, `effort.level`, when it is not `medium`,
 and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). A pane the account mod
 bills to another account (#1817) shows that name and no limit. The name needs `@cockpit_session` to be the payload's `session_id`, so

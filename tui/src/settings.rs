@@ -93,6 +93,8 @@ const SWITCH: Allowed = Allowed::OneOf(
     |v| crate::hook::plugin::switch("", v).is_ok(),
     NO_HOOK,
 );
+/// The unit of a share that the option holds as what is left, and a person reads and types as what is used.
+const USED: &str = "% used";
 const SHARE: Allowed = Allowed::Rule(
     "a whole number from 0 to 100",
     |v| crate::data::warn_line(v, 0).is_ok(),
@@ -154,8 +156,17 @@ impl Setting {
     fn shown(&self, v: &str) -> String {
         match (self.unit, crate::data::agents::all_digits(v)) {
             ("", _) | (_, false) => or_unset(v),
-            ("%", true) => format!("{v}%"),
+            (USED, true) => format!("{}{USED}", self.typed(v)),
             (unit, true) => format!("{v} {unit}"),
+        }
+    }
+
+    /// `v` as the box of the screen has it, and what is typed there as the option has it: a share that is left is
+    /// typed as the share that is used. One that is no share stays as it is, for the check to refuse.
+    fn typed(&self, v: &str) -> String {
+        match crate::data::warn_line(v, 0) {
+            Ok(share) if self.unit == USED && !v.is_empty() => (100 - share).to_string(),
+            _ => v.to_string(),
         }
     }
 
@@ -203,8 +214,8 @@ pub static ALL: [Setting; 78] = [
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
-    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
-    row("@cockpit_warn_7d", "Warn at, week", "The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
+    row("@cockpit_warn_5h", "Warn at, 5 hours", "The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
+    row("@cockpit_warn_7d", "Warn at, week", "The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
 
     row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),

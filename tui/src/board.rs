@@ -7,9 +7,7 @@ use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::words;
-use crate::data::{
-    Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
-};
+use crate::data::{Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Yes, fmt_dur, hash_rows, list_fleet, log};
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
 use ansi_to_tui::IntoText;
@@ -720,15 +718,19 @@ fn ctx_text(p: &Pane, g: &Glyphs) -> Option<String> {
 /// answer, so an older reading is a quiet agent's, and its account may have moved since.
 pub(crate) const AGED: u64 = 5 * 60;
 
-/// #1600: `5h 58% 2h10m` and `7d 82% 3d`, what is left of each open window and the time to
-/// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
+/// #1600: `5h 42% used 2h10m` and `7d 18% 3d`, what is used of each open window and the time to
+/// its reset, with the word once, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
 /// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
 /// warning line (#1602).
 pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
-    let win =
-        |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
-    let mark = if a.ahead { " ahead" } else { "" };
-    let mut parts: Vec<(String, bool)> = [win("5h", a.five, ""), win("7d", a.week, mark)].into_iter().flatten().collect();
+    let mut used = " used";
+    let mut parts = vec![];
+    for (label, w) in [("5h", a.five), ("7d", a.week)] {
+        let Some(w) = w else { continue };
+        let mark = if label == "7d" && w.out.is_some() { " ahead" } else { "" };
+        let word = std::mem::take(&mut used);
+        parts.push((format!("{label} {}%{word} {}{mark}", w.used, fmt_dur(w.left)), w.warn));
+    }
     if a.age >= AGED {
         parts.push((format!("{} ago", fmt_dur(a.age)), false));
     }

@@ -560,11 +560,11 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, and popup_open).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
     -e "TM_PANE=$pane")
-  local name=Sessions
+  local name=Sessions fact=''
   case $mode in
     --needs) words+=(--needs) ;;
     --layouts) words+=(-r) name='Layout saves' ;;
-    --accounts) words+=(--accounts) name='Start claude as' ;;
+    --accounts) words+=(--accounts) name=Accounts fact='start Claude as' ;;
   esac
   # Under 14 lines a list has no room in a popup and its border: a window of the client's
   # session has no border.
@@ -575,7 +575,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
       die "cockpit: tmux opened no window: $said"
     return
   fi
-  popup_open "$client" "$sid" "$w" "$h" "$name" '' "${tenv[@]}" -- "${words[@]}" ||
+  popup_open "$client" "$sid" "$w" "$h" "$name" "$fact" "${tenv[@]}" -- "${words[@]}" ||
     die "cockpit: $REPLY"
 }
 

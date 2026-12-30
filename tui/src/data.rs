@@ -1483,13 +1483,22 @@ impl Busy {
 }
 
 /// #1600: one window of a status line reading, at the fetch: the share used, in whole
-/// percent rounded up, the seconds left until it resets, and whether the share left is at or
-/// under the window's warning line (#1602).
+/// percent rounded up, the seconds left until it resets, whether the share left is at or
+/// under the window's warning line (#1602), and the seconds until it is used up, for one that runs
+/// ahead of its pace ([`runs_out`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub used: u8,
     pub left: u64,
     pub warn: bool,
+    pub out: Option<u64>,
+}
+
+impl Window {
+    /// Whether it says so with a mark and a colour: it runs low, or ahead of its pace, or is used up.
+    pub fn low(&self) -> bool {
+        self.warn || self.out.is_some() || self.used == 100
+    }
 }
 
 /// The furthest a window's reset can be: a week and an hour. A reset further away, or one
@@ -1516,14 +1525,12 @@ impl Lines {
 }
 
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
-/// the shim read it, counted from the minute it stamped, each window still open, and whether
-/// the weekly one runs ahead of its pace (#1602).
+/// the shim read it, counted from the minute it stamped, and each window still open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowance {
     pub age: u64,
     pub five: Option<Window>,
     pub week: Option<Window>,
-    pub ahead: bool,
 }
 
 impl Allowance {
@@ -1535,20 +1542,16 @@ impl Allowance {
     pub fn parse(s: &str, now: u64, lines: Lines) -> Option<Self> {
         let (at, [w5, w7]) = reading_fields(s)?;
         // None: no such window, or none open now
-        let window = |w: Option<(u8, u64)>, line: Option<u8>| {
+        let age = now.saturating_sub(at);
+        let window = |w: Option<(u8, u64)>, line: Option<u8>, kind: (u64, u64)| {
             let (used, reset) = w?;
             let left = reset.saturating_sub(now);
             let warn = line.is_some_and(|l| 100 - used <= l);
-            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn })
+            let out = runs_out(used, left, age, kind).map(|s| s.saturating_sub(age));
+            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn, out })
         };
-        let age = now.saturating_sub(at);
-        let (five, week) = (window(w5, lines.five), window(w7, lines.week));
-        let a = Allowance {
-            age,
-            five,
-            week,
-            ahead: week.is_some_and(|w| runs_out(w, age, WEEK).is_some()),
-        };
+        let (five, week) = (window(w5, lines.five, FIVE), window(w7, lines.week, WEEK));
+        let a = Allowance { age, five, week };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
 }
@@ -1578,11 +1581,13 @@ pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a window runs ahead when its used
 /// share is 15 points or more over the share of its time gone, and never in its first part, the
 /// `quiet` seconds of `span`. The time gone is the reading's, `age` seconds before the fetch, as
-/// pace.py measures at its snapshot. Gives the seconds from the reading until it is used up at that pace.
-pub(crate) fn runs_out(w: Window, age: u64, (span, quiet): (u64, u64)) -> Option<u64> {
-    let gone = span.saturating_sub(w.left.saturating_add(age));
-    let used = u64::from(w.used);
-    (gone >= quiet && used * span >= 15 * span + 100 * gone).then(|| gone * 100u64.saturating_sub(used) / used)
+/// pace.py measures at its snapshot. Gives the seconds from the reading until it is used up at that pace,
+/// and None for one that is used up.
+fn runs_out(used: u8, left: u64, age: u64, (span, quiet): (u64, u64)) -> Option<u64> {
+    let gone = span.saturating_sub(left.saturating_add(age));
+    let used = u64::from(used);
+    let ahead = used < 100 && gone >= quiet && used * span >= 15 * span + 100 * gone;
+    ahead.then(|| gone * (100 - used) / used)
 }
 
 /// #1602: a warning line's option as the board reads it: unset is `default`, anything else a

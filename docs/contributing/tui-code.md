@@ -250,8 +250,8 @@ seconds left to its reset. The fetch reads the clock, so the drawing does not. `
 is the one spelling of a missing window: a value not of the shim's shape, a bad window
 included, is `None`. A window whose reset is past, or more than 7 days and 1 hour away,
 is left out, and a value with no window left is `None`. The tile's bottom border draws
-it before the model and the context, ` 5h 58% 2h10m · 7d 82% 3d · opus · 84k `: what
-is left of each window and the time to its reset. A reading 5 minutes old or more adds
+it before the model and the context, ` 5h 42% used 2h10m · 7d 18% 3d · opus · 84k `: what
+is used of each window and the time to its reset. A reading 5 minutes old or more adds
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The border holds the account and the allowance, then the model and the context,
 when all of it fits. Else it holds the account and the allowance alone, and when that does not
@@ -272,8 +272,8 @@ used share is 15 points or more over the share of the week gone since its reset,
 the reading, and never in the first 24 hours after it: claude-swap's rule
 (`src/claude_swap/pace.py`). The border draws a window
 at its line in the warning colour and writes `ahead` after an ahead weekly window,
-` 7d 34% 3d ahead `. The board draws no time for it.
-The toolbar under Claude Code's text box says when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
+` 7d 66% 3d ahead `. The board draws no time for it.
+The toolbar under Claude Code's text box and the accounts picker say when a window runs out at that speed, from the same `runs_out` (#3238). Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
 **`account`:** the name of the account, a config folder, whose dir the pane's
