@@ -1830,7 +1830,7 @@ impl Screen {
             return tap && self.tablet;
         }
         if self.pick.help.is_some() {
-            if tap {
+            if tap && self.wait.press(now, true) {
                 self.pick.help = None;
             }
             return false;
