@@ -798,13 +798,23 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
     tmux_ran_in(c, args, Stdio::null())
 }
 
+/// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
+/// or a folder that ends in one would be cut there. Every tmux call goes through here (#3238). A `;` alone does
+/// end a command, so a value that can be just `;` goes through [`crate::branch::semi_esc`], whose `\;` stays.
+fn whole(a: &str) -> String {
+    match a.strip_suffix(';') {
+        Some(s) if !s.is_empty() && !s.ends_with('\\') => format!("{s}\\;"),
+        _ => a.into(),
+    }
+}
+
 /// [`tmux_ran`] with a stdin of its own.
 fn tmux_ran_in<S: AsRef<str>>(c: &[String], args: &[S], input: Stdio) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, Unended, bounded_in, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
-    cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
+    cmd.args(&c[1..]).args(args.iter().map(|a| whole(a.as_ref())));
     let g = bounded_in(cmd, input, ErrOut::Piped).map_err(|_| no_tmux())?;
     match ended(g, Instant::now() + TMUX_WAIT) {
         Ok(ran) => Ok(ran),
@@ -839,7 +849,7 @@ pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
     };
     let ran = Command::new(bin)
         .args(&argv[1..])
-        .args(args)
+        .args(args.iter().map(|a| whole(a)))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
@@ -4426,7 +4436,7 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
     }
     let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None)
         .ok_or_else(|| WriteError::Refused(format!("tmux gave no whole row for {pane}")))?;
-    let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
+    let (dir, name) = (dir.to_string(), crate::branch::semi_esc(folder_of(&w.dir)));
     tmux_write_said(&twice_q(
         pane,
         &[("@cockpit_dir", Some(dir.as_str())), ("@cockpit_folder", Some(name.as_str()))],

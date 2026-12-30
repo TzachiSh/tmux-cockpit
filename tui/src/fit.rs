@@ -2,7 +2,7 @@
 //! the columns and the rows of SCREEN's popup, its border counted, on a client with W by H free, the
 //! status bar left out. WIDTH and HEIGHT are `@cockpit_popup_width` and `_height` as they are, empty when
 //! unset, and ROWS the sessions that the sessions screen lists, or the rows a kill's question takes. A popup keeps its size from the opening, so
-//! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
+//! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh and by killmenu.rs.
 
 use crate::{board, info, out, pick};
 
