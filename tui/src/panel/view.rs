@@ -1722,7 +1722,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     all.into_iter().filter(|(k, _)| !k.is_empty()).collect()
 }
 
-/// The `?` overlay over the whole panel. Returns the key count and rows, for
+/// The `?` overlay over the whole panel. Returns the count of its lines and the rows shown, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
     let (total, rows, _) = crate::chrome::help(f, area, th, &help_rows(app, th, crate::chrome::help_text(area).width.into()), top);

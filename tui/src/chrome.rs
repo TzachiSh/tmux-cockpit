@@ -544,18 +544,48 @@ pub fn scroll(code: KeyCode, top: usize, bottom: usize, room: usize) -> Option<u
     Some(t.min(bottom))
 }
 
+/// The lines of the help `ks` in a window over `area`, each with its key. A row with an empty key is a heading. A text
+/// that is too long goes on under itself, as nothing else shows the rest of it.
+fn help_lines(ks: &[(String, String)], area: Rect) -> Vec<(&str, String)> {
+    let w = usize::from(help_text(area).width);
+    let kw = key_width(ks);
+    let mut out = vec![];
+    for (k, v) in ks {
+        let room = if k.is_empty() { w } else { w.saturating_sub(kw + 2) };
+        for (i, l) in wrap(v, room).into_iter().enumerate() {
+            match k.is_empty() {
+                true => out.push(("", l)),
+                // a blank is no heading's key, so the line keeps the look of its row
+                false => out.push((if i == 0 { k.as_str() } else { " " }, l)),
+            }
+        }
+    }
+    out
+}
+
+fn key_width(ks: &[(String, String)]) -> usize {
+    ks.iter().map(|(k, _)| k.width()).max().unwrap_or(0)
+}
+
+/// [`scroll`] of the help `ks` over `area`.
+pub fn help_scroll(code: KeyCode, top: usize, ks: &[(String, String)], area: Rect) -> Option<usize> {
+    let rows = help_room(area);
+    scroll(code, top, help_lines(ks, area).len().saturating_sub(rows), rows)
+}
+
 /// The `?` help over the whole area, one column: a screen too small for a card
-/// would clip the rows it exists to show. A row with an empty key is a heading.
-/// Returns the row count and the rows shown, to clamp the scroll by, and what takes a tap.
+/// would clip the rows it exists to show.
+/// Returns the count of its lines and the rows shown, to clamp the scroll by, and what takes a tap.
 pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top: usize) -> (usize, usize, Drawn) {
-    let (total, rows) = (ks.len(), help_room(area));
-    let top = top.min(ks.len().saturating_sub(rows));
-    let last = (top + rows).min(ks.len());
+    let all = help_lines(ks, area);
+    let (total, rows) = (all.len(), help_room(area));
+    let top = top.min(total.saturating_sub(rows));
+    let last = (top + rows).min(total);
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let (mut hints, mut count) = (vec![kv("esc", "back")], String::new());
-    if top > 0 || last < ks.len() {
+    if top > 0 || last < total {
         hints.insert(0, kv(th.g.key_updown, "scroll"));
-        count = format!("{}-{last} of {}", top + 1, ks.len());
+        count = format!("{}-{last} of {total}", top + 1);
     }
     let shell = Shell {
         title: Some(("Keys", "")),
@@ -564,18 +594,18 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
     };
     let drawn = shell.draw(f, area, th);
     let inner = help_text(area);
-    let kw = ks.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
-    let room = (inner.width as usize).saturating_sub(kw + 2);
-    let lines: Vec<Line> = ks
-        .iter()
+    let kw = key_width(ks);
+    let lines: Vec<Line> = all
+        .into_iter()
         .skip(top)
+        .take(rows)
         .map(|(k, v)| {
             if k.is_empty() {
-                return Line::styled(th.g.trunc(v, inner.width as usize), heading(th));
+                return Line::styled(v, heading(th));
             }
             Line::from(vec![
                 Span::styled(format!("{k}{}  ", " ".repeat(kw - k.width())), Style::new().fg(th.accent)),
-                Span::styled(th.g.trunc(v, room), Style::new().fg(th.value)),
+                Span::styled(v, Style::new().fg(th.value)),
             ])
         })
         .collect();
