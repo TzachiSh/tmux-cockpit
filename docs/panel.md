@@ -669,6 +669,12 @@ tree-sitter were turned down for the binary's size.
   left open runs to the end of the text. A shorter fence inside is content.
   An answer's fence that `highlight::flow_body` names a flow is drawn as one
   instead (see **The flow renderer**).
+- **An answer's marks.** The Answer view takes two marks away: the backticks around code in a line,
+  which then has a colour, and the `**` around bold words. A mark goes only as a pair in one line that
+  opens at the start of a word. All else stays as Claude wrote it, so `2**8`, `*args` and `src/**/x`
+  keep their stars. So do a table's rows and indented code. With no colour the backticks stay. A drag
+  copies what is on the screen, and Copy gives the text with its marks, as the buttons that put or
+  send it do.
 - **An answer that is one block.** A reply fenced whole is read from inside
   its fence: the first line opens it, the last line is a bare closer of at
   least as many backticks, and a tagged block inside is paired with its own
@@ -682,7 +688,8 @@ tree-sitter were turned down for the binary's size.
   lines all start with `$ `, which is read as shell.
 - **Colours.** The five `@thm_code_*` options, which the viewer reads too: text, keyword,
   string, number and comment ([status-bar.md, "Colours"](status-bar.md#colours)). The fence
-  line is `meta`. What is outside a fence keeps the view's `value`.
+  line is `meta`. What is outside a fence keeps the view's `value`, but for the code inside a line of
+  an answer, which has the `sky` of `@thm_review`.
 - **NO_COLOR and ascii.** Every role is `Reset`, so the block draws exactly as
   plain text, with no modifier standing in. The lexer prints no glyphs, so the
   ascii tier draws the same characters.
@@ -911,7 +918,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   `flow::render` in place of its lines, at the view's width and in the theme's
   glyph tier, so it follows a resize. Its lines come back fitted and are not
   wrapped again, and a fence that does not parse shows `flow::not_drawn`. The
-  rest of the answer draws as before (see **Code in the panel**). A Result's
+  rest of the answer stays as written, less two marks (see **An answer's marks**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
   source, and Copy still copies the answer as written.

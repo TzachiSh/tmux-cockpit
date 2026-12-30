@@ -22,6 +22,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -303,9 +304,9 @@ fn coded(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
 /// An answer's text (#1569): each [`highlight::split`] part that
 /// [`highlight::flow_body`] names a flow is drawn by
 /// [`flow::render`](super::flow::render) at the view's width and in the
-/// theme's tier, its lines already fitted, and the rest goes through
-/// [`coded`]. Only the Answer view calls this: a Result's text is typed into
-/// the pane, so its fence stays as written.
+/// theme's tier, its lines already fitted. Other code goes through [`coded`],
+/// and the rest through [`unmarked`]. Only the Answer view calls this: a
+/// Result's text is typed into the pane, so it stays as written.
 fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out = vec![];
@@ -315,13 +316,112 @@ fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
             out.extend(drawn.into_iter().map(|l| styled(l, st)));
             continue;
         }
-        let shown = match part {
-            highlight::Part::Code(f) => f.open..f.close.map_or(lines.len(), |c| c + 1),
-            highlight::Part::Prose(r) => r,
-        };
-        out.extend(coded(th, &lines[shown].join("\n"), w, st));
+        match part {
+            highlight::Part::Code(f) => {
+                let shown = f.open..f.close.map_or(lines.len(), |c| c + 1);
+                out.extend(coded(th, &lines[shown].join("\n"), w, st));
+            }
+            highlight::Part::Prose(r) => out.extend(lines[r].iter().flat_map(|l| pieces(&unmarked(th, l, st), w, "", st))),
+        }
     }
     out
+}
+
+/// A line of an answer without the backticks around code, which gets a colour, and the `**` around bold words.
+/// Nothing else is read as markdown, as `2**8`, `*args` or `src/**/x` with a mark gone says something else. A table's
+/// row and an indented line of code stay whole.
+fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
+    let text = line.trim_start();
+    let item = text.starts_with(['-', '*', '+']) || text.starts_with(|c: char| c.is_ascii_digit());
+    if text.starts_with('|') || (line.starts_with("    ") || line.starts_with('\t')) && !item {
+        return vec![(st, line)];
+    }
+    let bold = st.add_modifier(Modifier::BOLD);
+    let (mut out, mut from, mut i, mut end) = (vec![], 0, 0, None);
+    while i < line.len() {
+        let now = if end.is_some() { bold } else { st };
+        let n = marks(line, i);
+        if end == Some(i) {
+            out.push((now, &line[from..i]));
+            (end, i) = (None, i + n);
+            from = i;
+        } else if let Some((c, sure)) = code_at(line, i) {
+            // with no colour the backticks say that it is code
+            if sure && th.sky != Color::Reset {
+                out.push((now, &line[from..i]));
+                out.push((now.fg(th.sky), &line[c.clone()]));
+                from = c.end + n;
+            }
+            i = c.end + n;
+        } else if let Some(e) = bold_at(line, i).filter(|_| end.is_none()) {
+            out.push((now, &line[from..i]));
+            (end, i) = (Some(e), i + n);
+            from = i;
+        } else {
+            i += n.max(line[i..].chars().next().map_or(1, char::len_utf8));
+        }
+    }
+    out.push((st, &line[from..]));
+    out
+}
+
+/// How many backticks or stars stand at `i`, all the same.
+fn marks(line: &str, i: usize) -> usize {
+    let c = line.as_bytes()[i];
+    let same = line.as_bytes()[i..].iter().take_while(|b| **b == c).count();
+    if c == b'`' || c == b'*' { same } else { 0 }
+}
+
+/// A mark opens at the line's start and after these. So ``x=`date` `` keeps its backticks, and `2**8` its stars.
+fn opens(before: &str) -> bool {
+    before.chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'".contains(c))
+}
+
+/// What is between the backticks at `i` and as many after it. No mark in there is read. True: it is code for sure,
+/// and its backticks can go.
+fn code_at(line: &str, i: usize) -> Option<(Range<usize>, bool)> {
+    let n = marks(line, i);
+    if !line[i..].starts_with('`') {
+        return None;
+    }
+    let mut at = i + n;
+    while let Some(k) = line[at..].find('`') {
+        let to = at + k;
+        let m = marks(line, to);
+        if m == n {
+            let code = &line[i + n..to];
+            // one backtick and a blank, as in "a ` and a `b`", opens nothing
+            let whole = !code.trim().is_empty() && (n > 1 || code.trim() == code);
+            let sure = whole && (opens(&line[..i]) || line[..i].ends_with("**"));
+            return Some((i + n..to, sure));
+        }
+        at = to + m;
+    }
+    None
+}
+
+/// Where the `**` stand that end the bold words begun by those at `i`. The first ones after it outside code count,
+/// and only where both pairs are at the edge of words.
+fn bold_at(line: &str, i: usize) -> Option<usize> {
+    let first = |c: char| c.is_alphanumeric() || "`\"'(#".contains(c);
+    let last = |c: char| c.is_alphanumeric() || "`\"').,:;!?%".contains(c);
+    let after = |c: char| c.is_whitespace() || ")]}\"'.,:;!?".contains(c);
+    let two = |at: usize| line[at..].starts_with("**") && marks(line, at) == 2;
+    if !two(i) || !opens(&line[..i]) || !line[i + 2..].starts_with(first) {
+        return None;
+    }
+    let mut at = i + 2;
+    while at < line.len() {
+        if let Some((c, _)) = code_at(line, at) {
+            at = c.end + marks(line, at);
+        } else if marks(line, at) > 1 && line[at..].starts_with('*') {
+            let ends = two(at) && line[..at].ends_with(last) && line[at + 2..].chars().next().is_none_or(after);
+            return ends.then_some(at);
+        } else {
+            at += line[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
 }
 
 /// A lexed step command, one source line per entry, each under `indent`.
@@ -351,9 +451,15 @@ pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
 /// wrap only drops spaces (at a break, and indentation past half the width),
 /// so each row's chars are found in order in the source, its spaces skipped.
 fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style) -> Vec<Line<'static>> {
-    let spans: Vec<(Role, String)> = spans.iter().map(|(r, t)| (*r, t.replace('\t', "    "))).collect();
+    let spans: Vec<(Style, &str)> = spans.iter().map(|(r, t)| (role_style(th, *r, st), *t)).collect();
+    pieces(&spans, w, indent, st)
+}
+
+/// [`many`] for a line in parts, each with its style: the rows are those of the plain text.
+fn pieces(spans: &[(Style, &str)], w: usize, indent: &str, st: Style) -> Vec<Line<'static>> {
+    let spans: Vec<(Style, String)> = spans.iter().map(|(s, t)| (*s, t.replace('\t', "    "))).collect();
     let src: String = spans.iter().map(|s| s.1.as_str()).collect();
-    let roles: Vec<Role> = spans.iter().flat_map(|(r, t)| std::iter::repeat_n(*r, t.len())).collect();
+    let styles: Vec<Style> = spans.iter().flat_map(|(s, t)| std::iter::repeat_n(*s, t.len())).collect();
     let mut p = 0;
     let rows = wrap(&src, w.saturating_sub(indent.chars().count()));
     rows.into_iter()
@@ -369,7 +475,7 @@ fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style
                 }
                 let style = if src[p..].starts_with(c) {
                     p += c.len_utf8();
-                    role_style(th, roles[p - c.len_utf8()], st)
+                    styles[p - c.len_utf8()]
                 } else {
                     st
                 };

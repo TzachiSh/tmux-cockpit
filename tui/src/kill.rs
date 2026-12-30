@@ -87,6 +87,16 @@ fn count(th: &Theme, agents: usize, states: &[(State, usize, [&str; 2])], how: &
     say
 }
 
+/// What the agent `p` does now, after its mark, or its state.
+pub fn doing(th: &Theme, p: &data::Pane) -> String {
+    let does = Some(pick::clean(&crate::board::does(p))).filter(|d| !d.is_empty());
+    format!(
+        "{} {}",
+        th.glyph(p.state).0,
+        does.unwrap_or_else(|| crate::board::pane_word(p).into())
+    )
+}
+
 const RUNNING: [&str; 2] = ["is running", "are running"];
 
 /// The agents that end with a pane besides the one in front.
@@ -166,9 +176,7 @@ pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
     let running = usize::from(front && lives.is_some_and(|p| p.state == State::Running));
     match lives {
         Some(p) if agents == 1 && front => {
-            let word = crate::board::pane_word(p);
-            let does = Some(pick::clean(&crate::board::does(p))).filter(|d| !d.is_empty());
-            a.does = format!("{} {}", th.glyph(p.state).0, does.unwrap_or_else(|| word.into()));
+            a.does = doing(&th, p);
         }
         _ if agents == 1 && front => a.ends.push(format!("{} runs in it.", b.front.as_deref().unwrap_or("An agent"))),
         _ if agents > 1 => a.ends.push(count(&th, agents, &[(State::Running, running, RUNNING)], &[])),
