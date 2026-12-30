@@ -12,7 +12,7 @@ use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::{Frame, Terminal};
 use std::io;
 use std::sync::{Mutex, PoisonError};
@@ -504,17 +504,19 @@ pub fn said(th: &Theme, text: &str, rest: Color) -> Style {
 
 /// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.
 pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> Option<Drawn> {
-    if !too_small(area, least) {
-        return None;
-    }
+    too_small(area, least).then(|| small_card(f, area, th, "close"))
+}
+
+/// The card of [`small`]. `esc` is what esc does under it.
+pub fn small_card(f: &mut Frame, area: Rect, th: &Theme, esc: &str) -> Drawn {
     f.render_widget(Clear, area);
     let [text, back] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let said = wrap("Make the window larger or rotate", usize::from(area.width).max(1));
     let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))).collect();
     f.render_widget(Paragraph::new(said), text);
     let mut drawn = Drawn::default();
-    drawn.hint(f, back, th, "esc", "close");
-    Some(drawn)
+    drawn.hint(f, back, th, "esc", esc);
+    drawn
 }
 
 pub fn too_small(area: Rect, least: (u16, u16)) -> bool {
@@ -625,30 +627,6 @@ pub fn help_text(area: Rect) -> Rect {
 /// The rows of [`help`]: all but the name's and the key line, however high the window is.
 pub fn help_room(area: Rect) -> usize {
     usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
-}
-
-/// The one card drawn under a screen's floor: what is wrong, then the way out.
-pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back: &str) {
-    let block = Block::new()
-        .borders(Borders::ALL)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.accent))));
-    let inner = block.inner(area);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
-    };
-    f.render_widget(Clear, area);
-    f.render_widget(block, area);
-    let w = inner.width as usize;
-    let mut lines: Vec<Line> = wrap(msg, w)
-        .into_iter()
-        .map(|l| Line::styled(l, Style::new().fg(th.needs)))
-        .collect();
-    lines.extend(wrap(back, w).into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))));
-    f.render_widget(Paragraph::new(lines), inner);
 }
 
 /// The first `rows` lines of `text`, each cut to `w` columns by

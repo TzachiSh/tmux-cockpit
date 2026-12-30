@@ -773,10 +773,9 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             // the window moves no more than the cursor makes it
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
-            let esc = match &app.compose_back {
-                Some(_) => "back",
-                None if !app.tablet && w >= 76 => "close, words are kept",
-                None => "close",
+            let esc = match esc_does(app) {
+                "close" if !app.tablet && w >= 76 => "close, words are kept",
+                does => does,
             };
             b.footer = pills(&[
                 ("Enter", &does),
@@ -824,7 +823,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.lines.extend(many(&line, w, "", Style::new().fg(th.running)));
             b.more = true;
-            b.footer = pills(&[help, ("esc", "cancel")]);
+            b.footer = pills(&[help, ("esc", esc_does(app))]);
             if reuse.is_some() {
                 b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
                 return b;
@@ -1469,7 +1468,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => return s(label, "you picked this kind"),
         View::Result { label, .. } | View::Steps { label, .. } => match &app.entry {
             Some((_, _, Some(from))) if app.run.is_none() => {
-                return s(label, &format!("from {}, {}", th.g.trunc_middle(from, NAME_MAX), whom(app)));
+                return s(label, &format!("from {}, {}", th.g.trunc(from, NAME_MAX), whom(app)));
             }
             _ => label,
         },
@@ -1477,9 +1476,13 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
     (name.into(), None)
 }
 
-/// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, th: &Theme) {
-    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
+/// What esc does on the view, in the key line's word.
+fn esc_does(app: &App) -> &'static str {
+    match app.view {
+        View::Compose if app.compose_back.is_none() => "close",
+        View::Busy => "cancel",
+        _ => "back",
+    }
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
@@ -1935,9 +1938,9 @@ const BOX_ROWS: (usize, usize) = (5, 4);
 /// while open), and the frame's hit map.
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
-    // no hits under the floor: the card hides what esc would do (go back, cancel a call)
+    // no hits under the floor: a tap on the card must not cancel a call that nobody can see
     if too_small(area, app.tablet) {
-        small(f, area, th);
+        crate::chrome::small_card(f, area, th, esc_does(app));
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
         app.last.at.set(Rect::ZERO);
