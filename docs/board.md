@@ -19,7 +19,7 @@ The board is the fleet view: every agent pane, in the list or the tiles, and
 the one place to act on them, one agent at a time.
 
 The board renders and decides. It never acts. It writes one line,
-`<verb> <pane-id>`, and `scripts/cockpit-board` carries it out. A jump is its own
+`<verb> <pane-id>`, and `scripts/cockpit-board` carries it out. Opening a pane is its own
 `switch-client`, `select-window` and `select-pane`. `r` runs `tmux-review`, `f` runs
 `cockpit-panel` and `L` runs `tm -r`. `m` runs `cockpit-tui accounts switch` and `R` runs
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
@@ -698,7 +698,7 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
 **Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
-what `Enter` does there: it goes to the agent. A click on a line of a
+what `Enter` does there: it opens the agent. A click on a line of a
 subagent tree is one on its agent. A click on a hint of the key line presses its key. The wheel scrolls
 the list by three rows and the tiles by one, and the selection stays on screen.
 

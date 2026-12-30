@@ -348,7 +348,7 @@ too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#
 Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
 a remote-only branch becomes a local tracking branch. The list is most recent
 first and marks the branch you are on with `●`. A branch held by a linked
-worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` goes to that worktree
+worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` opens that worktree
 instead. It selects the pane already working there (the tree its board row
 shows is inside it), an agent's pane before a shell, and opens a new window in
 the tree when no pane is there. An agent pane with no session id counts by its
