@@ -182,8 +182,8 @@ word before it and split inside is missed. A program that wraps its own text
 breaks a long key into rows. The panel looks for a key over such breaks in the
 screen, the earlier turns and an agent's own words, and hides it on each row
 (#3301). The first word of the row under a whole key can be hidden with it. A
-key is missed there when its rest starts with a character that few keys have,
-such as `/`. Only a closing tag such as
+key with no name before it is missed there when its rest starts with a character
+that few keys have, such as `/`. Only a closing tag such as
 `</screen>` is escaped in what the panel sends: an opening tag stays as
 written, since it cannot end a section.
 
