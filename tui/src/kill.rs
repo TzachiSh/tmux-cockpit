@@ -149,7 +149,7 @@ pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
             format!("{}:{win}", pick::clean(session))
         },
         yes: format!("{verb}{name}"),
-        seen: format!("{verb}{name} {programs:?} {found:?}"),
+        seen: format!("{verb}{name} {programs:?} {found:?} {untold}"),
         name,
         ..Default::default()
     };

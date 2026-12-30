@@ -232,7 +232,7 @@ the job, as far as the message keeps its 8.
 `cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
 dropped; `""` for a pane with none. The row, the tile and the pane header draw it first,
 `name · project/folder · description`, by `shown_label` in `tui/src/board.rs` (#3064,
-[board.md](../board.md)). The confirm's title, the
+[board.md](../board.md)). The
 info screen and the panel name a pane by its label, `session:window
 · name · title`, place and title cleaned of control and bidi characters. A named
 row's name column keeps the whole name, as far as the message keeps its 8 cells. Find (`/`) reads it. FIELDS is a format, which reads a
