@@ -786,14 +786,14 @@ pub fn open_ask(path: &Path) -> Option<Ask> {
 
 /// `doing\t<label>\t<secs>`, `said\t<text>`, `asked\t<prompt>\t<secs>`, each left
 /// out when unknown. Only the last tool_use counts, open parallel ones before it do not.
-/// Then `ask\t<question>` for [`open_ask`]'s ask (#453).
+/// Then `ask\t<question>\t<choice>\t<choice>` for [`open_ask`]'s ask (#453).
 pub fn doing(path: &Path) -> Option<String> {
     let t = turns(path)?;
     let now = now();
     let said_of = |r: &Value| {
         items(r)
             .filter(|i| kind(i) == "text")
-            .filter_map(|i| i["text"].as_str().map(clean))
+            .filter_map(|i| i["text"].as_str().map(super::words::whole))
             .filter(|s| !s.is_empty())
             .last()
     };
@@ -813,8 +813,8 @@ pub fn doing(path: &Path) -> Option<String> {
     if let Some((p, r)) = asked {
         out += &format!("asked\t{p}\t{}\n", secs(r, now));
     }
-    if let Some(q) = open_ask(path).as_ref().and_then(question) {
-        out += &format!("ask\t{q}\n");
+    if let Some(q) = open_ask(path).as_ref().and_then(super::words::Asked::of) {
+        out += &format!("ask\t{}\t{}\n", q.text, q.choices.join("\t"));
     }
     (!out.is_empty()).then_some(out)
 }

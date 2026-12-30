@@ -280,7 +280,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
              w:0.0  restored: claude 0b5e7c1a ({acct_s}) {words} in {s_s}\n\
              w:1.0  restored: shell in {a_s}\n\
              w:1.1  restored: shell in {a_s}\n\
-             restored 4 of 4 panes, 0 already there or running, 0 failed\n"
+             restored 4 of 4 panes\n"
         )
     );
     let windows = r.tmux(&[
@@ -323,7 +323,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     // the resumed claude marked its pane; everything is there
     let again = restore(&r);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
-    assert_eq!(text(&again.stdout), "restored 0 of 4 panes, 4 already there or running, 0 failed\n");
+    assert_eq!(text(&again.stdout), "restored 0 of 4 panes, 4 already there or running\n");
 
     // a shell closed in a window that stays is named, and the window is not changed (#3337)
     r.tmux(&["kill-pane", "-t", "=w:1.1"]);
@@ -332,7 +332,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         format!(
             "w:1.1  missing: shell in {a_s}\n\
              w:1    is open, so no pane is added: split it in the folder of a missing one\n\
-             restored 0 of 4 panes, 1 missing, 3 already there or running, 0 failed\n"
+             restored 0 of 4 panes, 1 missing, 3 already there or running\n"
         )
     );
     assert_eq!(r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_index}"]), "0");
@@ -346,10 +346,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}) {words})\n");
     assert!(lines.contains(&gone), "{lines}");
     assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
-    assert!(
-        lines.ends_with("restored 3 of 4 panes, 1 failed, 0 already there or running\n"),
-        "{lines}"
-    );
+    assert!(lines.ends_with("restored 3 of 4 panes, 1 failed\n"), "{lines}");
 }
 
 /// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
@@ -396,10 +393,7 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         .unwrap();
     let said = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stderr));
-    assert!(
-        said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
-        "{said}"
-    );
+    assert!(said.ends_with("restored 4 of 4 panes\n"), "{said}");
     fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want);
     assert_eq!(
@@ -762,7 +756,7 @@ fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() 
             Some(0),
             format!(
                 "w:0.0  already there, claude 0b5e7c1a runs in {id}\n\
-                 restored 0 of 3 panes, 3 already there or running, 0 failed\n"
+                 restored 0 of 3 panes, 3 already there or running\n"
             ),
             String::new()
         )

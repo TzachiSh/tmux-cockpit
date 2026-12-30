@@ -202,7 +202,7 @@ pub static ALL: [Setting; 88] = [
     row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
-    row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
+    row("@cockpit_review_window", "Window, second key", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
@@ -213,7 +213,7 @@ pub static ALL: [Setting; 88] = [
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
-    row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
+    row("@cockpit_pool", "Accounts to use", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
     row("@cockpit_warn_5h", "Warn at, 5 hours", "The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
     row("@cockpit_warn_7d", "Warn at, week", "The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
 

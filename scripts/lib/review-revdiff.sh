@@ -310,7 +310,7 @@ review_loop() {
                 msg="You left no comments. What now?"
                 args+=("nothing changes")
             fi
-            args+=(r "Look again" "in revdiff")
+            args+=(r "Look again" "opens the changes again")
             case $nxt in
                 since-review) args+=(b "Other base" "since the last review") ;;
                 branch)       args+=(b "Other base" "the whole branch") ;;

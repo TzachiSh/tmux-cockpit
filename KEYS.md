@@ -127,6 +127,9 @@ The panel takes the mouse itself, so these keys write it the release
 (`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
 With the panel in front, a drag let go on a tab stays in its window. A tab click that
 tmux took for a drag's end (#21) opens the tab at its release, which a real drag has not.
+The press of any other tab click ends what an earlier drag left for that. For it cockpit takes the root
+`MouseDown1Status` while it does what tmux's own does. A binding of your own stays. Then the first click
+on the bar at the column where a drag ended also opens the tab that is there at its release.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.
