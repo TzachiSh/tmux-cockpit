@@ -63,6 +63,7 @@ impl View {
         };
         let opts = pick::Opts {
             title: "Skills and MCP servers".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -139,6 +140,7 @@ fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) -> chrome::Drawn {
         help: Some(help(&th.g)),
         row: Some(&row),
         empty: v.uses.is_empty().then(|| v.empty.clone()),
+        note: !v.note.is_empty(),
         ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)

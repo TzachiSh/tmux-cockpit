@@ -110,6 +110,7 @@ impl Ui {
     pub fn new(dir: &str, bs: Vec<Branch>, g: &Glyphs, tx: Option<Sender<String>>) -> Self {
         let o = Opts {
             title: "Branches".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -516,6 +517,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::D
         } else {
             format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
         }),
+        note: u.note.is_some(),
         ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)

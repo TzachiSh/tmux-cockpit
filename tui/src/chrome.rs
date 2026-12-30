@@ -51,6 +51,11 @@ pub fn pairs(ps: &[(&str, &str)]) -> Vec<(String, String)> {
     ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
+/// Whether all of `hints` fit a key line of `w` columns.
+pub fn hints_fit(hints: &[(&str, &str)], w: usize) -> bool {
+    width(&pairs(hints), GAP) <= w + 2
+}
+
 /// Hints of [`Shell`] stand this far apart, a key and its verb by one space.
 const GAP: usize = 2;
 /// From this height a frame has an empty row under its title and one over its key line, and from
@@ -276,10 +281,24 @@ pub fn named() -> bool {
     std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
+/// Between a view's name and its fact.
+const FACT_GAP: &str = "  ";
+
 /// The client whose popup this program runs in, when cockpit opened it (`popup_open`): its border names the view
 /// ([`name_border`]), and no first row says it again.
 pub fn popup() -> Option<String> {
     std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
+}
+
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
+    let name = g.trunc_middle(&crate::pick::clean(name), w);
+    let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
+    let mut t = format!(" #{{@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
+    if !fact.is_empty() {
+        t += &format!("{FACT_GAP}#{{@cockpit_popup_fact}}{}", fact.replace('#', "##"));
+    }
+    t + " "
 }
 
 /// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
@@ -289,16 +308,10 @@ pub fn popup() -> Option<String> {
 pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
     static SAID: Mutex<String> = Mutex::new(String::new());
     let Some(client) = popup() else { return };
-    let said = if fact.is_empty() {
-        name.into()
-    } else {
-        format!("{name} {} {fact}", g.dot)
-    };
     // the border's line and a space stand at each end
-    let title = g.trunc_middle(&crate::pick::clean(&said), usize::from(area.width).saturating_sub(4));
+    let t = title(g, usize::from(area.width).saturating_sub(4), name, fact);
     let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
-    if *last != title {
-        let t = format!(" {} ", title.replace('#', "##"));
+    if *last != t {
         crate::data::tmux_set(&["display-popup", "-c", &client, "-w", "0", "-T", &t]);
         // in a popup of 3.8 TMUX_PANE is unset, or another pane's from where the server was started
         if let Ok(pane) = std::env::var("TMUX_PANE")
@@ -306,20 +319,24 @@ pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
         {
             crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
         }
-        *last = title;
+        *last = t;
     }
 }
 
-/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// `cockpit-tui border <name> [<fact>]`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
 /// popup it does nothing.
 pub fn border(args: &[String]) -> i32 {
-    let [name] = args else {
-        crate::out::err_line("usage: cockpit-tui border <name>");
-        return 2;
+    let (name, fact) = match args {
+        [name] => (name, ""),
+        [name, fact] => (name, fact.as_str()),
+        _ => {
+            crate::out::err_line("usage: cockpit-tui border <name> [<fact>]");
+            return 2;
+        }
     };
     match crossterm::terminal::size() {
         Ok((w, h)) => {
-            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, fact);
             0
         }
         Err(e) => {
@@ -413,9 +430,9 @@ impl Shell<'_> {
         if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
-            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
+            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + FACT_GAP.len()));
             f.render_widget(
-                Line::from(vec![Span::styled(name, heading(th)), Span::raw(" "), Span::styled(fact, dim)]),
+                Line::from(vec![Span::styled(name, heading(th)), Span::raw(FACT_GAP), Span::styled(fact, dim)]),
                 at.first,
             );
         }
@@ -591,34 +608,40 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
 
 /// The first `rows` lines of `text`, each cut to `w` columns by
 /// [`crate::theme::Glyphs::trunc`] and drawn in `st`, never wrapped: a preview's columns are its
-/// meaning, as in code or a drawn layout. The picker's preview and the ask popup's.
+/// meaning, as in code or a drawn layout. The picker's preview and the question window's.
 pub fn cut(th: &Theme, text: &str, w: usize, rows: usize, st: Style) -> Vec<Line<'static>> {
     text.lines().take(rows).map(|l| Line::styled(th.g.trunc(l, w), st)).collect()
 }
 
 /// The line that ends a body cut short: `… N more lines`, in the `meta` colour, its words
-/// saying the cut under `NO_COLOR` too. The panel's body and the ask popup's preview.
+/// saying the cut under `NO_COLOR` too. The panel's body and the question window's preview.
 pub fn more(th: &Theme, n: usize) -> Line<'static> {
     let s = if n == 1 { "" } else { "s" };
     styled(format!("{} {n} more line{s}", th.g.ellipsis), Style::new().fg(th.meta))
 }
 
-/// One option as [`question`] draws it: the label, the note wrapped in full
-/// under it, and the mark before it (the panel's ★, or a blank). The badge goes
-/// after the label, and each set of meta parts on its own dim lines under the
-/// note, its parts joined by a dot. The bar parts (a name, the bar, a number) go
-/// on lines of their own under those, joined by a space; the bar follows the name
-/// when `bar_full`, the width of the question's largest bar, fits after it, and
-/// starts the next line otherwise, so every option's bar starts at one column.
-/// The panel passes none of the three.
+/// One option as [`question`] draws it: the label, the mark before it, and the note wrapped in full
+/// under it. The badge goes after the label. The fact stands at the right end of a label of one line,
+/// and else has a row under it. The warning is right under these, before the note, so that a long note
+/// never hides it. The bar parts (a name, the bar, a number) go on lines of their own at the end, joined
+/// by a space; the bar follows the name when `bar_full`, the width of the question's largest bar, fits
+/// after it, and starts the next line otherwise, so every option's bar starts at one column.
+/// The panel passes no note, fact, warning or bar.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
     pub badge: Option<String>,
-    pub meta: Vec<Vec<Span<'static>>>,
+    pub fact: Option<&'static str>,
+    pub warning: Option<Span<'static>>,
     pub bar: Vec<Span<'static>>,
     pub bar_full: usize,
+}
+
+/// A [`Row`] as drawn. The first `head` of its lines are its label, badge, fact and warning.
+pub struct Tile {
+    pub lines: Vec<Line<'static>>,
+    pub head: usize,
 }
 
 /// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
@@ -782,35 +805,20 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     f.render_widget(Paragraph::new(lines), at);
 }
 
-/// A question as the panel and the ask popup draw it: "question k of N" when
-/// `place` holds more than one, the text, a blank line, then each option's
-/// tile, `inset` columns narrower than `w` for the caller's box around it.
+/// A question as the panel and the question window draw it: the text at `w`, a blank line, then each
+/// option's tile at `tw`.
 /// An option's note is wrapped whole under its label, at the label's column,
 /// at every width: a cut description cannot tell two options apart (#1506).
 /// Returns the head's lines and each option's, so the caller lays them out.
-pub fn question(
-    th: &Theme,
-    text: &str,
-    place: (usize, usize),
-    rows: &[Row],
-    sel: usize,
-    w: usize,
-    inset: usize,
-) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>) {
-    let (k, n) = place;
-    let mut head = vec![];
-    if n > 1 {
-        head.extend(many(&format!("question {k} of {n}"), w, "", Style::new().fg(th.meta)));
-    }
-    head.extend(many(text, w, "", Style::new().add_modifier(Modifier::BOLD)));
+pub fn question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: usize) -> (Vec<Line<'static>>, Vec<Tile>) {
+    let mut head = many(text, w, "", heading(th));
     head.push(plain(""));
-    let tw = w.saturating_sub(inset);
-    let (sep, dim) = (format!(" {} ", th.g.dot), Style::new().fg(th.meta));
+    let dim = Style::new().fg(th.meta);
     let options = rows
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let mark = format!("{} ", r.mark);
+            let mark = if r.mark.is_empty() { String::new() } else { format!("{} ", r.mark) };
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
             if let Some(badge) = &r.badge {
@@ -822,39 +830,23 @@ pub fn question(
                     out.extend(many(badge, tw, &pad, Style::new().fg(th.accent)));
                 }
             }
+            if let Some(fact) = r.fact {
+                let gap = tw.saturating_sub(out[0].width() + fact.width());
+                if out.len() == 1 && gap >= 2 {
+                    out[0].spans.push(Span::styled(format!("{}{fact}", " ".repeat(gap)), dim));
+                } else {
+                    out.extend(many(fact, tw, &pad, dim));
+                }
+            }
+            if let Some(says) = &r.warning {
+                out.extend(many(&says.content, tw, &pad, says.style));
+            }
+            let head = out.len();
             if !r.note.is_empty() {
                 out.extend(many(&r.note, tw, &pad, dim));
             }
-            // each set starts a line; its parts fill a line each in turn, and a part wider than a
-            // line wraps alone
-            let room = tw.saturating_sub(pad.width());
-            for set in &r.meta {
-                let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
-                for part in set {
-                    let pw = part.width();
-                    if !line.is_empty() && used + sep.width() + pw > room {
-                        out.push(Line::from(std::mem::take(&mut line)));
-                        used = 0;
-                    }
-                    if pw > room {
-                        out.extend(many(&part.content, tw, &pad, part.style));
-                        continue;
-                    }
-                    if line.is_empty() {
-                        line.push(Span::raw(pad.clone()));
-                    } else {
-                        line.push(Span::styled(sep.clone(), dim));
-                        used += sep.width();
-                    }
-                    used += pw;
-                    line.push(part.clone());
-                }
-                if !line.is_empty() {
-                    out.push(Line::from(line));
-                }
-            }
             out.extend(bar_lines(&r.bar, r.bar_full, tw, &pad, dim));
-            out
+            Tile { lines: out, head }
         })
         .collect();
     (head, options)

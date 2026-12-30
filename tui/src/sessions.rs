@@ -139,6 +139,7 @@ impl View {
             rows(&v),
             &pick::Opts {
                 title: "Sessions".into(),
+                fact: String::new(),
                 header: String::new(),
                 preview: None,
                 copy: false,
@@ -676,6 +677,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         hints: Some(v.hints(area)),
         help: Some(v.help()),
         row: Some(&row),
+        note: v.note.is_some(),
         counts: v.counts(),
         empty: Some(if v.pick.query.is_empty() {
             "No sessions yet. Type a name, and Enter creates it.".into()

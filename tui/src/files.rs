@@ -122,6 +122,7 @@ impl Files {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let o = Opts {
             title: "Files".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: true,
@@ -435,6 +436,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome
             .query
             .is_empty()
             .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
+        note: u.note.is_some(),
         ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)
