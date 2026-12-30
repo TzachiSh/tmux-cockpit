@@ -237,6 +237,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_layout_interval` | `15` | minutes between the default poller's timed layout saves ([Layout saves](../layouts.md#layout-saves)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_links` | (state) | `on` while a click on the Claude toolbar's links is cockpit's, so the toolbar draws them (#3238) |
 | `@cockpit_link_press` | (state) | who took the last press on such a link: `taken` by cockpit, or `late`, when tmux made it a drag end (#3238) |
+| `@cockpit_press` | (state) | the border button that was pressed last, `8` for `[z]` and `[u]` or `9` for `[x]`, with its client and its pane: a release elsewhere does nothing. `lost` comes before it when tmux took the press for a drag's end (#3359) |
 | `@cockpit_drag_end` | (state) | the column on the bar where a drag ended with the panel in front, for the tab click that tmux took for one (#21) |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab: old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 

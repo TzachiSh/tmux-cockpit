@@ -3689,6 +3689,16 @@ $("$TMUX_REAL" -L "$KB" list-panes -t two -f '#{!:#{E:@cockpit_own}}' -F '#{pane
 sleep 0.9; "$TMUX_REAL" -L "$KBO" send-keys -t o n   # tmux next-3.9 has the question in a pane, the active one
 kb_asked() { "$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -c 'No, go back'; }
 until_out 0 kb_asked; unset -f kb_asked
+# #3359: [u] is over the right pane once the window is no longer zoomed, and what is typed next shows who is active.
+KBU=$("$TMUX_REAL" -L "$KB" split-window -h -d -P -F '#{pane_id}' -t "$KBX" 'exec sleep 3600')
+"$TMUX_REAL" -L "$KB" select-pane -t "$KBX" \; resize-pane -Z -t "$KBX"
+until_cap "$KBO" o '*[[]u]*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;98;1M\033[<0;98;1m')"
+until_out 0 "$TMUX_REAL" -L "$KB" display -p -t two '#{window_zoomed_flag}'
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l typed
+is "a tap on [u] leaves full screen, and the same pane gets what is typed next" "0 0" \
+    "$("$TMUX_REAL" -L "$KB" display -p -t two '#{window_zoomed_flag}') $(until_cap "$KB" "$KBX" '*typed*'; echo $?)"
+"$TMUX_REAL" -L "$KB" kill-pane -t "$KBU"
 # #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
 kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
 "$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
