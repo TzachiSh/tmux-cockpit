@@ -6,6 +6,7 @@ use crate::buttons::Wait;
 use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
+use crate::data::words;
 use crate::data::{
     Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
 };
@@ -205,7 +206,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         let rows = c.rows(area, &v.th.g);
         let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c.yes, rows), String::new());
         let yes = chrome::Answer {
-            text: &format!("{}{} {}", c.yes[..1].to_uppercase(), &c.yes[1..], c.target),
+            text: &format!("{} {}", c.verb(), c.target),
             ..Default::default()
         };
         let body = chrome::areas(area, true).body;
@@ -239,6 +240,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
+    // the first row is the board's own, and says the counts in a popup too
+    let kill = v.confirm.map(Confirm::verb);
+    chrome::name_border(&v.th.g, area, kill.as_deref().unwrap_or("Board"), "");
     let shell = Shell {
         title: Some(("", "")),
         hints: if note.is_some() { vec![] } else { hints },
@@ -297,7 +301,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
     let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
     let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let name = if chrome::named() { "" } else { "Board  " };
+    let name = if chrome::popup().is_some() { "" } else { "Board  " };
     let sep = ", ";
     let w = usize::from(area.width).saturating_sub(name.width());
     // (drop rank, text, colour): the lowest rank goes first
@@ -529,6 +533,18 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     if p.ended { (th.g.ended, th.meta) } else { th.glyph(drawn(p)) }
 }
 
+/// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
+/// with, what failed, the last thing it said once it is done, else its newest tool call.
+fn does(p: &Pane) -> String {
+    match p.state {
+        State::NeedsInput if !p.msg.is_empty() => words::line("Ask", &p.msg),
+        State::Error if !p.msg.is_empty() => words::line("Failed", &p.msg),
+        State::Error => words::line("Failed", &p.does()),
+        State::Done if !p.said.is_empty() => words::line("Said", &p.said),
+        _ => p.does(),
+    }
+}
+
 /// The word an ended agent shows where the doing line goes.
 const ENDED: &str = "ended";
 
@@ -737,7 +753,7 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
 
     let mut out = Vec::new();
     if needs {
-        let parts = fold(&p.msg, text_w, iw, rows, g);
+        let parts = fold(&does(p), text_w, iw, rows, g);
         out.push(Line::from(vec![
             Span::styled(pad(parts[0].clone(), text_w), Style::new().fg(th.needs)),
             rail,
@@ -751,16 +767,16 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
             g.trunc(ENDED, text_w)
         } else if p.other {
             g.trunc(NO_STATE, text_w)
-        } else if p.doing.is_empty() {
+        } else if does(p).is_empty() {
             g.trunc(g.dash, text_w)
         } else {
-            g.trunc_middle(&p.doing, text_w)
+            g.trunc(&does(p), text_w)
         };
         out.push(Line::from(vec![
             Span::styled(pad(doing, text_w), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
             rail,
         ]));
-        if rows > 1 && !p.said.is_empty() {
+        if rows > 1 && !p.said.is_empty() && p.state != State::Done {
             out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
         }
     }
@@ -855,7 +871,7 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
     if let Some(card) = chrome::small(f, area, th, LEAST) {
         return card;
     }
-    let name = if chrome::named() { "" } else { "Board" };
+    let name = if chrome::popup().is_some() { "" } else { "Board" };
     let shell = Shell {
         title: Some((name, "")),
         hints: vec![],
@@ -1741,6 +1757,7 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
         facts::worktree(&p.loc),
         word,
         &p.msg,
+        p.kind,
         &p.doing,
         &subs,
     ];
@@ -2681,12 +2698,8 @@ fn agent_row(
     let msg = match p.state {
         _ if p.ended => ENDED.to_string(),
         State::Unknown => g.trunc(pane_word(p), msg_w),
-        State::NeedsInput | State::Error if !p.msg.is_empty() => g.trunc(&p.msg, msg_w),
-        // #454: a done row whose last tool came back with an error says what the
-        // agent said of it, not the tool
-        State::Done if p.doing_failed && !p.said.is_empty() => g.trunc(&p.said, msg_w),
-        _ if p.doing.is_empty() => g.trunc(g.dash, msg_w),
-        _ => g.trunc_middle(&p.doing, msg_w),
+        _ if does(p).is_empty() => g.trunc(g.dash, msg_w),
+        _ => g.trunc(&does(p), msg_w),
     };
     // idle has no age worth reading: the word says it (6.1)
     let age = match p.state {
@@ -3212,7 +3225,7 @@ fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
         State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
         State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
         _ if p.doing.is_empty() => ("doing", String::new(), th.value),
-        _ => ("doing", g.trunc_middle(&p.doing, tw), th.value),
+        _ => ("doing", g.trunc(&p.does(), tw), th.value),
     };
     let row = |label: &str, text: String, c| {
         // never the word "unknown": nothing there reads as a dash
@@ -4348,6 +4361,11 @@ const CHANGED: &str = "This changed meanwhile: ";
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
+    /// What the yes does, as the first word of its row.
+    fn verb(&self) -> String {
+        format!("{}{}", self.yes[..1].to_uppercase(), &self.yes[1..])
+    }
+
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
     /// is [`expected`]'s value.
     pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {
