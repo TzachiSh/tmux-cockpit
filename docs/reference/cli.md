@@ -20,9 +20,10 @@ as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints th
 pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
 message names it. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
 the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 whatever came of
-it, and 2 with its usage for a missing or malformed id. `kill-menu` asks on `<client>`'s status
-line whether to kill a pane or a session, naming the agents in it, and kills it when the `y`
-calls it again with a `<seen>` that is still true ([The menu](../pickers-and-menus.md#prefix--a-the-menu)).
+it, and 2 with its usage for a missing or malformed id. `kill-menu` asks in a popup on `<client>`
+whether to kill a pane or a session, naming the agents in it, and kills it at the yes when what it said is
+still true. A client too low for the popup is asked on its status line, whose `y` calls `kill-menu` again
+with what was said as `<seen>` ([The menu](../pickers-and-menus.md#prefix--a-the-menu)).
 `kill-menu close` is a click on a border's `[x]`: it kills a floating pane with an idle shell, or
 whose program has ended, at once, and asks about any other.
 It exits 0 whatever came of it, and 2 for a bad argument. `trace` prints one session's hook trace: by session id,
@@ -270,7 +271,7 @@ session, path, dir, job
 
 `where` is `sess:idx`, and nothing else: the window name is not carried. `title` is the pane's
 label: the agent's name in the tab's own format, its session name else its folder's, else the window
-name, then `(no title)`. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
+name, then `(no title)`. `doing` is the kind and the text of its last step, as the board says it. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
 `?N new`, `clean`, `no repo`), or `unresolved` with an empty `loc`, or `git slow`, whose `loc` is
 empty only while rev-parse has not answered, or `git timed out` or `git wait failed` ([The board as the review
 queue](../board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so

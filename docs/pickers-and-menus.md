@@ -408,19 +408,22 @@ The lit row of this menu and of the move menu has the accent colour. It comes wi
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
 
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
-running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
-`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A window that another session has too
+running in the background: `Kill pane 1 · claude, and codex, stopped behind it?`, or
+`Kill session api? 3 agents (1 waiting), 1 stopped`. A popup asks it, with a row for each answer:
+`No, go back`, which is lit, and `Kill pane 1`. `y` kills, as `↓` and `↵` do. `n`, `esc` and `↵` on
+the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for
+the popup gets the question on its status line, with `(y/n)`. A window that another session has too
 stays open there with its agents, and the question says so:
-`kill session view? no agent ends · 2 windows stay open in another session (y/n)` (#3050). A read that takes longer than a moment
+`Kill session view? no agent ends · 2 windows stay open in another session` (#3050). A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
 as `This changed: ...`, when the kill would end something else by then. So over a loop in a shell,
 whose program changes all the time, it can ask more than once. The kill goes to the pane or the
-session the menu was opened on. On a narrow client a long session name is cut first, then the end of
+session the menu was opened on. On the status line a long session name is cut first, then the end of
 the question. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
-A pane's question also names each other program in it, as `Kill pane 1 · top? (y/n)`: the jobs of
+A pane's question also names each other program in it, as `Kill pane 1 · top?`: the jobs of
 its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when
