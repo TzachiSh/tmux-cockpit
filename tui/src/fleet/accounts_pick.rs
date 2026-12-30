@@ -233,6 +233,10 @@ impl View {
             let f = Fit { times, ..f };
             return (nw.min(w.saturating_sub(f.cells(0)).max(NAME_LEAST)), f);
         }
+        if times[0] > 0 {
+            // two more, so that the time is not read with the week's window after it
+            times[0] += 2;
+        }
         let timed = [f.bar, 5].map(|bar| Fit { bar, times, ..f });
         let timed = timed.into_iter().find(|t| short && t.cells(nw) <= w);
         (nw, timed.unwrap_or(f))

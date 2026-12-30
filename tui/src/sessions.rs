@@ -576,7 +576,7 @@ impl View {
             fmt_dur(wait.unwrap_or_else(|| s.age(self.now)))
         };
         let (na, nw) = (s.agents(), s.wins.len());
-        // wide first; the name needs 14 cells to afford the long counts, 10 the short.
+        // wide first; the name needs 14 cells to afford both counts, 10 the agents alone.
         // The "waiting " label takes 8 more on top of the wide tier, and widens every row's
         // age slot to keep the columns: a popup too narrow for it keeps the wide tier
         // without the label, so the label goes before the counts and the name shrink.
@@ -584,17 +584,16 @@ impl View {
         let wide = LEAD + 14 + 28;
         let label = w >= wide + WAITING.len() && self.sess.iter().any(|x| x.since().is_some() && !self.mine(x));
         let slot = if label { WAITING.len() + 5 } else { 5 };
+        let ag = if na == 0 { th.g.dash.to_string() } else { plural(na, "agent") };
         let right = if w >= wide {
-            let ag = if na == 0 { th.g.dash.to_string() } else { plural(na, "agent") };
             let age = if label && wait.is_some() && !here {
                 format!("{WAITING}{age}")
             } else {
                 age
             };
             format!("{ag:<9} {:<9} {att} {age:>slot$}", plural(nw, "window"))
-        } else if w >= LEAD + 10 + 16 {
-            let ag = if na == 0 { "-".to_string() } else { format!("{na}a") };
-            format!("{:<7} {att} {age:>5}", format!("{ag} {nw}w"))
+        } else if w >= LEAD + 10 + 18 {
+            format!("{ag:<9} {att} {age:>5}")
         } else {
             format!("{att} {age:>5}")
         };
