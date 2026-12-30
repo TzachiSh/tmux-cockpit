@@ -130,6 +130,7 @@ impl Ui {
         };
         u.pick.help_len = help(g).len();
         u.pick.list_pct = 50;
+        u.pick.fact = u.folder.clone();
         u.sync();
         u
     }

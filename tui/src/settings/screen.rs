@@ -1275,12 +1275,12 @@ impl Screen {
         out
     }
 
-    /// The parts of the frame. An open view names itself in the first row, as the border names the screen.
+    /// The parts of the frame. An open view has a name of its own.
     fn frame(&self, area: Rect) -> chrome::Areas {
         if self.view.with_list() {
             self.pick.frame(area)
         } else {
-            chrome::areas(area, true)
+            chrome::room(area)
         }
     }
 
