@@ -230,11 +230,8 @@ impl Taps {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
-                let first = self.wait.takes_tap();
-                let pressed = matches!(m.kind, MouseEventKind::Down(_));
-                if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
-                    self.wait.guard_taps(self.ms());
-                }
+                let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));
+                let first = matches!(m.kind, MouseEventKind::Down(_)) && self.wait.press(self.ms(), acts);
                 match hit {
                     Some(Hit::Row(i)) => Input::Row(i),
                     Some(Hit::Key(k)) if first => {

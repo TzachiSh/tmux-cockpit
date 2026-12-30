@@ -1822,7 +1822,7 @@ impl Screen {
     fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64, drawn: &chrome::Drawn) -> bool {
         let on = drawn.at(&m);
         if let Some(Hit::Key(k)) = on {
-            return self.wait.takes_tap() && self.key(th, k, area);
+            return self.wait.press(now, true) && self.key(th, k, area);
         }
         let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
         // no key has to be there in tablet mode: the help and the small card close with a tap too
@@ -1830,24 +1830,24 @@ impl Screen {
             return tap && self.tablet;
         }
         if self.pick.help.is_some() {
-            if tap {
+            if tap && self.wait.press(now, true) {
                 self.pick.help = None;
             }
             return false;
         }
         if tap {
-            if !self.wait.takes_tap() {
+            let hit = |r: &Rect| r.contains((m.column, m.row).into());
+            let button = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i);
+            if !self.wait.press(now, button.is_some()) {
                 return false;
             }
-            let hit = |r: &Rect| r.contains((m.column, m.row).into());
-            if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
+            if let Some(i) = button {
                 self.said = None;
                 let was = self.lit();
                 self.light(i);
                 let makes = self.buttons().get(i).is_some_and(|b| matches!(b.act, Act::Make(_)));
                 if was != i && makes && self.view.asks() {
                     // what it does is read first
-                    self.wait.guard_taps(now);
                     return false;
                 }
                 return self.press();
