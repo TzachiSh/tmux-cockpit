@@ -1846,12 +1846,12 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
     })
 }
 
-/// What is open over the board, one at a time: it is drawn after the board and takes keys
+/// What is open over the board, one at a time: it is drawn in place of the board and takes keys
 /// before it.
 enum Overlay {
-    /// The info screen (#252), boxed: it is several times the ask popup's size.
+    /// The info screen (#252), boxed: it is several times the question window's size.
     Info(Box<crate::info::Screen>),
-    /// The ask popup (#1506) on the open ask of the agent `pane`.
+    /// The question window (#1506) on the open ask of the agent `pane`.
     Ask { pane: String, popup: Popup },
 }
 
@@ -1883,6 +1883,12 @@ pub enum AskGo<'a> {
     Popup(&'a crate::ask::model::Ask),
     Jump,
     NotWaiting,
+}
+
+/// Who asks, as the question window's title says it: the agent's name, or its title when it has none.
+fn asker(p: &Pane) -> String {
+    let l = p.full_label();
+    if l.role.is_empty() { l.title } else { l.role }
 }
 
 /// [`AskGo`] for the agent `p`.
@@ -5685,9 +5691,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             };
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them
-            match taps.draw(&mut term, |f| {
-                let board = render(f, f.area(), &v);
-                overlay.as_ref().map_or(board, |o| o.render(f, f.area(), &th))
+            // one of the two: each names the popup's border
+            match taps.draw(&mut term, |f| match &overlay {
+                Some(o) => o.render(f, f.area(), &th),
+                None => render(f, f.area(), &v),
             }) {
                 Ok(()) => {
                     let here = area(term.size().unwrap_or_default());
@@ -6054,7 +6061,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 AskGo::Popup(a) => {
                     overlay = Some(Overlay::Ask {
                         pane: id,
-                        popup: Popup::open(a.clone()),
+                        popup: Popup::open(a.clone(), &asker(p)),
                     })
                 }
                 AskGo::Jump => {

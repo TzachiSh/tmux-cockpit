@@ -1338,7 +1338,7 @@ pub struct Pane {
     pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
-    /// The ask popup opens from it and closes when it goes or another takes its place
+    /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's

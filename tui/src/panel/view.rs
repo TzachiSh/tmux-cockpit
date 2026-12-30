@@ -930,7 +930,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
+            let (head, options) = crate::chrome::question(th, &r.question, &rows, *sel, w, w - tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
             for (i, rows) in options.into_iter().enumerate() {

@@ -14,9 +14,8 @@ amends this page in its own PR and says so in the PR body.
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507 it is read-only: its first row says
-   `Ask read-only, answer in the pane`, and `↵` jumps to the pane. It offers submit
+4. On the board, `a` on that ▲ row opens the question window (D1), on the ask the board's transcript
+   fold carries for that pane (R5). Until #1507 it is read-only, and `↵` opens the pane. It offers submit
    only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started
    after the ask.
@@ -84,10 +83,9 @@ another key amends this table.
   (`ask::facts`), so a prompt-injected agent that tags a question gains nothing past the
   never-list and the facts.
 - Tags show as plain text in Claude Code's own dialog too.
-- The ask popup takes a well-formed tag out of the question's text. Under the text, after the
-  line `tags are the agent's own, not checked`, it puts one dim line in the tag's own values:
-  `agent says this is: merge PR <n>`, `agent says this is: clean up lane <branch>` or
-  `agent says this is: continue the queue`. The line claims nothing the cockpit checked. A tag
+- The question window takes a well-formed tag out of the question's text. Behind `i` it puts one line in
+  the tag's own values: `The agent says this is: merge PR <n>`, `clean up lane <branch>` or
+  `continue the queue`. The line claims nothing the cockpit checked. A tag
   that is not well formed stays in the text as written, with no line.
 
 An example option and question:
@@ -218,21 +216,17 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
   wraps like it, its parts joined by a dot, and the bar parts come last, joined by a space. The
   panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank, and
   no badge or parts.
-- `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
-  w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
-  ("question k of N" when N is more than 1, the text, a blank line) and each option's lines,
-  drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at
-  `w` and each option at `w - inset`, the room inside the caller's box around it. Each option
-  comes back on its own, since a box changes its line count.
+- `chrome::question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, inset: usize) ->
+  (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines (the text, a blank line) and
+  each option's lines, drawn by `chrome::tile` with each note wrapped in full under its label.
+  The text wraps at `w` and each option at `w - inset`, the room inside the caller's box around
+  it. Each option comes back on its own, since a box changes its line count.
 
-The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
-tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-The ask popup (#1506) passes its
-pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
-passes the description's text without its tags as `note`, `★ recommended` as `badge`, and
-two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of
-its own, and the qty's name, bar and number as `bar`, all worded in `ask::popup`'s
-`tag_words`.
+The panel passes the columns its tablet box takes as `inset`, and keeps its taps, boxing, rounds
+line and footer. The question window passes no mark, as nothing is picked there: a pick goes in
+`mark`. It passes the description's text without its tags as `note`, a high risk and no undo as
+`meta`, and the qty's name, bar and number as `bar`. It puts `Recommended` at the right end of
+the label's row itself.
 
 ## Defaults
 
