@@ -1,20 +1,22 @@
 //! `cockpit-tui layouts`: the layout saves picker (#1691 task 5). Rows are saves, newest first;
 //! the screen is pick.rs's, with no filter, since its letters are commands. The preview is what
-//! ↵ would do: the restore's plan on the live server, and the last restore's report when it was
+//! Enter would do: the restore's plan on the live server, and the last restore's report when it was
 //! of that save. Like the sessions picker it prints one action line and the caller
 //! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
+use crate::chrome::{self, Input, Taps};
 use crate::data::plural;
 use crate::layout::{self, Listed, Report};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::mpsc;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
@@ -82,6 +84,9 @@ fn rows(v: &[Listed]) -> Vec<pick::Row> {
         .collect()
 }
 
+/// What [`change`] says of two saves with as many panes, windows and sessions.
+const SAME: &str = "same size";
+
 /// How save `new` differs from the save before it, `old`: its panes, else its windows, else its
 /// sessions, or `same size`. Nothing when either cannot be read, or there is none before it.
 pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], String>>) -> String {
@@ -93,7 +98,7 @@ pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], 
             return format!("{} {word}", plural(a.abs_diff(b), one));
         }
     }
-    "same size".into()
+    SAME.into()
 }
 
 impl View {
@@ -102,6 +107,7 @@ impl View {
             rows(&saves),
             &pick::Opts {
                 title: "Layout saves".into(),
+                fact: String::new(),
                 header: String::new(),
                 preview: None,
                 copy: false,
@@ -239,22 +245,15 @@ impl View {
         }
     }
 
-    /// A click selects; a click on the row already selected restores it, so a stray tap never
-    /// does.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
-        if pick::too_small(area) || self.pick.help.is_some() {
-            return Step::Continue;
-        }
-        // the header's row decides where the list starts
-        self.pick.header = self.header();
-        let hit = self.pick.click_chooses(m, area);
-        match self.selected() {
-            Some(s) if hit => Self::restore(s),
-            _ => Step::Continue,
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize) -> Step {
+        match self.pick.tap(row) {
+            true => self.selected().map_or(Step::Continue, Self::restore),
+            false => Step::Continue,
         }
     }
 
-    /// The line under the prompt: a note, else the warning, else the count.
+    /// The line over the list: a note, else the warning, else the count.
     pub fn header(&self) -> String {
         self.note
             .clone()
@@ -262,13 +261,15 @@ impl View {
             .unwrap_or_else(|| plural(self.saves.len(), "save"))
     }
 
-    /// What ↵ would do: the save, what it holds and how it differs from the one before, its
+    /// What Enter would do: the save, what it holds and how it differs from the one before, its
     /// restore's plan, and the last restore's report when it was of this save. Each line is
     /// wrapped to `width`, so a failed pane's reason is never cut.
-    pub fn preview(&self, th: &Theme, width: usize) -> String {
-        let Some(s) = self.selected() else { return String::new() };
+    /// With it, the rows that say why the plan failed.
+    pub fn preview(&self, th: &Theme, width: usize) -> (String, Range<usize>) {
+        let Some(s) = self.selected() else { return Default::default() };
+        let mut failed = 0..0;
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let mut out = format!("{} {} {age} ago\n", s.name, th.g.dot);
+        let mut out = format!("{} {} {age} ago\n", s.why[1], th.g.dot);
         out.push_str(&match &s.counts {
             Ok(n) => layout::summary_of(n),
             Err(why) => format!("cannot be read: {why}"),
@@ -276,14 +277,21 @@ impl View {
         out.push('\n');
         let ch = change(&s.counts, self.before(&s.name).map(|b| &b.counts));
         if !ch.is_empty() {
-            out.push_str(&format!("{ch} than the save before\n"));
+            let than = if ch == SAME { "as" } else { "than" };
+            out.push_str(&format!("{ch} {than} the save before\n"));
         }
+        // `tm -r` takes it, and a long plan would push it out of sight
+        out.push_str(&format!("{}\n", s.name));
         if s.counts.is_ok() {
             out.push('\n');
             match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {
                 None => out.push_str("reading what a restore would do…\n"),
                 Some(Ok(plan)) => out.push_str(plan),
-                Some(Err(why)) => out.push_str(&format!("{} {why}\n", th.g.error)),
+                Some(Err(why)) => {
+                    let from = out.lines().count();
+                    out.push_str(&format!("{} {why}\n", th.g.error));
+                    failed = from..out.lines().count();
+                }
             }
         }
         if let Some(r) = self.report.as_ref().filter(|r| r.save == s.name) {
@@ -293,13 +301,19 @@ impl View {
         // pick draws a preview line in its width less the border and a column of pad; every part
         // is wrapped short of that by the continuation's indent, so none is cut
         let w = width.saturating_sub(2 + INDENT.len()).max(20);
-        let mut lines = Vec::new();
-        for l in out.trim_end().lines() {
+        let (mut lines, mut red) = (Vec::new(), 0..0);
+        for (i, l) in out.trim_end().lines().enumerate() {
+            if i == failed.start {
+                red.start = lines.len();
+            }
             let mut parts = wrap(l, w).into_iter();
             lines.extend(parts.next());
             lines.extend(parts.map(|p| format!("{INDENT}{p}")));
+            if failed.contains(&i) {
+                red.end = lines.len();
+            }
         }
-        lines.join("\n")
+        (lines.join("\n"), red)
     }
 
     fn hints(&self) -> Vec<(String, String)> {
@@ -308,33 +322,37 @@ impl View {
         if !self.saves.is_empty() {
             v.push(h("Enter", "restore"));
         }
-        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("F1", "keys"), h("esc", "close")]);
+        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("?", "keys"), h("esc", "close")]);
         v
     }
 
     pub fn help(&self) -> Vec<(String, String)> {
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
-        vec![
+        let mut rows = vec![
             r("", "move"),
             r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
             r("PgUp PgDn", "one page"),
-            r("Home End", "the newest / the oldest save"),
-            r("click  wheel", "select a row, click it again to restore it / scroll"),
+            r("Home End", "the newest save, the oldest"),
+            r("click", "choose a save; a second click restores it"),
+            r("wheel", "scroll"),
             r("", "act"),
-            r("Enter", "restore the save, then go to its first session"),
+            r("Enter", "restore the save, then open its first session"),
             r("s", "save the layout now"),
             r("", "leave"),
-            r("esc  q  ^C", "close, print nothing"),
-            r("F1", "this help"),
-        ]
+            r("esc  q  ^C", "close"),
+            r("?  F1", "this help"),
+            r("", "why there is a save"),
+        ];
+        rows.extend(layout::whys().map(|[word, full]| r(word, full)));
+        rows
     }
 
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
-        let lead = format!("{age:>3} {:<7}", s.trigger);
+        let lead = format!("{age:>3} {:<7}", s.why[0]);
         let (what, ch) = match &s.counts {
             Ok(n) => (plural(n[2], "pane"), change(&s.counts, self.saves.get(i + 1).map(|b| &b.counts))),
             Err(_) => ("cannot be read".to_string(), String::new()),
@@ -343,11 +361,10 @@ impl View {
         let what = th.g.trunc(&what, room.max(1));
         let ch = th.g.trunc(&ch, room.saturating_sub(what.width() + 2));
         let pad = room.saturating_sub(what.width() + ch.width());
-        let what_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(lead, meta),
             Span::raw(" "),
-            Span::styled(what, what_style),
+            Span::styled(what, chrome::name(th, sel)),
             Span::raw(" ".repeat(pad)),
             Span::styled(ch, meta),
         ])
@@ -355,18 +372,21 @@ impl View {
 }
 
 /// Syncs what depends on the selection, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     v.pick.header = v.header();
+    v.pick.keys = v.help();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
-    v.pick.preview = Some(v.preview(th, pw));
+    let (text, failed) = v.preview(th, pw);
+    (v.pick.preview, v.pick.failed) = (Some(text), failed);
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints()),
-        help: Some(v.help()),
         row: Some(&row),
         empty: Some("No saves yet. Press s to save the layout now.".into()),
+        note: v.note.is_some() || v.warn.is_some(),
+        ..Default::default()
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// Exit 0 with an action written, 1 for a cancel (nothing written), 2 for a bad argument, no
@@ -403,17 +423,10 @@ pub fn main(args: &[String]) -> i32 {
     let (jobs, queued) = mpsc::channel::<Job>();
     let (tx, rx) = mpsc::channel::<Done>();
     std::thread::spawn(move || work(queued, tx, layout::plan_text, || Done::Saved(layout::save_now(), layout::listed())));
+    let mut taps = Taps::default();
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
-        v.pick.clamp(area);
-        if let Some(name) = v.plan_request() {
-            let _ = jobs.send(Job::Plan(name));
-        }
-        if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
-            break Step::Cancel;
-        }
-        dirty = false;
         for done in rx.try_iter() {
             dirty = true;
             match done {
@@ -421,18 +434,29 @@ pub fn main(args: &[String]) -> i32 {
                 Done::Saved(said, listed) => v.saved(said, listed, area),
             }
         }
-        match event::poll(Duration::from_millis(100)) {
-            Ok(false) => continue,
-            Err(_) => break Step::Cancel,
-            Ok(true) => {}
+        v.pick.clamp(area);
+        if let Some(name) = v.plan_request() {
+            let _ = jobs.send(Job::Plan(name));
         }
+        // after what came, so a tap is on the rows that are there
+        if dirty && taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
+            break Step::Cancel;
+        }
+        dirty = false;
+        let came = match taps.next(Some(Duration::from_millis(100))) {
+            Ok(None) => continue,
+            Ok(Some(came)) => came,
+            Err(_) => break Step::Cancel,
+        };
         dirty = true;
-        let s = match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Event::Mouse(m)) => v.mouse(m, area),
-            Ok(_) => Step::Continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
-            Err(_) => Step::Cancel,
+        let s = match came {
+            Input::Key(k) => v.key(k, area),
+            Input::Row(i) => v.tap(i),
+            Input::Mouse(m) => {
+                v.pick.wheel(m, area);
+                Step::Continue
+            }
+            Input::Nothing | Input::Answer(_) => Step::Continue,
         };
         match s {
             Step::Continue => {}

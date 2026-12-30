@@ -213,7 +213,7 @@ pub fn place_name(s: &str) -> Result<(), String> {
 
 /// What a save did.
 pub enum Act {
-    Warn(String),
+    Failed(String),
     /// A question, in these words.
     Ask(About, String),
     /// There is another file of that name, and this is what it holds.
@@ -435,14 +435,11 @@ impl Form {
 
     /// Saves, or asks first: with no places, then about a secret, then about a template of the same
     /// name. `yes` is the question that was just answered, so none before it is asked again.
-    pub fn save(&self, templates: Option<&Path>, yes: Option<&About>, tablet: bool) -> Act {
+    pub fn save(&self, templates: Option<&Path>, yes: Option<&About>) -> Act {
         let Some(templates) = templates else {
-            return Act::Warn("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
+            return Act::Failed("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
         };
-        let how = |what: &str| match tablet {
-            true => format!("tap save again to {what}, anything else does not"),
-            false => format!("Enter again {}, any other key does not", what.replacen("save", "saves", 1)),
-        };
+        let how = |what: &str| format!("press or click \"Save\" again to {what}, anything else does not");
         if yes.is_none() && self.rows.is_empty() {
             return Act::Ask(About::Static, format!("{SAME_TEXT}. {}", how("save it as it is")));
         }
@@ -470,7 +467,7 @@ impl Form {
                 Act::Saved(format!("saved the template {} in {}{still}", id.title(), shown(&dir)))
             }
             Ok(Some(there)) => Act::There(there),
-            Err(why) => Act::Warn(format!("not saved: {why}")),
+            Err(why) => Act::Failed(format!("not saved: {why}")),
         }
     }
 }

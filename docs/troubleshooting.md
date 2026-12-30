@@ -179,7 +179,7 @@ program in its pane ends.
 
 On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after an
 attach, or after a reload with a client attached. It stays 10 seconds or until a key. It is not
-shown while a window needs you, nor after an attach that shows a line of its own, such as the save
+shown while a window waits for you, nor after an attach that shows a line of its own, such as the save
 to restore: the next session change or reload tries again. The doctor's `tmux` row grades the
 server that runs, and says when only the restart is missing. It warns when that server gives no
 answer in 2 seconds.
@@ -214,8 +214,8 @@ are, since the next event puts each one right:
   the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
   sets again. A read error taken back so comes back at its poller's next failing tick, through
   its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
-- In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar clicks
-  (`MouseUp1Status` and `MouseUp3Status`): a cut takes the wrong branch of one press. A cut in
+- In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar click
+  (`MouseUp1Status`): a cut takes the wrong branch of one press. A cut in
   the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
   some of their borders as they were for that press.
 - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in

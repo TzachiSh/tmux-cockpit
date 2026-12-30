@@ -15,7 +15,7 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `▲` needs you, `✕` error, `●` running, `✓` done,
+  window's worst agent state: `▲` waiting for you, `✕` error, `●` running, `✓` done,
   `○` idle. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
 - **`◔NN%` on a tab** once the window's agent has filled 80% of its context
@@ -25,14 +25,14 @@ happening.
   front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
 - **`<` or `>` at an end of the row** where it is wider than the screen. A red `▲` beside it says that an
-  agent in a window on that side needs you, and if none does, `✕` says that one has failed (#3101). On
+  agent in a window on that side is waiting for you, and if none does, `✕` says that one has failed (#3101). On
   touch the mark stands beside `‹` or `›`. It can stand beside a tab that shows the same mark.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
   corner:**
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
     reversed accent block of the same width, so you can see the prefix is on;
-  - the session name, which opens the sessions screen;
-  - `▲ elsewhere` while an agent in another session needs you. If none does
+  - the session's [number](#session-numbers) and its name, which opens the sessions screen;
+  - `▲ elsewhere` while an agent in another session is waiting for you. If none does
     but one has failed, it shows `✕ elsewhere`.
 - **The active pane's border shows, on the right:**
   - the path;
@@ -51,7 +51,7 @@ happening.
   name when it has one.
 - **`▣ panel` says that the pane's panel is open,** with what its call does
   ([the panel](panel.md)).
-- **Kill pane and Close window are menu rows,** each with a confirm that names every
+- **Kill pane and Kill window are menu rows,** each with a confirm that names every
   agent it ends ([The menu](pickers-and-menus.md#prefix--a-the-menu)).
 
 The layout is the same on every device. A touch client
@@ -60,6 +60,27 @@ The layout is the same on every device. A touch client
 - `‹` and `›` at the ends of the window line;
 - tabs at least 5 cells wide;
 - a padded corner on a pane at least 40 columns wide.
+
+## Session numbers
+
+Each session has a number from 1 to 9 (#3287). It stands before the session's name on the border and in the
+[sessions screen](layouts.md#tm-and-layout-saves). A new session gets the lowest number that is free and keeps it
+until it closes. The first load numbers the sessions that are open, the oldest first. While nine sessions have the
+nine numbers, a tenth has none and shows none. A reload gives it one that is free by then.
+
+`prefix 0`, a session's number and a window's number open that window: `prefix 0 2 5` is window 5 of session 2. While
+`prefix 0` waits, the bar lists the sessions with their numbers. The session's number opens it at once, so the
+window's may be left out. That wait ends after 2 seconds, and the one for the session's number after 5, so a digit
+typed later is text again. Any other key ends it too: after a session's number it goes to the pane, or does what you
+bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the
+bar only ends the wait. A number that is not there moves nothing, and the bar says so.
+
+`prefix 0` is tmux's own key for window 0. So cockpit takes it only where `base-index` is not 0 when it loads,
+where you have not bound it yourself, and where no other key of cockpit's is on it. When you take another key of
+cockpit's off `0`, the second reload gives it to the numbers. `@cockpit_go_key` sets another key, or this one anyway,
+and `off` leaves it to tmux. `prefix 1` to `9` are tmux's, as before.
+
+A bar or a script of your own reads the number from the session's option `@cockpit_num`.
 
 ## Options
 
@@ -84,16 +105,38 @@ light value. Set any of them before the `run-shell` line to override it.
 |---|---|---|---|
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
-| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, menus, popups |
+| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, and tmux's messages and prompts. The windows take this colour too, until you give them one of their own |
+| `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5`. A raised colour set to exactly its default counts as not set |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
-| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
-| `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `✕` |
+| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
+| `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and a line that warns |
 | `@thm_running` | `#e6c84f` | `#806200` | `●` |
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
-| `@thm_sel` | `#3a4252` | `#c8d1df` | the selected row in the pickers, and the band on the selected row of cockpit-tui's board list |
-| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, 3.0 / 3.1 on surface |
+| `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
+| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
+| `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
+| `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
+| `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
+| `@thm_code_number` | `#f5a97f` | `#fe640b` | a number |
+| `@thm_code_comment` | `#6e738d` | `#6c6f85` | a comment |
+
+The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
+takes its colours from the same sets, but may give a word another one of them. Some stand out less from
+the background than cockpit's other text does. A comment on a light terminal is darker here than in the
+review, where it is too weak to read well. All text in the lines
+you mark is in `@thm_fg`, as no other colour can be read on `@thm_sel`.
+
+tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
+cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
+`@thm_surface`, marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
+`@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
+`message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
+`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
+it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
+the plugin's `run-shell` line. tmux does not say which client a prompt or copy mode is drawn for, so with a light and a dark
+terminal on one server both have the light pair there.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
@@ -103,21 +146,27 @@ tmux 3.8 has ten theme colour slots, and the plugin points each one at a role
 own light or dark set:
 
 - An unknown terminal background counts as dark.
+- The current tab's fill, `@thm_surface`, has no slot, as the ten are taken. Its format picks the light or the dark
+  value as tmux picks the set for that client. Where the slots hold no role, on 16 colours, with `theme terminal` and
+  with `NO_COLOR`, the tab has the fill of the menus.
+- tmux draws the track of a pane's scrollbar and the frame of its tree's preview on `@thm_window` too.
+- tmux reads a slot again when cockpit's settings screen changes a colour, and at a reload. After a plain
+  `tmux set -g` the tab's fill changes at once, and the other colours at the next reload.
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
-- When the environment sets `NO_COLOR`, every slot is set to `default`.
+- When the environment sets `NO_COLOR`, every slot is set to `default`. With the bar on, the
+  lit row of cockpit's menus is then white on grey, as a menu can show it with nothing but a colour.
 - With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
   own (or yours) stay.
-- On a 16-colour client the slots fall back to ANSI: error is magenta, so it
+- On a 16-colour client the slots fall back to ANSI: a warning is magenta, so it
   never shares yellow with running.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
-  whose key or click opened the popup): light when its terminal reports a
-  light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
+  whose key or click opened the popup): the light one when tmux draws that
+  client in it, by the terminal's own report (mode 2031 or DSR 996) or by its
+  answer to a background query (OSC 11), and the dark one otherwise.
   A popup that a hook or a script opens while you type on another client
-  follows that other client. A terminal that only answers a background query
-  (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
-  that background. A popup whose read of the theme options tmux does not
+  follows that other client. A popup whose read of the theme options tmux does not
   answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
 - A light terminal that tmux cannot detect needs `set -g theme light`, or
   `Light or dark` on the settings screen under `tmux` (#3183), and

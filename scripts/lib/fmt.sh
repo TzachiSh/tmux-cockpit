@@ -240,43 +240,100 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# Says TEXT, if any, in red and wrapped at its words, and keeps a popup's lines on screen until esc, q
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, colour0 to
+# colour255, and the 16 names from black to brightwhite. One is empty when its role holds anything else, and all
+# are with NO_COLOR and when tmux does not answer.
+thm_sgr() {                   # <role>...
+    local role fmt='' got c n i
+    local -a all names=(black red green yellow blue magenta cyan white)
+    SGR=()
+    for role; do
+        SGR+=('') fmt+="#{?#{E:@cockpit_light},#{@thm_${role}_light},#{@thm_$role}}|"
+    done
+    [ -z "${NO_COLOR:-}" ] && got=$(tmux display-message -p "$fmt" 2>/dev/null) || return 0
+    IFS='|' read -ra all <<< "$got"
+    for i in "${!SGR[@]}"; do
+        c=${all[i]:-}
+        if [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+            printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
+        elif [[ $c =~ ^colou?r([0-9]{1,3})$ ]]; then
+            SGR[i]=$'\033[38;5;'"${BASH_REMATCH[1]}m"
+        else
+            for n in "${!names[@]}"; do
+                [ "$c" != "${names[n]}" ] || SGR[i]=$'\033['"$((30 + n))m"
+                [ "$c" != "bright${names[n]}" ] || SGR[i]=$'\033['"$((90 + n))m"
+            done
+        fi
+    done
+}
+
+# Says TEXT, if any, in the colour of what failed and wrapped at its words, and keeps a popup's lines on screen until esc, q
 # or a tap: the popup closes when its script exits, and takes the lines with it. The shell draws it,
 # as the text may say that cockpit-tui broke (#3238). A name in TEXT goes through plain_name, line by
-# line, so it moves and colours nothing. No fold: it counts bytes, and cuts a Hebrew letter in two.
+# line, so it moves and colours nothing. It has the margin and the last row of
+# cockpit-tui's screens, and what to do about it, after the first " · ", is a paragraph in the text's
+# colour. No fold: it counts bytes, and cuts a Hebrew letter in two.
 # What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
 esc_close() {                 # [text]
-    local k rest line word out cols='' col=0
+    local k rest line word out rows='' cols='' side=2 pad col=0 down='' e='é' SGR
+    thm_sgr needs accent dim fg
+    read -r rows cols < <(stty size 2>/dev/null)
+    [ "${cols:-0}" -gt 0 ] || cols=80
+    [ "$cols" -ge 50 ] || side=1
+    printf -v pad '%*s' "$side" ''
+    cols=$((cols - 2 * side))
+    [ "$cols" -gt 0 ] || cols=1
     if [ -n "${1:-}" ]; then
-        read -r _ cols < <(stty size 2>/dev/null)
-        [ "${cols:-0}" -gt 0 ] || cols=80
-        printf '\033[91m'
+        [ "${rows:-0}" -lt 30 ] || printf '\n'
         while IFS= read -r line; do
+            case $line in 'cockpit: '*) line=${line#cockpit: } line=${line^} ;; esac
+            case $line in
+                $'\r'*) printf '\n%s' "${SGR[3]}"; line=${line#?} line=${line^} ;;
+                *) printf '%s' "${SGR[0]}" ;;
+            esac
             line="$(plain_name "$line") " out='' col=0
             while [ -n "$line" ]; do
                 word=${line%% *} line=${line#* }
                 if [ "$col" -gt 0 ] && [ $((col + 1 + ${#word})) -gt "$cols" ]; then
-                    out+=$'\n' col=0
+                    out+=$'\n'$pad col=0
                 elif [ "$col" -gt 0 ]; then
                     out+=' ' col=$((col + 1))
                 fi
-                # a word wider than the line is the terminal's to wrap, which cuts no letter
-                out+=$word col=$(((col + ${#word}) % cols))
+                # a word wider than the line goes on in rows of its own. Where bash counts bytes the
+                # terminal wraps it, from column 0, which cuts no letter
+                while [ "${#e}" = 1 ] && [ "${#word}" -gt "$cols" ]; do
+                    out+=${word:0:cols}$'\n'$pad word=${word:cols}
+                done
+                out+=$word col=$((col + ${#word}))
             done
-            printf '%s\n' "$out"
-        done <<< "$1"
-        printf '\033[0m'
+            printf '%s%s\033[0m\n' "$pad" "$out"
+        done <<< "${1/ · /$'\n\r'}"
     fi
-    printf '\n\033[2mesc close\033[0m\033[?1000h\033[?1006h'
+    printf '\n\n\033[999;%dH%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' $((side + 1)) "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break
         [ "$k" = $'\033' ] || continue
         rest=''
         IFS= read -rs -d '' -n 99 -t 0.05 rest
-        case $rest in ''|'[<0;'*M*) break ;; esac
+        # a click closes when its button is up again, as wait_up in tui/src/backend.rs has it
+        case $rest in
+            ''|'[<0;'*M*m*) break ;;
+            '[<0;'*M*) down=1 ;;
+            '[<0;'*m*) [ -z "$down" ] || break ;;
+        esac
     done
     printf '\033[?1006l\033[?1000l'
+}
+
+# The flags that the load wrote into OPTION, a format, for CLIENT, in REPLY. They come from its own row, as a format
+# read for a client can answer for another one. Empty for a client that is gone.
+client_look() {               # <client> <option>
+  local who look
+  REPLY=''
+  while IFS=$'\t' read -r who look; do
+    [ "$who" != "$1" ] || REPLY=$look
+  done <<< "$(tmux list-clients -F "#{client_name}"$'\t'"#{E:$2}")"
 }
 
 # Opens a popup on CLIENT over TARGET and judges it by tmux's words (#2552), as display-popup
@@ -301,24 +358,34 @@ esc_close() {                 # [text]
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
-# COCKPIT_NAMED=1 tells the program in it that the border names its view, so it draws no title of its own (#3238).
+# COCKPIT_POPUP_CLIENT tells the program in it whose popup it is: cockpit-tui names each view in the border
+# (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
+# its own with cockpit-tui border.
+# NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
+# dim. Its look is @cockpit_popup_frame, _name and _fact, formats of the client that the load writes. The title ends in a space,
+# so the \; that fesc makes of a ; at the end of its text goes back to ;.
+# tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
+# escaped here unless fesc did it.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
-popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
-  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e COCKPIT_NAMED=1)
-  local said
-  shift 5
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do args+=("$1"); shift; done
+popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
+  local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
+  local -a frame=()
+  local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
+    -T " #{E:@cockpit_popup_name}$name#[nobold]${fact:+  #{E:@cockpit_popup_fact\}$fact} ")
+  client_look "$1" @cockpit_popup_frame
+  read -ra frame <<< "$REPLY"
+  args+=(${frame[@]+"${frame[@]}"})
+  shift 6
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    case $1 in *'\;') args+=("$1") ;; *) args+=("$(cockpit_key_arg "$1")") ;; esac
+    shift
+  done
   shift
   said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
   [ -z "$said" ] && return 0
   REPLY="tmux opened no popup: $said"
   return 1
 }
-
-# The panel's floating pane (#3062), centred: its size and its place in the window, for the open
-# (cockpit-panel --open) and for the hook that sets both again when the window's size changes.
-# shellcheck disable=SC2034
-PANEL_SIZE='-x 94% -y 90%' PANEL_PLACE='-X 3% -Y 5%'
 
 # A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,
 # which would reorder what the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or

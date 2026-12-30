@@ -4,7 +4,7 @@
 //! backend, `init` and `restore` stay. See docs/contributing/tui-code.md, "The VS16 backend
 //! shim". [`secret_line`] reads a secret from a terminal with echo off (#1817).
 use crossterm::cursor::Show;
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, MouseEventKind};
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 use crossterm::{execute, queue};
 use ratatui::Terminal;
@@ -13,6 +13,7 @@ use ratatui::buffer::Cell;
 use ratatui::layout::{Position, Size};
 use std::io::{self, Stdout, Write, stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 pub struct WideCellBackend<W: Write> {
@@ -259,6 +260,39 @@ pub fn wake_unread() -> bool {
     some
 }
 
+/// A mouse button is down, by the last word of the terminal.
+static DOWN: AtomicBool = AtomicBool::new(false);
+/// How long a screen that ends waits for the button to come up. A release that got lost never comes.
+const UP: Duration = Duration::from_secs(1);
+
+/// The terminal's next event. Every screen reads through here, so [`restore`] knows whether a button is down.
+pub fn read() -> io::Result<Event> {
+    let e = event::read()?;
+    match &e {
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(_)) => DOWN.store(true, Ordering::SeqCst),
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Up(_)) => DOWN.store(false, Ordering::SeqCst),
+        // a button let go outside a popup sends no release, and who types has let go
+        Event::Key(_) => DOWN.store(false, Ordering::SeqCst),
+        _ => {}
+    }
+    Ok(e)
+}
+
+/// Waits until no button is down. A popup or a pane that ends between a press and its release leaves the release to
+/// the pane under it, and tmux makes that one the active pane (`MouseUp1Pane` in cockpit.tmux): what is typed next
+/// would go there.
+fn wait_up() {
+    let end = Instant::now() + UP;
+    while DOWN.load(Ordering::SeqCst) && Instant::now() < end {
+        wake_unread();
+        match event::poll(Duration::from_millis(50)) {
+            Ok(true) if read().is_err() => return,
+            Err(e) if e.kind() != io::ErrorKind::Interrupted => return,
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watch {
     HungUp,
@@ -306,6 +340,8 @@ fn exit_on_hangup(cleanup: fn()) {
             w => return crate::data::log(&format!("no hangup watch on the terminal: {w:?}")),
         }
         crate::data::log("the terminal hung up: exiting");
+        // no release comes from a terminal that is gone
+        DOWN.store(false, Ordering::SeqCst);
         cleanup();
         crate::data::gitsafe::drop_in_flight(crate::data::gitsafe::Caller::Thread);
         // SAFETY: nothing is left to flush to a terminal that is gone.
@@ -321,12 +357,16 @@ pub enum Screen {
 }
 
 /// Leaves a screen. The terminal restore of every screen: at its exit, in the panic hook, on a
-/// hangup watch and after a failed open. Raw mode goes off first, whatever the writer does. Then on
+/// hangup watch and after a failed open. It ends no screen while a mouse button is down ([`wait_up`]),
+/// but for a panic, whose other threads may still read. Raw mode goes off first, whatever the writer does. Then on
 /// the screen's writer mouse capture goes off, bracketed paste with `paste` (the panel's), the
 /// cursor is shown, as the hook and the watches drop no `Terminal`, and the alternate screen is
 /// left. The first failure is one line on stderr through [`crate::out::err_line`], which drops a
 /// failed write, so it never panics (#2170, #2181, #2188).
 pub fn restore(screen: Screen, paste: bool) {
+    if !std::thread::panicking() {
+        wait_up();
+    }
     MOUSE.store(false, Ordering::SeqCst);
     let raw = disable_raw_mode();
     let modes = match screen {

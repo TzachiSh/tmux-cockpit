@@ -45,11 +45,13 @@ drop_store() {
 }
 
 # cockpit's colours for revdiff, in COLOURS as NAME=value: the light set or the dark one, as
-# Theme::load in theme.rs picks it. They go in as revdiff's environment, which its own config file
-# and theme win over, and one that is set there already stays. The diff's own colours are revdiff's.
+# tmux draws the client (@cockpit_light). They go in as revdiff's environment, which its own config file
+# and theme win over, and one that is set there already stays. The diff's own colours are revdiff's: its
+# default ones on a dark terminal, and on a light one those of its light theme, catppuccin-latte, as
+# revdiff 1.13.0 prints them with --dump-theme.
 revdiff_colours() {
-    local light='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
-    local pair name fmt="" got
+    local light='#{E:@cockpit_light}'
+    local pair name fmt="#{?$light,1,0} " got
     local -a names=() values
     COLOURS=()
     for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
@@ -61,6 +63,16 @@ revdiff_colours() {
     done
     got=$(tmux display-message -p ${REVIEW_CLIENT:+-c "$REVIEW_CLIENT"} "$fmt") || return 0
     read -ra values <<< "$got"
+    if [ "${values[0]:-}" = 1 ]; then
+        for pair in CHROMA_STYLE:catppuccin-latte COLOR_ADD_FG:#40a02b COLOR_ADD_BG:#d4edda \
+                    COLOR_REMOVE_FG:#d20f39 COLOR_REMOVE_BG:#f5d5d9 COLOR_MODIFY_FG:#fe640b \
+                    COLOR_MODIFY_BG:#fde5d0 COLOR_ANNOTATION:#df8e1d COLOR_SEARCH_FG:#4c4f69 \
+                    COLOR_SEARCH_BG:#ffeeba; do
+            name=REVDIFF_${pair%%:*}
+            [ -n "${!name:-}" ] || COLOURS+=("$name=${pair#*:}")
+        done
+    fi
+    values=(${values[@]+"${values[@]:1}"})
     [ "${#values[@]}" -eq "${#names[@]}" ] || return 0
     local i
     for i in "${!names[@]}"; do
@@ -120,11 +132,11 @@ some_comments() { if [ "$1" = 1 ]; then printf '1 comment'; else printf '%s comm
 
 # The key of the row the human chose, from cockpit-tui's choose (#3238). With no answer, as when
 # the terminal is gone, it is the first row's, which changes nothing, and the client is told.
-ask_key() {                   # <title> <fact> <question> <word for esc> <key> <answer> <note>...
+ask_key() {                   # <title> <fact> <question> <lost> <word for esc> <key> <answer> <note>...
     local k rc=0
     k=$("$COCKPIT_TUI_BIN" choose "$@") || rc=$?
     if [ "$rc" -ne 0 ]; then
-        k=$5
+        k=$6
         say_to "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next (exit $rc), so nothing changed · review again to go on"
     fi
     printf '%s' "$k"
@@ -231,6 +243,7 @@ review_loop() {
     fi
     revdiff_colours
     while :; do
+        "$COCKPIT_TUI_BIN" border Review "${REVIEW_FACT:-$(folder_title "$dir")}" || :   # revdiff can't
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
         # review. The reason goes where --request prints it, the scratch as l's.
@@ -271,7 +284,7 @@ review_loop() {
                     n=$(grep -c '^## ' -- "$store.rdin")
                     some=$(some_comments "$n")
                     choice=$(ask_key "No comments came back" "" \
-                        "You deleted them, or left with Q. Keep the $some you had pinned?" keep \
+                        "You deleted them, or left with Q. Keep the $some you had pinned?" "" keep \
                         n Keep "as before" y Unpin "$some")
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
@@ -297,7 +310,7 @@ review_loop() {
                 msg="You left no comments. What now?"
                 args+=("nothing changes")
             fi
-            args+=(r "Look again" "in revdiff")
+            args+=(r "Look again" "opens the changes again")
             case $nxt in
                 since-review) args+=(b "Other base" "since the last review") ;;
                 branch)       args+=(b "Other base" "the whole branch") ;;
@@ -305,7 +318,7 @@ review_loop() {
             esac
             if [ "$n" -gt 0 ]; then args+=(x "Discard…" "$some")
             else args+=(a Approve "marks it as reviewed"); fi
-            key=$(ask_key "After the review" "$label" "$msg" close "${args[@]}")
+            key=$(ask_key "After the review" "$label" "$msg" "" close "${args[@]}")
             case "$key" in
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
@@ -336,7 +349,7 @@ review_loop() {
                    fi
                    break ;;
                 x) [ "$n" -gt 0 ] || continue
-                   choice=$(ask_key "Discard the comments" "" "Discard $some? This can't be undone." back \
+                   choice=$(ask_key "Discard the comments" "" "Discard $some?" "This can't be undone." back \
                        n "No, go back" "" y Discard "$some")
                    [ "$choice" = y ] || continue
                    drop_store "$store"; exit 0 ;;

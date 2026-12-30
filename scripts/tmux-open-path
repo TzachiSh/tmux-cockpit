@@ -14,7 +14,7 @@
 # --dry-run touches no tmux and opens nothing: one "path:line:col" per candidate.
 # The binding stashes the whole clicked line in @cockpit_click_line: tmux's
 # word-separators include / . : -, so #{mouse_word} on "src/foo-bar.ts:31" is "foo".
-# One candidate opens at once; several open cockpit-tui pick (↵ opens, alt-c copies).
+# One candidate opens at once; several open cockpit-tui pick (Enter opens, alt-c copies).
 # Editor: VS Code by default, at the line; `set -g @cockpit_editor nvim` for a
 # terminal editor in a new window.
 set -uo pipefail
@@ -189,7 +189,7 @@ md_view() {
         # -d and -T expand formats, the command does not (#289). A refusal is said on the
         # client, as browse_folder's is (#2629). 0: the file is handled, and no editor opens in
         # its place.
-        popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc " $title ")" \
+        popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc "$title")" '' \
             -x P -y P -d "$(fesc "$dir")" -- "$0" --view "$client" "$pane" "$file" "$ln" ||
             note "cockpit: $REPLY"
         return 0
@@ -203,10 +203,9 @@ md_view() {
     tui_err
     # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
     # adds to the basket of the pane the file came from (#365 child 5);
-    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close;
-    # COCKPIT_NAMED=1 only in a popup of its own, whose border has the file's name
+    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
     out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
-        COCKPIT_NAMED=$VIEW COCKPIT_CLIENT="$client" \
+        COCKPIT_CLIENT="$client" \
         "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
     [ ! -s "$err" ] || cat "$err" >&2
     if tui_stale "$rc" "$err"; then rc=stale; fi
@@ -410,7 +409,7 @@ browse_folder() {
         # run-shell -b drops this job's stderr (#2629). 0, as run-shell would show a non-zero
         # exit over the note.
         client_fit files "$client" "$pane" &&
-            popup_open "$client" "$pane" "$w" "$h" "$(fesc " files · $dirlast ")" -- \
+            popup_open "$client" "$pane" "$w" "$h" Files "$(fesc "$dirlast")" -- \
             "$0" --browse "$client" "$pane" || note "cockpit: $REPLY"
         return 0
     fi
@@ -648,7 +647,7 @@ fi
 if [ "$PICK" -eq 0 ]; then
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
     client_fit paths "$client" "$pane" &&
-        popup_open "$client" "$pane" "$w" "$h" "$(fesc " open path · $dirlast ")" -- \
+        popup_open "$client" "$pane" "$w" "$h" "Open path" "$(fesc "$dirlast")" -- \
         "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
     exit 0
 fi
@@ -668,8 +667,7 @@ for i in "${!FILES[@]}"; do
 done
 # Stderr to a file: a cockpit-tui without --copy is told apart from a crash.
 tui_err
-key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title 'Open' \
-      --header 'open which path' 2>"$err"); rc=$?
+key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path" --fact "$dirlast" 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
 if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
 case "$rc" in

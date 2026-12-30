@@ -80,7 +80,7 @@ const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,}
 const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
 /// The bar's fleet marks, which read the counts the sums write just before it. `%NR%` and `%NS%`
 /// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
-const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
+const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themered]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
 /// The gauge cells the bar's tab budget takes off.
 pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{E:@cockpit_ctx_pct}x,}}}";
 
@@ -839,7 +839,7 @@ impl Own {
 ///   of its own too, but its write and take-back, the poller's own
 ///   ([`crate::poll`]), carry no -q yet (#2774). The config dir's clauses and
 ///   `@cockpit_cfg_unseen` have no test of their own: each sets or unsets with -q at every hook;
-/// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
+/// - the config dir recorded and `@cockpit_cfg_any` set, or unset
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
@@ -902,7 +902,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
     c.extend(w(&["if-shell", "-F", "-t", pane, &fg[0], &fg[1]]));
     match config {
         Config::Dir(d) => {
-            c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", &semi_esc(d.clone())]));
+            c.extend(w(&["set-option", "-pq", "-t", pane, "@cockpit_cfg", d]));
             c.extend(w(&["set-option", "-gq", "@cockpit_cfg_any", "1"]));
         }
         Config::None => c.extend(w(&["set-option", "-pqu", "-t", pane, "@cockpit_cfg"])),

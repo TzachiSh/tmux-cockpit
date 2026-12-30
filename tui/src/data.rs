@@ -14,6 +14,8 @@ pub mod sessions;
 // the subagent tree (#313)
 pub mod subagents;
 pub mod transcript;
+// what a tool call does, in plain words (#3281)
+pub(crate) mod words;
 // the one rule for a pane's work folder (#1343)
 pub mod workdir;
 use workdir::Candidates;
@@ -796,13 +798,24 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
     tmux_ran_in(c, args, Stdio::null())
 }
 
+/// `a` as tmux takes it whole: tmux reads a `;` at the end of an argument as the end of its command, so a name
+/// or a folder that ends in one would be cut there (#3238). [`tmux_ran_in`] and [`tmux_waits`] pass each
+/// argument through here. A `;` alone does end a command, so a value that can be just `;` goes through
+/// [`crate::branch::semi_esc`], whose `\;` stays.
+fn whole(a: &str) -> String {
+    match a.strip_suffix(';') {
+        Some(s) if !s.is_empty() && !s.ends_with('\\') => format!("{s}\\;"),
+        _ => a.into(),
+    }
+}
+
 /// [`tmux_ran`] with a stdin of its own.
 fn tmux_ran_in<S: AsRef<str>>(c: &[String], args: &[S], input: Stdio) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
     use crate::panel::capture::{ErrOut, Unended, bounded_in, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
-    cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
+    cmd.args(&c[1..]).args(args.iter().map(|a| whole(a.as_ref())));
     let g = bounded_in(cmd, input, ErrOut::Piped).map_err(|_| no_tmux())?;
     match ended(g, Instant::now() + TMUX_WAIT) {
         Ok(ran) => Ok(ran),
@@ -826,6 +839,26 @@ fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxErro
         Some(code) => format!("tmux exited {code}"),
         None => "tmux was killed by a signal".into(),
     }))
+}
+
+/// The exit status of a tmux call that waits for the person, as a popup does until it closes, so it has no
+/// [`TMUX_WAIT`]. Any word from tmux is its refusal.
+pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
+    let argv = tmux_argv();
+    let (Some(bin), false) = (argv.first(), refuses(&argv)) else {
+        return Err(UNREACHABLE.into());
+    };
+    let ran = Command::new(bin)
+        .args(&argv[1..])
+        .args(args.iter().map(|a| whole(a)))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
+    if !said.is_empty() {
+        return Err(said);
+    }
+    ran.status.code().ok_or("tmux was killed by a signal".into())
 }
 
 pub fn readonly() -> bool {
@@ -1176,6 +1209,17 @@ impl Drop for ReadPass {
     }
 }
 
+/// A part of the board (#3281), in the order they stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    /// who waits for you, or failed
+    Needs,
+    #[default]
+    Running,
+    /// done, idle or ended
+    Done,
+}
+
 /// Declared in rank order: the derived `Ord` is the fleet sort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
@@ -1186,6 +1230,9 @@ pub enum State {
     #[default]
     Unknown,
 }
+
+/// What each screen, tile and notice says of an agent whose state is [`State::NeedsInput`], after a count or a name.
+pub const WAITS_FOR_YOU: &str = "waiting for you";
 
 impl State {
     /// The `--json` spelling; `Unknown` is `""`, never a word.
@@ -1253,8 +1300,12 @@ pub struct Pane {
     pub review: String,
     /// What its open panel does, empty with none (Field::Panel)
     pub panel: String,
+    /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
+    pub kind: &'static str,
     pub doing: String,
+    /// The first line of the newest thing it said, and all of it
     pub said: String,
+    pub said_all: String,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -1278,6 +1329,10 @@ pub struct Pane {
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
+    /// #3281: the part of the board it stands in, and the digit that picks it there, 0 for none. The
+    /// board's own: no read sets them.
+    pub part: Part,
+    pub num: u8,
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
@@ -1286,9 +1341,8 @@ pub struct Pane {
     /// session start, or before any, the last part of its current path. `""` for a pane that is no
     /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
-    /// #454: the last tool_use (`doing`) came back with `is_error`: a denial or a
-    /// failed command. A done row then shows `said` instead.
-    pub doing_failed: bool,
+    /// #3281: the process of the claude that `doing`'s message goes to, until [`name_messages`] has named it
+    pub doing_to: String,
     /// #1330 A2: the model of the newest main-thread model call: `opus` for a
     /// `claude-opus-…` id, else the raw id cleaned; never a guessed name
     pub model: String,
@@ -1315,8 +1369,10 @@ pub struct Pane {
     pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
-    /// The ask popup opens from it and closes when it goes or another takes its place
+    /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// The first question of `ask`, as it may be shown
+    pub question: Option<words::Asked>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1460,13 +1516,28 @@ impl Busy {
 }
 
 /// #1600: one window of a status line reading, at the fetch: the share used, in whole
-/// percent rounded up, the seconds left until it resets, and whether the share left is at or
-/// under the window's warning line (#1602).
+/// percent rounded up, the seconds left until it resets, whether the share left is at or
+/// under the window's warning line (#1602), and the seconds until it is used up, for one that runs
+/// ahead of its pace ([`runs_out`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     pub used: u8,
     pub left: u64,
     pub warn: bool,
+    pub out: Option<u64>,
+}
+
+impl Window {
+    /// Whether it says so with a mark and a colour: it runs low, or ahead of its pace, or is used up.
+    pub fn low(&self) -> bool {
+        self.warn || self.out.is_some() || self.used == 100
+    }
+
+    /// The seconds until it is used up at its pace, None once that time is over: then the account was at rest
+    /// since the reading, and only its reset is sure.
+    pub fn runs_out(&self) -> Option<u64> {
+        self.out.filter(|&s| s > 0)
+    }
 }
 
 /// The furthest a window's reset can be: a week and an hour. A reset further away, or one
@@ -1493,14 +1564,12 @@ impl Lines {
 }
 
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
-/// the shim read it, counted from the minute it stamped, each window still open, and whether
-/// the weekly one runs ahead of its pace (#1602).
+/// the shim read it, counted from the minute it stamped, and each window still open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowance {
     pub age: u64,
     pub five: Option<Window>,
     pub week: Option<Window>,
-    pub ahead: bool,
 }
 
 impl Allowance {
@@ -1512,20 +1581,16 @@ impl Allowance {
     pub fn parse(s: &str, now: u64, lines: Lines) -> Option<Self> {
         let (at, [w5, w7]) = reading_fields(s)?;
         // None: no such window, or none open now
-        let window = |w: Option<(u8, u64)>, line: Option<u8>| {
+        let age = now.saturating_sub(at);
+        let window = |w: Option<(u8, u64)>, line: Option<u8>, kind: (u64, u64)| {
             let (used, reset) = w?;
             let left = reset.saturating_sub(now);
             let warn = line.is_some_and(|l| 100 - used <= l);
-            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn })
+            let out = runs_out(used, left, age, kind).map(|s| s.saturating_sub(age));
+            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn, out })
         };
-        let age = now.saturating_sub(at);
-        let (five, week) = (window(w5, lines.five), window(w7, lines.week));
-        let a = Allowance {
-            age,
-            five,
-            week,
-            ahead: week.is_some_and(|w| runs_out(w, age, WEEK).is_some()),
-        };
+        let (five, week) = (window(w5, lines.five, FIVE), window(w7, lines.week, WEEK));
+        let a = Allowance { age, five, week };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
 }
@@ -1555,11 +1620,13 @@ pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a window runs ahead when its used
 /// share is 15 points or more over the share of its time gone, and never in its first part, the
 /// `quiet` seconds of `span`. The time gone is the reading's, `age` seconds before the fetch, as
-/// pace.py measures at its snapshot. Gives the seconds from the reading until it is used up at that pace.
-pub(crate) fn runs_out(w: Window, age: u64, (span, quiet): (u64, u64)) -> Option<u64> {
-    let gone = span.saturating_sub(w.left.saturating_add(age));
-    let used = u64::from(w.used);
-    (gone >= quiet && used * span >= 15 * span + 100 * gone).then(|| gone * 100u64.saturating_sub(used) / used)
+/// pace.py measures at its snapshot. Gives the seconds from the reading until it is used up at that pace,
+/// and None for one that is used up.
+fn runs_out(used: u8, left: u64, age: u64, (span, quiet): (u64, u64)) -> Option<u64> {
+    let gone = span.saturating_sub(left.saturating_add(age));
+    let used = u64::from(used);
+    let ahead = used < 100 && gone >= quiet && used * span >= 15 * span + 100 * gone;
+    ahead.then(|| gone * (100 - used) / used)
 }
 
 /// #1602: a warning line's option as the board reads it: unset is `default`, anything else a
@@ -1637,8 +1704,10 @@ impl Hash for Pane {
             pid,
             review,
             panel,
+            kind,
             doing,
             said,
+            said_all,
             asked,
             loc,
             pm,
@@ -1650,9 +1719,11 @@ impl Hash for Pane {
             subs,
             subs_unread,
             ended,
+            part,
+            num,
             job,
             agent_name,
-            doing_failed,
+            doing_to: _,
             model,
             ctx,
             role,
@@ -1662,14 +1733,16 @@ impl Hash for Pane {
             bg,
             spent,
             ask,
+            // it goes with the id of `ask`
+            question: _,
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, asked, loc, pm, win,
-            job, agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, said_all, asked, loc,
+            pm, win, job, agent_name, model, role,
         ]
         .hash(h);
-        (state, subs_n, ended, doing_failed, ctx, account).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1754,6 +1827,18 @@ impl Pane {
             .map_or(NO_TITLE, |s| s.as_str())
     }
 
+    /// The shortest name for it in a sentence: the one its agent was given, else the job it is bound to
+    /// (#460), else [`Pane::label`], cleaned.
+    pub fn called(&self) -> String {
+        let named = [self.role.as_str(), &self.job].into_iter().find(|s| !s.is_empty());
+        crate::pick::clean(named.unwrap_or_else(|| self.label()))
+    }
+
+    /// What it does on one line, the kind and the text.
+    pub fn does(&self) -> String {
+        words::line(self.kind, &self.doing)
+    }
+
     /// How a message or a title names the pane (#1407): its `session:window`, its name
     /// (#1409) and its [`Pane::label`], cleaned for the terminal. The %id stays for the log.
     pub fn full_label(&self) -> Label {
@@ -1789,7 +1874,7 @@ impl Label {
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
-/// confirm or a title. The board's row, tile and header are `board::shown_label`'s. The name goes
+/// confirm or a title. The board's row and tile are `board::row_label`'s, and the live side's header `board::who_line`'s. The name goes
 /// first and never stands in for the title. A shell's title is its window's name, which may be the
 /// pane's own (#3064): that is said once.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
@@ -1834,20 +1919,28 @@ fn read_tail(f: &mut File, len: u64, cap: u64) -> std::io::Result<Vec<String>> {
 }
 
 /// The one place doing/said/asked are built, so the one place to clean them, by
-/// [`crate::pick::clean`]: a TAB would split a `--rows` record, U+2028 or U+2029 would split
+/// [`words::safe`]: a secret would stand on the screen (claim 5), a TAB would split a `--rows` record, U+2028 or U+2029 would split
 /// it for a reader that splits at every line break, and a bidi control in model-written text
 /// would reorder the row (#453, #1887).
 fn first_line(s: &str) -> String {
     let one = s.trim().lines().next().unwrap_or("");
-    crate::pick::clean(one).trim().to_string()
+    words::safe(one)
 }
 
 /// What the tail says, held as timestamps rather than ages: the ages move every
 /// second, these do not, so only these are worth caching.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Facts {
-    tool: String,
+    /// the newest tool call, and how it stands
+    call: Option<words::Call>,
+    call_end: words::End,
+    /// the API's error that ended the turn, `""` for none
+    failed: String,
+    /// the calls that have no result yet
+    open: Vec<words::Call>,
     text: String,
+    /// all of the text that `text` is the first line of
+    said: String,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
     at: Option<SystemTime>,
@@ -1859,8 +1952,7 @@ struct Facts {
     cwd: String,
     /// the newest open AskUserQuestion read whole (#1506), `None` when none is open
     ask: Option<crate::ask::model::Ask>,
-    /// #454: the newest tool_use's result came back with `is_error`
-    tool_failed: bool,
+    question: Option<words::Asked>,
     /// #1330 A3: the newest turn row is the interrupt marker, nothing after it
     interrupted: bool,
     /// #1330 A2: the newest main-thread model call's model and context
@@ -1972,9 +2064,9 @@ fn read_facts(path: &str) -> Facts {
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
 /// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
-/// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
+/// and the cwd. `asks` is @panestate_ask, the call a permission is asked for. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
-fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
+fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
     let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
@@ -1993,13 +2085,23 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
     {
         p.msg = q;
+    } else if p.state == State::NeedsInput
+        && let Some(q) = words::asked(&fa.open, asks)
+    {
+        p.msg = q;
+    } else if p.state == State::NeedsInput && p.msg.is_empty() && asks.starts_with('/') {
+        p.msg = "a permission".into();
+    } else if p.state == State::Error && !fa.failed.is_empty() {
+        p.msg = fa.failed;
     }
-    p.ask = fa.ask;
-    p.doing = fa.tool;
-    p.doing_failed = fa.tool_failed;
+    (p.ask, p.question) = (fa.ask, fa.question);
+    if let Some(c) = &fa.call {
+        (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
+    }
     p.model = fa.model;
     p.ctx = fa.ctx;
     p.said = fa.text;
+    p.said_all = fa.said;
     p.asked = fa.user;
     p.since = fa.at.and_then(age);
     p.asked_since = fa.user_at.and_then(age);
@@ -2751,6 +2853,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
     // #3112: DescAuto, 1 when cockpit gave Desc, for a layout save. Last, so no reader of Subs to Beside moves.
     "\u{1f}#{?#{@cockpit_desc_auto},1,}",
+    // #3281: Ask the call a permission is asked for, `<subagent>/<tool>`, which the hooks write. Last, so no
+    // reader of Subs to DescAuto moves.
+    concat!("\u{1f}", clean_option!("@panestate_ask")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2813,6 +2918,7 @@ pub enum Field {
     Panel,
     Beside,
     DescAuto,
+    Ask,
 }
 
 impl Field {
@@ -2822,7 +2928,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::DescAuto.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Ask.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -2888,9 +2994,6 @@ pub fn list_panes() -> Result<Vec<Pane>, String> {
 #[derive(Default)]
 pub struct Fleet {
     pub panes: Vec<Pane>,
-    /// every tmux session name off the read, agents or not: a session always holds a pane, so
-    /// these are all of them
-    pub sessions: std::collections::BTreeSet<String>,
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
@@ -2941,7 +3044,7 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
     t0.elapsed().saturating_sub(OPTION_TIME.get().saturating_sub(o0))
 }
 
-/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
+/// `list_panes`, plus `@cockpit_poll_err` off the same read ([`Fleet`]), off
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
@@ -2960,7 +3063,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         e => ReadFail::Listing(listing_why(e)),
     })?;
     parts.list = spent(start);
-    let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
     let (mut procs_t, mut skipped) = (None, 0);
@@ -2984,13 +3086,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         }
         poll_err = f[Field::PollErr.i()];
-        // `session:window`; a session name never holds a `:` (tmux swaps it)
-        sessions.insert(
-            f[Field::Wher.i()]
-                .rsplit_once(':')
-                .map_or(f[Field::Wher.i()], |(s, _)| s)
-                .to_string(),
-        );
         let Some((mut p, live_by)) = row_pane(&f, &mut procs_t, true) else {
             continue;
         };
@@ -3001,7 +3096,11 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         dirs.push(work_candidates(&mut p, &f, &roots));
         if !p.other {
             p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
-            p.allow = allowance(f[Field::Allowance.i()]);
+            // #3254: the reading is the login's, so a billed pane shows none
+            p.allow = unsentinel(f[Field::Bill.i()])
+                .is_empty()
+                .then(|| allowance(f[Field::Allowance.i()]))
+                .flatten();
             p.spent = spent_live(f[Field::Spent.i()], sessions::now());
         }
         fill_subs(&mut p, &f, &roots, read_subs);
@@ -3012,14 +3111,27 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
+    name_messages(&mut ps);
     ps.sort_by_key(|p| p.state);
     parts.options = OPTION_TIME.get().saturating_sub(start.1);
     Ok(Fleet {
         panes: ps,
-        sessions,
         poll_err: poll_err.to_string(),
         parts,
     })
+}
+
+/// #3281: a message to an address, which holds the process of the claude that gets it, says that agent's name.
+/// One whose claude has ended is not named, as another process may have its number now.
+fn name_messages(ps: &mut [Pane]) {
+    for i in 0..ps.len() {
+        let to = std::mem::take(&mut ps[i].doing_to);
+        let it = |p: &&Pane| !p.ended && p.claude.split(':').next() == Some(to.as_str());
+        let Some(p) = ps.iter().find(it).filter(|_| !to.is_empty()) else {
+            continue;
+        };
+        ps[i].doing = words::named(&ps[i].doing, &p.called());
+    }
 }
 
 /// What [`row_pane`] returns: the Pane and what found the agent.
@@ -3132,7 +3244,7 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
     if p.other {
         return other_candidates(f);
     }
-    let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], roots);
+    let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], f[Field::Ask.i()], roots);
     Candidates {
         transcript_cwd,
         active,
@@ -3226,21 +3338,24 @@ fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) ->
 pub(crate) enum Payer {
     /// Nobody knows: the pane's record was not read whole, or its bill names no account.
     Unknown,
-    /// The account the claude is logged in to, whose limits the payload has. It has a name with two
-    /// accounts or more, once the hooks recorded this claude's folder.
-    Login(Option<String>),
+    /// The account the claude is logged in to. It has a `name` with two accounts or more, once the
+    /// hooks recorded this claude's folder. The payload's limits are its own once `answered`, by an
+    /// answer since the bill last changed ([`RL_FROM`], #3254).
+    Login { name: Option<String>, answered: bool },
     /// The account the account mod bills (#1817). No run has shown whose limits the payload has then.
     Billed(String),
 }
 
 impl Payer {
     /// The options [`Payer::of`] reads, in its order.
-    pub(crate) const OPTIONS: [&str; 5] = [
+    pub(crate) const OPTIONS: [&str; 7] = [
+        "@cockpit_claude_pid",
         "@cockpit_session",
         "@cockpit_cfg",
         "@cockpit_cfg_unseen",
         "@cockpit_bill",
         "@cockpit_pool",
+        RL_FROM,
     ];
 
     /// The payer for the claude of session `sid` off `read`, its pane's [`Payer::OPTIONS`], `None` when
@@ -3248,26 +3363,41 @@ impl Payer {
     /// [`account_of`]'s, by the same [`accounts::name_of`] and [`billed`]. Where [`login_of`] asks whether the
     /// hooks recorded the pane's claude, a status line knows more, its own session: until the
     /// SessionStart hook wrote that id, and the folder in the same call, the record is of the claude before or of none.
-    pub(crate) fn of(sid: &str, read: Option<[&str; 5]>) -> Payer {
-        let Some([session, cfg, unseen, bill, pool]) = read else {
+    /// A resume after a crash has the same id, so a record whose claude has ended is not its own either.
+    /// `api` is the payload's time spent on answers. The mark [`RL_FROM`] says whether one came on this login.
+    pub(crate) fn of(sid: &str, api: &str, read: Option<[&str; 7]>) -> Payer {
+        let Some([claude, session, cfg, unseen, bill, pool, from]) = read else {
             return Payer::Unknown;
         };
-        let mine = crate::board::is_session_id(sid) && session == sid;
+        // the mark is set next, so this is said once for a claude and once more after a change of the bill
+        if from.is_empty() && api == "-" {
+            log("status line: no limits: Claude Code's payload has no cost.total_api_duration_ms, which says whose they are");
+        }
+        let ended = agents::split_key(claude).is_some() && !agents::alive(claude);
+        let mine = crate::board::is_session_id(sid) && session == sid && !ended;
         let listed = accounts::read_with(&|| Ok(pool.to_string())).map_or(vec![], |r| r.accounts);
         let login = (mine && listed.len() > 1)
             .then(|| accounts::name_of(&listed, cfg, cfg_unseen(unseen)))
             .flatten();
         if bill.is_empty() {
-            return Payer::Login(login.filter(|n| n != accounts::UNSEEN));
+            return Payer::Login {
+                name: login.filter(|n| n != accounts::UNSEEN),
+                answered: from == RL_OWN || grew(from, sid, api),
+            };
         }
         login.and_then(|l| billed(l, bill, &listed)).map_or(Payer::Unknown, Payer::Billed)
+    }
+
+    /// Whether the payload's limits are the login's own.
+    pub(crate) fn limits(&self) -> bool {
+        matches!(self, Payer::Login { answered: true, .. })
     }
 
     /// The account's name, when it is known and there is more than one.
     pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Payer::Unknown => None,
-            Payer::Login(n) => n.as_deref(),
+            Payer::Login { name, .. } => name.as_deref(),
             Payer::Billed(n) => Some(n),
         }
     }
@@ -3304,7 +3434,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// field ([`crate::panes`], #1719), with `tree` false, as that listing reads no process tree.
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169), or agents it cannot choose
-/// among (#2969), whose pane the save keeps with why. Its other callers pass false.
+/// among (#2969), whose pane the save keeps with why. The list of what a session used (`used_list.rs`)
+/// passes whether the claude that the hooks named still runs. The other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
     let agent = marked_or_agentish(panestate, cmd) || tree;
     (agentid::is_claude(cmd, agent) || agent && wrapped) && crate::board::is_session_id(session)
@@ -3455,7 +3586,7 @@ fn agent_work(mut p: Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Option<(
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
         state: p.state.as_str().to_string(),
-        doing: p.doing,
+        doing: p.does(),
         asked: p.asked,
         model: p.model,
     };
@@ -4344,7 +4475,7 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
     }
     let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None)
         .ok_or_else(|| WriteError::Refused(format!("tmux gave no whole row for {pane}")))?;
-    let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
+    let (dir, name) = (dir.to_string(), crate::branch::semi_esc(folder_of(&w.dir)));
     tmux_write_said(&twice_q(
         pane,
         &[("@cockpit_dir", Some(dir.as_str())), ("@cockpit_folder", Some(name.as_str()))],
@@ -4388,6 +4519,18 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
 /// FIELDS row, or gave one short of FIELDS (#2467), as `workdir` refuses it (exit 3).
 pub const ROW_UNREAD: &str = "tmux did not answer the read of the pane";
 
+/// The agent in `pane` with what it does now and whether it has ended, as the board's fetch reads both, for the
+/// question before its kill. The rest as for [`pane_row`].
+pub(crate) fn agent_doing(pane: &str) -> Result<Option<Pane>, &'static str> {
+    let _pass = ReadPass::begin();
+    let Some(f) = pane_fields(pane)? else { return Ok(None) };
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Ok(row_pane(&f, &mut None, true).map(|(mut p, _)| {
+        work_candidates(&mut p, &f, &transcript::roots(&accounts::listed()));
+        p
+    }))
+}
+
 /// [`one_row`]'s read, which tells a read tmux did not answer, or a row short of FIELDS (#1374),
 /// the `Err` [`ROW_UNREAD`], from a pane that is not there or is not an agent's, `Ok(None)`.
 fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
@@ -4395,19 +4538,25 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     // row, and once for each process of its tree, so an unanswered list would cost a call at
     // each (#2371)
     let _pass = ReadPass::begin();
+    // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
+    // and a pane it moves runs claude, so it has not ended
+    Ok(pane_fields(pane)?.and_then(|f| {
+        let row: Vec<&str> = f.iter().map(String::as_str).collect();
+        let (p, _) = row_pane(&row, &mut None, false)?;
+        Some((p, f))
+    }))
+}
+
+/// `pane`'s FIELDS row, `Ok(None)` for a pane that is not there and `Err` as [`pane_row`] has it.
+fn pane_fields(pane: &str) -> Result<Option<Vec<String>>, &'static str> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(ROW_UNREAD)?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
     // agent test can fork `ps` for a pid that is not there.
     if pane_answer(pane, &out).is_none() {
         return Ok(None);
     }
-    let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    if f.len() < FIELDS_N {
-        return Err(ROW_UNREAD);
-    }
-    // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
-    // and a pane it moves runs claude, so it has not ended
-    Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
+    let f: Vec<String> = out.trim_end_matches('\n').split(SEP).map(String::from).collect();
+    if f.len() < FIELDS_N { Err(ROW_UNREAD) } else { Ok(Some(f)) }
 }
 
 /// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike on
@@ -4550,7 +4699,24 @@ pub fn draft_of(mark: &str, claude: &str) -> Draft {
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
 /// does (`panestate`), and a SessionStart of another claude process does
 /// (`hook::session::calls`). The one list of them.
-pub(crate) const BILL: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said"];
+pub(crate) const BILL: [&str; 5] = ["@cockpit_bill", "@cockpit_bill_file", BILL_MOD, "@cockpit_bill_said", RL_FROM];
+
+/// #3254: `<session id>_<time>`, the payload's time spent on answers (hook/statusline.rs) at the first
+/// status line of the session since the pane's bill last changed. The payload repeats the limits of the
+/// last answer, so they are the login's only once that time has grown ([`grew`]), and the mark is
+/// [`RL_OWN`] from then on. Each write that changes the bill unsets it.
+pub(crate) const RL_FROM: &str = "@cockpit_rl_from";
+/// What [`RL_FROM`] holds once an answer came on the login: every later one is on it too until the bill
+/// changes, also in the session that `/clear` starts.
+pub(crate) const RL_OWN: &str = "own";
+
+/// Whether the mark `from`, `<session id>_<time>`, is of the session `sid` and its time has grown to
+/// `api`, so an answer came. Another session's time proves nothing: `/clear` starts it at 0 again.
+fn grew(from: &str, sid: &str, api: &str) -> bool {
+    let time = |t: &str| t.parse::<u64>().ok();
+    let then = from.split_once('_').filter(|(s, _)| *s == sid).and_then(|(_, t)| time(t));
+    then.zip(time(api)).is_some_and(|(then, now)| now > then)
+}
 
 /// #2331, #2646: the account mod's mark, one of [`BILL`]: `loaded <pid>:<start>`
 /// ([`loaded_claude`]) or `held`. A SessionStart keeps a loaded mark that names the claude it
@@ -5067,10 +5233,10 @@ fn cap(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// #284: the right pane's screen, `n` rows of the selected agent's visible
+/// #284: the live side's screen, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails.
-pub fn screen(id: &str, n: usize) -> Option<String> {
+pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {
     if n == 0 {
         return Some(String::new());
     }
@@ -5091,7 +5257,7 @@ pub fn screen(id: &str, n: usize) -> Option<String> {
     ])?;
     let out = strip_osc(&out);
     let (body, cursor) = split_cursor(&out)?;
-    let v = view(body, cursor, n);
+    let v = view(body, cursor, n, w);
     // the rows the cap took come back blank, so the newest stays where it was
     let kept = cap(&v);
     let lost = v.matches('\n').count() - kept.matches('\n').count();
@@ -5112,21 +5278,18 @@ pub fn split_cursor(out: &str) -> Option<(&str, Option<usize>)> {
     }
 }
 
-/// The `rows` rows of a visible `screen` the pane shows. Its used part runs to
-/// the cursor's row or the last row with text, whichever is lower; rows past it
+/// The lines of a visible `screen` that fill `rows` rows of `w` cells, a long line wrapped ([`wrap_row`]). Its used
+/// part runs to the cursor's row or the last row with text, whichever is lower; rows past it
 /// are never content. A used part that fits is all of it from row 0, as the pane
 /// looks. A taller one:
-/// - with the cursor shown (vim, less, a shell): tmux's third-down rule, clamped
-///   to the used rows. tmux's choose-tree preview (screen-write.c,
-///   `screen_write_preview`) puts the view's top at `cursor_y - rows / 3`, so the
-///   cursor sits a third down, and clamps it to the screen's height; here it is
-///   clamped to `[0, used - rows]`. tmux's horizontal pan is not taken: a long
-///   line is clipped.
+/// - with the cursor shown (vim, less, a shell): the cursor sits a third down, as in tmux's
+///   choose-tree preview (screen-write.c, `screen_write_preview`), or lower when the used part ends before
+///   the rows do.
 /// - with the cursor hidden (Claude Code, htop): the view ends at the last row
 ///   with text.
-pub fn view(screen: &str, cursor: Option<usize>, rows: usize) -> String {
+pub fn view(screen: &str, cursor: Option<usize>, rows: usize, w: usize) -> String {
     let mut lines: Vec<&str> = screen.split('\n').collect();
-    let text = lines.iter().rposition(|l| !blank_row(l));
+    let text = lines.iter().rposition(|l| !plain_row(l).trim().is_empty());
     let Some(end) = text.max(cursor) else {
         return String::new();
     };
@@ -5134,21 +5297,53 @@ pub fn view(screen: &str, cursor: Option<usize>, rows: usize) -> String {
     if lines.len() < used {
         lines.resize(used, "");
     }
-    let top = match cursor {
-        _ if used <= rows => 0,
-        Some(c) => c.saturating_sub(rows / 3).min(used - rows),
-        None => used - rows,
+    let tall: Vec<usize> = lines[..used].iter().map(|l| wrap_row(&plain_row(l), w).len()).collect();
+    // from line `at` up, the first line that still fits in `room` rows
+    let up = |at: usize, mut room: usize| {
+        let mut top = at;
+        while top > 0 && tall[top - 1] <= room {
+            top -= 1;
+            room -= tall[top];
+        }
+        top
     };
-    lines[top..top + rows.min(used)].join("\n")
+    let last = up(used, rows);
+    let top = cursor.map_or(last, |c| up(c, rows / 3).min(last));
+    let mut room = rows;
+    let fits = |t: &&usize| {
+        let left = room.checked_sub(**t);
+        room = left.unwrap_or(0);
+        left.is_some()
+    };
+    // a line taller than all the rows shows what it can
+    let n = tall[top..].iter().take_while(fits).count().max(1);
+    lines[top.min(end)..(top + n).min(used)].join("\n")
 }
 
-/// A row whose only cells are blanks, colours or not.
-fn blank_row(l: &str) -> bool {
-    let mut rest = l;
-    while let Some(k) = rest.find('\x1b') {
-        if !rest[..k].trim().is_empty() {
-            return false;
+/// `text` from the cell `col` on as the terminal lays it out: a tab pads to the next stop of 8, and a
+/// grapheme holding any other control takes no cell, as ratatui drops it.
+pub fn lay_text(text: &str, col: &mut usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut out = String::new();
+    for g in text.graphemes(true) {
+        if g == "\t" {
+            let n = 8 - *col % 8;
+            out.extend(std::iter::repeat_n(' ', n));
+            *col += n;
+        } else if !g.contains(char::is_control) {
+            out.push_str(g);
+            *col += g.width();
         }
+    }
+    out
+}
+
+/// The text of a captured row as it is drawn, without its colours.
+fn plain_row(l: &str) -> String {
+    let (mut out, mut rest) = (String::new(), l);
+    while let Some(k) = rest.find('\x1b') {
+        out.push_str(&rest[..k]);
         // a CSI runs to its final byte, 0x40..=0x7e; any other escape is two bytes
         let esc = &rest[k + 1..];
         let len = match esc.strip_prefix('[') {
@@ -5157,7 +5352,55 @@ fn blank_row(l: &str) -> bool {
         };
         rest = &esc[len.min(esc.len())..];
     }
-    rest.trim().is_empty()
+    lay_text(&(out + rest), &mut 0)
+}
+
+/// How a screen's row `text` goes over rows of `w` cells: the bytes each one shows, and the blanks before them, which put
+/// it under the text of a list's item. It breaks at a blank where it can. Blanks and frame lines at the end of a row are
+/// as wide as the pane they come from, so they never make a row of their own: where the rest fits, it is one row.
+/// A border, from a frame line to a frame line, is always one row, also with a title in it.
+pub fn wrap_row(text: &str, w: usize) -> Vec<(std::ops::Range<usize>, usize)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let cells = |t: &str| t.graphemes(true).map(|g| g.width()).sum::<usize>();
+    let frame = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+    // a table's row starts and ends in one of these, and holds text
+    let border = |c: char| frame(c) && !"\u{2502}\u{2503}\u{2551}".contains(c);
+    let end = text.trim_end_matches(|c: char| c == ' ' || frame(c)).len();
+    if w == 0 || text.trim().starts_with(border) && text.trim().ends_with(border) || cells(&text[..end]) <= w {
+        return vec![(0..text.len(), 0)];
+    }
+    // `  1. ` and `❯ `: leading blanks, then marks and numbers that end in a blank
+    let mut item = end - text[..end].trim_start().len();
+    while let Some((mark, _)) = text[item..end].split_once(' ')
+        && !mark.is_empty()
+        && (mark.trim_end_matches('.').chars().all(|c| c.is_ascii_digit()) || mark.chars().all(|c| !c.is_alphanumeric()))
+    {
+        item += mark.len();
+        item += text[item..end].len() - text[item..end].trim_start().len();
+    }
+    let pad = Some(cells(&text[..item])).filter(|n| *n <= w / 3).unwrap_or(0);
+    let (mut out, mut from, mut left) = (vec![], 0, 0);
+    while from < end {
+        let (mut used, mut to, mut blank) = (left, from, None);
+        for (i, g) in text[from..end].grapheme_indices(true) {
+            if used + g.width() > w && to > from {
+                break;
+            }
+            used += g.width();
+            to = from + i + g.len();
+            if g == " " && from + i > item {
+                blank = Some(to);
+            }
+        }
+        if to < end && !text[to..].starts_with(' ') {
+            to = blank.unwrap_or(to);
+        }
+        out.push((from..to, left));
+        from = end - text[to..end].trim_start_matches(' ').len();
+        left = pad;
+    }
+    out
 }
 
 /// `s` with every OSC sequence (`ESC ]` up to a BEL or `ESC \`) taken out. One
@@ -5207,6 +5450,16 @@ pub fn fmt_dur(s: u64) -> String {
         3600..36000 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
         36000..86400 => format!("{}h", s / 3600),
         // clamped: 10000d is six columns and the rail would eat its leading digit
+        _ => format!("{}d", (s / 86400).min(9999)),
+    }
+}
+
+/// An agent's age on its row, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
+pub fn fmt_age(s: u64) -> String {
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
         _ => format!("{}d", (s / 86400).min(9999)),
     }
 }

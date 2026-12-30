@@ -11,7 +11,7 @@
 //! (a block comment, a string, a heredoc) is carried in [`State`].
 use std::ops::Range;
 
-/// What a slice of code is. The panel maps each to an `@thm_*` colour.
+/// What a slice of code is, or of the text around it. The panel maps each to an `@thm_*` colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Plain,
@@ -21,6 +21,8 @@ pub enum Role {
     Number,
     /// a fence's own ``` line
     Fence,
+    /// a line outside a fence
+    Prose,
 }
 
 /// The languages the lexer knows. Anything else is plain text.
@@ -564,13 +566,13 @@ pub fn block<'a>(tag: &str, body: &[&'a str]) -> Vec<Vec<(Role, &'a str)>> {
 
 /// Markdown-ish text: the lines inside a fenced block are lexed by the fence's
 /// tag ([`block`]), the fence lines are [`Role::Fence`], and every other line
-/// is plain. The fences are [`split`]'s.
+/// is [`Role::Prose`]. The fences are [`split`]'s.
 pub fn fenced(text: &str) -> Vec<Vec<(Role, &str)>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out = Vec::with_capacity(lines.len());
     for part in split(&lines) {
         match part {
-            Part::Prose(r) => out.extend(lines[r].iter().map(|s| plain(s))),
+            Part::Prose(r) => out.extend(lines[r].iter().map(|s| vec![(Role::Prose, *s)])),
             Part::Code(f) => {
                 out.push(vec![(Role::Fence, lines[f.open])]);
                 out.extend(block(f.tag, &lines[f.body]));

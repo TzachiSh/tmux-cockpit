@@ -19,18 +19,30 @@ pub struct Theme {
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
-    /// frames, rules, separators, the fill of small buttons, and of text the file names git ignores and
-    /// the account names not checked yet (@thm_faint, 3:1)
+    /// frames, rules, separators, and of text the file names git ignores and the account names not checked
+    /// yet (@thm_faint, 3:1)
     pub faint: Color,
-    /// the selected list row's band (@thm_sel); its text stays `value`
+    /// behind the text marked in the panel and the lines selected in the viewer (@thm_sel)
     pub sel: Color,
+    pub code: Code,
     pub g: Glyphs,
+}
+
+/// The colours of code in the viewer and the panel (@thm_code_*). They are Catppuccin's, Macchiato in the dark
+/// and Latte in the light, but for the light comment, which is darker. Some hold less than 4.5:1.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Code {
+    pub text: Color,
+    pub keyword: Color,
+    pub string: Color,
+    pub number: Color,
+    pub comment: Color,
 }
 
 /// The @thm option of each field: the plugin's palette, shared with the status line. The light set is
 /// `<option>_light`, and [`crate::settings`] has both defaults. Must-read text is fg or dim, and dim
 /// holds 4.5:1 on bg; faint (3:1) is for what [`Theme::faint`] lists.
-const ROLES: [&str; 12] = [
+const ROLES: [&str; 17] = [
     "@thm_dim",     // label
     "@thm_fg",      // value
     "@thm_fg",      // quote
@@ -43,21 +55,15 @@ const ROLES: [&str; 12] = [
     "@thm_review",  // sky
     "@thm_faint",   // faint
     "@thm_sel",     // sel
+    "@thm_code_text",
+    "@thm_code_keyword",
+    "@thm_code_string",
+    "@thm_code_number",
+    "@thm_code_comment",
 ];
 
-/// `theme light` and `theme dark` force a set. Under `detect` (or no line) the
-/// client's own report decides: tmux 3.8's undocumented `#{client_theme}`, set
-/// by a terminal's mode 2031 or DSR 996 report and empty until one comes. Empty
-/// is dark, as tmux treats an unknown theme; tmux's other guess, the client's
-/// OSC 11 background, has no format. `terminal` keeps the dark set it always had.
-fn light_set(opts: &str) -> bool {
-    let line = |key: &str| opts.lines().find_map(|l| l.strip_prefix(key));
-    match line("theme ") {
-        Some("light") => true,
-        Some("dark" | "terminal") => false,
-        _ => line("client_theme=") == Some("light"),
-    }
-}
+/// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
+const LIGHT: &str = "light=#{E:@cockpit_light}";
 
 fn no_colour() -> bool {
     std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
@@ -122,8 +128,8 @@ impl Theme {
         // without it, so only the light set is lost (dark), never the roles.
         // When that read fails too, every role takes its shipped colour, and
         // the log says so once (#1854).
-        let roles = ["show-options", "-g", ";", "show-options", "-s", "theme"];
-        let client = [";", "display-message", "-p", "client_theme=#{client_theme}"];
+        let roles = ["show-options", "-g"];
+        let client = [";", "display-message", "-p", LIGHT];
         let opts = tmux_said(&[&roles[..], &client[..]].concat())
             .or_else(|_| tmux_said(&roles))
             .unwrap_or_else(|said| {
@@ -138,11 +144,11 @@ impl Theme {
     pub fn ask(opts: &[&str]) -> String {
         let role = |o: &&str| format!("\n{o} {}\n{o}_light {}", clean_option_of(o), clean_option_of(&format!("{o}_light")));
         let roles: String = opts.iter().map(role).collect();
-        format!("theme #{{theme}}\nclient_theme=#{{client_theme}}{roles}")
+        format!("{LIGHT}{roles}")
     }
 
-    /// The theme of `opts`, lines as show-options prints them, `theme` and `client_theme=` among
-    /// them. A role without a line takes its shipped colour. The light set follows `light_set`.
+    /// The theme of `opts`, lines as show-options prints them, and [`LIGHT`]'s among them, without
+    /// which the set is the dark one. A role without a line takes its shipped colour.
     pub fn from_said(opts: &str) -> Self {
         if no_colour() {
             return Self {
@@ -150,8 +156,8 @@ impl Theme {
                 ..Self::no_color()
             };
         }
-        let light = light_set(opts);
-        let mut c = [Color::Reset; 12];
+        let light = opts.lines().any(|l| l == "light=1");
+        let mut c = [Color::Reset; ROLES.len()];
         for (i, opt) in ROLES.iter().enumerate() {
             let name = if light { format!("{opt}_light") } else { opt.to_string() };
             let set = opts.lines().find_map(|l| l.strip_prefix(&name)?.strip_prefix(' '));
@@ -166,7 +172,7 @@ impl Theme {
         }
     }
 
-    fn from_roles(c: [Color; 12]) -> Self {
+    fn from_roles(c: [Color; ROLES.len()]) -> Self {
         Self {
             label: c[0],
             value: c[1],
@@ -180,6 +186,13 @@ impl Theme {
             sky: c[9],
             faint: c[10],
             sel: c[11],
+            code: Code {
+                text: c[12],
+                keyword: c[13],
+                string: c[14],
+                number: c[15],
+                comment: c[16],
+            },
             g: Glyphs::unicode(),
         }
     }
@@ -187,7 +200,7 @@ impl Theme {
     /// The test fixture: the shipped defaults with no tmux read, so a snapshot
     /// never moves with the user's palette.
     pub fn fixed() -> Self {
-        let mut c = [Color::Reset; 12];
+        let mut c = [Color::Reset; ROLES.len()];
         for (i, opt) in ROLES.iter().enumerate() {
             c[i] = hex(crate::settings::default(opt)).unwrap_or(Color::Reset);
         }
@@ -197,7 +210,7 @@ impl Theme {
     /// NO_COLOR, honoured in-app: crossterm's own support emits an empty SGR that
     /// also drops bold, dim and reverse, which the colourless fallback relies on.
     pub fn no_color() -> Self {
-        Self::from_roles([Color::Reset; 12])
+        Self::from_roles([Color::Reset; ROLES.len()])
     }
 
     /// The lit button, filled with the accent colour. With no colour it is reversed.
@@ -209,11 +222,17 @@ impl Theme {
         st.add_modifier(Modifier::BOLD)
     }
 
-    /// A button of one row that is not lit. `sel` is too close to the background to show where it ends.
-    pub fn unlit(&self) -> Style {
-        match self.faint {
-            Color::Reset => Style::new().fg(self.value),
-            fill => Style::new().fg(ink(fill)).bg(fill),
+    /// What stands before the lit button's name. The fill says it is lit, and with no colour this does too.
+    pub fn lit_mark(&self) -> &'static str {
+        if self.accent == Color::Reset { self.g.lit } else { " " }
+    }
+
+    /// The colour of a context or a limit with `used` percent used, and of its number.
+    pub fn limit(&self, used: u8, low: bool) -> Color {
+        match (used, low) {
+            (100.., _) => self.needs,
+            (_, true) => self.error,
+            _ => self.done,
         }
     }
 
@@ -221,7 +240,7 @@ impl Theme {
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
             State::NeedsInput => (self.g.needs, self.needs),
-            State::Error => (self.g.error, self.error),
+            State::Error => (self.g.error, self.needs),
             State::Running => (self.g.running, self.running),
             State::Done => (self.g.done, self.done),
             State::Unknown => (self.g.idle, self.meta),
@@ -263,7 +282,6 @@ pub struct Glyphs {
     pub place: [&'static str; 2],
     /// After the name of a button that opens a list.
     pub opens: &'static str,
-    pub enter: &'static str,
     pub ellipsis: &'static str,
     pub dot: &'static str,
     pub dash: &'static str,
@@ -272,23 +290,22 @@ pub struct Glyphs {
     pub plain: border::Set<'static>,
     pub thick: border::Set<'static>,
     pub round: border::Set<'static>,
-    pub star: &'static str,
     pub warn: &'static str,
     pub arrow: &'static str,
     pub ndash: &'static str,
-    /// An allowance bar's cells (the accounts picker): a whole cell of what is left, a half one,
-    /// and the track, as claude-swap draws its bar (tui/widgets.py).
+    /// The cells of [`Glyphs::bar`]: a whole cell of what is used, a half one, and the track, as
+    /// claude-swap draws its bar (tui/widgets.py).
     pub bar_fill: &'static str,
     pub bar_half: &'static str,
     pub bar_track: &'static str,
-    /// A quantity bar's cells (the ask popup, #1505): `eighths[k]` is a cell holding k
+    /// A quantity bar's cells (the question window, #1505): `eighths[k]` is a cell holding k
     /// eighths, so `eighths[8]` is a whole one. The ascii tier draws whole cells only.
     pub eighths: [&'static str; 9],
     /// The text box's cursor, one cell wide in both tiers.
     pub cursor: &'static str,
     pub spin: &'static [&'static str],
-    pub key_enter: &'static str,
     pub key_tab: &'static str,
+    pub key_backtab: &'static str,
     pub key_bksp: &'static str,
     pub key_left: &'static str,
     pub key_right: &'static str,
@@ -342,6 +359,17 @@ const ASCII_THICK: border::Set = border::Set {
 };
 
 impl Glyphs {
+    /// The bar of a context or a limit in `n` cells: the part for the `used` percent, down to half a cell, and
+    /// the free part. So it is full at 100 alone.
+    pub fn bar(&self, used: u8, n: usize) -> (String, String) {
+        let halves = usize::from(used.min(100)) * n * 2 / 100;
+        let half = if halves % 2 == 1 { self.bar_half } else { "" };
+        (
+            self.bar_fill.repeat(halves / 2) + half,
+            self.bar_track.repeat(n - halves.div_ceil(2)),
+        )
+    }
+
     pub fn from_env() -> Self {
         Self::of(&std::env::var("COCKPIT_GLYPHS").unwrap_or_default())
     }
@@ -373,7 +401,6 @@ impl Glyphs {
             lit: "▸",
             place: ["‹", "›"],
             opens: "▾",
-            enter: "↵",
             ellipsis: "…",
             dot: "·",
             dash: "—",
@@ -382,7 +409,6 @@ impl Glyphs {
             plain: border::PLAIN,
             thick: border::THICK,
             round: border::ROUNDED,
-            star: "★",
             warn: "⚠",
             arrow: "→",
             ndash: "–",
@@ -392,8 +418,8 @@ impl Glyphs {
             eighths: ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"],
             cursor: "▏",
             spin: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
-            key_enter: "↵",
             key_tab: "⇥",
+            key_backtab: "⇧⇥",
             key_bksp: "⌫",
             key_left: "←",
             key_right: "→",
@@ -444,7 +470,6 @@ impl Glyphs {
             lit: ">",
             place: ["<", ">"],
             opens: "v",
-            enter: "<",
             ellipsis: "...",
             dot: ".",
             dash: "-",
@@ -453,7 +478,6 @@ impl Glyphs {
             plain: ASCII_PLAIN,
             thick: ASCII_THICK,
             round: ASCII_PLAIN,
-            star: "*",
             warn: "!",
             arrow: "->",
             ndash: "-",
@@ -463,8 +487,8 @@ impl Glyphs {
             eighths: ["", "", "", "", "", "", "", "", "#"],
             cursor: "|",
             spin: &["|", "/", "-", "\\"],
-            key_enter: "enter",
             key_tab: "tab",
+            key_backtab: "S-tab",
             key_bksp: "bksp",
             key_left: "left",
             key_right: "right",
@@ -514,8 +538,8 @@ impl Glyphs {
         format!("{}{}", self.ellipsis, tail(s, w - e))
     }
 
-    /// Middle truncation for the tool line: `Bash: shellcheck on cockpit.tmux
-    /// and tests/run.sh` loses its meaning from either end alone.
+    /// Middle truncation for a branch, a model or a path, whose end tells it from the others. Any other name is
+    /// cut at its end by [`Glyphs::trunc`].
     pub fn trunc_middle(&self, s: &str, w: usize) -> String {
         let s = collapse_ws(s);
         if s.width() <= w {

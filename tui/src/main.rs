@@ -19,7 +19,7 @@ fn panes() -> Vec<data::Pane> {
     }
 }
 
-const USAGE: &str = "cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | choose <title> <fact> <question> <word for esc> <key> <answer> <note>... | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | fit <screen> <columns> <rows> <width> <height> [<sessions>] | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | kill-menu pane %N|session $N <client> [<seen>] | kill-menu close %N <client> | pane <name> | name %N <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | msg to <name> | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | settings [check | export <file> | import <file>] | resume running <id> | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
+const USAGE: &str = "cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | choose <title> <fact> <question> <lost> <word for esc> <key> <answer> <note>... | border <name> [<fact>] | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | fit <screen> <columns> <rows> <width> <height> [<sessions>] | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | kill-menu pane %N|session $N <client> [<seen>] | kill-menu close %N <client> | pane <name> | name %N <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | used %N | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | msg to <name> | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | settings [check | export <file> | import <file>] | resume running <id> | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -65,9 +65,11 @@ fn panel(args: &[String]) {
     a.templates = cockpit_tui::panel::template::dir();
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
-    if let Some((f, "hidden")) = resume {
+    a.beside = ["COCKPIT_PANEL_WD", "COCKPIT_PANEL_CLAUDE"].map(|k| std::env::var(k).unwrap_or_default());
+    if let Some((f, "kept")) = resume {
         a.reopened = true;
-        a.unhide_file(std::path::Path::new(f), unix_now());
+        let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
+        a.unhide_file(std::path::Path::new(f), unix_now(), std::path::Path::new(&held));
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         let held = std::env::var_os("COCKPIT_ACTION").unwrap_or_default();
@@ -101,7 +103,9 @@ fn panel(args: &[String]) {
         a.gone_panes(&gone);
     }
     if let Ok(own) = std::env::var("TMUX_PANE") {
-        a.watch = cockpit_tui::push::watch_pane(pane.into(), own);
+        a.watch = cockpit_tui::push::watch_pane(pane.into(), own.clone());
+        a.own = a.watch.is_some().then_some(own);
+        a.named = a.watch.is_some() && cockpit_tui::chrome::named();
     }
     if !view::run(&mut a) {
         keep_draft(&a);
@@ -161,6 +165,8 @@ fn main() {
         },
         // #3238: the size of a popup, asked before it opens
         Some("fit") => std::process::exit(cockpit_tui::fit::main(&args[1..])),
+        // #3238: a script's name for the popup around it
+        Some("border") => std::process::exit(cockpit_tui::chrome::border(&args[1..])),
         // #3238: a script's question, as rows
         Some("choose") => std::process::exit(cockpit_tui::choose::main(&args[1..])),
         Some("info") => std::process::exit(cockpit_tui::info::main(&args[1..])),
@@ -186,6 +192,8 @@ fn main() {
         // sessions view (#245): writes its own action files, like panel
         Some("sessions") => std::process::exit(cockpit_tui::sessions::main(&args[1..])),
         Some("layouts") => std::process::exit(cockpit_tui::layouts::main(&args[1..])),
+        // the skills and MCP servers a pane's session used (#3238)
+        Some("used") => std::process::exit(cockpit_tui::used_list::main(&args[1..])),
         // the markdown viewer (#283): prints `edit <line>` on stdout, as pick prints its key
         Some("view") => std::process::exit(cockpit_tui::mdview::main(&args[1..])),
         Some("basket") => std::process::exit(cockpit_tui::basket::main(&args[1..])),
@@ -266,6 +274,14 @@ fn main() {
                     && let Err(err) = action::write_yes(std::path::Path::new(&f), words)
                 {
                     out::err_line(format_args!("cockpit-tui: cannot write the confirm's yes: {err}; nothing was sent"));
+                    std::process::exit(1);
+                }
+                if let Some(p) = a.next.as_deref()
+                    && let Err(err) = action::write_next(std::path::Path::new(&f), p)
+                {
+                    out::err_line(format_args!(
+                        "cockpit-tui: cannot write the agent to come back to: {err}; nothing was sent"
+                    ));
                     std::process::exit(1);
                 }
                 let _ = std::fs::write(f, format!("{}\n", a.line));

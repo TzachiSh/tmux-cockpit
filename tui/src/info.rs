@@ -4,10 +4,10 @@
 //! a text-entry screen, so esc and q both close it.
 use crate::chrome;
 use crate::data::info::{BaseRead, Facts, gather};
-use crate::data::{Label, fmt_dur};
+use crate::data::{Label, State, fmt_dur};
 use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -15,8 +15,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-/// The label column: `review dir` is the longest word, and a space after it.
-const LABEL_W: usize = 11;
+/// The label column: `description` is the longest word, and a space after it.
+const LABEL_W: usize = 12;
 /// Narrower than this the label column eats the value.
 pub const MIN_W: u16 = 40;
 pub const MIN_H: u16 = 8;
@@ -26,8 +26,6 @@ pub struct Screen {
     pub top: usize,
     /// the `?` help's scroll offset while it is open
     pub help: Option<usize>,
-    /// the popup's border names the screen, so no first row does
-    named: bool,
 }
 
 pub enum Out {
@@ -41,39 +39,57 @@ impl Screen {
     }
 
     pub fn of(facts: Result<Facts, String>) -> Self {
-        Self {
-            facts,
-            top: 0,
-            help: None,
-            named: false,
-        }
+        Self { facts, top: 0, help: None }
     }
 }
 
-/// `label value` rows, a long value wrapped under its own column.
-pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
-    let dash = g.dash;
-    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd)), ("cwd", x.cwd.clone())];
+/// The label of the row that starts with the state's mark.
+const STATE: &str = "state";
+
+fn state_of(x: &Facts) -> Option<State> {
+    Some(x.state.parse().unwrap_or_default()).filter(|s| *s != State::Unknown)
+}
+
+/// `label value` rows, a long value wrapped under its own column. `script`: in the words of [`text`], which stay as
+/// they are for the scripts that read them, and else in the screen's.
+fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> {
+    let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd))];
+    if x.desc != x.title {
+        r.push(("description", x.desc.clone()));
+    }
+    r.push(("folder", x.cwd.clone()));
     if let Some(d) = &x.dir {
         let note = if x.dir_missing { "@cockpit_dir, missing" } else { "@cockpit_dir" };
-        r.push(("dir", format!("{d}  ({note})")));
+        r.push(("set to", format!("{d}  ({note})")));
     }
-    // #1355: the work dir the board uses (#452), named as `workdir --source` names it
+    // #1355: the work dir the board uses (#452), and where it comes from
     if !x.work.is_empty() {
-        r.push(("dir", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
+        let source = if script { x.source.as_str() } else { x.source.said() };
+        r.push(("works in", format!("{}  ({source})", crate::pick::clean(&x.work))));
     }
-    r.push(("root", x.root.clone()));
-    let msg = if x.msg.is_empty() {
-        String::new()
-    } else {
-        format!("  {} {}", g.dot, x.msg)
+    if let Some(p) = &x.project {
+        r.push(("project", p.clone()));
+    }
+    r.push(("repo", x.root.clone()));
+    if let Some(b) = &x.branch {
+        r.push(("branch", b.clone()));
+    }
+    // what is not there has no row
+    let joined = |parts: [&str; 2]| {
+        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(&format!("  {} ", g.dot))
     };
-    let state = match x.state.as_str() {
-        "" if x.other => crate::board::NO_STATE,
-        "" => dash,
-        s => s,
+    let state = match state_of(x) {
+        _ if script && !x.state.is_empty() => x.state.clone(),
+        // the mark stands in the first of the blanks
+        Some(s) => format!("  {}", crate::board::state_word(s)),
+        None if x.other => crate::board::NO_STATE.into(),
+        None => String::new(),
     };
-    r.push(("state", format!("{state}{msg}")));
+    r.push((STATE, joined([&state, &x.msg])));
+    if !x.choices.is_empty() {
+        r.push(("choices", x.choices.join(&format!(" {} ", g.dot))));
+    }
     if let Some((name, id)) = &x.job {
         r.push(("job", format!("{name}  (@cockpit_job {id})")));
     }
@@ -91,24 +107,24 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     if x.agent && !x.other {
         r.push(("ask it", "/btw <question> in the pane (answers while it works)".into()));
     }
-    let queued = if x.queued.is_empty() {
-        String::new()
-    } else {
-        format!("  {} queued: {}", g.dot, x.queued)
+    let queued = match x.queued.as_str() {
+        "" => String::new(),
+        q => format!("queued: {q}"),
     };
-    r.push(("review", format!("{}{queued}", if x.review.is_empty() { dash } else { &x.review })));
+    r.push(("review", joined([&x.review, &queued])));
+    let base = if script { "base" } else { "changes" };
     match &x.base {
-        BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
-        BaseRead::Failed => r.push(("base", "git could not read the review base".into())),
-        BaseRead::TimedOut(wait) => r.push(("base", crate::data::gitsafe::timed_out(*wait))),
-        BaseRead::WaitFailed(why) => r.push(("base", why.clone())),
+        BaseRead::Base(b) => r.push((base, format!("{}  ({})", b.label, b.rev.chars().take(10).collect::<String>()))),
+        BaseRead::Failed => r.push((base, "git could not read the review base".into())),
+        BaseRead::TimedOut(wait) => r.push((base, crate::data::gitsafe::timed_out(*wait))),
+        BaseRead::WaitFailed(why) => r.push((base, why.clone())),
         BaseRead::Absent => {}
     }
-    r.push(("session", if x.sid.is_empty() { dash.into() } else { x.sid.clone() }));
-    r.push(("title", if x.title.is_empty() { dash.into() } else { x.title.clone() }));
-    r.push(("tui", x.tui.clone()));
+    r.push((if script { "session" } else { "chat id" }, x.sid.clone()));
+    r.push(("title", x.title.clone()));
+    r.push(("cockpit", x.tui[usize::from(script)].clone()));
     if let Some((d, pinned, delivered)) = &x.rev_dir {
-        r.push(("review dir", d.clone()));
+        r.push(("reviews in", d.clone()));
         r.push((
             "",
             format!(
@@ -119,7 +135,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     }
     let room = w.saturating_sub(LABEL_W).max(4);
     let mut out = vec![];
-    for (k, v) in r {
+    for (k, v) in r.into_iter().filter(|(_, v)| !v.is_empty()) {
         for (i, l) in wrap(&v, room).into_iter().enumerate() {
             out.push((if i == 0 { k.to_string() } else { String::new() }, l));
         }
@@ -132,41 +148,31 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     vec![
         kv("esc q", "close"),
         kv(&format!("{} j k", g.key_updown), "scroll"),
-        kv("pgup pgdn", "a page"),
+        kv("PgUp PgDn", "a page"),
         kv("? F1", "this help"),
     ]
 }
 
 fn bottom(x: &Facts, g: &Glyphs, at: chrome::Areas) -> usize {
-    rows(x, g, at.cols()).len().saturating_sub(at.rows())
+    rows(x, g, at.cols(), false).len().saturating_sub(at.rows())
 }
 
 fn label(s: &Screen) -> Option<&Label> {
     s.facts.as_ref().ok()?.label.as_ref()
 }
 
-/// The parts of the frame. Its first row names the pane, and the view too when the border does not.
-fn areas(s: &Screen, area: Rect) -> chrome::Areas {
-    chrome::areas(area, !s.named || label(s).is_some())
-}
-
-pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
-    if chrome::small(f, area, th, (MIN_W, MIN_H)) {
-        return;
+pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Drawn {
+    if let Some(card) = chrome::small(f, area, th, (MIN_W, MIN_H)) {
+        return card;
     }
     if let (Some(top), Ok(_)) = (s.help, &s.facts) {
-        chrome::help(f, area, th, &help_rows(&th.g), top);
-        return;
+        return chrome::help(f, area, th, &help_rows(&th.g), top).2;
     }
-    // the pane by its label, never its id, which the first row keeps (#1407)
-    let at = areas(s, area);
+    // the pane by its label, never its id (#1407)
+    let at = chrome::room(area);
     let pane = label(s).map_or_else(String::new, |l| l.spelled(th.g.dot));
-    let of = format!("for {}", th.g.trunc_middle(&pane, at.cols().saturating_sub("Info for ".len())));
-    let title = match (s.named, pane.is_empty()) {
-        (true, true) => None,
-        (true, false) => Some((pane.as_str(), "")),
-        (false, none) => Some(("Info", if none { "" } else { of.as_str() })),
-    };
+    let of = format!("for {pane}");
+    let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut hints = vec![kv("esc", "close")];
     let (mut count, mut lines) = (String::new(), vec![]);
@@ -174,7 +180,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
         Err(e) => lines.extend(wrap(e, at.cols()).into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs)))),
         Ok(x) => {
             hints.insert(0, kv("?", "keys"));
-            let all = rows(x, &th.g, at.cols());
+            let all = rows(x, &th.g, at.cols(), false);
             let top = s.top.min(all.len().saturating_sub(at.rows()));
             let last = (top + at.rows()).min(all.len());
             if all.len() > at.rows() {
@@ -183,23 +189,27 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) {
             }
             lines.extend(all[top..last].iter().map(|(k, v)| {
                 let pad = " ".repeat(LABEL_W.saturating_sub(k.width()));
+                let mark = state_of(x).filter(|_| k == STATE).map(|s| th.glyph(s));
+                let (mark, colour) = mark.unwrap_or(("", th.value));
+                let v = if mark.is_empty() { v } else { &v[1..] };
                 Line::from(vec![
                     Span::styled(format!("{k}{pad}"), Style::new().fg(th.label)),
-                    Span::styled(v.clone(), Style::new().fg(th.value)),
+                    Span::styled(mark, Style::new().fg(colour)),
+                    Span::styled(v.to_string(), Style::new().fg(th.value)),
                 ])
             }));
         }
     }
     let shell = chrome::Shell { title, hints, count };
-    shell.draw(f, area, th);
+    let drawn = shell.draw(f, area, th);
     f.render_widget(Paragraph::new(lines), at.body);
+    drawn
 }
 
 /// A key over `area`. The help takes any key but a scroll key as its close.
 pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     if let Some(t) = s.help {
-        let rows = chrome::help_room(area);
-        s.help = chrome::scroll(code, t, help_rows(&th.g).len().saturating_sub(rows), rows);
+        s.help = chrome::help_scroll(code, t, &help_rows(&th.g), area);
         return Out::Stay;
     }
     if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || chrome::too_small(area, (MIN_W, MIN_H)) {
@@ -209,7 +219,7 @@ pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     match code {
         KeyCode::Char('?') | KeyCode::F(1) => s.help = Some(0),
         c => {
-            let at = areas(s, area);
+            let at = chrome::room(area);
             let b = bottom(x, &th.g, at);
             if let Some(t) = chrome::scroll(c, s.top, b, at.rows()) {
                 s.top = t;
@@ -223,7 +233,7 @@ pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
 /// value, nothing wrapped. `cockpit-tui info --text %N` prints these, for a
 /// script and for the suite's field checks.
 pub fn text(x: &Facts) -> String {
-    rows(x, &Glyphs::unicode(), 100_000)
+    rows(x, &Glyphs::unicode(), 100_000, true)
         .iter()
         // the shell's continuation line is eleven spaces, not ten
         .map(|(k, v)| {
@@ -271,18 +281,18 @@ pub fn main(args: &[String]) -> i32 {
     }
     let th = Theme::load();
     let mut s = Screen::open(pane);
-    s.named = chrome::named();
-    let mut term = match crate::backend::init(false, false) {
+    let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: info: {e}"));
             return 1;
         }
     };
+    let mut taps = chrome::Taps::default();
     let code = loop {
-        let _ = term.draw(|f| render(f, f.area(), &th, &s));
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
+        let _ = taps.draw(&mut term, |f| render(f, f.area(), &th, &s));
+        match taps.next(None) {
+            Ok(Some(chrome::Input::Key(k))) => {
                 let sz = term.size().unwrap_or_default();
                 if let Out::Close = key(&mut s, &th, k.code, Rect::new(0, 0, sz.width, sz.height)) {
                     break 0;

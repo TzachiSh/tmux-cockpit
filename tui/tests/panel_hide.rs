@@ -1,9 +1,9 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last kept` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{Keep, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
+use cockpit_tui::panel::action::{Keep, hand_over, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
 use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
@@ -122,6 +122,13 @@ fn put(d: &Path, body: &str) -> PathBuf {
     p
 }
 
+/// The body at `p` as cockpit-panel keeps it for a pane, with no claude, folder or text.
+fn tail(p: &Path) -> PathBuf {
+    let body = std::fs::read_to_string(p).unwrap();
+    std::fs::write(p, body + "\n\0").unwrap();
+    p.into()
+}
+
 /// The file, and a new panel on it, as after a refused send. A panel that closes keeps the same, with the
 /// cursor at the draft's end.
 fn round(a: &mut App, tag: &str) -> App {
@@ -143,10 +150,13 @@ fn round(a: &mut App, tag: &str) -> App {
     b
 }
 
-/// The next panel opens on `draft`, which was in Compose while another text went to the pane.
+/// The next panel opens on `draft`, which was in Compose while another text went to the pane. An answer that
+/// the panel was on is the last answer there.
 fn draft_left(a: &App, draft: &str) {
     let h = left(a).expect("a draft is left");
-    assert_eq!(h.text(), draft);
+    let answer = a.run.as_ref().filter(|r| r.answered());
+    assert_eq!((h.draft.as_str(), h.past.as_ref().map(|p| &p.run)), (draft, answer));
+    assert!(answer.is_some() || h.text() == draft, "{}", h.text());
     let mut b = app(&a.cap.cmd);
     b.unhide_in(h, None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -520,7 +530,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -578,6 +588,199 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let j = json(&hide_body(&a, NOW).unwrap());
         let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).reuse.unwrap();
         assert_eq!(back.plain(), a.reuse.unwrap().plain(), "{keys:?}");
+    }
+    // #3238: Esc on a form goes to the list at once. The row says it is not finished and opens it again, in
+    // the next panel too. A second one, or another text in its file, sends its words to a tmux buffer
+    for n in ["mine", "other"] {
+        std::fs::write(d.join(format!("{n}.json")), template(n, "3")).unwrap();
+    }
+    let open = |a: &mut App, name: &str, by: Do| {
+        a.saved.as_mut().unwrap().pick(&Key::Template(global(name)));
+        act(a, by);
+    };
+    let marked = |a: &App| {
+        let rows = a.saved.as_ref().unwrap().lines(80, &Theme::fixed());
+        let rows = rows.iter().map(|(l, _)| l.to_string());
+        rows.filter(|l| l.contains("not finished")).collect::<Vec<_>>()
+    };
+    for by in [Do::Use, Do::Rework] {
+        let mut a = app("bash");
+        a.templates = Some(d.to_path_buf());
+        act(&mut a, Do::Saved);
+        let typed = |a: &mut App| {
+            if by == Do::Use {
+                typ(a, "77")
+            } else {
+                key(a, KeyCode::Char(' '))
+            }
+            let plain = a.fill.as_ref().map(|f| f.plain());
+            let plain = plain.or(a.reuse.as_ref().map(Reuse::plain)).unwrap();
+            key(a, KeyCode::Esc);
+            assert_eq!(a.view, View::Saved, "{by:?}");
+            plain
+        };
+        open(&mut a, "mine", by);
+        let first = typed(&mut a);
+        assert!(marked(&a).len() == 1 && marked(&a)[0].contains("mine"), "{:?}", marked(&a));
+        // the panel that has only that is for the pane of now, and typed answers are for the one of then,
+        // also when it was closed on them
+        if by == Do::Use {
+            open(&mut a, "mine", by);
+            assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
+            key(&mut a, KeyCode::Esc);
+        }
+        key(&mut a, KeyCode::Esc);
+        assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
+        let (_s, p) = saved(&a, "unfinished");
+        let mut b = app("vim");
+        b.templates = a.templates.clone();
+        b.unhide_file(&tail(&p), NOW + 5, &p);
+        assert_eq!(b.cap.cmd, "vim");
+        act(&mut b, Do::Saved);
+        open(&mut b, "mine", by);
+        let of = b.of_text().map(|of| of.cmd.as_str());
+        assert_eq!(of, (by == Do::Use).then_some("bash"));
+        assert_eq!(
+            b.fill.as_ref().map(|f| f.plain()).or(b.reuse.as_ref().map(Reuse::plain)),
+            Some(first.clone())
+        );
+        key(&mut b, KeyCode::Esc);
+        open(&mut b, "other", by);
+        let second = typed(&mut b);
+        assert!(marked(&b).len() == 1 && marked(&b)[0].contains("other"), "{:?}", marked(&b));
+        assert_eq!(b.gone, [first.clone()]);
+        std::fs::write(d.join("other.json"), template("other", "4")).unwrap();
+        key(&mut b, KeyCode::Esc);
+        act(&mut b, Do::Saved);
+        assert!(marked(&b).is_empty() && b.unfinished.is_none());
+        assert_eq!(b.gone, [first, second]);
+        std::fs::write(d.join("other.json"), template("other", "3")).unwrap();
+    }
+    // a place made by hand is opened again by both buttons of its text, and Claude can still be asked there,
+    // which keeps it. When the text is deleted the changes go with it, and none of it to a tmux buffer
+    let mut a = app("bash");
+    let history = d.join("history");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o700)).unwrap();
+    (a.history, a.templates) = (Some(Ok(history)), Some(d.to_path_buf()));
+    wrote(&mut a, "<prompt>Run make check on api now</prompt>");
+    a.cap.history_keep = Some("9".into());
+    assert!(!a.keep_written(), "{:?}", note(&a));
+    let text = a.view.clone();
+    let made = |a: &App| a.reuse.as_ref().unwrap().plan().unwrap().marked(["<", ">"]);
+    for (end, name) in [(KeyCode::Home, "first"), (KeyCode::End, "last")] {
+        act(&mut a, Do::Place);
+        key(&mut a, end);
+        key(&mut a, KeyCode::Enter);
+        ctrl(&mut a, 'u');
+        typ(&mut a, name);
+        key(&mut a, KeyCode::Enter);
+        key(&mut a, KeyCode::Esc);
+        assert_eq!(a.view, text);
+    }
+    act(&mut a, Do::Reuse);
+    assert_eq!(
+        (made(&a).as_str(), a.view == View::Busy),
+        ("<first> make check on api <last>", false)
+    );
+    let all = a.buttons(&a.view);
+    let ask = all.iter().find(|b| b.act == Do::Again).unwrap();
+    assert!(ask.twice && ask.line.contains("paid call"), "{}", ask.line);
+    act(&mut a, Do::Again);
+    assert_eq!(a.view, View::Busy);
+    let place = "<edit kind=\"place\"><old>api</old><new>part</new><question>Which?</question><why>w</why></edit>";
+    a.reply(Ok(format!("<edits>{place}</edits>")));
+    assert_eq!(made(&a), "<first> make check on <part> <last>");
+    key(&mut a, KeyCode::Esc);
+    key(&mut a, KeyCode::Esc);
+    act(&mut a, Do::Saved);
+    assert_eq!(marked(&a).len(), 1);
+    // a history that can't be read, whole or in one file, can't say that the text is gone
+    let history = d.join("history");
+    let mode = |m| std::fs::set_permissions(&history, std::fs::Permissions::from_mode(m)).unwrap();
+    let kept = std::fs::read_dir(&history).unwrap().next().unwrap().unwrap().path();
+    let (aside, bad) = (d.join("aside"), history.join("1000000000000-7.json"));
+    std::fs::rename(&kept, &aside).unwrap();
+    std::fs::write(&bad, "{").unwrap();
+    for m in [0o700, 0o755] {
+        mode(m);
+        a.view = View::Compose;
+        act(&mut a, Do::Saved);
+        assert!(a.unfinished.is_some(), "{m:o}: {:?}", note(&a));
+    }
+    mode(0o700);
+    std::fs::remove_file(&bad).unwrap();
+    // one that fell out, or that another panel deleted, takes its changes with it, in the next panel too
+    let mut b = app("bash");
+    b.history.clone_from(&a.history);
+    b.unhide_in(read(&json(&hide_body(&a, NOW).unwrap())).unwrap(), None);
+    b.view = View::Compose;
+    act(&mut b, Do::Saved);
+    assert!(b.unfinished.is_none() && b.gone.is_empty(), "{:?}", note(&b));
+    std::fs::rename(&aside, &kept).unwrap();
+    a.view = View::Compose;
+    act(&mut a, Do::Saved);
+    typ(&mut a, "make check");
+    act(&mut a, Do::Delete);
+    act(&mut a, Do::Gone);
+    assert!(a.unfinished.is_none() && a.gone.is_empty(), "{:?}", note(&a));
+    assert!(
+        note(&a).unwrap().starts_with("deleted; your unfinished changes went"),
+        "{:?}",
+        note(&a)
+    );
+    // the changes to a template with no places stay while the list only can't show it: another project's pane, or no word from git. They go when it is deleted here
+    let own = d.join("own").to_str().unwrap().to_string();
+    let pane = |a: &mut App, at: &str| {
+        a.cap.work.dir = at.into();
+        a.cap.repo = Repo::start(at, "", Duration::from_secs(20));
+        a.cap.repo.get();
+    };
+    for dir in ["own", "else", "projects"] {
+        std::fs::create_dir(d.join(dir)).unwrap();
+    }
+    for owner in [Owner::Every, Owner::Only(own.clone())] {
+        let id = Id {
+            owner,
+            name: "plain".into(),
+        };
+        std::fs::create_dir_all(id.owner.dir(&d)).unwrap();
+        for dir in [d.join("projects"), id.owner.dir(&d)] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let file = serde_json::json!({"schema_version": 1, "name": "plain", "description": "about", "body": ["Ship api now"], "vars": []});
+        std::fs::write(id.file(&d), file.to_string()).unwrap();
+        let mut a = app("bash");
+        a.templates = Some(d.to_path_buf());
+        pane(&mut a, &own);
+        act(&mut a, Do::Saved);
+        a.saved.as_mut().unwrap().pick(&Key::Template(id.clone()));
+        act(&mut a, Do::Use);
+        act(&mut a, Do::Place);
+        key(&mut a, KeyCode::Enter);
+        typ(&mut a, "first");
+        key(&mut a, KeyCode::Enter);
+        key(&mut a, KeyCode::Esc);
+        key(&mut a, KeyCode::Esc);
+        assert_eq!((marked(&a).len(), a.unfinished.is_some()), (1, true), "{:?}", note(&a));
+        let mut a = read(&json(&hide_body(&a, NOW).unwrap()))
+            .map(|h| {
+                let mut b = app("bash");
+                b.templates = Some(d.to_path_buf());
+                b.unhide_in(h, None);
+                b
+            })
+            .unwrap();
+        for at in [d.join("else").to_str().unwrap(), "", &own] {
+            pane(&mut a, at);
+            a.view = View::Compose;
+            act(&mut a, Do::Saved);
+            assert!(a.unfinished.is_some(), "in {at:?}: {:?}", note(&a));
+        }
+        a.saved.as_mut().unwrap().pick(&Key::Template(id.clone()));
+        act(&mut a, Do::Delete);
+        act(&mut a, Do::Gone);
+        assert!(a.unfinished.is_none() && a.gone.is_empty(), "{:?}", note(&a));
     }
 }
 
@@ -689,7 +892,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     (_, "typed") => "typed line, words and conversation",
                     _ => "words and conversation",
                 };
-                assert_eq!(k.words, format!("{want} kept\n"), "{at}");
+                // an answer has its own pane with it, and words in the box are for the panel's
+                let pane = if under == "answer" { "" } else { "pane\n" };
+                assert_eq!(k.words, format!("{want} kept\n{pane}"), "{at}");
                 let whole = if under == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
@@ -713,16 +918,80 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut b, KeyCode::Esc);
                 }
                 assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view);
-                key(&mut b, KeyCode::Esc);
+                // #3238: Esc goes to the box at once, and the answer opens again from there, with its box's
+                // words and by a later panel too
                 key(&mut b, KeyCode::Esc);
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
-                // as the event loop does: the typed line is held until a buffer has it
-                assert_eq!(b.puts_by().is_some(), *top == "typed", "{at}");
-                b.put_by(Ok("its-buffer".into()));
-                assert_eq!(held(&b).names().is_empty(), !under.ends_with("draft"), "{at}");
+                assert!(b.puts_by().is_none() && held(&b).names().ends_with("last answer"), "{at}");
+                put(&d, &hide_body(&b, NOW).expect("kept"));
+                let mut c = app("bash");
+                c.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+                act(&mut c, Do::Reopen);
+                assert!(matches!(c.view, View::Answer { .. }), "{at}: {:?}", c.view);
+                assert_eq!((&c.run, &c.asides), (&a.run, &b.past.as_ref().unwrap().asides), "{at}");
+                act(&mut c, Do::Follow);
+                let left = if *top == "typed" { "why" } else { "" };
+                assert!(matches!(&c.view, View::Input { text, .. } if text == left), "{at}: {:?}", c.view);
             }
         }
     }
+    // #3238: a last answer alone ties no later words to the pane it was for. Its own text goes with that
+    // pane, also after a newer panel, and a newer answer takes its place when its text went to the pane
+    let ask = |a: &mut App, reply: &str| {
+        act(a, Do::Ask);
+        key(a, KeyCode::Char('1'));
+        a.reply(Ok(reply.into()));
+    };
+    let next = |a: &App, cmd: &str, now: &str| {
+        let k = Keep::of(a, "x".into()).unwrap();
+        assert_eq!(k.words, "last answer kept\n");
+        let d = dir("alone");
+        let p = put(&d, &k.body(NOW).unwrap());
+        let mut b = app(cmd);
+        b.beside = ["/home/u/proj".into(), now.into()];
+        b.unhide_file(&tail(&p), NOW, &p);
+        b
+    };
+    let sends = |a: &mut App| {
+        act(a, Do::Put);
+        if matches!(a.view, View::Ask { .. }) {
+            act(a, Do::Yes);
+        }
+        let d = dir("from");
+        hand_over(a, &d.join("act")).unwrap();
+        let read = |x: &str| std::fs::read_to_string(d.join(x)).ok();
+        (read("act.cmd").unwrap(), read("act.from"))
+    };
+    let mut a = app("claude");
+    a.beside = ["/home/u/proj".into(), "7:7 old".into()];
+    ask(&mut a, "First.<prompt>do one</prompt>");
+    key(&mut a, KeyCode::Esc);
+    let mut b = next(&next(&a, "bash", "8:8 new"), "bash", "8:8 new");
+    // the note of a panel that was closed on the answer says that the pane moved on
+    let mut c = app("claude");
+    c.beside = a.beside.clone();
+    ask(&mut c, "First.<prompt>do one</prompt>");
+    let d = dir("moved");
+    let p = put(&d, &Keep::of(&c, "x".into()).unwrap().body(NOW).unwrap());
+    c = app("vim");
+    c.cap.work.dir = "/elsewhere".into();
+    c.unhide_file(&tail(&p), NOW, &p);
+    assert!(note(&c).unwrap().contains("the pane now runs vim, not claude"), "{:?}", note(&c));
+    assert!(note(&c).unwrap().contains(", not /home/u/proj"), "{:?}", note(&c));
+    wrote(&mut b, "<prompt>new words</prompt>");
+    assert_eq!(sends(&mut b), ("bash\n".into(), None));
+    let mut b = next(&a, "bash", "8:8 new");
+    act(&mut b, Do::Reopen);
+    act(&mut b, Do::Follow);
+    typ(&mut b, "why");
+    key(&mut b, KeyCode::Enter);
+    b.reply(Ok("With no prompt.".into()));
+    assert_eq!(sends(&mut b), ("claude\n".into(), Some("7:7 old\n/home/u/proj".into())));
+    let mut b = next(&a, "bash", "8:8 new");
+    ask(&mut b, "Second.<prompt>do two</prompt>");
+    let run = b.run.clone();
+    assert_eq!(sends(&mut b), ("bash\n".into(), Some("8:8 new\n/home/u/proj".into())));
+    assert_eq!(left(&b).unwrap().past.map(|p| p.run), run);
     // #3010: a line sent from its box is back in it when its call has no answer, and the
     // questions of a write are kept with the answers given
     let asks = "<question>Which host?</question><option>a</option><question>Which port?</question>";
@@ -992,6 +1261,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     continue;
                 }
                 match older {
+                    "" if name == "an answer" => draft_left(&a, ""),
                     "" => assert!(left(&a).is_none(), "{at}"),
                     _ => draft_left(&a, older),
                 }
@@ -1174,13 +1444,14 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
     };
     type Go = (InputKind, &'static str, fn(&mut App));
     let goes: [Go; 3] = [
-        (InputKind::FollowUp, "a new text from an answer", |a| {
+        (InputKind::FollowUp, "a newer answer", |a| {
             asked(a);
             open_box(a, InputKind::FollowUp);
             typ(a, "left in FollowUp");
+            (0..2).for_each(|_| key(a, KeyCode::Esc));
+            asked(a);
+            assert!(a.gone.is_empty(), "the last answer is still the older one");
             key(a, KeyCode::Esc);
-            act(a, Do::Edit);
-            key(a, KeyCode::Enter);
         }),
         (InputKind::Other, "another question", |a| {
             a.reply(Ok("<question>Which user?</question><option>a</option>".into()))
@@ -1250,7 +1521,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -1500,7 +1771,7 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
         "{:?}",
         b.view
     );
-    assert!(screen(&b, 120).contains(" from proj ── for "), "{}", screen(&b, 120));
+    assert!(screen(&b, 120).contains(" from proj, for "), "{}", screen(&b, 120));
     // its way back is the list
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Saved);

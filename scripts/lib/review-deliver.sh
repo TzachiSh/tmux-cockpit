@@ -227,8 +227,8 @@ deliver() {                   # <client> <pane> <store> [root]
     # the last load recorded in @cockpit_jump_bound wins (cockpit_noted_key, #1124).
     local jk jump=''
     jk=$(cockpit_noted_key jump @cockpit_jump_bound)
-    [ -z "$jk" ] || jump=" · prefix $jk jumps"
-    local notice_paste="cockpit: review pasted into $where · ↵ sends it$jump"
+    [ -z "$jk" ] || jump=" · prefix $jk opens it"
+    local notice_paste="cockpit: review pasted into $where · Enter sends it$jump"
     local notice_queue="cockpit: review queued for $where · it lands when the agent stops"
     # A failing command drops the rest of its arm, so each arm's delete-buffer, which
     # fails on a buffer gone, comes last. The paste arm drops a review still queued

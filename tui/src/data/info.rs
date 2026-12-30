@@ -59,8 +59,15 @@ pub struct Facts {
     /// which candidate `work` is, as `cockpit-tui workdir --source` names it
     pub source: Source,
     pub root: String,
+    /// the name of the project, as the board's find has it, when `root` does not end in it: a worktree's
+    /// own folder does not name its repo
+    pub project: Option<String>,
+    /// the branch `work` is on ([`branch_at`](super::fleet::branch_at)), none on a detached HEAD
+    pub branch: Option<String>,
     pub state: String,
     pub msg: String,
+    /// the names of the choices, for `msg` that is an open AskUserQuestion's
+    pub choices: Vec<String>,
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
     pub agent: bool,
     /// #2976: the agent is not Claude Code's ([`Pane::other`](super::Pane::other)): it has neither
@@ -74,7 +81,10 @@ pub struct Facts {
     pub base: BaseRead,
     pub sid: String,
     pub title: String,
-    pub tui: String,
+    /// `@cockpit_desc`
+    pub desc: String,
+    /// the version that runs, as the screen says it, and as `info --text` does
+    pub tui: [String; 2],
     /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job the poller
     /// bound this viewer pane to; `None` when unbound
     pub job: Option<(String, String)>,
@@ -294,12 +304,12 @@ fn default_refs<'a>(rows: impl IntoIterator<Item = &'a str>) -> ((String, String
     (ohead, main, master)
 }
 
-/// `1.2.3`, the installed binary's version and path, and the version
-/// `@cockpit_tui_version` asks for when it differs. The row reads only those two, so it names
+/// `1.2.3`, the version of the binary that runs, and that with its path. Both have the path and the version
+/// `@cockpit_tui_version` asks for when that is another one. The row reads only those two, so it names
 /// the condition and not the outcome: install.sh installs the pinned version only from a release
 /// build that runs here, or from a source build when tui/Cargo.toml is that version (#2229).
 /// Prefix U fetches only with `@cockpit_tui_fetch on`.
-fn tui_row(want: &str) -> String {
+fn tui_row(want: &str) -> [String; 2] {
     let have = env!("CARGO_PKG_VERSION");
     let bin = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     let want = clean(want);
@@ -307,9 +317,11 @@ fn tui_row(want: &str) -> String {
     let want = want.strip_prefix("cockpit-tui-").unwrap_or(want);
     let want = want.strip_prefix('v').unwrap_or(want);
     if !want.is_empty() && want != have {
-        format!("{have}  {bin}  (want {want} -- install.sh installs it only if its release build runs here or tui/ is that version)")
+        let other =
+            format!("{have}  {bin}  (want {want} -- install.sh installs it only if its release build runs here or tui/ is that version)");
+        [other.clone(), other]
     } else {
-        format!("{have}  {bin}")
+        [have.to_string(), format!("{have}  {bin}")]
     }
 }
 
@@ -322,7 +334,7 @@ const SEP: char = '\u{1f}';
 /// How many fields `gather`'s own `display-message` format has: tmux prints every one for a
 /// pane that is there, so a row with fewer is no row of it (#1396). The format's parts are
 /// an array of this length, so a part added or dropped does not compile until this changes.
-pub const FORMAT_N: usize = 16;
+pub const FORMAT_N: usize = 17;
 
 /// Every fact for `pane`, in one tmux read. `Err` names a pane that is not
 /// there: display-message exits 0 and expands to nothing for a missing id, so
@@ -352,6 +364,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         format!("#{{s/\n/ /:{}}}", q("#{@cockpit_job_name}")),
         // #1267: 15, the bound job's session: the session of a pane that has none
         q("#{@cockpit_job_session}"),
+        q("#{@cockpit_desc}"),
     ];
     let fmt = parts.join(&SEP.to_string());
     let out = super::tmux(&["display-message", "-p", "-t", pane, &fmt]).unwrap_or_default();
@@ -381,6 +394,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             s => s,
         },
         title: clean(f[10]),
+        desc: clean(f[16]),
         agent: matches!(row, Ok(Some(_))),
         tui: tui_row(f[12]),
         job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
@@ -397,7 +411,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     {
         x.other = true;
         (x.state, x.msg) = (p.state.as_str().into(), clean(&p.msg));
-        (x.sid, x.title) = (clean(&p.sess), String::new());
+        (x.sid, x.title, x.desc) = (clean(&p.sess), String::new(), String::new());
     }
     if !f[4].is_empty() {
         x.dir = Some(clean(f[4]));
@@ -422,8 +436,8 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     let (doing, ask) = tr.as_deref().map(doing_rows).unwrap_or_default();
     x.doing = doing;
     // #453: the hook's text is generic; an open question says what is owed
-    if let Some(q) = ask.filter(|_| x.state == "needs-input") {
-        x.msg = q;
+    if let Some((q, choices)) = ask.filter(|_| x.state == "needs-input") {
+        (x.msg, x.choices) = (q, choices);
     }
     // #500: root, base and the review dir follow the work dir, as `prefix r` does
     // once it reads `cockpit-tui workdir` (#499). No dir at all: git_root("") would
@@ -450,7 +464,13 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             }
         }
     };
-    x.root = clean(&root);
+    // a folder in no repo has no `repo` row
+    if !no_repo {
+        x.root = clean(&root);
+        let name = crate::panel::project::name;
+        x.project = super::fleet::project_at(&x.work).map(|p| name(&p)).filter(|p| *p != name(&root));
+    }
+    x.branch = super::fleet::branch_at(&x.work).map(|b| clean(&b));
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() && !no_repo {
         x.base = match head(|a| run_by(&root, &[], None, a, Instant::now() + PROBE_WAIT)) {
@@ -477,12 +497,15 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
 }
 
 /// The transcript's doing / said / asked, left out quietly when unreadable, and
-/// the open AskUserQuestion's question, cleaned at its source.
-fn doing_rows(path: &std::path::Path) -> (Vec<Doing>, Option<String>) {
+/// the open AskUserQuestion's question with its choices, cleaned at its source.
+fn doing_rows(path: &std::path::Path) -> (Vec<Doing>, Option<(String, Vec<String>)>) {
     let Some(text) = super::transcript::doing(path) else {
         return (vec![], None);
     };
-    let ask = text.lines().find_map(|l| l.strip_prefix("ask\t")).map(String::from);
+    let ask = text.lines().find_map(|l| l.strip_prefix("ask\t")).map(|l| {
+        let mut f = l.split('\t').map(String::from);
+        (f.next().unwrap_or_default(), f.collect())
+    });
     let rows = text
         .lines()
         .filter_map(|l| {

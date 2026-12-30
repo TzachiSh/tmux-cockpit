@@ -140,8 +140,6 @@ fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {
         .unwrap_or_else(|| panic!("{id} missing from {:?}", ps.iter().map(|p| &p.id).collect::<Vec<_>>()))
 }
 
-// ---------------------------------------------- the right pane's view (#284)
-
 /// A real repo under $TMPDIR, with fake's environment lock held so no Rig's git shim is
 /// on PATH, and the box's own git config kept out.
 struct Repo {
@@ -296,7 +294,7 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
 /// claude keeps its own with the shell in front, and under a wrapper that the agent list names. So
 /// does one in a sandbox, whose process this /proc does not have (#3009).
 #[test]
-fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
+fn a_claude_behind_codex_lends_it_no_state_and_its_question_stays() {
     use cockpit_tui::data::State;
     let r = Rig::new("behindcodex");
     r.transcript("s1", &usage_row("claude-opus-4-5", [10, 0, 0, 0]));
@@ -413,6 +411,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         active: "",
         note: None,
         help: None,
+        go: None,
         stale: None,
         lost: false,
         never: false,
@@ -422,7 +421,10 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         poll_err: "",
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
-    t.draw(|f| board::render(f, f.area(), &v)).unwrap();
+    t.draw(|f| {
+        board::render(f, f.area(), &v);
+    })
+    .unwrap();
     t
 }
 
@@ -465,10 +467,11 @@ fn opus_84k() -> String {
 /// 2h10m and 30 s of slack, so the countdown reads 2h10m however long the fetch takes.
 const R5: i64 = 2 * HOUR + 10 * 60 + 30;
 
-/// #1600: what is left of each window and the time to its reset show before the model and
+/// #1600: what is used of each window and the time to its reset show before the model and
 /// the context.
 #[test]
 fn the_allowance_shows_before_the_model_and_context_on_the_card() {
-    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 60);
-    assert!(foot.contains(" 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
+    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 80);
+    let whole = " 5h 42% used, resets in 2h10m · 7d 18%, resets in 3d · opus · 84k ";
+    assert!(foot.contains(whole), "{foot}");
 }

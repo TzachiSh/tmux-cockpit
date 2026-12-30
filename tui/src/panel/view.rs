@@ -1,11 +1,12 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
-use super::again::About;
 use super::app::{
-    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, written,
+    App, Asked, BoxAt, Cure, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, OWN_WORDS, QUICK, SentHidden, Tap, View, assumed,
+    boundary, written,
 };
 use super::envelope::{Flow, OutType};
 use super::input::Input;
+use super::last::Size;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::saved::{Key, List, NAME_MAX};
@@ -14,13 +15,14 @@ use super::words::{Cell, Picks};
 use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Margin, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -223,14 +225,10 @@ struct Body {
     more: bool,
     /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
     gives: usize,
-    /// Line ranges a tap selects or picks, in tablet mode.
+    /// Line ranges a tap selects or picks.
     taps: Vec<((usize, usize), Tap)>,
     /// The same for a part of one line, by its columns.
     cells: Vec<Cell>,
-    /// The rows that the longest entry takes in whole words, where one can be longer than the window.
-    longest: usize,
-    /// An armed answer's two ways, drawn big above the tap buttons in tablet mode.
-    big: Vec<(String, Tap)>,
 }
 
 /// A rect a tap lands on, recorded by [`render`] every frame.
@@ -240,7 +238,7 @@ pub struct Hit {
     pub tap: Tap,
 }
 
-/// Under 28 columns the armed Answer's esc hint or the title's pane id is cut;
+/// Under 28 columns the title's pane id is cut;
 /// under 7 rows Explain's heading leaves no body row.
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
@@ -306,9 +304,9 @@ fn coded(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
 /// An answer's text (#1569): each [`highlight::split`] part that
 /// [`highlight::flow_body`] names a flow is drawn by
 /// [`flow::render`](super::flow::render) at the view's width and in the
-/// theme's tier, its lines already fitted, and the rest goes through
-/// [`coded`]. Only the Answer view calls this: a Result's text is typed into
-/// the pane, so its fence stays as written.
+/// theme's tier, its lines already fitted. Other code goes through [`coded`],
+/// and the rest through [`unmarked`]. Only the Answer view calls this: a
+/// Result's text is typed into the pane, so it stays as written.
 fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out = vec![];
@@ -318,13 +316,112 @@ fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
             out.extend(drawn.into_iter().map(|l| styled(l, st)));
             continue;
         }
-        let shown = match part {
-            highlight::Part::Code(f) => f.open..f.close.map_or(lines.len(), |c| c + 1),
-            highlight::Part::Prose(r) => r,
-        };
-        out.extend(coded(th, &lines[shown].join("\n"), w, st));
+        match part {
+            highlight::Part::Code(f) => {
+                let shown = f.open..f.close.map_or(lines.len(), |c| c + 1);
+                out.extend(coded(th, &lines[shown].join("\n"), w, st));
+            }
+            highlight::Part::Prose(r) => out.extend(lines[r].iter().flat_map(|l| pieces(&unmarked(th, l, st), w, "", st))),
+        }
     }
     out
+}
+
+/// A line of an answer without the backticks around code, which gets a colour, and the `**` around bold words.
+/// Nothing else is read as markdown, as `2**8`, `*args` or `src/**/x` with a mark gone says something else. A table's
+/// row and an indented line of code stay whole.
+fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
+    let text = line.trim_start();
+    let item = text.starts_with(['-', '*', '+']) || text.starts_with(|c: char| c.is_ascii_digit());
+    if text.starts_with('|') || (line.starts_with("    ") || line.starts_with('\t')) && !item {
+        return vec![(st, line)];
+    }
+    let bold = st.add_modifier(Modifier::BOLD);
+    let (mut out, mut from, mut i, mut end) = (vec![], 0, 0, None);
+    while i < line.len() {
+        let now = if end.is_some() { bold } else { st };
+        let n = marks(line, i);
+        if end == Some(i) {
+            out.push((now, &line[from..i]));
+            (end, i) = (None, i + n);
+            from = i;
+        } else if let Some((c, sure)) = code_at(line, i) {
+            // with no colour the backticks say that it is code
+            if sure && th.sky != Color::Reset {
+                out.push((now, &line[from..i]));
+                out.push((now.fg(th.sky), &line[c.clone()]));
+                from = c.end + n;
+            }
+            i = c.end + n;
+        } else if let Some(e) = bold_at(line, i).filter(|_| end.is_none()) {
+            out.push((now, &line[from..i]));
+            (end, i) = (Some(e), i + n);
+            from = i;
+        } else {
+            i += n.max(line[i..].chars().next().map_or(1, char::len_utf8));
+        }
+    }
+    out.push((st, &line[from..]));
+    out
+}
+
+/// How many backticks or stars stand at `i`, all the same.
+fn marks(line: &str, i: usize) -> usize {
+    let c = line.as_bytes()[i];
+    let same = line.as_bytes()[i..].iter().take_while(|b| **b == c).count();
+    if c == b'`' || c == b'*' { same } else { 0 }
+}
+
+/// A mark opens at the line's start and after these. So ``x=`date` `` keeps its backticks, and `2**8` its stars.
+fn opens(before: &str) -> bool {
+    before.chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'".contains(c))
+}
+
+/// What is between the backticks at `i` and as many after it. No mark in there is read. True: it is code for sure,
+/// and its backticks can go.
+fn code_at(line: &str, i: usize) -> Option<(Range<usize>, bool)> {
+    let n = marks(line, i);
+    if !line[i..].starts_with('`') {
+        return None;
+    }
+    let mut at = i + n;
+    while let Some(k) = line[at..].find('`') {
+        let to = at + k;
+        let m = marks(line, to);
+        if m == n {
+            let code = &line[i + n..to];
+            // one backtick and a blank, as in "a ` and a `b`", opens nothing
+            let whole = !code.trim().is_empty() && (n > 1 || code.trim() == code);
+            let sure = whole && (opens(&line[..i]) || line[..i].ends_with("**"));
+            return Some((i + n..to, sure));
+        }
+        at = to + m;
+    }
+    None
+}
+
+/// Where the `**` stand that end the bold words begun by those at `i`. The first ones after it outside code count,
+/// and only where both pairs are at the edge of words.
+fn bold_at(line: &str, i: usize) -> Option<usize> {
+    let first = |c: char| c.is_alphanumeric() || "`\"'(#".contains(c);
+    let last = |c: char| c.is_alphanumeric() || "`\"').,:;!?%".contains(c);
+    let after = |c: char| c.is_whitespace() || ")]}\"'.,:;!?".contains(c);
+    let two = |at: usize| line[at..].starts_with("**") && marks(line, at) == 2;
+    if !two(i) || !opens(&line[..i]) || !line[i + 2..].starts_with(first) {
+        return None;
+    }
+    let mut at = i + 2;
+    while at < line.len() {
+        if let Some((c, _)) = code_at(line, at) {
+            at = c.end + marks(line, at);
+        } else if marks(line, at) > 1 && line[at..].starts_with('*') {
+            let ends = two(at) && line[..at].ends_with(last) && line[at + 2..].chars().next().is_none_or(after);
+            return ends.then_some(at);
+        } else {
+            at += line[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
 }
 
 /// A lexed step command, one source line per entry, each under `indent`.
@@ -338,11 +435,13 @@ fn command(th: &Theme, cmd: &str, lang: &str, w: usize, indent: &str, st: Style)
 
 pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
     match r {
-        Role::Plain => st,
-        Role::Keyword => st.fg(th.accent),
-        Role::Str => st.fg(th.done),
-        Role::Comment | Role::Fence => st.fg(th.meta),
-        Role::Number => st.fg(th.running),
+        Role::Prose => st,
+        Role::Fence => st.fg(th.meta),
+        Role::Plain => st.fg(th.code.text),
+        Role::Keyword => st.fg(th.code.keyword),
+        Role::Str => st.fg(th.code.string),
+        Role::Number => st.fg(th.code.number),
+        Role::Comment => st.fg(th.code.comment),
     }
 }
 
@@ -352,9 +451,15 @@ pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
 /// wrap only drops spaces (at a break, and indentation past half the width),
 /// so each row's chars are found in order in the source, its spaces skipped.
 fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style) -> Vec<Line<'static>> {
-    let spans: Vec<(Role, String)> = spans.iter().map(|(r, t)| (*r, t.replace('\t', "    "))).collect();
+    let spans: Vec<(Style, &str)> = spans.iter().map(|(r, t)| (role_style(th, *r, st), *t)).collect();
+    pieces(&spans, w, indent, st)
+}
+
+/// [`many`] for a line in parts, each with its style: the rows are those of the plain text.
+fn pieces(spans: &[(Style, &str)], w: usize, indent: &str, st: Style) -> Vec<Line<'static>> {
+    let spans: Vec<(Style, String)> = spans.iter().map(|(s, t)| (*s, t.replace('\t', "    "))).collect();
     let src: String = spans.iter().map(|s| s.1.as_str()).collect();
-    let roles: Vec<Role> = spans.iter().flat_map(|(r, t)| std::iter::repeat_n(*r, t.len())).collect();
+    let styles: Vec<Style> = spans.iter().flat_map(|(s, t)| std::iter::repeat_n(*s, t.len())).collect();
     let mut p = 0;
     let rows = wrap(&src, w.saturating_sub(indent.chars().count()));
     rows.into_iter()
@@ -370,7 +475,7 @@ fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style
                 }
                 let style = if src[p..].starts_with(c) {
                     p += c.len_utf8();
-                    role_style(th, roles[p - c.len_utf8()], st)
+                    styles[p - c.len_utf8()]
                 } else {
                     st
                 };
@@ -430,11 +535,19 @@ fn digits(n: usize) -> String {
     }
 }
 
+/// The hints that have a key and say what it does.
 fn pills(xs: &[(&str, &str)]) -> Vec<(String, String)> {
     xs.iter()
-        .filter(|(k, _)| !k.is_empty())
+        .filter(|(k, does)| !k.is_empty() && !does.is_empty())
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
+}
+
+/// An empty row under what the head has. The frame has the one under the title.
+fn gap(b: &mut Body) {
+    if !b.head.is_empty() {
+        b.head.push(plain(""));
+    }
 }
 
 /// Appends a tile, returning its line range for [`Body::sel`].
@@ -471,74 +584,8 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
     r
 }
 
-/// The key a footer hint names, as a tap; its last word, so `↵ y` is `y`. A
-/// range or the arrows name no single key, and become no button.
-fn tap_of(g: &Glyphs, k: &str) -> Option<Tap> {
-    let t = k.rsplit(' ').next()?;
-    let code = match t {
-        "esc" => KeyCode::Esc,
-        "F1" => KeyCode::F(1),
-        "space" => KeyCode::Char(' '),
-        _ if t == g.key_tab => KeyCode::Tab,
-        _ if t == g.key_bksp => KeyCode::Backspace,
-        _ if t == g.key_enter => KeyCode::Enter,
-        _ => {
-            let mut cs = t.chars();
-            match (cs.next(), cs.next(), cs.next()) {
-                (Some('^'), Some(c), None) => {
-                    let k = KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::CONTROL);
-                    return Some(Tap::Key(k));
-                }
-                (Some(c), None, None) if c.is_ascii_graphic() && !c.is_ascii_digit() => KeyCode::Char(c),
-                _ => return None,
-            }
-        }
-    };
-    Some(Tap::Key(KeyEvent::from(code)))
-}
-
 fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
     Rect::new(x as u16, y as u16, w as u16, h as u16)
-}
-
-/// The big pair, `w` wide, for the top rows: the buttons that open them sit at
-/// the bottom, so a double tap never lands on yes. Hits are relative to its top left.
-fn bigs(th: &Theme, b: &Body, w: usize, big_tall: bool) -> (Vec<Line<'static>>, Vec<Hit>) {
-    let (mut lines, mut hits) = (vec![], vec![]);
-    if !b.big.is_empty() {
-        let n = b.big.len();
-        let each = w.saturating_sub(n - 1) / n;
-        let mut rows: Vec<Line<'static>> = vec![];
-        for (i, (label, tap)) in b.big.iter().enumerate() {
-            // the last one takes the columns the division left over
-            let bw = if i + 1 == n { w.saturating_sub(i * (each + 1)) } else { each };
-            let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-            let one = if big_tall {
-                let width = bw.saturating_sub(4);
-                let text = th.g.trunc(label, width);
-                boxed(th, i == 0, vec![Line::styled(format!("{text:^width$}"), st)], bw)
-            } else {
-                let width = bw.saturating_sub(2);
-                let text = th.g.trunc(label, width);
-                vec![Line::styled(format!("[{text:^width$}]"), st)]
-            };
-            hits.push(Hit {
-                at: rect(i * (each + 1), 0, bw, one.len()),
-                tap: *tap,
-            });
-            for (r, l) in one.into_iter().enumerate() {
-                match rows.get_mut(r) {
-                    Some(row) => {
-                        row.spans.push(Span::raw(" "));
-                        row.spans.extend(l.spans);
-                    }
-                    None => rows.push(l),
-                }
-            }
-        }
-        lines.extend(rows);
-    }
-    (lines, hits)
 }
 
 /// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
@@ -548,7 +595,9 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     let mut row: Vec<Span<'static>> = vec![];
     let mut x = 0;
     for (k, v) in &b.footer {
-        let Some(tap) = tap_of(&th.g, k) else { continue };
+        // a digit's answer and what Enter does have a place of their own to tap
+        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
+        let Some(tap) = key.map(Tap::Key) else { continue };
         let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
         let cw = chip.width();
         if x > 0 && x + 1 + cw > w {
@@ -591,37 +640,27 @@ fn box_text(app: &App) -> Option<&str> {
 }
 
 /// The footer of a screen with buttons (#3117): Enter first, then `keys` to move the light, then `own`.
-fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
-    let (first, last) = ([("Enter", "press"), (keys, "move")], [("?", "keys"), ("esc", "back")]);
+fn row_hints(does: &str, keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
+    let (first, last) = ([("Enter", does), (keys, "move")], [("?", "keys"), ("esc", "back")]);
     pills(&[&first, own, &last].concat())
 }
 
 /// A list to pick from: each name, with its note beside it while that fits whole, else under it.
-/// `button`: the lit entry is filled as a lit button is.
-fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool, button: bool) {
+fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool) {
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
     let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
     for (i, (name, note)) in all.iter().enumerate() {
         let on = i == sel;
-        let (mark, st) = if on {
-            (th.g.active, Style::new().fg(th.accent).add_modifier(Modifier::BOLD))
-        } else {
-            (" ", Style::new().fg(th.value))
-        };
-        let fill = on && button;
-        let (mark, st) = if fill { (th.g.lit, th.lit()) } else { (mark, st) };
-        let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };
-        let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
+        let name = th.g.trunc(&format!(" {name:<wide$}"), tw.saturating_sub(1));
+        let mut rows = vec![Line::from(vec![
+            crate::chrome::lit(th, on),
+            Span::styled(name, crate::chrome::name(th, on)),
+        ])];
         if rows[0].width() + 3 + note.width() <= tw {
-            rows[0].spans.push(Span::styled(format!("   {note}"), note_st));
+            rows[0].spans.push(Span::styled(format!("   {note}"), meta));
         } else {
-            rows.extend(many(note, tw, "    ", note_st));
-        }
-        if fill {
-            for l in &mut rows {
-                l.spans.push(Span::styled(" ".repeat(tw.saturating_sub(l.width())), note_st));
-            }
+            rows.extend(many(note, tw, "    ", meta));
         }
         let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
         if on {
@@ -723,6 +762,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
+            let now = if e.typed.is_some() { format!("{now}, not finished") } else { now };
             let mut rows = lead(many(&format!("\"{old}\" {now}"), w, "  ", st), &format!("{mark} "));
             rows.extend(many(&e.why, w, "     ", meta));
             rows
@@ -734,6 +774,11 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 (false, _) if plan.clash(i).is_some() => ("taken back:", flat(&e.old)),
                 (false, true) => ("taken back, stays:", flat(&e.first)),
                 (false, false) => ("taken back, stays:", flat(&e.old)),
+            };
+            let was = if e.typed.is_some() {
+                format!("not finished, {was}")
+            } else {
+                was.into()
             };
             let named = name(e);
             let head = format!("{mark} {named}{}   {was} ", " ".repeat(wide.saturating_sub(named.width())));
@@ -768,9 +813,8 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     }
 }
 
-/// `tall` boxes the tappable entries, three rows each, for tablet mode. An entry that takes more than `most`
-/// rows says it in few words.
-fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> Body {
+/// `tall` boxes the tappable entries, three rows each, for tablet mode.
+fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let g = &th.g;
     let meta = Style::new().fg(th.meta);
     let label = Style::new().fg(th.label);
@@ -792,27 +836,25 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         gives: 0,
         taps: vec![],
         cells: vec![],
-        longest: 0,
-        big: vec![],
     };
     // a tall tile's text sits inside its box
     let tw = if tall { w.saturating_sub(4) } else { w };
     let asks = app.again();
-    let asked = |a: &About| asks.is_some_and(|q| q.about == *a);
     let note = app.note.as_ref().map(|n| (&n.level, &n.text));
     // a question's words are drawn from the question, so they are there as long as it is
-    if let Some((level, text)) = asks.map(|q| (&Level::Warn, &q.words)).or(note) {
-        let (g, fg) = match level {
-            Level::Info => (th.g.idle, th.sky),
-            Level::Warn => (th.g.needs, th.needs),
-            Level::Error => (th.g.error, th.error),
-        };
+    let asks = asks.map(|q| (th.g.needs, th.needs, &q.words));
+    let said = asks.or(note.map(|(level, text)| match level {
+        Level::Info => (th.g.idle, th.sky, text),
+        Level::Warn => (th.g.warn, th.error, text),
+        Level::Error => (th.g.error, th.needs, text),
+    }));
+    if let Some((g, fg, text)) = said {
         b.head.extend(many(&format!("{g} {text}"), w, "", Style::new().fg(fg)));
         b.pin = b.head.len();
     }
     let run = app.run.as_ref();
-    let back = app.leave_to().to_string();
     let help = ("?", "keys");
+    let does = app.enter_does();
     match &app.view {
         View::Compose => {
             let n = app.draft.chars().count();
@@ -822,35 +864,33 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             let at;
             // with another button lit the keys are not in the box
-            let cursor = if app.lit == 0 { cursor_style(th) } else { meta };
+            let cursor = if app.lit == 0 && app.last.lit.is_none() {
+                cursor_style(th)
+            } else {
+                meta
+            };
             if app.draft.is_empty() {
                 // drawn, never typed: the draft stays empty
                 let hint = th.g.trunc(&format!("type what you want{}", g.ellipsis), w.saturating_sub(1));
-                let dim = meta.add_modifier(Modifier::DIM);
-                (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, dim)])], 0);
+                (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, meta)])], 0);
             } else {
                 (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor);
                 b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
             }
             // the window moves no more than the cursor makes it
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
-            let esc = match &app.compose_back {
-                Some(_) => "back",
-                None if !app.tablet && w >= 76 => "close, words are kept",
-                None => "close",
-            };
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, Some(&app.draft)),
                 ("^J", "new line"),
                 (g.key_tab, "next"),
                 ("F1", "keys"),
-                ("esc", esc),
+                ("esc", esc_does(app)),
             ]);
         }
         View::Kinds { sel } => {
             let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall, false);
+            choices(&mut b, th, &rows, *sel, w, tall);
             b.lines.push(plain(""));
             b.lines.extend(many(
                 "This choice is for one text. The next one is the usual kind again.",
@@ -858,7 +898,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[(g.key_enter, "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
+            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "back")]);
         }
         View::Busy => {
             let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
@@ -885,7 +925,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.lines.extend(many(&line, w, "", Style::new().fg(th.running)));
             b.more = true;
-            b.footer = pills(&[help, ("esc", "cancel")]);
+            b.footer = pills(&[help, ("esc", esc_does(app))]);
             if reuse.is_some() {
                 b.lines.extend(many("Nothing is changed or saved yet.", w, "", meta));
                 return b;
@@ -937,51 +977,52 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                     label: label.to_string(),
                     note: String::new(),
                     mark: " ".to_string(),
-                    badge: best.then(|| "(Claude suggests this)".to_string()),
-                    meta: vec![],
+                    fact: best.then_some("Recommended"),
+                    warning: None,
                     bar: vec![],
                     bar_full: 0,
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
+            // while the keys are on the pane's last lines no answer is lit
+            let lit = if app.last.lit.is_some() { usize::MAX } else { *sel };
+            let (head, options) = crate::chrome::question(th, &r.question, &rows, lit, w, tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
-            for (i, rows) in options.into_iter().enumerate() {
-                let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
+            for (i, option) in options.into_iter().enumerate() {
+                let t = push_entry(&mut b, th, tall, i == lit, option.lines, w, Tap::Pick(i));
                 if i == *sel {
                     b.sel = Some(t);
                 }
             }
             b.count = true;
-            let esc = if app.asked_before() { "the question before" } else { &back };
-            b.footer = pills(&[(&digits(rows.len()), "answer"), (g.key_updown, "move"), help, ("esc", esc)]);
+            b.footer = pills(&[
+                ("Enter", &does),
+                (&digits(rows.len()), "pick"),
+                (g.key_updown, "move"),
+                help,
+                ("esc", "back"),
+            ]);
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
-                InputKind::Other => format!("your answer: {}", run.map_or("", |r| r.question.as_str())),
-                InputKind::Explain => "what do you want to know about this screen?".into(),
+                InputKind::Other => run.map_or_else(String::new, |r| r.question.clone()),
                 // the first question of an ask names what it is about (#365)
                 InputKind::FollowUp => match run.map(|r| (&r.flow, r.log.is_empty())) {
                     Some((Flow::Ask(a), true)) => format!("ask about {}", a.at),
-                    _ => "your follow-up question".into(),
+                    _ => String::new(),
                 },
-                InputKind::Change => String::new(),
+                InputKind::Explain | InputKind::Change => String::new(),
             };
             if !title.is_empty() {
                 b.head.extend(many(&title, w, "", label));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             let at;
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
             b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
-            b.footer = pills(&[
-                ("Enter", "press"),
-                clears(app, g, Some(text)),
-                ("F1", "keys"),
-                ("esc", if w >= 76 { "back, words are kept" } else { "back" }),
-            ]);
+            b.footer = pills(&[("Enter", &does), clears(app, g, Some(text)), ("F1", "keys"), ("esc", "back")]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1001,7 +1042,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             if let Some(x) = app.line_warning(text) {
                 b.head.extend(many(&tiered(g, &x), w, "", Style::new().fg(th.error)));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = coded(th, text, w, value);
             if app.fixed().is_some() {
                 b.lines.push(plain(""));
@@ -1009,14 +1050,14 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.scroll = *scroll;
             b.count = true;
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
                 let run = "Run it yourself in a terminal: this pane runs Claude, not a shell.";
                 b.head.extend(many(run, w, "", value));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             for (i, s) in items.iter().enumerate() {
                 let at = b.lines.len();
                 let note = if s.note.is_empty() { "(run this)" } else { s.note.as_str() };
@@ -1051,7 +1092,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.count = true;
             let ud = if items.len() > 1 { g.key_updown } else { "" };
-            b.footer = row_hints(g.key_sides, &[(ud, "pick a step")]);
+            b.footer = row_hints(&does, g.key_sides, &[(ud, "pick a step")]);
         }
         View::More { sel, back } => {
             let name = |x: &Button<Do>| {
@@ -1062,26 +1103,12 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             };
             let all = app.more(back);
-            let rows = |x: &Button<Do>| many(&x.line, w.saturating_sub(4), "    ", meta).len() + 3;
-            b.longest = all.iter().map(rows).max().unwrap_or(0);
-            // the short words where the whole ones do not fit under their name
-            let line = |x: &Button<Do>| {
-                if rows(x) > most && !x.short.is_empty() {
-                    x.short.clone()
-                } else {
-                    x.line.clone()
-                }
-            };
-            let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), line(x))).collect();
+            let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), x.line.replace('·', g.dot))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall, true);
-            b.footer = row_hints(g.key_updown, &[]);
+            choices(&mut b, th, &rows, *sel, w, tall);
+            b.footer = row_hints(&does, g.key_updown, &[]);
         }
         View::Basket { sel } => {
-            let n = app.basket.len();
-            let what = format!("the prompt basket {d} {n} ref{}", if n == 1 { "" } else { "s" });
-            b.head.push(styled(th.g.trunc(&what, w), bold));
-            b.head.push(plain(""));
             if app.basket.is_empty() {
                 b.lines.push(styled(th.g.trunc("empty: the viewer's a adds a ref", w), meta));
             }
@@ -1095,7 +1122,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.footer = if app.basket.is_empty() {
                 pills(&[help, ("esc", "back")])
             } else {
-                row_hints(g.key_sides, &[(g.key_updown, "pick one")])
+                row_hints(&does, g.key_sides, &[(g.key_updown, "pick one")])
             };
         }
         View::Saved => {
@@ -1105,13 +1132,14 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let (mut rows, at) = typed(g, text, cur, room, value, cursor_style(th));
             let mut line = rows.swap_remove(at);
             line.spans.insert(0, Span::styled(find, label));
-            let row = b.head.len() + 1;
+            gap(&mut b);
+            let row = b.head.len();
             b.typing.push(Typing {
                 head: true,
                 first: at,
                 ..Typing::new(0, (row, row + 1), find.len(), room)
             });
-            b.head = [b.head, vec![plain(""), line, plain("")]].concat();
+            b.head.extend([line, plain("")]);
             for (i, (line, row)) in l.lines(w, th).into_iter().enumerate() {
                 b.lines.push(line);
                 let Some(row) = row else { continue };
@@ -1123,7 +1151,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             b.count = true;
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, None),
                 (g.key_tab, "next"),
                 (g.key_updown, "pick a prompt"),
@@ -1135,17 +1163,17 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             let Some((_, text)) = app.saved.as_ref().and_then(List::reading) else {
                 return b;
             };
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = read(app, &text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[("Enter", "press"), (g.key_updown, "scroll"), help, ("esc", "back")]);
+            b.footer = pills(&[("Enter", &does), (g.key_updown, "scroll"), help, ("esc", "back")]);
         }
         View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
-            b.head.push(plain(""));
+            gap(&mut b);
             changes(&mut b, app, th, plan, *sel, w);
             b.count = true;
             let (ud, back) = match plan.edits.get(*sel) {
@@ -1154,16 +1182,16 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 None => ("", ""),
             };
             let space = if back.is_empty() { "" } else { "space" };
-            b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
+            b.footer = row_hints(&does, g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
         View::Words { from, to, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
             let p = Picks::new(plan, g.place);
-            b.head.push(plain(""));
+            gap(&mut b);
             b.head.extend(many("Which words change from use to use?", w, "", label));
-            b.head.push(plain(""));
+            gap(&mut b);
             let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
             let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
             // both ends of a pick are on screen when there is room, the end the keys are on in any case
@@ -1179,24 +1207,25 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.cells.clone_from(&cells);
             *app.cells.borrow_mut() = cells;
             b.footer = row_hints(
+                &does,
                 "",
                 &[
-                    (&format!("{}{}", g.key_sides, g.key_updown), "a word"),
+                    (&format!("{}{}", g.key_sides, g.key_updown), "move"),
                     ("Shift+arrows", "more words"),
                 ],
             );
         }
         View::Delete { what, scroll, .. } => {
-            b.head.push(plain(""));
+            gap(&mut b);
             let ask = match &what.key {
                 Key::Template(id) => format!("Delete the template {}?", id.title()),
                 Key::Entry(_) => "Delete this earlier prompt?".into(),
             };
             b.head.extend(many(&ask, w, "", heading));
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = read(app, &what.text, w, value);
             (b.scroll, b.count) = (*scroll, true);
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Taken { id, there, .. } => {
             let places = |n: usize| match n {
@@ -1206,18 +1235,18 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             };
             let old = Form::read(id, there).map_or("cannot be read".into(), |f| format!("has {}", places(f.rows().len())));
             let new = app.reuse.as_ref().and_then(Reuse::plan).map_or(0, |p| p.form().rows().len());
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines = many(
                 &format!("The saved {} {old}. The new one has {}.", id.name, places(new)),
                 w,
                 "",
                 value,
             );
-            b.footer = row_hints(g.key_sides, &[]);
+            b.footer = row_hints(&does, g.key_sides, &[]);
         }
         View::Change | View::Name => {
             let Some(all) = app.boxes() else { return b };
-            b.head.push(plain(""));
+            gap(&mut b);
             if let Some(e) = app.reuse.as_ref().filter(|_| app.view == View::Change).and_then(Reuse::edit) {
                 if e.saved.is_none() {
                     let old = e.old.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1259,7 +1288,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             let switch = if app.on_whom() { "space" } else { "" };
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 (switch, "switch"),
@@ -1276,7 +1305,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             if !f.about().is_empty() {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             let (now, no_folder) = (app.here(), app.pane_folder().err());
             let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i, &now)).collect();
             let ask = f.boxes.all.iter().map(|l| l.label.width()).max().unwrap_or(0) + 2;
@@ -1332,12 +1361,12 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             b.lines.extend(many(&text, w, "  ", value));
             b.count = true;
             b.footer = pills(&[
-                ("Enter", "press"),
+                ("Enter", &does),
                 clears(app, g, box_text(app)),
                 (g.key_tab, "next"),
                 ("PgUp PgDn", "scroll"),
                 ("F1", "keys"),
-                ("esc", "saved prompts"),
+                ("esc", "back"),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1345,11 +1374,9 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 Some(s) => format!("Claude Code here {}", s.text()),
                 None => format!("{} {d} {}", app.cap.name, app.cap.cmd),
             };
-            b.head.push(styled(th.g.trunc("what do you want to know?", w), bold));
             b.head.extend(many(&what, w, "", meta));
-            b.head.push(plain(""));
-            let words = "In your own words";
-            for (i, shown) in QUICK.iter().map(|q| q.0).chain([words]).enumerate() {
+            gap(&mut b);
+            for (i, shown) in QUICK.iter().map(|q| q.0).chain([OWN_WORDS]).enumerate() {
                 let rows = crate::chrome::tile(th, i == *sel, i + 1, "", shown, "", tw);
                 let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
                 if i == *sel {
@@ -1357,7 +1384,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             let n = digits(QUICK.len() + 1);
-            b.footer = pills(&[(&n, "pick"), (g.key_enter, "ask"), help, ("esc", "back")]);
+            b.footer = pills(&[("Enter", "ask"), (&n, "pick"), help, ("esc", "back")]);
         }
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
@@ -1381,19 +1408,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 b.lines.push(styled("A prompt you can use", heading));
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
             }
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
-            let armed = asked(&About::Discard);
-            if armed && app.tablet {
-                // the esc chip becomes keep it in place, so a second tap on back keeps;
-                // n is a key Answer leaves unbound, and discard is up top, away from it
-                for p in b.footer.iter_mut().filter(|p| p.0 == "esc") {
-                    *p = ("n".into(), "keep it".into());
-                }
-                let k = |c| Tap::Key(KeyEvent::from(c));
-                b.big = vec![("discard it".into(), k(KeyCode::Esc)), ("keep it".into(), k(KeyCode::Char('n')))];
-            } else if armed {
-                b.footer = pills(&[("esc", "again discards it"), ("any other key", "keeps it")]);
-            }
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
             b.scroll = *scroll;
             b.count = true;
         }
@@ -1414,52 +1429,25 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
                 b.lines.push(plain(""));
             }
-            b.head.push(plain(""));
+            gap(&mut b);
             b.lines.extend(many(&text, w, "  ", value));
             b.scroll = *scroll;
             b.count = true;
             b.more = true;
-            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
+            b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Error { line, hint, .. } => {
-            b.lines = many(line, w, "", Style::new().fg(th.error));
+            b.lines = many(&format!("{} {line}", g.error), w, "", Style::new().fg(th.needs));
             if let Some(h) = hint {
                 b.lines.extend(many(h, w, "", value));
             }
             b.lines.push(plain(""));
             b.lines.extend(own(app, g, run.map_or("", |r| r.words()), w, meta));
             b.more = true;
-            b.footer = row_hints(g.key_sides, &[]);
+            b.footer = row_hints(&does, g.key_sides, &[]);
         }
     }
     b
-}
-
-/// The left title and the "N-M of T" indicator in `w` columns: the title gives
-/// way first, then the arrows; the count is never cut, only dropped whole.
-fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (String, Option<String>) {
-    // " panel · s:1 ": cut shorter, the title no longer says which pane it acts on
-    const TITLE_MIN: usize = 12;
-    let fit = |room: usize| {
-        if room < 3 {
-            String::new()
-        } else {
-            format!(" {} ", th.g.trunc(title, room - 2))
-        }
-    };
-    let Some((full, bare)) = ind.filter(|_| w >= 18) else {
-        return (fit(w), None);
-    };
-    for i in [&full, &bare] {
-        let room = w.saturating_sub(i.width() + 1);
-        if room >= TITLE_MIN {
-            return (fit(room), Some(i.clone()));
-        }
-    }
-    if bare.width() <= w {
-        return (fit(w.saturating_sub(bare.width() + 1)), Some(bare));
-    }
-    (fit(w), None)
 }
 
 /// What a write of this kind makes, after "write".
@@ -1467,96 +1455,132 @@ fn what(out: OutType) -> &'static str {
     KINDS.iter().find(|k| k.out == out).map_or("", |k| k.what)
 }
 
-/// The title of a view that says what it writes or wrote (#3108). The others name the pane alone.
-fn heads(app: &App, th: &Theme) -> Option<String> {
-    let rule = th.g.round.horizontal_top.repeat(2);
-    let what = match &app.view {
-        View::Compose => format!("Write {}", what(app.out)),
-        View::Kinds { .. } => "Write something else".into(),
-        View::Input {
-            kind: InputKind::Change, ..
-        } => "What should change?".into(),
-        View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
-        View::More { back, .. } if **back == View::Compose => "More for what you write".into(),
-        View::More { .. } => "More for this text".into(),
-        View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
+/// The title of the view: its name, and a short fact or the pane it is for.
+pub(super) fn title(app: &App, th: &Theme) -> (String, String) {
+    let (name, fact) = heads(app, th);
+    let fact = fact.unwrap_or_else(|| whom(app));
+    let name = if app.closed { format!("Closed {} {name}", th.g.dot) } else { name };
+    (name, fact)
+}
+
+/// The pane by its name alone, or by its title when it has none.
+fn pane(app: &App) -> &str {
+    let label = app.cap.label.as_ref();
+    label.map_or("this pane", |l| if l.role.is_empty() { &l.title } else { &l.role })
+}
+
+/// The pane by its label, never its id (#1407).
+fn whom(app: &App) -> String {
+    // in a shell a text that is sent runs, so the title says what runs there
+    let runs = if app.on_claude() {
+        String::new()
+    } else {
+        format!(" ({})", app.cap.cmd)
+    };
+    format!("for {}{runs}", pane(app))
+}
+
+/// A view's name and its fact, None for the pane.
+fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
+    let s = |name: &str, fact: &str| (name.to_string(), Some(fact.to_string()));
+    let edits = app.edits().map(|id| id.name.as_str());
+    let form = |fact: &str| s(edits.unwrap_or("Make it reusable"), fact);
+    let name = match &app.view {
+        View::Compose => return (format!("Write {}", what(app.out)), None),
+        View::Kinds { .. } => "Write something else",
+        View::Input { kind, .. } => match kind {
+            InputKind::Change => "What should change?",
+            InputKind::Other => "Your answer",
+            InputKind::Explain => "What do you want to know?",
+            InputKind::FollowUp => "Your question",
+        },
+        View::ExplainAsk { .. } => "What do you want to know?",
+        View::Answer { .. } => "Answer",
+        View::Basket { .. } => {
+            let n = app.basket.len();
+            return s("Prompt basket", &format!("{n} ref{}", if n == 1 { "" } else { "s" }));
+        }
+        View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step",
+        View::More { back, .. } if **back == View::Compose => "More for what you write",
+        View::More { .. } => "More for this text",
+        View::Busy if app.asks_reuse() => return s("Make it reusable", "Claude is looking for what changes"),
         // the name in the title is the file's, also when another one is typed
         View::Busy => match app.run.as_ref().map(|r| &r.flow) {
-            Some(Flow::Write { out, .. }) => format!("Writing {}", what(*out)),
-            Some(Flow::Fix { .. }) => "Fixing your spelling".into(),
-            Some(Flow::Ask(_)) => "Reading the code".into(),
-            Some(f) if app.explores(f) => "Reading the folder".into(),
-            _ => "Reading the screen".into(),
+            Some(Flow::Write { out, .. }) => return (format!("Writing {}", what(*out)), None),
+            Some(Flow::Fix { .. }) => "Fixing your spelling",
+            Some(Flow::Ask(_)) => "Reading the code",
+            Some(f) if app.explores(f) => "Reading the folder",
+            _ => "Reading the screen",
         },
         View::Question { .. } => {
-            let r = app.run.as_ref()?;
+            let Some(r) = app.run.as_ref() else {
+                return ("Claude asks".into(), None);
+            };
             let at = r.rounds - r.ahead.len().min(r.rounds);
-            return Some(format!("Claude asks {rule} {at} of at most {} questions", r.max));
+            return s("Claude asks", &format!("{at} of at most {}", r.max));
         }
-        View::Error { cure: Cure::Elsewhere, .. } => return Some("No call was made".into()),
-        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => return Some("No answer".into()),
-        View::Error { .. } => return Some(format!("No answer {rule} your words are kept")),
-        View::Reuse { .. } if app.edits().is_some() => return Some(format!("{} {rule} change the template", app.edits()?.name)),
-        View::Change if app.edits().is_some() => return Some(format!("{} {rule} one place", app.edits()?.name)),
-        View::Name if app.edits().is_some() => return Some(format!("{} {rule} save it", app.edits()?.name)),
-        View::Words { .. } if app.edits().is_some() => return Some(format!("{} {rule} add a place", app.edits()?.name)),
-        View::Taken { id, .. } if app.edits() == Some(id) => return Some(format!("{} {rule} changed meanwhile", id.name)),
-        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => {
-            return Some(format!("Make it reusable {rule} check the changes"));
-        }
-        View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
-        View::Change => return Some(format!("Make it reusable {rule} one change")),
-        View::Name => return Some(format!("Make it reusable {rule} name it")),
-        View::Words { .. } => return Some(format!("Make it reusable {rule} add a place")),
-        View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
+        View::Error { cure: Cure::Elsewhere, .. } => "No call was made",
+        View::Error { .. } if app.run.as_ref().is_some_and(|r| r.flow.is_qa()) => "No answer",
+        View::Error { .. } => return s("No answer", "your words are kept"),
+        View::Reuse { .. } if edits.is_some() => return form("change the template"),
+        View::Change if edits.is_some() => return form("one place"),
+        View::Name if edits.is_some() => return form("save it"),
+        View::Taken { id, .. } if app.edits() == Some(id) => return form("changed meanwhile"),
+        View::Reuse { .. } if app.reuse.as_ref().is_some_and(Reuse::changes) => return form("check the changes"),
+        View::Reuse { .. } => return form("nothing to fill in"),
+        View::Change => return form("one change"),
+        View::Name => return form("name it"),
+        View::Words { .. } => return form("add a place"),
+        View::Taken { id, .. } => return s("Make it reusable", &format!("{} is there already", id.name)),
         View::Fill => {
-            let f = app.fill.as_ref()?;
+            let Some(f) = app.fill.as_ref() else {
+                return ("Fill it in".into(), None);
+            };
             let n = f.rows().len();
-            return Some(format!(
-                "{} {rule} fill in {n} answer{}",
-                f.id().name,
-                if n == 1 { "" } else { "s" }
-            ));
+            let fact = format!("fill in {n} answer{}", if n == 1 { "" } else { "s" });
+            return s(&f.id().name, &fact);
         }
         View::Ask { what, .. } => match what {
-            Asked::Goes(_) => "Your text".into(),
-            Asked::Lines { send: true, .. } => return Some(format!("Send it {rule} to {}?", app.cap.cmd)),
-            Asked::Lines { .. } => return Some(format!("Put it in {rule} {}?", app.cap.cmd)),
-            Asked::Refused { .. } | Asked::Anyway { .. } => return Some(format!("Not sent {rule} your text is kept")),
-            Asked::Words => return Some("Your words".into()),
-            Asked::NoRefs => return Some("File references".into()),
+            Asked::Goes(_) => "Your text",
+            Asked::Lines { send: true, .. } => return s("Send it", &format!("to {}?", app.cap.cmd)),
+            Asked::Lines { .. } => return s("Put it in", &format!("{}?", app.cap.cmd)),
+            Asked::Refused { .. } | Asked::Anyway { .. } => return s("Not sent", "your text is kept"),
+            Asked::Words => "Your words",
+            Asked::NoRefs => "File references",
         },
         View::Delete { what, .. } => {
             let name = match &what.key {
                 Key::Template(id) => &id.name,
                 Key::Entry(_) => "Earlier prompt",
             };
-            return Some(format!("{name} {rule} delete it?"));
+            return s(name, "delete it?");
         }
-        View::Saved => "Saved prompts".into(),
-        View::Entry { .. } => return Some(format!("What you asked {rule} {}", app.saved.as_ref()?.reading()?.0)),
-        View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
-        View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
-            return Some(format!("{label} {rule} you picked this kind"));
+        View::Saved => "Saved prompts",
+        View::Entry { .. } => {
+            let from = app.saved.as_ref().and_then(|l| l.reading()).map(|e| e.0.to_string());
+            return ("What you asked".into(), from);
         }
+        View::Result { label, .. } if app.fixed().is_some() => return s(label, "a template with no places"),
+        View::Result { label, .. } | View::Steps { label, .. } if app.picked() => return s(label, "you picked this kind"),
         View::Result { label, .. } | View::Steps { label, .. } => match &app.entry {
             Some((_, _, Some(from))) if app.run.is_none() => {
-                format!("{label} {rule} from {}", th.g.trunc_middle(from, NAME_MAX))
+                return s(label, &format!("from {}, {}", th.g.trunc(from, NAME_MAX), whom(app)));
             }
-            _ => label.clone(),
+            _ => label,
         },
-        _ => return None,
     };
-    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
-    let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    let to = if app.view == View::Saved { "use one in" } else { "for" };
-    Some(format!("{what} {rule} {to} {} ({runs})", pane.as_deref().unwrap_or("this pane")))
+    (name.into(), None)
 }
 
-/// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
-    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
+/// What esc does on the view, in the key line's word. Over the view may lie the pane's last lines, which it closes
+/// first.
+fn esc_does(app: &App) -> &'static str {
+    match app.view {
+        _ if app.last.size() == Size::Alone => "back",
+        View::Compose if app.compose_back.is_none() => "close",
+        View::Busy => "cancel",
+        _ => "back",
+    }
 }
 
 /// What esc on `v` goes back to, in the words the `?` overlay uses.
@@ -1580,12 +1604,12 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     let left = format!("back to the {}", app.leave_to());
     let row = [
-        s(&format!("Tab {}", g.key_right), "the next button"),
-        s(&format!("Shift+Tab {}", g.key_left), "the button before"),
+        s(&format!("{} {}", g.key_tab, g.key_right), "the next button"),
+        s(&format!("{} {}", g.key_backtab, g.key_left), "the button before"),
         s("Enter", "do what the lit button says, not in the first 0.75 seconds"),
     ];
     let ud = format!("{} j k", g.key_updown);
-    let (ret, bksp) = (g.key_enter, g.key_bksp);
+    let (ret, bksp) = ("Enter", g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
     let move_ = s(&ud, "move");
     let quit = s("^C", "close the panel");
@@ -1681,14 +1705,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             row[2].clone(),
             s(&ud, "pick a change"),
             s("space", "take the change back, or put it in again"),
+            s("^Z", "open the change with the words you left in it"),
             scroll,
             help,
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the saved prompts, asks when you changed something"
+                    "back to the saved prompts, your changes are kept"
                 } else {
-                    "back to the text, asks when there are changes"
+                    "back to the text, the changes are kept"
                 },
             ),
             s("^C", "close the panel; the changes are kept"),
@@ -1709,9 +1734,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the saved prompts, asks when you typed"
+                        "back to the saved prompts, your answers are kept"
                     } else {
-                        "back to the changes"
+                        "back to the changes, what you typed is kept"
                     },
                 ),
                 s("^C", "close the panel; what you typed is kept"),
@@ -1773,7 +1798,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc", "twice: drop it, back to the box"),
+            s("esc", "back to the box, where \"Back to the answer\" opens it again"),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
@@ -1798,10 +1823,36 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     all.into_iter().filter(|(k, _)| !k.is_empty()).collect()
 }
 
-/// The `?` overlay over the whole panel. Returns the key count and rows, for
+/// The `?` overlay over the whole panel. Returns the count of its lines and the rows shown, for
 /// [`App::fit`] to clamp the scroll by.
 fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usize, usize) {
-    crate::chrome::help(f, area, th, &keys(app, &th.g), top)
+    let (total, rows, _) = crate::chrome::help(f, area, th, &help_rows(app, th, crate::chrome::help_text(area).width.into()), top);
+    (total, rows)
+}
+
+fn help_rows(app: &App, th: &Theme, w: usize) -> Vec<(String, String)> {
+    if app.last.size() == Size::Alone {
+        let row = |k: &str, does: &str| (k.to_string(), does.to_string());
+        return vec![
+            row("Enter esc", &app.last_back().to_lowercase()),
+            row(&format!("{} PgUp PgDn", th.g.key_updown), "scroll the lines"),
+            row("^C", "close the panel; what you typed is kept"),
+        ];
+    }
+    let mut all = keys(app, &th.g);
+    if !app.last.at.get().is_empty() {
+        all.push(("^O".into(), "open or hide the last lines of the pane".into()));
+        all.push(("PgUp PgDn".into(), "scroll them, with their row lit".into()));
+    }
+    all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
+    // what the short line under the buttons says, in whole
+    let on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel)).or_else(|| app.on_lit());
+    if let Some(whole) = on.map(|b| b.whole).filter(|t| !t.is_empty() && app.last.lit.is_none()) {
+        let kw = all.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
+        all.extend(["", "What this sends"].map(|l| (String::new(), l.into())));
+        all.extend(wrap(&whole, w.saturating_sub(kw + 2)).into_iter().map(|l| (" ".into(), l)));
+    }
+    all
 }
 
 /// A view as it is at a width, before anything is known of the window's rows. [`render`] puts it into the window.
@@ -1815,33 +1866,41 @@ struct Page {
     row: buttons::Row,
 }
 
-/// `tall` and `most` are [`body`]'s.
-fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) -> Page {
-    let body = body(app, th, w, most, tick, tall);
-    let buttons = app.buttons(&app.view);
+/// `tall` is [`body`]'s.
+fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Page {
+    let body = body(app, th, w, tick, tall);
+    let mut buttons = app.buttons(&app.view);
     let bold = Style::new().add_modifier(Modifier::BOLD);
+    let row = buttons::measure(th, &buttons, w, app.tablet);
+    // with no button lit the line under them is the first one's
+    if let (Some(line), Some(b)) = (app.last.line(), buttons.first_mut()) {
+        (b.line, b.twice) = (line.into(), false);
+    }
     Page {
         chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
         asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
-        row: buttons::measure(th, &buttons, w),
+        row,
         buttons,
         body,
     }
 }
 
 impl Page {
-    /// The big pair, 3 rows tall only while the body keeps half of the `all` rows.
-    fn top(&self, th: &Theme, w: usize, all: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
-        bigs(th, &self.body, w, self.chips.0.len() + 3 <= all / 2)
+    /// The rows of the text.
+    fn text(&self) -> usize {
+        self.body.head.len() + self.body.lines.len()
     }
 
-    /// What stands under the text, in `room` rows for both: the question with its buttons, or what the picked
-    /// answer does.
-    fn under(&self, app: &App, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let text = self.body.head.len() + self.body.lines.len();
-        if let View::Question { sel, .. } = app.view {
-            let on = app.answers().get(sel).map(|b| buttons::under(th, b, w, text, room));
-            return (on.unwrap_or_default(), vec![]);
+    /// What stands under the text of `text` rows, in `room` rows for both: the question with its buttons, or what
+    /// the picked answer does.
+    fn under(&self, app: &App, th: &Theme, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
+        // More and the kinds say it beside each row
+        if let View::Question { .. } | View::ExplainAsk { .. } = app.view {
+            let mut on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel));
+            if let (Some(line), Some(b)) = (app.last.line(), &mut on) {
+                b.line = line.into();
+            }
+            return (on.map(|b| buttons::under(th, &b, w, text, room)).unwrap_or_default(), vec![]);
         }
         // the question stays right over its buttons, however long the text is, and leaves the text a row
         let mut asks = self.asks.clone();
@@ -1856,54 +1915,200 @@ impl Page {
             asks.insert(0, plain(""));
         }
         let n = asks.len();
-        let (rows, mut at) = buttons::place(th, &self.buttons, app.lit, &self.row, text, room.saturating_sub(n));
+        let (rows, mut at) = buttons::place(
+            th,
+            &self.buttons,
+            if app.last.lit.is_some() { usize::MAX } else { app.lit },
+            &self.row,
+            text,
+            room.saturating_sub(n),
+        );
         asks.extend(rows);
         at.iter_mut().for_each(|(r, _)| r.y += n as u16);
         (asks, at)
     }
+
+    /// Whether each button is a box in `room` rows, beside the text and the question over them.
+    fn boxes(&self, room: usize) -> bool {
+        let asks = self.asks.len() + usize::from(!self.asks.is_empty());
+        let keep = self.text().min(buttons::TEXT) + asks;
+        self.row.rows().is_some_and(|n| keep + n <= room)
+    }
+
+    /// The rows of `room` that are left for the pane's last lines, and the rows of the text that stay over them.
+    /// The box and the buttons with their line come first.
+    fn leaves(&self, app: &App, th: &Theme, w: usize, room: usize) -> (usize, usize) {
+        let text = self.text();
+        let least = self.row.least();
+        let (keep, under) = match (&app.view, app.last.size()) {
+            (View::Question { .. }, _) => (text, self.under(app, th, w, text, room).0.len()),
+            // closed, it takes no button its box, and open none that is for a finger
+            (_, size) => {
+                let keep = text.min(if size == Size::Large { 3 } else { buttons::TEXT });
+                let whole = self.row.rows().filter(|n| room > keep + n);
+                (keep, whole.filter(|_| size == Size::Closed || app.tablet).unwrap_or(least))
+            }
+        };
+        (room.saturating_sub(keep + under).min(app.last_wants(w)), keep)
+    }
 }
+
+/// The rows that hold all of the view on a panel `w` wide, the help card too while it is open.
+fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
+    app.last.hides.set(false);
+    // more than any window has, so nothing gives way
+    const ALL: usize = 1000;
+    let cols = crate::chrome::areas(Rect::new(0, 0, w, 1), false).cols();
+    let page = measure(app, th, cols, tick, app.tablet);
+    let mut lines = page.body.lines.len();
+    let typed: usize = page.body.typing.iter().filter(|t| !t.head).map(|t| t.rows.1 - t.rows.0).sum();
+    // the first box shows a hint while it is empty
+    let typed = typed.max(usize::from(app.view == View::Compose));
+    if typed > 0 {
+        // room for a few rows of words, then for a few more, so a letter seldom moves the window
+        let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
+        lines += room - typed;
+    }
+    let text = page.body.head.len() + lines + app.last_wants(cols);
+    let mut under = page.under(app, th, cols, page.text(), ALL).0.len();
+    if let Some(rows) = page.row.rows().filter(|_| !page.buttons.is_empty()) {
+        // the question over the buttons has an empty row before it
+        let asks = page.asks.len() + usize::from(!page.asks.is_empty());
+        under = under.max(asks + rows);
+    }
+    let rows = text + under + page.chips.0.len();
+    let help = app.help.map_or(0, |_| help_rows(app, th, cols).len());
+    crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, true))
+}
+
+/// The pane's last lines with the screen for themselves, and the box that goes back.
+fn alone(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    th: &Theme,
+    at: &crate::chrome::Areas,
+    title: Option<(&str, &str)>,
+) -> (usize, usize, Vec<Hit>) {
+    let (inner, w) = (at.body, at.cols());
+    let shell = crate::chrome::Shell {
+        title,
+        hints: vec![],
+        count: String::new(),
+    };
+    shell.draw_at(f, area, at, th);
+    let mut back = vec![Line::default(); 3];
+    // under it an empty row would do nothing, over it one keeps a finger from the lines
+    let lines = Rect {
+        height: inner.height.saturating_sub(4),
+        ..inner
+    };
+    let low = Rect {
+        y: inner.bottom() - 3,
+        width: w.min(BACK) as u16,
+        height: 3,
+        ..inner
+    };
+    buttons::cell(th, &mut back, app.last_back(), low.width.into(), true);
+    f.render_widget(Paragraph::new(app.last.alone(th, pane(app), w, lines.height.into())), lines);
+    f.render_widget(Paragraph::new(back), low);
+    app.last.at.set(lines);
+    app.text_at.set(Rect::ZERO);
+    app.boxes_at.replace(vec![]);
+    if let Some(top) = app.help {
+        let (t, r) = overlay(f, area, app, th, top);
+        app.text_at.set(crate::chrome::help_text(area));
+        let tap = Tap::Key(KeyEvent::from(KeyCode::Esc));
+        return (t, r, vec![Hit { at: area, tap }]);
+    }
+    let row = Rect { height: 1, ..lines };
+    (0, 0, [row, low].map(|at| Hit { at, tap: Tap::Last(0) }).into())
+}
+
+/// The columns of the box that goes back from the pane's last lines.
+const BACK: usize = 38;
+
+/// The rows for words that the box opens with, and how many it gets when they are full.
+const BOX_ROWS: (usize, usize) = (5, 4);
 
 /// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
-/// while open), and the frame's hit map, which only tablet mode has.
+/// while open), and the frame's hit map.
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
-    let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
-    // no hits under the floor: the card hides what esc would do (go back, cancel a call)
+    // no hits under the floor: a tap on the card must not cancel a call that nobody can see
     if too_small(area, app.tablet) {
-        small(f, area, app, th);
+        crate::chrome::small_card(f, area, th, esc_does(app));
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
+        app.last.at.set(Rect::ZERO);
         return (0, 0, vec![]);
     }
-    let d = th.g.dot;
-    // no bars at the sides: tmux draws the pane's border, and a drag over lines would copy them (#3062)
-    let w = area.width as usize;
-    let all = (area.height as usize).saturating_sub(2);
-    let mut page = measure(app, th, w, tick, app.tablet, usize::MAX);
-    let mut most = usize::MAX;
-    if page.body.longest > all {
-        most = all;
-        page = measure(app, th, w, tick, app.tablet, most);
-    }
-    let mut up = page.top(th, w, all);
-    let mut pads = up.0.len() + page.chips.0.len();
+    let (name, fact) = title(app, th);
+    let heading = (!app.named).then_some((name.as_str(), fact.as_str()));
+    // the empty rows are there where all of the view fits beside them, the one over the key line first
+    let spare = usize::from(area.height).saturating_sub(needs(app, th, area.width, tick));
+    let frame = crate::chrome::areas_with(area, heading.is_some(), (spare > 1, spare > 0));
+    let at = &frame;
+    let (inner, w, all) = (at.body, at.cols(), at.rows());
+    let mut page = measure(app, th, w, tick, app.tablet);
+    let mut pads = page.chips.0.len();
     // tall tiles only while every row of the view fits: never a scroll they caused
-    let text = page.body.head.len() + page.body.lines.len();
+    let text = page.text();
     let line = match app.view {
-        View::Question { .. } => page.under(app, th, w, all.saturating_sub(pads)).0.len(),
+        View::Question { .. } | View::ExplainAsk { .. } => page.under(app, th, w, text, all.saturating_sub(pads)).0.len(),
         _ => 0,
     };
-    if app.tablet && text + line + pads > all {
-        page = measure(app, th, w, tick, false, most);
-        up = page.top(th, w, all);
-        pads = up.0.len() + page.chips.0.len();
+    let tall = app.tablet && text + line + pads <= all;
+    if app.tablet && !tall {
+        page = measure(app, th, w, tick, false);
+        pads = page.chips.0.len();
     }
-    let (mut acts, act_at) = page.under(app, th, w, all.saturating_sub(pads));
+    let mut room = all.saturating_sub(pads);
+    // reads them at this width
+    app.last_wants(w);
+    let fits = match app.view {
+        View::Question { .. } => tall && text + line + app.last.opened() <= room,
+        _ => page.boxes(room.saturating_sub(app.last.opened())),
+    };
+    app.last.beside(fits || !app.tablet);
+    if app.last.size() == Size::Alone {
+        return alone(f, area, app, th, &frame, heading);
+    }
+    let (mut left, mut keep) = page.leaves(app, th, w, room);
+    if app.tablet && left == 0 && app.last_wants(w) > 0 {
+        // no room for the row: a word at the bottom opens them, but takes no button its box
+        page.body.footer.push(("^O".into(), "last lines".into()));
+        let more = chips(th, &page.body, w);
+        let taken = more.0.len() - page.chips.0.len();
+        let boxes = if tall {
+            text + line + taken <= room
+        } else {
+            !page.boxes(room) || page.boxes(room - taken)
+        };
+        if taken == 0 || boxes && room - taken >= page.row.least() + 3 {
+            page.chips = more;
+            room -= taken;
+            pads += taken;
+        }
+    }
+    let on_row = page.buttons.get(app.lit).is_some_and(|b| b.act.starts());
+    if app.last.size() != Size::Closed && left < app.last_wants(w) && !on_row && !app.tablet {
+        app.last.hides.set(true);
+        page = measure(app, th, w, tick, tall);
+        (left, keep) = page.leaves(app, th, w, room);
+    }
+    let (last_rows, last_at) = app.last.draw(th, pane(app), w, left);
+    let last_n = last_rows.len();
+    if last_n == 0 && (app.last.lit.is_some() || app.last_wants(w) > 0) {
+        app.last.gone();
+    }
+    let text = if last_n > 0 { keep } else { page.text() };
+    let (mut acts, act_at) = page.under(app, th, w, text, room - last_n);
     let Page {
         body: mut b, chips: btn, ..
     } = page;
-    let rows = all.saturating_sub(pads + acts.len());
+    let rows = all.saturating_sub(pads + last_n + acts.len());
     // short of a body row: the head's spacer goes, then the head scrolls with the body
     if b.head.len() >= rows && b.head.last().is_some_and(|l| l.width() == 0) {
         b.head.pop();
@@ -1980,59 +2185,34 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     // of a pick of words that is longer than the window, the end the keys are on
     let end = |s: usize, e: usize| e - s > last - top && follows.2.is_some_and(|c| (top..last).contains(&c));
     app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e) || end(s, e)));
-    // the board's "N-M of T" (board.rs header), arrows only where it can go
-    let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
-        let bare = format!(" {}-{last} of {total} ", top + 1);
-        let mut full = bare.clone();
-        if top > 0 {
-            full.push_str(&format!("{}{top} ", th.g.up));
-        }
-        if last < total {
-            full.push_str(&format!("{}{} ", th.g.down, total - last));
-        }
-        (full, bare)
-    });
-    // the pane by its label, never its id (#1407)
-    let name = app
-        .cap
-        .label
-        .as_ref()
-        .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
-    let own = heads(app, th);
-    let lead = if own.is_some() {
-        th.g.round.horizontal_top.repeat(2)
-    } else {
-        String::new()
-    };
-    let name = own.unwrap_or(name);
-    let name = if app.closed { format!("closed {d} {name}") } else { name };
-    let (title, ind) = titles(th, &name, ind, w.saturating_sub(lead.width()));
-    let mut block = Block::new()
-        .borders(Borders::TOP | Borders::BOTTOM)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(vec![Span::raw(lead), Span::styled(title, Style::new().fg(th.accent))]));
     if !act_at.is_empty() && total <= room {
         b.footer.retain(|(_, v)| v != "scroll");
     }
-    if !app.tablet {
-        let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
-        block = block.title_bottom(foot);
+    let cut_off = b.count && room > 0 && (top > 0 || last < total);
+    if last_n > 0 && !b.footer.is_empty() {
+        // after Enter and the numbers, so a short line drops it before them
+        let numbers = b.footer.get(1).is_some_and(|(k, _)| k.starts_with(|c: char| c.is_ascii_digit()));
+        b.footer.insert(1 + usize::from(numbers), ("^O".into(), "last lines".into()));
     }
-    if let Some(n) = ind {
-        block = block.title(Line::from(Span::styled(n, Style::new().fg(th.meta))).right_aligned());
-    }
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let (tops, top_hits) = up;
-    let high = Rect {
-        height: (tops.len() as u16).min(inner.height),
+    let shell = crate::chrome::Shell {
+        title: heading,
+        hints: if app.tablet { vec![] } else { std::mem::take(&mut b.footer) },
+        count: if cut_off {
+            format!("{}-{last} of {total}", top + 1)
+        } else {
+            String::new()
+        },
+    };
+    let hints = shell.draw_at(f, area, &frame, th);
+    let lasts = Rect {
+        height: last_n as u16,
         ..inner
     };
-    f.render_widget(Paragraph::new(tops), high);
+    app.last.at.set(lasts);
+    f.render_widget(Paragraph::new(last_rows), lasts);
     let inner = Rect {
-        y: inner.y + high.height,
-        height: inner.height - high.height,
+        y: inner.y + lasts.height,
+        height: inner.height - lasts.height,
         ..inner
     };
     let head = b.head.len();
@@ -2058,15 +2238,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if cut {
         lines.push(crate::chrome::more(th, total - last));
     }
-    // right under the text; for touch at the bottom, far from what an armed answer draws at the top
-    if app.tablet && !acts.is_empty() {
+    // at the lower edge, where they stay while the text grows
+    if !acts.is_empty() {
         lines.resize(rows, plain(""));
     }
     let act_y = inner.y + lines.len() as u16;
     lines.append(&mut acts);
     let (pads, pad_hits) = btn;
+    // the keys to tap take the empty row over the key line, so that it is over them
+    let down = u16::from(!pads.is_empty() && spare > 0);
     let low = Rect {
-        y: inner.y + inner.height.saturating_sub(pads.len() as u16),
+        y: inner.y + inner.height.saturating_sub(pads.len() as u16) + down,
         height: (pads.len() as u16).min(inner.height),
         ..inner
     };
@@ -2083,18 +2265,19 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
                 let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));
                 let cell = Rect::new(at.x + *col as u16, y, (to - col) as u16, 1);
-                f.buffer_mut().set_style(cell.intersection(at), marks(th));
+                marked(f.buffer_mut(), cell.intersection(at), th);
             }
         }
     }
     f.render_widget(Paragraph::new(pads), low);
     if let Some(top) = app.help {
         let (t, r) = overlay(f, area, app, th, top);
-        app.text_at.set(area.inner(Margin::new(0, 1)));
+        app.text_at.set(crate::chrome::help_text(area));
         app.boxes_at.replace(vec![]);
-        return (t, r, anywhere(app.tablet));
+        return (t, r, vec![Hit { at: area, tap: esc }]);
     }
-    let mut hits = vec![];
+    let key = |(at, k)| Hit { at, tap: Tap::Key(k) };
+    let mut hits: Vec<Hit> = hints.keys().map(key).collect();
     for Cell {
         word,
         row,
@@ -2133,6 +2316,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             tap: Tap::Button(i),
         }
     }));
+    hits.extend(last_at.into_iter().enumerate().map(|(i, (x, wide))| Hit {
+        at: Rect::new(lasts.x + x, lasts.y, wide, 1).intersection(lasts),
+        tap: Tap::Last(i),
+    }));
     let place = |hs: Vec<Hit>, r: Rect| {
         hs.into_iter().map(move |h| Hit {
             at: Rect {
@@ -2144,9 +2331,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             ..h
         })
     };
-    hits.extend(place(top_hits, high));
     hits.extend(place(pad_hits, low));
-    hits.retain(|h| app.tablet && !h.at.is_empty());
+    hits.retain(|h| !h.at.is_empty());
     (total, room, hits)
 }
 
@@ -2156,17 +2342,20 @@ pub fn hit(hits: &[Hit], x: u16, y: u16) -> Option<Tap> {
     hits.iter().find(|h| h.at.contains(p)).map(|h| h.tap)
 }
 
-/// How marked text looks.
-fn marks(th: &Theme) -> Style {
-    match th.sel {
-        Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
-        sel => Style::new().bg(sel),
-    }
+/// Draws the cells of `at` as marked text, all of it in the colour of the text: the others are made for the
+/// window's background, and can't be read on that of the mark.
+pub(crate) fn marked(buf: &mut Buffer, at: Rect, th: &Theme) {
+    buf.set_style(
+        at,
+        match th.sel {
+            Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
+            sel => Style::new().fg(th.value).bg(sel),
+        },
+    );
 }
 
 /// Marks the rows of a drag on the frame just drawn, and returns their text.
-fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
-    let area = buf.area;
+fn mark(buf: &mut Buffer, area: Rect, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> String {
     let mut text = vec![];
     for y in rows {
         let (mut x, mut line) = (area.x, String::new());
@@ -2180,31 +2369,26 @@ fn mark(buf: &mut Buffer, rows: std::ops::RangeInclusive<u16>, th: &Theme) -> St
             x += s.width().max(1) as u16;
         }
         text.push(line.trim_end().to_string());
-        buf.set_style(Rect::new(area.x, y, area.width, 1), marks(th));
+        marked(buf, Rect::new(area.x, y, area.width, 1), th);
     }
     text.join("\n").trim_matches('\n').to_string()
 }
 
-/// A mouse event: a bare left press taps, or starts a drag on the text, whose end copies the rows it
-/// marked. The wheel scrolls. So one tap is one action; `now` feeds the tap guard.
+/// A mouse event: a bare left press taps, on the text at its release, or starts a drag there, whose end
+/// copies the rows it marked. The wheel scrolls. So one tap is one action; `now` feeds the tap guard.
 /// Shift, Ctrl or Alt held is no tap: a click meant for the terminal.
 pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) if m.modifiers.is_empty() => {
-            if app.box_pressed((m.column, m.row)) {
-                return;
-            }
-            if let Some(t) = hit(hits, m.column, m.row) {
-                app.drag = None;
-                app.tap(t, now);
-            } else {
-                app.pressed((m.column, m.row));
+            let at = (m.column, m.row);
+            if !app.box_pressed(at) {
+                app.pressed(at, hit(hits, m.column, m.row), now);
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => app.dragged((m.column, m.row)),
-        MouseEventKind::Up(MouseButton::Left) => app.drop_drag(),
-        MouseEventKind::ScrollUp if !app.quit => app.wheel(true),
-        MouseEventKind::ScrollDown if !app.quit => app.wheel(false),
+        MouseEventKind::Up(MouseButton::Left) => app.released(now),
+        MouseEventKind::ScrollUp if !app.quit => app.wheel_at((m.column, m.row), true),
+        MouseEventKind::ScrollDown if !app.quit => app.wheel_at((m.column, m.row), false),
         _ => {}
     }
 }
@@ -2264,6 +2448,23 @@ impl Pace {
     }
 }
 
+/// Gives the panel the rows its next frame needs, before it is drawn, so no screen shows first at the wrong size.
+fn sizes(app: &mut App, th: &Theme, tick: u64, ms: u64) -> bool {
+    let (Some(own), Ok((w, _))) = (app.own.clone(), crossterm::terminal::size()) else {
+        return false;
+    };
+    let rows = needs(app, th, w, tick);
+    let Some(to) = app.grows(rows, w, ms).and_then(|rows| crate::push::panel_rows(&own, rows)) else {
+        return false;
+    };
+    // tmux tells a pane's terminal at most once in 250 ms
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+    while crossterm::terminal::size().is_ok_and(|now| now != to) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    true
+}
+
 /// The panel's event loop. True: it left with an action, which cockpit-panel has.
 pub fn run(app: &mut App) -> bool {
     if app.reopened {
@@ -2306,6 +2507,7 @@ pub fn run(app: &mut App) -> bool {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let (mut sign, mut handed) = ("", false);
+    let mut heading = Default::default();
     let mut pace = Pace::default();
     let (mut input, reader) = Input::start(ms);
     // a key that came before this was meant for the screen before
@@ -2332,9 +2534,17 @@ pub fn run(app: &mut App) -> bool {
         if crate::push::pane_closed() {
             app.pane_closed();
         }
+        if app.named && heading != title(app, &th) {
+            heading = title(app, &th);
+            if let Some(w) = &app.watch {
+                let _ = w.send(crate::push::Look::Title(heading.0.clone(), heading.1.clone()));
+            }
+        }
         // held in memory as it is after each event, written only by a hangup or the exit
-        super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path)));
-        app.unhid_held();
+        if super::action::keep_set(keep_to.clone().and_then(|path| super::action::Keep::of(app, path))) {
+            app.unhid_held();
+        }
+        app.uncover();
         if app.leaves() {
             handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
             if app.quit {
@@ -2343,6 +2553,8 @@ pub fn run(app: &mut App) -> bool {
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        let now = ms();
+        let sized = sizes(app, &th, tick, now);
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
@@ -2352,7 +2564,7 @@ pub fn run(app: &mut App) -> bool {
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
             if let Some(rows) = app.marked() {
-                app.mark(mark(f.buffer_mut(), rows, &th));
+                app.mark(mark(f.buffer_mut(), app.text_at.get(), rows, &th));
             }
         });
         // before the disk is written, which may be slow: the screen can be read from here on
@@ -2364,20 +2576,30 @@ pub fn run(app: &mut App) -> bool {
         app.shrunk(tiny);
         app.size = Some(size);
         app.frame(shown);
-        // the floor message shows no body: fitting to it would lose the scroll
-        if !tiny {
+        if sized {
+            // a click aimed at the old place is dropped, but an Enter needs no aim
+            app.wait.guard_taps(shown);
+        }
+        // the floor message and the pane's lines alone show no body: fitting to them would lose the scroll
+        if !tiny && (app.last.size() != Size::Alone || app.help.is_some()) {
             app.fit(page.0, page.1);
         }
-        if unkept {
+        if app.last.turned() || unkept {
             continue;
         }
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then(|| ms() + 100);
+        // the size that a click put off
+        let later = app.press.again_until().filter(|t| *t > now);
+        let tick = tick.into_iter().chain(later).min();
         let next = input.next(&mut app.wait, tick);
         // a drag whose release got lost is over, so a later one of another drag copies nothing
         if matches!(&next, Ok(Some((_, e))) if !matches!(e, Event::Mouse(_))) {
             app.drag = None;
+        }
+        if let Ok(Some((at, e))) = &next {
+            app.press = app.press.after(e, *at);
         }
         match next {
             Ok(Some((at, _))) if at < from => {}
@@ -2421,7 +2643,7 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
         s(ret, "press the lit button: it writes the text"),
-        s("^J", "new line, as Alt+Enter does"),
+        s("^J", "new line, as alt-Enter does"),
         s(g.key_tab, "the next button, then the rows under them"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
         s("a drag", "marks: a key deletes that or writes over it"),

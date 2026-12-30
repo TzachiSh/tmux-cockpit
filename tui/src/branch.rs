@@ -7,15 +7,15 @@
 //! through git, and goto through tmux, to the pane working in that tree or a new window
 //! there. A refusal is a note on this screen and the picker stays; nothing is printed.
 //! A name is validated with git's own rule before anything runs.
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::data;
 use crate::data::branches::{self, Branch};
 use crate::data::gitsafe;
 use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -74,15 +74,14 @@ fn row(b: &Branch) -> Row {
     }
 }
 
-/// A branch in `w` cells: its marks, its name, the worktree that holds it, and its age. The age is whole or
+/// A branch in `w` cells: its mark, its name, that you are on it or the worktree that holds it, and its age. The age is whole or
 /// not there, and the worktree is there when the name has the room beside it.
 fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
-    let (cur, wt) = if th.g.ascii { ("*", "w") } else { ("●", "⑂") };
-    let marks = format!(
-        "{}{} ",
-        if b.current { cur } else { " " },
-        if b.elsewhere.is_some() { wt } else { " " }
-    );
+    let marks = match (&b.elsewhere, th.g.ascii) {
+        (None, _) => "  ",
+        (Some(_), true) => "w ",
+        (Some(_), false) => "⑂ ",
+    };
     let (name, mut age) = (pick::clean(&b.name), pick::clean(&b.age));
     let w = w.saturating_sub(marks.width());
     if w < NAME_MIN + 2 + age.width() {
@@ -90,18 +89,19 @@ fn line(b: &Branch, sel: bool, w: usize, th: &Theme) -> Line<'static> {
     }
     let room = if age.is_empty() { w } else { w - age.width() - 2 };
     let held = b.elsewhere.as_deref().map(|d| pick::clean(leaf(d)));
+    let here = if b.current { " (here)" } else { "" };
     let (name, held) = match held.filter(|_| room > 2 * NAME_MIN) {
         Some(held) => {
             let (a, b) = share(name.width(), held.width(), room - 1);
             (th.g.trunc_middle(&name, a), format!(" {}", th.g.trunc_middle(&held, b)))
         }
-        None => (th.g.trunc_middle(&name, room), String::new()),
+        None => (th.g.trunc_middle(&name, room.saturating_sub(here.len())), here.to_string()),
     };
-    let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+    let meta = Style::new().fg(th.meta);
     let gap = " ".repeat(w.saturating_sub(name.width() + held.width() + age.width()));
     Line::from(vec![
         Span::styled(marks, meta),
-        Span::styled(name, if sel { value.add_modifier(Modifier::BOLD) } else { value }),
+        Span::styled(name, chrome::name(th, sel)),
         Span::styled(format!("{held}{gap}{age}"), meta),
     ])
 }
@@ -110,6 +110,7 @@ impl Ui {
     pub fn new(dir: &str, bs: Vec<Branch>, g: &Glyphs, tx: Option<Sender<String>>) -> Self {
         let o = Opts {
             title: "Branches".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -128,8 +129,9 @@ impl Ui {
             tx,
             failed: false,
         };
-        u.pick.help_len = help(g).len();
+        u.pick.keys = help(g);
         u.pick.list_pct = 50;
+        u.pick.fact = u.folder.clone();
         u.sync();
         u
     }
@@ -236,8 +238,17 @@ impl Ui {
         }
     }
 
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        self.pick.mouse(m, area);
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize, area: Rect) -> Outcome {
+        if self.pick.tap(row) {
+            return self.key(KeyCode::Enter.into(), area);
+        }
+        self.sync();
+        Outcome::Continue
+    }
+
+    pub fn wheel(&mut self, m: MouseEvent, area: Rect) {
+        self.pick.wheel(m, area);
         self.sync();
     }
 }
@@ -480,34 +491,36 @@ fn hints(g: &Glyphs) -> Vec<(String, String)> {
     ])
 }
 
-/// pick's F1 help with the one key this screen adds, under "choose".
+/// pick's F1 help with the one key this screen adds, under Enter.
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows(g);
     let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
-    // Enter acts here (#228); pick's own row says it prints the row's key
-    if at > 0 && rows[at - 1].0 == "Enter" {
-        rows[at - 1].1 = "switch to it, or its worktree".to_string();
+    // Enter acts here (#228); pick's own row says it opens a path
+    for (k, v) in &mut rows {
+        match k.as_str() {
+            "Enter" => *v = "switch to it, or open its worktree".into(),
+            "click" => *v = "choose a branch; a second click does what Enter does".into(),
+            _ => {}
+        }
     }
-    rows.insert(
-        at,
-        ("alt-Enter".to_string(), "create a branch named by the search text".to_string()),
-    );
+    rows.insert(at, ("alt-Enter".to_string(), "create a branch with the name you typed".to_string()));
     rows
 }
 
-pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) {
+pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, sel: bool, w: usize| line(&u.branches[i], sel, w, th);
     let look = pick::Look {
         hints: Some(hints(&th.g)),
-        help: Some(help(&th.g)),
         row: Some(&row),
         empty: Some(if u.pick.query.is_empty() {
             "No branches yet. Type a name, and alt-Enter creates it.".into()
         } else {
             format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
         }),
+        note: u.note.is_some(),
+        ..Default::default()
     };
-    pick::render_with(f, area, &u.pick, th, &look);
+    pick::render_with(f, area, &u.pick, th, &look)
 }
 
 /// Exit 0 with nothing on stdout once an action ran (git's own line goes to stderr), 1
@@ -541,6 +554,7 @@ pub fn main(args: &[String]) -> i32 {
     let (tx, rx) = worker(dir.clone(), bs.clone());
     let mut ui = Ui::new(&dir, bs, &th.g, Some(tx));
     let from = Origin::from_env();
+    let mut taps = Taps::default();
     let mut dirty = true;
     let mut acted: Option<String> = None;
     let out = loop {
@@ -550,34 +564,38 @@ pub fn main(args: &[String]) -> i32 {
         }
         if dirty {
             ui.layout(pick::screen(&term));
-            if term.draw(|f| draw(f, f.area(), &ui, &th)).is_err() {
+            if taps.draw(&mut term, |f| draw(f, f.area(), &ui, &th)).is_err() {
                 break Outcome::Cancel;
             }
             dirty = false;
         }
         // short, so a graph that arrives while no key is pressed still shows
-        match event::poll(std::time::Duration::from_millis(50)) {
-            Ok(false) => continue,
-            Ok(true) => {}
+        let came = match taps.next(Some(std::time::Duration::from_millis(50))) {
+            Ok(None) => continue,
+            Ok(Some(came)) => came,
             Err(_) => break Outcome::Cancel,
-        }
+        };
         dirty = true;
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match ui.key(k, pick::screen(&term)) {
-                Outcome::Continue => {}
-                Outcome::Choose(line) => match choose(&dir, &line, &from) {
-                    Ok(said) => {
-                        acted = Some(said);
-                        break Outcome::Cancel;
-                    }
-                    Err(e) => ui.failed(&e),
-                },
-                o => break o,
+        let area = pick::screen(&term);
+        let does = match came {
+            Input::Key(k) => ui.key(k, area),
+            Input::Row(i) => ui.tap(i, area),
+            Input::Mouse(m) => {
+                ui.wheel(m, area);
+                Outcome::Continue
+            }
+            Input::Nothing | Input::Answer(_) => Outcome::Continue,
+        };
+        match does {
+            Outcome::Continue => {}
+            Outcome::Choose(line) => match choose(&dir, &line, &from) {
+                Ok(said) => {
+                    acted = Some(said);
+                    break Outcome::Cancel;
+                }
+                Err(e) => ui.failed(&e),
             },
-            Ok(Event::Mouse(m)) => ui.mouse(m, pick::screen(&term)),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break Outcome::Cancel,
+            o => break o,
         }
     };
     drop(term);

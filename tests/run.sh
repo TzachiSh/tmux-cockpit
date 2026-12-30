@@ -377,7 +377,7 @@ unset suite_v
 # tests' own guard, set by .cargo/config.toml for cargo: dropped here for the suite alone.
 unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_EFFORT
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
-unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
+unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_POPUP_CLIENT COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
 unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -1622,17 +1622,17 @@ case "$1 $2" in
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
   'layout restore')
     case ${CT_MODE:-ok} in
-      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 0 already there or running, 1 failed\n'
+      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 1 failed\n'
            printf 'the save'"'"'s first session "g" is not there: the session to attach to is "s#1"\n'
            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 3 ;;
-      none) printf 'restored 0 of 1 panes, 0 already there or running, 1 failed\n'; exit 4 ;;
-      unnamed) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'; exit 0 ;;
+      none) printf 'restored 0 of 1 panes, 1 failed\n'; exit 4 ;;
+      unnamed) printf 'restored 1 of 1 panes\n'; exit 0 ;;
       refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
-      name) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+      name) printf 'restored 1 of 1 panes\n'
             printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
-      words) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+      words) printf 'restored 1 of 1 panes\n'
              printf 'switch $7 alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
-      hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
+      hash) printf 'restored 1 of 1 panes, 1 in your home folder #[x]\n'
             printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
       term) kill -TERM "$PPID"; exit 0 ;;
       int)  kill -INT "$PPID"; exit 0 ;;
@@ -1665,7 +1665,7 @@ is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(ca
 # the draw shows it as written.
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
-   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x] ; set-option -gq @cockpit_line_up 1" \
+   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 1 in your home folder ##[x] ; set-option -gq @cockpit_line_up 1" \
    "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 # The real binary's report, on a server of its own. The ssh word's second line starts as the
 # counts do, and tm would take it for them (#1823). The pane's folder is gone, so no ssh runs.
@@ -1690,7 +1690,7 @@ SAVE
         COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMN" \
         XDG_STATE_HOME="$TMR/state" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
     is "a newline in an ssh word is no counts line: tm shows the restore's own" \
-       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1" \
+       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 failed, 1 already there or running ; set-option -gq @cockpit_line_up 1" \
        "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
     "$TMUX_REAL" -L "$TMN" kill-server >/dev/null 2>&1
 fi
@@ -1723,7 +1723,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" SHELL=/bin/sh \
             script -qec "$DIR/scripts/tm" /dev/null 2>&1)
         case "$out" in
-            *'Restore 1795950000000-manual.json ('*' ago: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh)) [Y/n]'*)
+            *'Restore 1795950000000-manual.json ('*' ago: 1 session, 2 windows, 3 panes) [Y/n]'*)
                 ok "with no server, tm's offer passes over a newer exit save that lost panes to the full save" ;;
             *) bad "with no server, tm's offer passes over a newer exit save that lost panes to the full save" \
                    "Restore 1795950000000-manual.json" "$out" ;;
@@ -1746,14 +1746,14 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
             "$DIR/bin/cockpit-tui" layout restore "$tmy_plan" 2>/dev/null); tmy_rc=$?
         tmy_live=$("$TMUX_REAL" -L "$TMY" list-sessions -F '#{session_name}' 2>&1)
-        tmy_done='restored 1 of 1 panes, 0 already there or running, 0 failed'
+        tmy_done='restored 1 of 1 panes'
         is "on a server with no session, layout restore makes every saved pane, from new-session" \
             "0|s:0.0  restored: shell in /|$tmy_done|s" \
             "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
         unset TMY tmy_save tmy_plan tmy_rc tmy_live tmy_done
     fi
-    # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
+    # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. Enter on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
     tmrt() {  # tmrt -- bare tm -r at a terminal, nothing typed; stdout and stderr together
         : > "$TMR/log"; : > "$TMR/log.v"
@@ -1767,7 +1767,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
        "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
-SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 1 failed ; set-option -gq @cockpit_line_up 1
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
 else
@@ -3391,7 +3391,7 @@ COCKPIT_LOG=$(tq "$RBD/tui.log")"
 rb_open() {                   # -> RBW, the wrapper's pane, with tiles drawn
     RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
         "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -c rb-client")
-    until_cap "$RB" "$RBW" '*board · 3 agents*'
+    until_cap "$RB" "$RBW" '*Board  3 running*'
 }
 rb_gone() {                   # <pane>
     local i
@@ -3404,22 +3404,23 @@ rb_gone() {                   # <pane>
 rb_rv() { tr '\n' ';' < "$RBD/rv" 2>/dev/null; }
 
 rb_open ||
-    bad "the board opens in a window" "board · 3 agents" \
+    bad "the board opens in a window" "Board  3 running" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
 is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
    "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
-until_cap "$RB" "$RBW" '*board · 3 agents*' ||
-    bad "r returns to the board" "board · 3 agents" \
+until_cap "$RB" "$RBW" '*Board  3 running*' ||
+    bad "r returns to the board" "Board  3 running" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
 is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
    "$(rb_rv)"
 
-until_cap "$RB" "$RBW" '*board · 3 agents*'
+until_cap "$RB" "$RBW" '*Board  3 running*'
+sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
     bad "jump ends the loop" "the window closes" \
@@ -3437,6 +3438,7 @@ if need_tmux "prefix u's turns"; then :; else
 JI="cockpit-jui-$$"; JO="cockpit-juo-$$"; SOCKS="$SOCKS $JI $JO"
 ji() { "$TMUX_REAL" -L "$JI" "$@" 2>/dev/null; }
 ji -f /dev/null new-session -d -s one -x 100 -y 30 'exec sleep 3600'
+ji set -g @cockpit_go_key 0
 ji run-shell "$DIR/cockpit.tmux"
 JP=()
 for i in 1 2; do JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =one: 'exec -a claude sleep 3600')"); done
@@ -3463,6 +3465,18 @@ JN=$(ju_turns one)
 ji new-session -d -t =one -s view
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
    "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+# #3287: the keys in one burst, with two letters after them, and then a session number that is not there
+JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
+ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
+ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
+until_cap "$JI" "$JC" '*abc*'
+# a 1 after the wait has ended, with the terminal's focus lost in between
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; sleep 1.1; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 1.5
+"$TMUX_REAL" -L "$JO" send-keys -t =o: 1; until_cap "$JI" "$JC" '*abc1*'
+is "prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's" \
+   "$JC|abc1|one 1,two 2,four 4,new 3," \
+   "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns
 fi
@@ -3493,7 +3507,7 @@ kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
         "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
 $(tq "$COCKPIT_TUI_BIN") board --select $1")
-    until_cap "$KB" "$KBW" '*board · [23] agents*'
+    until_cap "$KB" "$KBW" '*Board  [23] running*'
 }
 kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
 kb_gone() {                   # <pane>
@@ -3505,9 +3519,9 @@ kb_gone() {                   # <pane>
     return 1
 }
 KA=$(mktmpd)
-kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "board · 2 agents" "$(kb_cap)"
+kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 running" "$(kb_cap)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
-until_cap "$KB" "$KBW" "*kill pane t:1 · claude?*"
+until_cap "$KB" "$KBW" "*Kill claude?*No, go back*"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
 kb_gone "$KBW"
 is "y writes kill %N" "kill ${KBP[0]}" "$(cat "$KA/act" 2>/dev/null)"
@@ -3537,15 +3551,15 @@ KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
 until_cap "$KB" "$KBW" '*Find: *'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
 until_cap "$KB" "$KBW" '*Find: two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
 is "the sessions popup counts the agent stopped behind another one" 0 \
-    "$(until_cap "$KB" "$KBW" '*kill two? 2 agents, 1 stopped*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*Kill session two?*2 agents close, *1 is stopped*'; echo $?)"
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
 KA=$(mktmpd); kb_open "$KBS" "$KA"; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 is "x names the agent stopped behind the one in front" 0 \
-    "$(until_cap "$KB" "$KBW" '*, and codex, stopped behind it?*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*codex is stopped behind it.*'; echo $?)"
 kbs_stop
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
 is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
-    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
+    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell.*'; echo $?) \
 $([ -e "$KA/act" ] && echo yes || echo no)"
 # The menu's Kill pane, asked on a client, by a binary under a folder holding = and a quote.
 KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
@@ -3555,15 +3569,16 @@ KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec s
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
 '$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
-until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
-    bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
+until_cap "$KBO" o '*2 agents close*in its shell.*No, go back*' ||
+    bad "the menu's question names the stopped agents" "2 agents close" \
         "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
 until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "the menu asks again when another agent is in front by its y" 0 \
-    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it? (y/n)*'; echo $?)"
+    "$(until_cap "$KBO" o '*This changed meanwhile: *codex is stopped behind it.*No, go back*'; echo $?)"
 "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+sleep 0.9   # a new question takes no key for 750 ms
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
@@ -3585,8 +3600,11 @@ is "the [x] of a floating pane closes that idle shell at once, and no other pane
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
-    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
-$("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+    "$(until_cap "$KBO" o '*codex is stopped in its shell.*No, go back*'; echo $?) \
+$("$TMUX_REAL" -L "$KB" list-panes -t two -f '#{!:#{E:@cockpit_own}}' -F '#{pane_id}' | xargs)"
+sleep 0.9; "$TMUX_REAL" -L "$KBO" send-keys -t o n   # tmux next-3.9 has the question in a pane, the active one
+kb_asked() { "$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -c 'No, go back'; }
+until_out 0 kb_asked; unset -f kb_asked
 # #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
 kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
 "$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
@@ -3607,7 +3625,6 @@ is "a window has its agent's name, one named by hand keeps its own, and so does 
     "$kbs $("$TMUX_REAL" -L "$KB" show -gv automatic-rename-format)"
 unset -f kb_wins
 # #3238: the panel takes the mouse itself, and tmux tells a pane nothing of a drag that left it.
-"$TMUX_REAL" -L "$KBO" send-keys -t o n   # the question about KBF is still open
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBF"
 "$TMUX_REAL" -L "$KB" run-shell "XDG_STATE_HOME=$(tq "$KBD/state") XDG_CONFIG_HOME=$(tq "$KBD") \
     XDG_CACHE_HOME=$(tq "$KBD") $(tq "$DIR/scripts/cockpit-panel") --open -p $KBX -c x >/dev/null 2>&1"
@@ -3627,18 +3644,49 @@ is "a drag over the panel's text copies it, also when let go on the bar, and the
 $("$TMUX_REAL" -L "$KB" display -p -t two '#{window_id}')"
 "$TMUX_REAL" -L "$KBO" send-keys -t o BSpace
 is "Backspace deletes what a drag marked in the panel's box" 0 "$(until_cap "$KBO" o '*type what you want*'; echo $?)"
+sleep 0.4   # a new screen takes no click for 300 ms
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'More')
+kbs=${kby#*:}; kbs=${kbs%%More*}; kby="$((${#kbs} + 1));${kby%%:*}"
+"$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%sM\033[<0;%sm' "$kby" "$kby")"
+until_cap "$KBO" o '*More for what you write*'
+is "a click on a button of the panel presses it, with no touch mode" "More for what you write" \
+    "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -o 'More for what you write')"
+# #3238: a link of the Claude toolbar, drawn by a stand-in that takes the mouse as Claude Code does.
+"$TMUX_REAL" -L "$KB" new-window -t two: "stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033]8;;cockpit:used\\033\\\\skills 3\\033]8;;\\033\\\\ plain'; exec cat > $(tq "$KBD/clicks")"
+until_cap "$KBO" o '*skills 3 plain*'
+kby=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n 'skills 3 plain' | cut -d: -f1)
+kb_click() { "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$kby" "$1" "$kby")"; }
+kb_click 3; until_cap "$KBO" o '*Find: *'; kbs="$? $(wc -c < "$KBD/clicks" | tr -d ' ')"
+"$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'; kb_click 12
+kb_got() { tr -cd 'Mm' < "$KBD/clicks"; }
+until_out Mm kb_got; kbs="$kbs $(kb_got)"
+for p in '≡' 'Skills and MCP'; do
+    until_cap "$KBO" o "*$p*"
+    kbl=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n "$p" | head -1)
+    kby=${kbl%%:*}; kbl=${kbl#*:}; kbl=${kbl%%"$p"*}; kb_click $((${#kbl} + 1))
+done
+until_cap "$KBO" o '*Find: *'; kbs="$kbs $?"
+# the menu of a key has a lit row instead: Down and Enter take its second one, the panel
+"$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o C-b a; until_cap "$KBO" o '*Panel for this pane*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o Down Enter; until_cap "$KBO" o '*Write it*'; kbs="$kbs $?"
+"$TMUX_REAL" -L "$KB" bind-key -n MouseDown1Pane display-message mine \; run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+is "a click on a link of the toolbar, or on a row of the menu that a tap opened, opens its list, and any other is the program's or the user's" \
+    "0 0 Mm 0 0 display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
+$("$TMUX_REAL" -L "$KB" show -gv @cockpit_links)"
+unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
-echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
-# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
-# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+echo "== R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on h:2, the row for
+# all of session h in its question, y on the session's question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
 # bash named claude holding a session of its own, its transcript under the account .claude-2 in the
 # block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
 # none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
 # typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
 # claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
-if need_tmux "R on a session header"; then :; else
+if need_tmux "R for a session"; then :; else
 # A socket name of its own: the review-gate block above ends a server on cockpit-rh-<pid>, and
 # run.sh alone runs every block in one shell, so a new server there is a second one (#573).
 RH="cockpit-rhr-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
@@ -3685,16 +3733,21 @@ COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") CO
 RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
-until_cap "$RH" "$RHW" '*board · 4 agents*' || bad "the board opens on four claudes" "board · 4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
-rhask="R on the header asks about its two idle claudes and counts the busy one"
-if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+until_cap "$RH" "$RHW" '*Board  1 running*' || bad "the board opens on four claudes" "Board  1 running" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" d 3 R
+until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
+    bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
+sleep 0.85                    # a new question takes no Enter for 0.75 s
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
+rhask="R for the session asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart both idle agents in h\?*'; then
     case "$(rh_cap)" in
-        *'1 busy'*) ok "$rhask" ;;
-        *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
+        *'1 busy agent'*) ok "$rhask" ;;
+        *) bad "$rhask" "1 busy agent and ..." "$(rh_cap)" ;;
     esac
 else
-    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+    bad "$rhask" "Restart both idle agents in h? ..." "$(rh_cap)"
 fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
 POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
@@ -3906,18 +3959,18 @@ until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_comman
 pn_refuse >/dev/null
 is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
-# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
+# A closed panel's kept file has the claude it was opened on, as it has the folder.
 PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
-until_cap "$PN" "$PNB" '*One paid call*' >/dev/null
+until_cap "$PN" "$PNB" '*1 paid call*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l ' as typed here'
 until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
 pn_gone "$PNB"
-PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
-until_out '?*' ls -- "$PNH" >/dev/null ||
-    bad "#2875: a closed panel keeps the claude beside the hidden panel's state" "a .claude file" "none"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.kept"
+until_out '*[0-9]/*' sed -n 3p "$PNH" >/dev/null ||
+    bad "#2875: a closed panel keeps the claude in its file" "<pid>/<session>" "$(sed -n 3p "$PNH")"
 pn_set @cockpit_dir "$PNF2"
 PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
@@ -4176,7 +4229,7 @@ ph_gone() {                   # <pane>
 }
 ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
 PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
-PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.state"
+PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.kept"
 ph_open "$PHA"
 until_cap "$PH" "$PHB" '*type what you want*' || bad "the panel opens on its box" "type what you want" "$(ph_cap)"
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
@@ -4193,7 +4246,7 @@ else
     bad "the next run on the pane brings the draft back, in Compose" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
-is "the run that took the state owns it: the file is gone" "" "$([ -e "$PHF" ] && echo there)"
+is "the run that holds the words deletes the file" "" "$([ -e "$PHF" ] && echo there)"
 # #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 ph_gone "$PHB"
@@ -4221,6 +4274,8 @@ is "#3062: two presses open one panel, floating over its pane, keys act on that 
     "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
         -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
 PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
+# it holds the draft and has deleted the file, so a file there after this is the one it wrote as it closed
+until_cap "$PH" "$PHB" '*keep this draft*'
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
     "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
@@ -4230,9 +4285,9 @@ PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
 ph_open "$PHB"
 until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
-is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and its files go" "keep this draft" \
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and no file is left" "keep this draft" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
-        xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "$PHF" "${PHF%.state}.text" 2>/dev/null)"
+        xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "${PHF%/*}")"
 unset -f ph_open ph_new ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi
@@ -4498,15 +4553,27 @@ printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
 chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
 asw_mark '0 own'
-"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_bill main \; set -pu -t "$aswp" @cockpit_rl_from \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
 rm -f "$aswd/state/tmux-cockpit/accounts/3"
 aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-feed '{"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
-    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
-        TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
-        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+asw_line() {                  # <time spent on answers> [<session's last digit>]: a status line whose limit is used up
+    feed '{"session_id":"11111111-2222-3333-4444-55555555555'"${2:-1}"'","cost":{"total_api_duration_ms":'"$1"'},"context_window":{"used_percentage":1},"rate_limits":{"five_hour":{"used_percentage":100,"resets_at":'"$(( $(date +%s) + 3600 ))}}}"$'\n' \
+        env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+            TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+            "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" statusline >/dev/null 2>&1
+}
+# #3254: limits of answers under a bill to main are not account 3's, nor is the last of them, which
+# the payload repeats once the bill is dropped, also after a /clear, whose new session starts its time
+# at 0. The next answer's are.
+asw_line 1; asw_line 2
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; set -pu -t "$aswp" @cockpit_rl_from >/dev/null 2>&1
+asw_line 2; asw_line 0 2
+is "#3254: a billed account's limits are not filed under the login, also once the bill is dropped and after a /clear" "none" \
+    "$([ -e "$aswd/state/tmux-cockpit/accounts/3" ] && echo filed || echo none)$(
+        "$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate_rl 2>/dev/null)"
+asw_line 3 2
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
     "lost|restarted|1 start|none kept" \
@@ -4529,7 +4596,7 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand asw_line
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -4626,7 +4693,7 @@ ams_board() {                 # <action-dir> -> amsbw, a board on the pane
     amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
         "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
 COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
-    until_cap "$AMS" "$amsbw" '*board · 1 agent*'
+    until_cap "$AMS" "$amsbw" '*Board*1 of 1*'
 }
 ams_board_gone() {
     local i
@@ -4637,8 +4704,8 @@ ams_board_gone() {
     return 1
 }
 amsa=$(mktmpd)
-ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+ams_board "$amsa" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m   # --select shows an idle agent under the done line (#3281)
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
@@ -4649,7 +4716,7 @@ amsb=$(mktmpd)
 for amsk in held none; do
     if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
     else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
-    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    ams_board "$amsb" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
     "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
     if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
         ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"
@@ -5300,9 +5367,9 @@ is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
 
 sv_server b3; SVD=$(mktmpd)
 sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
-sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*kill gamma?*'; sv_key C-x
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*Kill session gamma?*No, go back*'; sv_key y
 until_out 'alpha beta ' sv_names
-is "^X twice kills the session through tm" "alpha beta " "$(sv_names)"
+is "^X and a yes kill the session through tm" "alpha beta " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 
@@ -5318,7 +5385,7 @@ fi
 
 echo "== tm sessions picker: tm re-checks the id and the name before it acts (#245) =="
 # A stand-in picker writes the action and, when asked, renames the session
-# between the print and tm's act: the window a person's ^X ^X can lose.
+# between the print and tm's act: the time between a person's ^X and y and the kill.
 if need_tmux "tm re-check"; then :; else
 sv_server c; SVD=$(mktmpd); sv_stub "$SVD"
 # svrun <env words...> -- run tm against the stub
@@ -5504,8 +5571,8 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
 }
 # The filter's frame: the typed text and the count drawn for it, "<sel> of <k>", or
 # "0 of <n>" when nothing matches: the picker draws text and count in one frame, so the count is
-# the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
-# A row that presses ↵ waits for one match ($BR1), as the default takes any count.
+# the row's own check that the filter matched as it needs, a branch for Enter, none for alt-Enter.
+# A row that presses Enter waits for one match ($BR1), as the default takes any count.
 BR1='1 of 1'
 br_filter() { br_type "$1" && br_wait "*Find: $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
@@ -5519,12 +5586,12 @@ br_key() {
 }
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-if br_run "↵ on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
+if br_run "Enter on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
     is "$BRL" "old" "$(br_cur "$BRR")"
 fi
 git -C "$BRR" switch -q main
 
-if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
+if br_run "Enter on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
     br_key Enter && br_done; then
     is "$BRL" "only-remote" "$(br_cur "$BRR")"
     is "and it tracks the remote" "origin/only-remote" \
@@ -5532,7 +5599,7 @@ if br_run "↵ on a remote-only branch creates a local one" && br_filter only-re
 fi
 git -C "$BRR" switch -q main
 
-if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr '0 of [0-9]' &&
+if br_run "alt-Enter creates the branch named by the filter" && br_filter newbr '0 of [0-9]' &&
     br_key M-Enter && br_done; then
     is "$BRL" "newbr" "$(br_cur "$BRR")"
 fi
@@ -5616,7 +5683,7 @@ PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --
     </dev/null >/dev/null 2>&1
 ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
 is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
-   " review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   " Review#[nobold]  requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
@@ -5788,56 +5855,57 @@ printf 'set -g @cockpit_warn_5h 20\nset -g @cockpit_panel_mode tablet\nrun-shell
 # no real claude is asked about its mods
 mkdir "$SSD/bin"; printf '#!/bin/sh\nexit 1\n' > "$SSD/bin/claude"; chmod +x "$SSD/bin/claude"
 ss_start() {
-    HOME="$SSD" XDG_STATE_HOME="$SSD/state" PATH="$SSD/bin:$PATH" COCKPIT_NO_AUTOSTART=1 \
+    # with no colour the lit button has a mark, which a plain capture shows
+    NO_COLOR=1 HOME="$SSD" XDG_STATE_HOME="$SSD/state" PATH="$SSD/bin:$PATH" COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$SST" -f "$SSD/conf" -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
     until_out '?*' sst show -gqv @cockpit_menu_bound
 }
 ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 36*'
-sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
-sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
-is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
-sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
+sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*\* Warn at, 5 hours *▸ Accounts 4 *1 changed*'
+sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 13*'
+sso send-keys Right; until_cap "$SSO" o '*▾ Keys 13*Menu *'
+is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 13')"
+sso send-keys Left; until_cap "$SSO" o '*▸ Keys 13*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
-is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
+is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
-    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
-    grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+    grep -cE '\* Warn at, 5 hours +80% used' <<<"$ss_c"; grep -c 'Now       80% used (from tmux.conf)' <<<"$ss_c"
+    grep -c 'Default   90% used' <<<"$ss_c"; grep -c 'Allowed   a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
-until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
+until_cap "$SSO" o '*▸ Save *Go back*'; sleep 1
 is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
-sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35%*'
+sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35% used*'
 ss_start
-is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv @cockpit_warn_5h)"
+is "a value changed on the screen is there after a restart, and the 35% used typed there is 65% left in the option" 65 "$(sst show -gqv @cockpit_warn_5h)"
 HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket_path},#{pid},0')" \
     "$COCKPIT_TUI_BIN" settings set @cockpit_warn_7d 25 >/dev/null 2>&1
 "$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
+sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 3*'
 sso send-keys _warn_5h; until_cap "$SSO" o '*Find: _warn_5h*▎*Warn at, 5 hours*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
-sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
+sso send-keys C-u; until_cap "$SSO" o '*▎  ▾ Changed by you 3*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Write it*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*settings written*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Go on*'; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 3% to 25%*▸ Cancel*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 3*'
+sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 97% used to 75% used*▸ No, go back*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 3*'
 is "More exports the changed settings and imports them again after a reset of all" 25 "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
-sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
+sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 2*'
 sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_switch Auto
 sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Problems 3*'
 is "Check all names each problem and changes nothing" "3 problems,yes" \
@@ -5852,10 +5920,10 @@ is "and an Enter fixes the first one alone" "errors,g,Auto" \
 sst set -g @cockpit_panel_effort high
 sso send-keys Home; sleep 1; sso send-keys Tab Enter; sleep 1
 sso send-keys Down Down Down Right; until_cap "$SSO" o '*▾ Changed by you*Panel effort*'
-sso send-keys Down Down; until_cap "$SSO" o '*▎*Panel effort*'; sleep 1
+sso send-keys Down; until_cap "$SSO" o '*▎  ● Panel effort*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▎ high*'
 sso send-keys Up Up; until_cap "$SSO" o '*▎ low*'; sst set -gu @cockpit_panel_effort; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*has another value by now*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*another value by now*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
@@ -5872,16 +5940,16 @@ printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine --token sk
 HOME="$SSD" CLAUDE_CONFIG_DIR='' "$DIR/install.sh" --hooks --only=hooks >/dev/null 2>&1
 ss_all=$(jq -cS . "$SSF"); jq 'del(.hooks.SubagentStop)' "$SSF" > "$SSD/less"; cat "$SSD/less" > "$SSF"; rm -f "$SSF".bak-*
 for _ in 1 2 3 4 5 6; do
-    sso capture-pane -p | grep -q '─ settings ─' || break
+    sso capture-pane -p | grep -q '[┌╭]─' || break   # the popup, whichever view its border names
     sso send-keys Escape; sleep 0.7
 done
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*Find: *in all*'
 sso send-keys hooks; until_cap "$SSO" o '*! Hooks *▸ Show the change*'; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*▸ Repair it*'
+sso send-keys Enter; until_cap "$SSO" o '*Repair it *▸ No, go back*'
 is "a hook of cockpit that is gone from Claude Code is named, and the look at its repair writes nothing" "$(cat "$SSD/less")" "$(cat "$SSF")"
-sleep 1; sso send-keys Enter; until_cap "$SSO" o '*backup: *'
-is "one press puts it back, keeps a copy, and leaves every entry of the user's own" "$ss_all|1" \
+sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*backup: *'
+is "a yes puts it back, keeps a copy, and leaves every entry of the user's own" "$ss_all|1" \
     "$(jq -cS . "$SSF")|$(find "$SSD/.claude" -name 'settings.json.bak-*' | wc -l)"
 end_block "$SSD" -L "$SST" -L "$SSO"
 unset SST SSO SSP SSD SSF ss_c ss_all; unset -f sst sso ss_start
@@ -6641,11 +6709,12 @@ amm_opts() {
 }
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
-    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
+    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$amma" @cockpit_rl_from 5 \; \
+    set -p -t "$ammb" @cockpit_bill 3 \; set -p -t "$ammb" @cockpit_rl_from 5 >/dev/null 2>&1
 ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t t: \
-    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
+    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}/#{@cockpit_rl_from}' 2>/dev/null | paste -sd' ')"
 is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
-    "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
+    "|rc=0 $amma=held/ $ammb=/ $amma=// $ammb=3//5" "$ammo"
 end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 unset AMM ammd amma ammb ammo
@@ -6675,7 +6744,7 @@ is "a click opens a window named for the file, literally, and nothing in the nam
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 # A .md file: the viewer's popup title (-T) and code's run-shell expand formats too. No client
 # is attached, so a tmux in front answers the client list and logs the -T it is handed for the
-# popup: with every ## taken out, a # left in it is live, and tmux would run its #(). Every
+# popup: with every ## taken out, a #( left in it is live, and tmux would run it. Every
 # other call goes to the real tmux. code is a stub that logs its argv, found on the server's
 # PATH as the run-shell job finds it, so that road runs on the real server and the marker
 # says whether its #() ran.
@@ -6698,7 +6767,7 @@ sleep 0.5    # a #() job, had one started, runs in the background
 oxt=$(sed 's/##//g' "$OXD/title" 2>/dev/null)
 is "a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell" \
    "title clean, code ran, absent" \
-   "$(case $oxt in '') echo 'no popup' ;; *'#'*) echo "title live [$oxt]" ;; *) echo 'title clean' ;; esac), $(
+   "$(case $oxt in '') echo 'no popup' ;; *'#('*) echo "title live [$oxt]" ;; *) echo 'title clean' ;; esac), $(
       [ -s "$OXD/code.argv" ] && echo 'code ran' || echo 'no code'), $(
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 end_block "$OXD" -L "$OX"

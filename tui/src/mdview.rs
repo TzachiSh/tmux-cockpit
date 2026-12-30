@@ -7,10 +7,10 @@
 pub mod code;
 pub mod render;
 
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::pick::{clean, open_screen, screen};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -309,8 +309,6 @@ pub struct Screen {
     pub can_ask: bool,
     /// the launcher named the pane whose basket `a` adds to (`COCKPIT_BASKET_PANE`)
     pub can_add: bool,
-    /// the popup's border names the file, so no first row does while it has the room
-    pub named: bool,
 }
 
 impl Screen {
@@ -336,7 +334,6 @@ impl Screen {
             held: None,
             can_ask: false,
             can_add: false,
-            named: false,
         }
     }
 
@@ -586,8 +583,7 @@ impl Screen {
         let at = self.areas(area);
         let room = at.rows();
         if let Some(t) = self.help {
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(k.code, t, help_for(self.opts.ascii, self.mode).len().saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(k.code, t, &help_for(self.opts.ascii, self.mode), area);
             return Out::Stay;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
@@ -662,24 +658,21 @@ impl Screen {
 
     /// The wheel scrolls. On a row, a click drops a selection's anchor and a
     /// second ends it (two taps, the phone's way), a drag moves its end, and a
-    /// shift-click extends it. On the footer, a hint is its key.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Out {
-        // only what is drawn takes a tap: not the rows under the floor card or
-        // the help, nor footer chips they hide
+    /// shift-click extends it.
+    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
+        // only what is drawn takes a tap: not the rows under the "too small" card or the help
         if self.help.is_some() || chrome::too_small(area, LEAST) {
-            return Out::Stay;
+            return;
         }
-        let at = self.areas(area);
-        let room = at.rows();
+        let room = self.areas(area).rows();
         let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
         // a drag let go outside the popup or the pane sends no release: the next press ends it too
         self.held = self.held.filter(|_| m.kind != left);
         match m.kind {
             MouseEventKind::ScrollUp => self.top = self.top.saturating_sub(WHEEL),
             MouseEventKind::ScrollDown => self.top = (self.top + WHEEL).min(self.bottom(room)),
-            k if k == left && m.row == at.keys.y => return self.tap_keys(m.column, area),
             k if k == left => {
-                let Some(row) = self.row_at(m.row, area) else { return Out::Stay };
+                let Some(row) = self.row_at(m.row, area) else { return };
                 let l = self.rows[row].line;
                 let shift = m.modifiers.contains(KeyModifiers::SHIFT);
                 self.held = (!shift).then_some(row);
@@ -711,32 +704,10 @@ impl Screen {
             MouseEventKind::Up(crossterm::event::MouseButton::Left) => self.held = None,
             _ => {}
         }
-        Out::Stay
-    }
-
-    /// A tap on the key line: the hint under it, pressed.
-    fn tap_keys(&mut self, x: u16, area: Rect) -> Out {
-        if self.field.is_some() || self.note.is_some() {
-            return Out::Stay;
-        }
-        let g = if self.opts.ascii { Glyphs::ascii() } else { Glyphs::unicode() };
-        let at = self.areas(area);
-        let code = match at.hint(&shell(self, &g, area, at.rows()), x, at.keys.y).as_deref() {
-            Some("esc") => KeyCode::Esc,
-            Some(k) if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
-            _ => return Out::Stay,
-        };
-        self.key(KeyEvent::new(code, KeyModifiers::NONE), area)
     }
 
     fn areas(&self, area: Rect) -> chrome::Areas {
-        chrome::areas(area, self.titled(area))
-    }
-
-    /// Whether the first row names the file: the border names another view, or would cut the end of the name,
-    /// as tmux cuts nowhere else. 4 for its line and a space at each end.
-    fn titled(&self, area: Rect) -> bool {
-        !self.named || render::cols(&self.name) + 4 > usize::from(area.width)
+        chrome::room(area)
     }
 }
 
@@ -755,8 +726,8 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
     vec![
         kv("", "move"),
         kv(ud, "scroll a line"),
-        kv("pgup pgdn space", "a page"),
-        kv("g G home end", "the top, the end"),
+        kv("PgUp PgDn space", "a page"),
+        kv("g G Home End", "the top, the end"),
         kv("wheel", "scroll three lines"),
         kv("", "find"),
         kv("/", "find; a capital makes case count"),
@@ -765,12 +736,12 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
         kv("v", "select lines; v again ends it"),
         kv(&format!("{ud} n N"), "while selecting: move its end"),
         kv("tap tap", "tap a line, tap another; or drag"),
-        kv("c", "ask Claude about the selection or top line"),
-        kv("a", "add the selection or file to the basket"),
-        kv("y", "copy its reference: path:lines"),
+        kv("c", "ask Claude about the selection, or the top line"),
+        kv("a", "add the selection, or the file, to your next prompt from the panel"),
+        kv("y", "copy the path, with the lines you selected"),
         kv("esc", "clear the selection, then the matches"),
         kv("", "the file"),
-        kv("e", "close; edit at the top or selected line"),
+        kv("e", "edit the file, at the line you selected or the top one"),
         kv("u", "show or hide link addresses"),
         kv("? F1", "this help"),
         kv("q esc ^C", "close"),
@@ -780,15 +751,14 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
 fn ink_style(th: &Theme, i: Ink) -> Style {
     let mut s = match i.kind {
         Kind::Text => Style::new().fg(th.value),
-        Kind::Heading(1) => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
-        Kind::Heading(2) => Style::new().fg(th.accent),
-        Kind::Heading(_) => Style::new().fg(th.value),
+        Kind::Heading(1) => chrome::heading(th).add_modifier(Modifier::UNDERLINED),
+        Kind::Heading(_) => chrome::heading(th),
         Kind::Quote => Style::new().fg(th.quote).add_modifier(Modifier::ITALIC),
         Kind::Code(r) => crate::panel::view::role_style(th, r, Style::new().fg(th.value)),
         Kind::Inline => Style::new().fg(th.sky),
         Kind::Link => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
         Kind::Url | Kind::Meta => Style::new().fg(th.meta),
-        Kind::Bullet => Style::new().fg(th.accent),
+        Kind::Bullet => Style::new().fg(th.value),
         Kind::Frame => Style::new().fg(th.faint),
     };
     if i.bold {
@@ -851,7 +821,7 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     if s.sel.is_none() {
         h.push(kv("/", "find"));
         if !s.hits.is_empty() {
-            h.push(kv("n N", "next"));
+            h.push(kv("n", "next"));
         }
     }
     h.push(kv("e", "edit"));
@@ -869,11 +839,11 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     h
 }
 
-/// The frame over `area`, with `room` rows for the file.
-fn shell<'a>(s: &'a Screen, g: &Glyphs, area: Rect, room: usize) -> chrome::Shell<'a> {
+/// The frame, with `room` rows for the file.
+fn shell<'a>(s: &Screen, g: &Glyphs, room: usize, name: &'a str) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: s.titled(area).then_some((s.name.as_str(), "")),
+        title: Some((name, "")),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
@@ -894,24 +864,23 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
     let room = w.saturating_sub(2 + render::cols(&count));
     let shown = th.g.trunc_left(text, room);
     Line::from(vec![
-        Span::styled("/", Style::new().fg(th.accent)),
+        Span::styled("/", Style::new().fg(th.meta)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(th.g.cursor, Style::new().fg(th.accent)),
         Span::styled(count, Style::new().fg(th.meta)),
     ])
 }
 
-pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
-    if chrome::small(f, area, th, LEAST) {
-        return;
+pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::Drawn {
+    if let Some(card) = chrome::small(f, area, th, LEAST) {
+        return card;
     }
     if let Some(top) = s.help {
         let mut rows = help_for(th.g.ascii, s.mode);
         if s.back {
             rows.iter_mut().filter(|r| r.1 == "close").for_each(|r| r.1 = "back".into());
         }
-        chrome::help(f, area, th, &rows, top);
-        return;
+        return chrome::help(f, area, th, &rows, top).2;
     }
     let at = s.areas(area);
     s.layout(at.cols());
@@ -919,12 +888,14 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let mut shell = shell(s, &th.g, area, room);
+    // a file's name, whose end says the most. A popup's border has 4 columns less than the window
+    let name = th.g.trunc_middle(&s.name, at.cols().min(usize::from(area.width).saturating_sub(4)));
+    let mut shell = shell(s, &th.g, room, &name);
     if s.field.is_some() || s.note.is_some() {
         shell.hints.clear();
         shell.count.clear();
     }
-    shell.draw(f, area, th);
+    let drawn = shell.draw(f, area, th);
     let inner = at.body;
     let w = inner.width as usize;
     let lines: Vec<Line> = match &s.doc {
@@ -972,18 +943,18 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) {
             }
             f.render_widget(Span::styled(th.g.active, st), Rect::new(inner.x - 1, y, 1, 1));
             if th.sel != Color::Reset {
-                f.buffer_mut()
-                    .set_style(Rect::new(inner.x, y, inner.width, 1), Style::new().bg(th.sel));
+                crate::panel::view::marked(f.buffer_mut(), Rect::new(inner.x, y, inner.width, 1), th);
             }
         }
     }
     let w = usize::from(at.keys.width);
     let said = match (&s.field, &s.note) {
         (Some((text, _)), _) => field_line(th, s, text, w),
-        (None, Some(n)) => Line::styled(th.g.trunc(n, w), Style::new().fg(th.needs)),
-        _ => return,
+        (None, Some(n)) => Line::styled(th.g.trunc(n, w), chrome::said(th, n, th.value)),
+        _ => return drawn,
     };
     f.render_widget(Paragraph::new(said), at.keys);
+    drawn
 }
 
 const USAGE: &str = "cockpit-tui view [--line <n>] [--] <file>";
@@ -1027,12 +998,11 @@ pub fn main(args: &[String]) -> i32 {
     let m = mode(&name, doc.as_deref().unwrap_or(""));
     let mut s = Screen::new(&name, doc, opts).with_mode(m);
     s.can_ask = can_ask(std::env::var("COCKPIT_VIEW_ASK").ok().as_deref());
-    s.named = chrome::named();
     s.back = std::env::var("COCKPIT_VIEW_BACK").as_deref() == Ok("1");
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));
     s.can_add = pane.is_some();
-    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref());
+    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref(), &th);
     if let Some(n) = line {
         s = s.at_line(n);
     }
@@ -1040,25 +1010,20 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let mut taps = Taps::default();
     let out = loop {
-        if term.draw(|f| render(f, f.area(), &th, &mut s)).is_err() {
+        if taps.draw(&mut term, |f| render(f, f.area(), &th, &mut s)).is_err() {
             break Out::Close;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => {
                 let o = s.key(k, screen(&term));
                 if let Some(o) = side(&mut s, o) {
                     break o;
                 }
             }
-            Ok(Event::Mouse(m)) => {
-                let o = s.mouse(m, screen(&term));
-                if let Some(o) = side(&mut s, o) {
-                    break o;
-                }
-            }
+            Ok(Some(Input::Mouse(m))) => s.mouse(m, screen(&term)),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Out::Close,
         }
     };
@@ -1075,15 +1040,15 @@ pub fn main(args: &[String]) -> i32 {
 /// The run loop's half of a key: `a` adds to the basket of `pane` and `y`
 /// copies, each leaving a note, and the viewer stays (`None`); any
 /// other way out is handed back.
-pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>) -> Option<Out> {
+pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>, th: &Theme) -> Option<Out> {
     match o {
         Out::Stay => None,
         Out::Add(l) => {
-            s.note = Some(add_note(path, l, pane));
+            s.note = Some(said(th, add_note(path, l, pane)));
             None
         }
         Out::Copy(l) => {
-            s.note = Some(copy_note(path, l, pane));
+            s.note = Some(said(th, copy_note(path, l, pane)));
             None
         }
         o => Some(o),
@@ -1103,33 +1068,33 @@ fn ref_of(path: &Path, lines: Lines) -> Result<crate::refs::Ref, String> {
     crate::refs::Ref::new(path, lines, None).map_err(|e| e.to_string())
 }
 
+/// The note of an action that did what it said, or after the error's mark why it did not.
+fn said(th: &Theme, done: Result<String, String>) -> String {
+    done.unwrap_or_else(|why| format!("{} {why}", th.g.error))
+}
+
 /// `a`: add to the pane's basket, and the note that says how it went.
-fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let Some(pane) = pane else { return "no pane to add for".into() };
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
+fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let Some(pane) = pane else {
+        return Err("no pane to add for".into());
     };
+    let r = ref_of(path, lines)?;
     let shown = crate::basket::shown(Some(pane), &r);
-    match crate::basket::add(pane, r) {
-        Ok((n, true)) => format!("added {shown} ({n} in the basket)"),
-        Ok((n, false)) => format!("{shown} is in the basket already ({n})"),
-        Err(e) => e,
-    }
+    Ok(match crate::basket::add(pane, r)? {
+        (n, true) => format!("added {shown} ({n} in the basket)"),
+        (n, false) => format!("{shown} is in the basket already ({n})"),
+    })
 }
 
 /// `y`: the ref's text to the clipboard, and the note. A file that text cannot name is not
 /// copied, as the text would name another file or none.
-fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
+fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let r = ref_of(path, lines)?;
     if let Err(why) = r.text_ok() {
-        return format!("not copied: {why}");
+        return Err(format!("not copied: {why}"));
     }
     let text = crate::basket::shown(pane, &r);
-    crate::backend::copy(&text, &text).unwrap_or_else(|why| why)
+    crate::backend::copy(&text, &text)
 }
 
 fn usage(why: &str) -> i32 {

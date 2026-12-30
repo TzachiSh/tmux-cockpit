@@ -2,7 +2,7 @@
 
 Shows the state of every AI coding agent in your tmux session in the window
 tabs, pane borders and status bar, so you do not have to switch windows to find
-out which one needs you. Keys and clicks then act on what you see: jump to a
+out which one is waiting for you. Keys and clicks then act on what you see: open a
 blocked agent, review its diff, switch branch by clicking the branch in the
 status bar (a tap on a phone), or Ctrl+double-click a line of output to open
 the file it names, at that line.
@@ -19,7 +19,7 @@ phone.
 | state | marker | colour | means |
 |-------|--------|--------|-------|
 | blocked | `▲` | red | waiting on **you**: a permission prompt |
-| error | `✕` | orange | a turn failed (an API error) |
+| error | `✕` | red | a turn failed (an API error) |
 | running | `●` | yellow | working |
 | done | `✓` | green | finished, you have not picked it back up |
 | idle | `○` | grey | an agent with nothing happening |
@@ -65,7 +65,7 @@ run-shell '~/.tmux/plugins/tmux-cockpit/cockpit.tmux'
    ```
 3. Start `claude` in a few panes. Tabs and borders take the state colours as
    the agents work.
-4. Press `prefix + u` to jump to the pane that needs you.
+4. Press `prefix + u` to open the pane that is waiting for you.
 5. Press `prefix + a` for a menu of every action. When something looks wrong,
    run `install.sh --check`.
 

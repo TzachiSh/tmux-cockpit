@@ -85,12 +85,16 @@ const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
+/// The key of the session numbers.
+const GO: &str = "@cockpit_go_key";
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
 const SWITCH: Allowed = Allowed::OneOf(
     &[("on", ""), ("off", ""), ("observe", "off, but the trace says what it would do")],
     |v| crate::hook::plugin::switch("", v).is_ok(),
     NO_HOOK,
 );
+/// The unit of a share that the option holds as what is left, and a person reads and types as what is used.
+const USED: &str = "% used";
 const SHARE: Allowed = Allowed::Rule(
     "a whole number from 0 to 100",
     |v| crate::data::warn_line(v, 0).is_ok(),
@@ -152,8 +156,17 @@ impl Setting {
     fn shown(&self, v: &str) -> String {
         match (self.unit, crate::data::agents::all_digits(v)) {
             ("", _) | (_, false) => or_unset(v),
-            ("%", true) => format!("{v}%"),
+            (USED, true) => format!("{}{USED}", self.typed(v)),
             (unit, true) => format!("{v} {unit}"),
+        }
+    }
+
+    /// `v` as the box of the screen has it, and what is typed there as the option has it: a share that is left is
+    /// typed as the share that is used. One that is no share stays as it is, for the check to refuse.
+    fn typed(&self, v: &str) -> String {
+        match crate::data::warn_line(v, 0) {
+            Ok(share) if self.unit == USED && !v.is_empty() => (100 - share).to_string(),
+            _ => v.to_string(),
         }
     }
 
@@ -164,12 +177,13 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 74] = [
+pub static ALL: [Setting; 88] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
-    key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
+    key(GO, "Open by number", "Opens a session by its number, then a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
+    key("@cockpit_jump_key", "Next that waits", "Opens the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
     key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
@@ -185,28 +199,29 @@ pub static ALL: [Setting; 74] = [
 
     row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
     row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
+    row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
-    row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
+    row("@cockpit_review_window", "Window, second key", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. More in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
-    row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
-    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
-    row("@cockpit_warn_7d", "Warn at, week", "The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
+    row("@cockpit_pool", "Accounts to use", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
+    row("@cockpit_warn_5h", "Warn at, 5 hours", "The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
+    row("@cockpit_warn_7d", "Warn at, week", "The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
 
     row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
     row(MOUSE, "Mouse", "Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it.", ON_OFF, "on", When::Now).of(TMUX),
-    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
+    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents waiting for you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
     row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
     row(THEME, "Light or dark", "Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one.", Allowed::OneOf(&[("detect", ""), ("light", ""), ("dark", ""), ("terminal", "the terminal's own colours, and the dark set on the screens")], |v| ["detect", "light", "dark", "terminal"].contains(&v), ""), "detect", When::Drawn).of(TMUX),
 
@@ -226,28 +241,40 @@ pub static ALL: [Setting; 74] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, menus and popups.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab, and tmux's messages and prompts. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
-    colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
-    colour("@thm_needs", "Needs you", "An agent that waits for you.", "#ff5f6d", When::Drawn),
-    colour("@thm_error", "Error", "An agent that failed.", "#ff9e3d", When::Drawn),
+    colour("@thm_accent", "Accent", "The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen.", "#6cb6ff", When::Drawn),
+    colour("@thm_needs", "Waiting for you", "An agent that waits, or that failed, and any error.", "#ff5f6d", When::Drawn),
+    colour("@thm_error", "Warning", "A limit or a context that runs low, and a line that warns. What failed has the colour of Waiting for you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
-    colour("@thm_sel", "Selected row", "Behind the selected row of a list.", "#3a4252", SCREEN),
-    colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
+    colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists.", "#2f5d8f", When::Drawn),
+    colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
+    colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
+    colour("@thm_code_keyword", "Code: keywords", "A word of the language, as if or return.", "#c6a0f6", SCREEN),
+    colour("@thm_code_string", "Code: strings", "Text in quotes.", "#a6da95", SCREEN),
+    colour("@thm_code_number", "Code: numbers", "A number.", "#f5a97f", SCREEN),
+    colour("@thm_code_comment", "Code: comments", "A comment.", "#6e738d", SCREEN),
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
+    colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
-    colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
-    colour("@thm_error_light", "Error, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
+    colour("@thm_needs_light", "Waiting for you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
+    colour("@thm_error_light", "Warning, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
-    colour("@thm_sel_light", "Selected row, light", "The same on a light terminal.", "#c8d1df", SCREEN),
+    colour("@thm_sel_light", "Marked text, light", "The same on a light terminal.", "#98b8e0", When::Drawn),
     colour("@thm_faint_light", "Lines, light", "The same on a light terminal.", "#7c828c", SCREEN),
+    colour("@thm_code_text_light", "Code: text, light", "The same on a light terminal.", "#4c4f69", SCREEN),
+    colour("@thm_code_keyword_light", "Code: keywords, light", "The same on a light terminal.", "#8839ef", SCREEN),
+    colour("@thm_code_string_light", "Code: strings, light", "The same on a light terminal.", "#40a02b", SCREEN),
+    colour("@thm_code_number_light", "Code: numbers, light", "The same on a light terminal.", "#fe640b", SCREEN),
+    colour("@thm_code_comment_light", "Code: comments, light", "The same on a light terminal.", "#6c6f85", SCREEN),
 ];
 
 /// The default of `option`, empty for one that is no setting.
@@ -297,7 +324,7 @@ impl Display for When {
         match self {
             When::Now => f.write_str("at once"),
             When::Reload => f.write_str("after a reload"),
-            When::Drawn => f.write_str("at once on the bar and the borders, and on a screen when it opens again"),
+            When::Drawn => f.write_str("at once where tmux draws it, and on a screen when it opens again"),
             When::Next(what) => write!(f, "at the next {what}"),
         }
     }
@@ -551,8 +578,10 @@ struct Entry {
     option: &'static str,
     now: String,
     changed: bool,
-    /// Where the value comes from, and the default when the value is another. It can be empty.
+    /// Where the value comes from. It can be empty.
     was: String,
+    /// The default of a setting that has another value, else empty.
+    default: String,
     about: &'static str,
     /// The allowed values, and when a change counts.
     rule: String,
@@ -579,11 +608,6 @@ fn or_unset(v: &str) -> String {
 fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
     let changed = !now.is_empty() && now != s.default;
     let from = saved::source(s, now, marks);
-    let mut was = vec![from.said()];
-    if changed {
-        was.push(format!("default {}", s.shown(s.default)));
-    }
-    was.retain(|w| !w.is_empty());
     let change = match s.change {
         Change::Free => "",
         Change::AfterShowing => " A screen changes it only after it showed the whole command.",
@@ -595,7 +619,8 @@ fn setting(s: &'static Setting, now: &str, marks: &saved::Marks) -> Entry {
         option: s.option,
         now: s.shown(if changed { now } else { s.default }),
         changed,
-        was: was.join(", "),
+        was: from.said().to_string(),
+        default: if changed { s.shown(s.default) } else { String::new() },
         about: s.about,
         rule: format!("Allowed: {}. A change counts {}.{change}", s.allowed, s.when),
         setting: Some(s),
@@ -643,6 +668,7 @@ fn shown(passed: &[String]) -> Vec<Entry> {
             now,
             changed,
             was,
+            default: String::new(),
             about: s.about,
             rule: String::new(),
             setting: None,
@@ -672,7 +698,13 @@ fn text(all: &[Entry]) -> String {
             group = e.group.0;
         }
         let mark = if e.changed { "*" } else { " " };
-        let was = if e.was.is_empty() { String::new() } else { format!(" ({})", e.was) };
+        let default = Some(format!("default {}", e.default)).filter(|_| !e.default.is_empty());
+        let was: Vec<String> = [e.was.clone()].into_iter().filter(|w| !w.is_empty()).chain(default).collect();
+        let was = if was.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", was.join(", "))
+        };
         let option = if e.option.is_empty() {
             String::new()
         } else {
@@ -862,7 +894,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));
-        if k == "off" {
+        // unset, prefix 0 is cockpit's only where the load took it
+        let unbound = s.option == GO && now(GO).is_empty() && now("@cockpit_go_bound") != k;
+        if k == "off" || unbound {
             continue;
         }
         let changed = k != s.default;
@@ -880,8 +914,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     found
 }
 
-/// What is wrong in `set`, every global option with its value.
-fn wrong(set: &[(String, String)]) -> Vec<Found> {
+/// What is wrong in `set`, every global option with its value. `share` says which share a limit's line takes where
+/// the words are read: the option holds the one left, and the screen's box the one used.
+fn wrong(set: &[(String, String)], share: &str) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
     let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
@@ -896,7 +931,8 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
+            let of = if s.unit == USED { format!(", {share}") } else { String::new() };
+            add(fails, s.option, wrong, format!("use {}{of}", s.allowed), Fix::default_of(s));
         }
     }
     // each is a value that tmux takes, and a user can want it. With @cockpit_statusbar off cockpit has no bar, no
@@ -912,7 +948,7 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         (MOUSE, taps, true),
         (
             STATUS,
-            "is off, so cockpit's bar is not shown, nor its count of agents that need you",
+            "is off, so cockpit's bar is not shown, nor its count of agents waiting for you",
             bar,
         ),
         (RENAME, "is off, so a window does not get the name of its pane", names),
@@ -1032,7 +1068,7 @@ fn check() -> Result<String, String> {
         let level = if f.fails { "fail" } else { "warn" };
         format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
     };
-    Ok(wrong(&set).into_iter().map(line).collect())
+    Ok(wrong(&set, "the share that is left").into_iter().map(line).collect())
 }
 
 /// `cockpit-tui settings`: 0 with the table on stdout. `settings screen` draws it. `settings check`: 0 with a line for each wrong value, two
@@ -1107,7 +1143,7 @@ pub fn over_this_pane() -> Result<(), String> {
     let scripts = Path::new(&plugin).join("scripts");
     let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
     let mut popup = std::process::Command::new(scripts.join("key-popup"))
-        .args([client, &pane, w, h, " settings "])
+        .args([client, &pane, w, h, "Settings", ""])
         .arg(scripts.join("cockpit-settings"))
         .arg(format!("COCKPIT_PANEL_MODE={mode}"))
         .stdin(std::process::Stdio::null())
@@ -1127,7 +1163,7 @@ mod tests {
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
         cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by titled \
+        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
         sandboxed session spent started subs transcript";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
@@ -1161,6 +1197,8 @@ mod tests {
             let written = match s.group {
                 KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
+                // unset, the bar has a rule of its own for it, which `about` says
+                COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),
                 COLOURS => bar
                     .lines()
                     .any(|l| l.split_whitespace().eq(["set", "-goq", o, &format!("\"{d}\"")])),
@@ -1229,7 +1267,7 @@ mod tests {
         );
         assert_eq!(
             bar.matches("set -goq @thm_").count(),
-            ALL.iter().filter(|s| s.group == COLOURS).count()
+            ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
         assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
@@ -1242,6 +1280,8 @@ mod tests {
         held.push("@cockpit_agents");
         // tmux's own: run.sh's block of the check has a server with no config, which gives no line
         held.extend([MOUSE, STATUS, RENAME, THEME]);
+        assert!(load.contains("[ \"$corners\" = square ] ||") && default("@cockpit_popup_corners") == "round");
+        held.push("@cockpit_popup_corners");
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");

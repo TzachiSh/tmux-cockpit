@@ -14,9 +14,8 @@ amends this page in its own PR and says so in the PR body.
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507 it is read-only: its first row says
-   `Ask read-only, answer in the pane`, and `↵` jumps to the pane. It offers submit
+4. On the board, `a` on that ▲ row opens the question window (D1), on the ask the board's transcript
+   fold carries for that pane (R5). Until #1507 it is read-only, and `Enter` opens the pane. It offers submit
    only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started
    after the ask.
@@ -33,7 +32,7 @@ amends this page in its own PR and says so in the PR body.
 A subagent's ask has no popup. The board's transcript reader skips subagent rows
 (tui/src/data/fold.rs:74-77), and the hook passes at once on a payload that names an agent.
 Tool permission prompts such as Bash and Edit approvals are out of scope (R13), and `a` on
-their ▲ still jumps.
+their ▲ still opens the pane.
 
 ## Tags
 
@@ -58,20 +57,21 @@ spaces:
 - The last copy of a tag given twice counts. The parse stops at the one before it, which stays
   text. A `[qty: ...]` group never stops the parse: the last well-formed one counts.
 - There is no tag for the easiest option. The agent can say so in the `rec` reason.
-- The forms are strict. Names are in lower case, with exactly one space after the colon. Each
+- The forms are strict, with exactly one space after the colon. Names are in lower case, but
+  `rec`, `risk`, `undo` and the values of the last two are read with capitals too, so that
+  `[risk: High]` is not lost. Each
   tag follows a space or a line break, or starts the description. A `qty` is
   `<name> <number><unit>`, with one space and no space before the unit. Anything else is shown
   as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit, and two options or more, not all 0. Each option then gets a line under its
   text: the name, a bar in the label's colour, and the number and unit as written, as in
-  `size ███▊ 3mb`. The bar takes no accent, since the accent marks the agent's advice. The
+  `size ███▊ 3mb`. A `qty` that does not compare has the same line without a bar, as `size 3mb`. The bar takes no accent, since the longest bar may be on the riskiest option. The
   largest bar is 10 cells and the others scale to it in eighths of a cell, and every option's
   bar starts at one column: where the name and the largest bar do not fit on one line, each bar
   starts the line under its name.
-  The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written. A
-  `qty` that does not compare stays in the text as the agent wrote it, moved after the rest with
-  one space before it, and one whose bar is drawn leaves the text.
+  The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written. The
+  tag itself leaves the text.
 
 **The action tag** goes at the end of the question's text: `[cockpit: <action> <key>=<value>
 ...]`, with `<action>` one of `merge`, `cleanup-lane` and `continue-queue`, `<key>`
@@ -84,10 +84,9 @@ another key amends this table.
   (`ask::facts`), so a prompt-injected agent that tags a question gains nothing past the
   never-list and the facts.
 - Tags show as plain text in Claude Code's own dialog too.
-- The ask popup takes a well-formed tag out of the question's text. Under the text, after the
-  line `tags are the agent's own, not checked`, it puts one dim line in the tag's own values:
-  `agent says this is: merge PR <n>`, `agent says this is: clean up lane <branch>` or
-  `agent says this is: continue the queue`. The line claims nothing the cockpit checked. A tag
+- The question window takes a well-formed tag out of the question's text. Behind `i` it puts one line in
+  the tag's own values: `The agent says this is: merge PR <n>`, `clean up lane <branch>` or
+  `continue the queue`. The line claims nothing the cockpit checked. A tag
   that is not well formed stays in the text as written, with no line.
 
 An example option and question:
@@ -211,34 +210,29 @@ AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`
 board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
 "Modules"), so no module is added:
 
-- `chrome::Row { label: String, note: String, mark: String, badge: Option<String>, meta:
-  Vec<Vec<Span<'static>>>, bar: Vec<Span<'static>> }`, one option as drawn. The mark goes
-  before the label, and a wrapped label pads under it. The badge follows the label, or goes
-  under it when it does not fit. Each set of meta parts starts its own line under the note and
-  wraps like it, its parts joined by a dot, and the bar parts come last, joined by a space. The
-  panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank, and
-  no badge or parts.
-- `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
-  w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
-  ("question k of N" when N is more than 1, the text, a blank line) and each option's lines,
-  drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at
-  `w` and each option at `w - inset`, the room inside the caller's box around it. Each option
-  comes back on its own, since a box changes its line count.
+- `chrome::Row { label: String, note: String, mark: String, fact: Option<&'static str>, warning:
+  Option<Span<'static>>, bar: Vec<Span<'static>>, bar_full: usize }`, one option as drawn. The mark
+  goes before the label, and a wrapped label pads under it. The fact stands at the right end of a
+  label of one line, or else on a row under it. The warning comes next, then the note, and the bar
+  parts come last, joined by a space. The panel passes a blank mark, and `Recommended` as the
+  fact of an answer that Claude prefers.
+- `chrome::question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: usize) ->
+  (Vec<Line<'static>>, Vec<Tile>)`: the head's lines (the text, a blank line) and each option's,
+  drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at `w` and
+  each option at `tw`, the room inside the caller's box around it. Each option comes back on its
+  own, since a box changes its line count, as a `Tile { lines, head }`: the first `head` lines are
+  its name and its warning.
 
-The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
-tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-The ask popup (#1506) passes its
-pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
-passes the description's text without its tags as `note`, `★ recommended` as `badge`, and
-two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of
-its own, and the qty's name, bar and number as `bar`, all worded in `ask::popup`'s
-`tag_words`.
+The panel keeps its taps, boxing, rounds line and footer. The question window passes no mark, as
+nothing is picked there: a pick goes in `mark`. It passes the description's text without its tags as
+`note`, `Recommended` as `fact`, a high risk and no undo as `warning`, and the qty's name, bar and
+number as `bar`.
 
 ## Defaults
 
 As the owner approved them in #1500:
 
-- D1. `a` on a ▲ row opens the popup. Enter still jumps to the pane.
+- D1. `a` on a ▲ row opens the popup. Enter still opens the pane.
 - D2. The tags above.
 - D3. The rules file is `$XDG_CONFIG_HOME/tmux-cockpit/ask-rules.json`, mode 0600, and the
   accepted copy is under `$XDG_STATE_HOME/tmux-cockpit/`.

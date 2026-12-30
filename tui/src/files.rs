@@ -13,15 +13,15 @@
 //! drops: control, bidi, line separator and paragraph separator characters. A name with a
 //! newline cannot ride one line, so it prints
 //! nothing and says why.
-use crate::chrome;
+use crate::chrome::{self, Input, Taps};
 use crate::pick::{self, Opts, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ignore::WalkBuilder;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -122,6 +122,7 @@ impl Files {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let o = Opts {
             title: "Files".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: true,
@@ -137,7 +138,7 @@ impl Files {
             note: None,
             g: *g,
         };
-        f.pick.help_len = help(g).len();
+        f.pick.keys = help(g);
         let dir = f.dir.clone();
         let (rows, cut) = f.read(&dir).map_err(|e| format!("cannot read {}: {e}", f.dir.display()))?;
         f.cut = cut;
@@ -161,6 +162,7 @@ impl Files {
         p.shown = pick::filter(&p.rows, "");
         p.sel = select.and_then(|k| p.shown.iter().position(|&i| p.rows[i].key == k)).unwrap_or(0);
         p.top = 0;
+        p.fact = pick::clean(&self.dir.file_name().unwrap_or(OsStr::new("/")).to_string_lossy());
         p.clamp(area);
     }
 
@@ -296,7 +298,7 @@ impl Files {
         }
     }
 
-    /// ↵ views a file (alt-e opens it in the editor) and enters a folder; ← and ⌫
+    /// Enter views a file (alt-e opens it in the editor) and enters a folder; ← and ⌫
     /// on an empty filter go up; `.` on an empty filter shows or hides dotfiles;
     /// everything else is the picker's.
     /// A note is cleared by the next key.
@@ -343,10 +345,6 @@ impl Files {
         out
     }
 
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        self.pick.mouse(m, area);
-    }
-
     /// Lays the screen out for a frame of `area`, the way the run loop draws it:
     /// the header first, as the rows' room depends on it, then the scroll.
     pub fn layout(&mut self, area: Rect) {
@@ -355,10 +353,10 @@ impl Files {
     }
 
     /// One frame of the run loop: laid out for the terminal's size, then drawn.
-    pub fn frame<B: Backend>(&mut self, t: &mut Terminal<B>, th: &Theme) -> Result<(), B::Error> {
+    pub fn frame<B: Backend>(&mut self, t: &mut Terminal<B>, th: &Theme, taps: &mut Taps) -> Result<(), B::Error> {
         let s = t.size().unwrap_or_default();
         self.layout(Rect::new(0, 0, s.width, s.height));
-        t.draw(|fr| draw(fr, fr.area(), self, th)).map(|_| ())
+        taps.draw(t, |fr| draw(fr, fr.area(), self, th))
     }
 
     /// Sets the header for a screen of `area`: the path and what of the folder is on the list, or a note until
@@ -397,21 +395,24 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows_for(g, true);
     let left = g.key_left;
     if let Some(r) = rows.iter_mut().find(|(k, _)| k == "Enter") {
-        r.1 = "view the file (print its path), or go into the folder".into();
+        r.1 = "view the file, or go into the folder".into();
     }
     let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
     rows.insert(
         at,
-        (format!("{left}  {}", g.key_bksp), "up a folder (⌫ only on an empty search)".into()),
+        (
+            format!("{left}  {}", g.key_bksp),
+            "up a folder; ⌫ only while the search is empty".into(),
+        ),
     );
-    rows.insert(at + 1, (".".into(), "show or hide dotfiles (on an empty search)".into()));
-    rows.insert(at + 2, ("alt-i".into(), "show or hide what .gitignore hides, drawn dim".into()));
-    let edit = "open the file in the editor: print its path, exit";
+    rows.insert(at + 1, (".".into(), "show or hide dotfiles, while the search is empty".into()));
+    rows.insert(
+        at + 2,
+        ("alt-i".into(), "show or hide the files that git ignores; they are dim".into()),
+    );
+    let edit = "open the file in the editor";
     rows.insert(at + 3, ("alt-e".into(), edit.into()));
-    if let Some(r) = rows.iter_mut().find(|(k, _)| k == "alt-c") {
-        r.1 = "copy: print this row's path, exit".into();
-    }
-    let add = "add the file to the pane's prompt basket: print its path, exit";
+    let add = "add the file to your next prompt from the panel";
     // after alt-c, as the footer has it (the lead's NIT on #557)
     let after_copy = rows.iter().position(|(k, _)| k == "alt-c").map_or(rows.len(), |i| i + 1);
     rows.insert(after_copy, ("alt-a".into(), add.into()));
@@ -420,24 +421,27 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 
 /// The row's name, dim when the ignore files would hide it.
 fn line(u: &Files, th: &Theme, r: &Row, sel: bool, w: usize) -> Line<'static> {
-    let style = Style::new().fg(if u.ignored.contains(&r.key) { th.faint } else { th.value });
-    let bold = if sel { style.add_modifier(Modifier::BOLD) } else { style };
-    Line::from(Span::styled(th.g.trunc_middle(&r.text, w), bold))
+    let style = match u.ignored.contains(&r.key) && !sel {
+        true => Style::new().fg(th.faint),
+        false => chrome::name(th, sel),
+    };
+    Line::from(Span::styled(th.g.trunc_middle(&r.text, w), style))
 }
 
-pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) {
+pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, sel: bool, w: usize| line(u, th, &u.pick.rows[i], sel, w);
     let look = pick::Look {
         row: Some(&row),
         hints: Some(hints(&th.g, u.hidden, u.show_ignored)),
-        help: Some(help(&th.g)),
         empty: u
             .pick
             .query
             .is_empty()
             .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
+        note: u.note.is_some(),
+        ..Default::default()
     };
-    pick::render_with(f, area, &u.pick, th, &look);
+    pick::render_with(f, area, &u.pick, th, &look)
 }
 
 const USAGE: &str = "cockpit-tui files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>]";
@@ -523,18 +527,22 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let mut taps = Taps::default();
     let out = loop {
-        if f.frame(&mut term, &th).is_err() {
+        if f.frame(&mut term, &th, &mut taps).is_err() {
             break Outcome::Cancel;
         }
-        match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match f.key(k, pick::screen(&term)) {
+        match taps.next(None) {
+            Ok(Some(Input::Key(k))) => match f.key(k, pick::screen(&term)) {
                 Outcome::Continue => {}
                 o => break o,
             },
-            Ok(Event::Mouse(m)) => f.mouse(m, pick::screen(&term)),
+            Ok(Some(Input::Row(i))) if f.pick.tap(i) => match f.key(KeyCode::Enter.into(), pick::screen(&term)) {
+                Outcome::Continue => {}
+                o => break o,
+            },
+            Ok(Some(Input::Mouse(m))) => f.pick.wheel(m, pick::screen(&term)),
             Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Outcome::Cancel,
         }
     };

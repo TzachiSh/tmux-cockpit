@@ -369,8 +369,8 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   once. A mark a restart left whose claude never started goes at the pane's next start, and
 ///   with the pane when it closes.
 ///
-/// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
-/// ([`crate::branch::semi_esc`]).
+/// A folder's own name or a command that is just `;` would end the tmux command, so it goes through
+/// [`crate::branch::semi_esc`].
 ///
 /// #2774: the writes go in two parts, in one tmux call with the state write after them
 /// (`panestate::send_with`). tmux expands each option's name as a format whose time limit can cut
@@ -453,16 +453,16 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     let launched = seen.launch && seen.sid.is_some();
     if new.is_some() || (launched && seen.dir.is_some()) {
         if let Some(d) = &seen.dir {
-            c.push(plain("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
+            c.push(plain("@cockpit_resume_dir", d.clone()));
         }
         c.push(["run-shell", "-C", "#{@cockpit_layout_bump}"].map(String::from).to_vec());
     }
     if full && !had.rec {
-        c.push(plain("@cockpit_dir_before", crate::branch::semi_esc(format!("={}", had.was))));
+        c.push(plain("@cockpit_dir_before", format!("={}", had.was)));
     }
     if let Some(d) = seen.dir.as_ref().filter(|d| **d != had.seen || new.is_some()) {
-        c.push(plain("@cockpit_dir", crate::branch::semi_esc(d.clone())));
-        let mut cwd = plain("@cockpit_cwd", crate::branch::semi_esc(d.clone()));
+        c.push(plain("@cockpit_dir", d.clone()));
+        let mut cwd = plain("@cockpit_cwd", d.clone());
         cwd.push(";".into());
         cwd.extend(plain("@cockpit_folder", crate::branch::semi_esc(folder(d.as_str()))));
         c.push(cwd);
@@ -560,9 +560,15 @@ mod tests {
             claude,
             ..Seen::default()
         };
-        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
-            .map(|o| format!("set-option -pu -t %1 {o}"))
-            .to_vec();
+        let drop: Vec<String> = [
+            "@cockpit_bill",
+            "@cockpit_bill_file",
+            "@cockpit_bill_mod",
+            "@cockpit_bill_said",
+            "@cockpit_rl_from",
+        ]
+        .map(|o| format!("set-option -pu -t %1 {o}"))
+        .to_vec();
         let me = Some(Some("4242:987654".to_string()));
         let want = [drop.clone(), vec!["set-option -p -t %1 @cockpit_claude_pid 4242:987654".into()]].concat();
         assert_eq!(

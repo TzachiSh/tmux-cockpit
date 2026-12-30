@@ -83,7 +83,7 @@ pub fn rows_text(ps: &[Pane], th: &Theme) -> String {
                 p.id,
                 p.wher,
                 p.label(),
-                if p.state == State::NeedsInput { &p.msg } else { &p.doing },
+                if p.state == State::NeedsInput { p.msg.clone() } else { p.does() },
                 p.since.map(fmt_dur).unwrap_or_default(),
                 p.loc,
                 p.pm
@@ -99,7 +99,7 @@ pub fn rows_json(ps: &[Pane]) -> String {
         .map(|p| {
             serde_json::json!({
                 "id": p.id, "where": p.wher, "state": p.state.as_str(), "title": p.label(),
-                "doing": p.doing, "said": p.said, "asked": p.asked, "msg": p.msg,
+                "doing": p.does(), "said": p.said, "asked": p.asked, "msg": p.msg,
                 "since": p.since, "loc": p.loc, "diff": p.pm, "review": p.review,
                 "session": p.sess, "path": p.path, "dir": p.dir, "job": p.job,
             })
@@ -1085,9 +1085,9 @@ pub(crate) fn gated_launch(
     Ok(())
 }
 
-/// #1817: what a switch writes of a pane's bill: the account, its token file, and what the mod said of
-/// the one before.
-const BILLED: [&str; 3] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
+/// #1817: what a switch writes of a pane's bill: the account, its token file, what the mod said of
+/// the one before, and since when the limits count (#3254).
+const BILLED: [&str; 4] = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said", crate::data::RL_FROM];
 
 /// #1817: bills `pane` to account `next`, whose token file is `file`, for the switch, and for R of a
 /// pane billed before (#2868), which names in `again` the claude it started: tmux then tests in the
@@ -1106,6 +1106,7 @@ pub(crate) fn write_bill(pane: &str, next: &str, file: &str, again: Option<&str>
         (BILLED[0], None),
         (BILLED[1], Some(file)),
         (BILLED[2], None),
+        (BILLED[3], None),
         (BILLED[0], Some(next)),
     ];
     let mut args: Vec<String> = crate::data::twice_q(pane, &sets).into_iter().map(String::from).collect();
@@ -1215,9 +1216,8 @@ enum Start {
 /// account. A claude with no cockpit hooks never records it itself. The allowance and the spent mark
 /// were the old account's. Twice, as [`twice_q`](crate::data::twice_q) says.
 fn moved_to(pane: &str, set: Option<&str>) -> Vec<String> {
-    let dir = set.map(|d| crate::branch::semi_esc(d.to_string()));
     let sets = [
-        ("@cockpit_cfg", dir.as_deref()),
+        ("@cockpit_cfg", set),
         ("@cockpit_cfg_unseen", None),
         ("@panestate_rl", None),
         (crate::data::SPENT, None),
@@ -2851,7 +2851,9 @@ fn account_lines(accounts: &[(&str, &str)], said: impl Fn(&str) -> crate::data::
             let text = match said(n) {
                 Said::Open(Some(open), closed) => {
                     let closed = closed.map(|s| format!("closed {}", fmt_dur(s)));
-                    let parts = crate::board::allow_parts(&open).into_iter().map(|(s, _)| s);
+                    let parts = crate::board::allow_parts(&open, crate::board::Limits::All)
+                        .into_iter()
+                        .map(|(s, _)| s);
                     closed.into_iter().chain(parts).collect::<Vec<String>>().join(" · ")
                 }
                 s => s.words().unwrap_or_default(),

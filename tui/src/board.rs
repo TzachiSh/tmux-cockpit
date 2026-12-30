@@ -1,22 +1,25 @@
-//! The board: a list of agents grouped by tmux session (the default), or one
+//! The board: a list of agents, who waits for you first (the default), or one
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
+use crate::buttons::Wait;
+use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
+use crate::data::words;
 use crate::data::{
-    Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
+    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, WAITS_FOR_YOU, Yes, fmt_age, fmt_dur, hash_rows,
+    list_fleet, log,
 };
-use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
 use ansi_to_tui::IntoText;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -26,16 +29,16 @@ use unicode_width::UnicodeWidthStr;
 
 /// The narrowest tile whose two header lines still carry the meaning.
 const MIN_TILE_W: u16 = 48;
-/// The elapsed rail. A 6-column duration loses its leading digit.
+/// The ages of the subagents. A 6-column duration loses its leading digit.
 const RAIL_W: usize = 5;
 
 pub struct View<'a> {
+    /// in the order they show ([`arrange`])
     pub panes: &'a [Pane],
-    /// previews, indexed like `panes`, not like the sorted order. `None` is a
+    /// previews, indexed like `panes`. `None` is a
     /// failed capture-pane, which is "the pane is gone", not an empty pane.
     pub pvs: &'a [Option<String>],
     pub th: &'a Theme,
-    /// position in `order()`, not an index into `panes`
     pub sel: usize,
     /// first visible grid row
     pub top: usize,
@@ -44,6 +47,8 @@ pub struct View<'a> {
     pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
+    /// [`by_number`]
+    pub go: Option<&'a (String, String)>,
     /// seconds since the last good read, while reads fail or hang
     pub stale: Option<u64>,
     /// tmux has not answered for long enough to say so over the tiles (D16)
@@ -54,7 +59,7 @@ pub struct View<'a> {
     /// (#2378), or a listing tmux cut at each read (#2718); `None` while no fetch has failed since
     /// the last good one
     pub cause: Option<&'a ReadFail>,
-    /// the grouped list and its selection; `None` draws the tiles (`v`)
+    /// the list and its selection; `None` draws the tiles (`v`)
     pub list: Option<&'a Nav>,
     /// the confirm over either layout, which then owns the keys (D18)
     pub confirm: Option<&'a Confirm>,
@@ -110,7 +115,7 @@ impl Reads {
         (self.fails > 0 || hung).then(|| now.saturating_duration_since(self.good.unwrap_or(self.start)).as_secs())
     }
 
-    /// D16: the card replaces the stale header after 30 s or three failed
+    /// D16: the card covers the list after 30 s or three failed
     /// reads in a row, and at once when no read has ever worked.
     pub fn lost(&self, now: Instant) -> bool {
         let stale = self.stale(now);
@@ -123,21 +128,104 @@ impl Reads {
 /// `@` in ascii: every other ascii glyph, `<` (review sent, enter) included, is taken.
 const PANE_MARK: (&str, &str) = ("◂", "@");
 
-fn pane_mark(g: &Glyphs) -> &'static str {
-    if g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }
+fn pane_mark(th: &Theme) -> Span<'static> {
+    Span::styled(if th.g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }, Style::new().fg(th.accent))
 }
 
 fn pane_num(id: &str) -> u64 {
     id.trim_start_matches('%').parse().unwrap_or(u64::MAX)
 }
 
-/// `(state rank, pane id)`. Never a clock: rank changes are rare and
-/// event-driven, ages tick every second and would reorder tiles as you read.
-/// #301: an ended agent sorts after every live one, whatever state it was left in.
-pub fn order(ps: &[Pane]) -> Vec<usize> {
-    let mut o: Vec<usize> = (0..ps.len()).collect();
-    o.sort_by_key(|&i| (ps[i].ended, ps[i].state, pane_num(&ps[i].id)));
-    o
+/// Where an agent stands on a board that is sorted now (#3281). One that ended waits on nobody.
+fn part_of(p: &Pane) -> Part {
+    match drawn(p) {
+        _ if urgent(p) => Part::Needs,
+        State::Running if !p.ended => Part::Running,
+        _ => Part::Done,
+    }
+}
+
+/// #3281: the agents as the board opens on them: who waits for you, then who failed,
+/// then who runs, then the rest, each part by session and window. The first nine get a digit, and those
+/// under the done line only once they show ([`number_done`]).
+pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
+    for p in &mut ps {
+        p.part = part_of(p);
+    }
+    ps.sort_by_cached_key(|p| {
+        let failed = p.part == Part::Needs && p.state == State::Error;
+        let window = window(p).parse().unwrap_or(u64::MAX);
+        (p.part, failed, session(p).to_string(), window, pane_num(&p.id))
+    });
+    for (p, n) in ps.iter_mut().filter(|p| p.part != Part::Done).zip(1..=9) {
+        p.num = n;
+    }
+    ps
+}
+
+/// The agents under the done line get their digits when they are first drawn, in the list `nav` or in the tiles: the
+/// ones after `last`, as a new agent does ([`arrange`]). They keep them while they are hidden. None gets one while a sort
+/// is due, as the sort gives them all, nor while the find field is open, where a digit is text.
+pub fn number_done(ps: &mut [Pane], nav: Option<&Nav>, last: &mut Option<u8>) {
+    let drawn = |p: &Pane| nav.is_none_or(|n| !n.field && (n.open() || n.filtering()) && find_match(p, &n.filter));
+    for p in ps.iter_mut().filter(|p| p.part == Part::Done && p.num == 0) {
+        if last.is_some() && drawn(p) {
+            p.num = next_digit(last);
+        }
+    }
+}
+
+/// The digit after `last`, the highest one given, or 0 for none after 9.
+fn next_digit(last: &mut Option<u8>) -> u8 {
+    let n = last.unwrap_or(0) + 1;
+    if n > 9 {
+        return 0;
+    }
+    *last = Some(n);
+    n
+}
+
+/// #3281: the panes of a later read. Each keeps the place and the digit it has in `was`, the panes on
+/// screen, whatever its state is now, so no row moves under a finger. A new one, and one under the done
+/// line that has work again, comes in as the last row above that line. A row keeps the digit it has. One with none gets
+/// the digit after `last`, the highest given since the order was set, which is now where `last` is `None`. The
+/// digit of an agent that is gone goes to nobody else, as a finger may remember it.
+pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut Option<u8>) -> Vec<Pane> {
+    if last.is_none() {
+        let ps = sorted(ps);
+        *last = (!ps.is_empty()).then(|| ps.iter().map(|p| p.num).max().unwrap_or(0));
+        return ps;
+    }
+    ps.sort_by_key(|p| pane_num(&p.id));
+    let mut out: Vec<Pane> = Vec::with_capacity(ps.len());
+    for o in was {
+        if let Some(i) = ps
+            .iter()
+            .position(|p| p.id == o.id && (o.part != Part::Done || part_of(p) == Part::Done))
+        {
+            out.push(Pane {
+                part: o.part,
+                num: o.num,
+                ..ps.remove(i)
+            });
+        }
+    }
+    for p in ps {
+        let at = out.iter().position(|o| o.part == Part::Done).unwrap_or(out.len());
+        let num = match was.iter().find(|o| o.id == p.id).map_or(0, |o| o.num) {
+            0 => next_digit(last),
+            own => own,
+        };
+        out.insert(
+            at,
+            Pane {
+                part: Part::Running,
+                num,
+                ..p
+            },
+        );
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,7 +241,7 @@ pub struct Grid {
 pub fn grid(area: Rect, n: usize) -> Grid {
     let cols = ((area.width / MIN_TILE_W) as usize).clamp(1, 3).min(n.max(1));
     let rows = n.div_ceil(cols).max(1);
-    let avail = area.height.saturating_sub(2) as usize;
+    let avail = chrome::room(area).rows();
     let rows_shown = if avail / rows >= 5 { rows } else { (avail / 5).max(1).min(rows) };
     Grid {
         cols,
@@ -163,251 +251,372 @@ pub fn grid(area: Rect, n: usize) -> Grid {
     }
 }
 
-/// Below this the tiles are narrower than a pane name, so a row would lie about
-/// which agent it names. fleet.rs refuses at the same width.
-pub const MIN_BOARD_W: u16 = 40;
-/// Header, footer and one tile with a border, its header and a preview row.
-pub const MIN_BOARD_H: u16 = 8;
+/// Under this width a row would lie about which agent it names, and under this height there is no room for
+/// a tile with its border, its header and one row, between the first row and the key line.
+pub const LEAST: (u16, u16) = (40, 8);
 
 /// Under the floor the card hides the board, so only its way out does anything.
 pub fn too_small(area: Rect) -> bool {
-    area.width < MIN_BOARD_W || area.height < MIN_BOARD_H
+    chrome::too_small(screen(area), LEAST)
 }
 
-pub fn render(f: &mut Frame, area: Rect, v: &View) {
+/// The whole screen of the board that has `area` of it ([`under_line`]). The line above the list comes and goes, so what
+/// must not change with it asks the screen: the floor, the help, a window over the board and [`Nav::foot`].
+fn screen(area: Rect) -> Rect {
+    Rect {
+        y: 0,
+        height: area.bottom(),
+        ..area
+    }
+}
+
+pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     // #2880: a confirm whose question is still read shows once its read has run SHOWN_AFTER
     let v = &View {
         confirm: v.confirm.filter(|c| c.shown(Instant::now())),
         ..*v
     };
-    // below either floor every tile fails its own size guard and the board is a
-    // blank rectangle with nothing saying why
-    if area.width < MIN_BOARD_W {
-        crate::chrome::floor(f, area, v.th, "board", "make the window larger or rotate", "esc or q closes");
-        return;
-    }
-    if area.height < MIN_BOARD_H {
-        let msg = format!("too short {} make the window larger or rotate", v.th.g.dot);
-        crate::chrome::floor(f, area, v.th, "board", &msg, "esc or q closes");
-        return;
+    if let Some(card) = chrome::small(f, area, v.th, LEAST) {
+        // who waits matters most where nothing else shows
+        chrome::name_border(&v.th.g, area, BOARD, &counts(v, area.width.saturating_sub(4)));
+        return card;
     }
     if let Some(top) = v.help {
-        let ks = match v.confirm {
-            Some(_) => confirm_help_rows(),
-            None => help_rows(&v.th.g, v.list.is_some()),
+        let list = v.list.is_some();
+        let (ks, marks) = match v.confirm {
+            Some(c) => (confirm_help_rows(c.all.is_some()), vec![]),
+            None => (
+                help_rows(v.th, list, v.go),
+                legend(v.th, list).into_iter().map(|(mark, _)| mark.style).collect(),
+            ),
         };
-        crate::chrome::help(f, area, v.th, &ks, top);
-        return;
+        return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
+    let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
     if v.panes.is_empty() {
-        // no key bar here, but a note still has to be seen: a failure takes the next esc
-        let foot = u16::from(v.note.is_some());
-        let [head, body, row] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(foot)]).areas(area);
-        header(f, head, v, &grid(area, 0), 0, None);
-        if let Some(n) = v.note {
-            f.render_widget(note_line(v.th, n, row.width as usize), row);
+        let drawn = frame(f, area, v, vec![], String::new());
+        let at = chrome::room(area);
+        // a board that never read its agents can't say that there are none
+        if v.lost {
+            lost(f, at.body, v);
+        } else {
+            let say = wrap("No agents yet. Start claude in any pane, and it shows up here.", at.cols());
+            f.render_widget(Paragraph::new(say.join("\n")).style(Style::new().fg(v.th.meta)), at.body);
         }
-        // the empty card's border would peek out from under the lost one
-        if !v.lost {
-            empty(f, body, v.th);
+        return drawn;
+    }
+    if let Some(c) = v.confirm {
+        let rows = c.rows(area, &v.th.g);
+        let mut hints = confirm_hints(&v.th.g, c.yes, "back", rows);
+        if c.all.is_some() {
+            // `y` could mean either: it is the agent's
+            hints
+                .iter_mut()
+                .filter(|(k, _)| k == "y")
+                .for_each(|(_, v)| *v = "this agent".into());
         }
-    } else if let Some(nav) = v.list {
-        list_board(f, area, v, nav);
-    } else {
-        grid_board(f, area, v);
+        let mut drawn = frame(f, area, v, hints, String::new());
+        let yes = c
+            .kill
+            .as_ref()
+            .map_or_else(|| format!("{} {}", c.verb(), c.target), |k| k.yes.clone());
+        let all = c.all.as_ref().map(|(s, who)| format!("{} {who} in {s}", c.verb()));
+        let mut answers = vec![chrome::NO];
+        answers.extend([Some(&yes), all.as_ref()].into_iter().flatten().map(|text| chrome::Answer {
+            text,
+            ..Default::default()
+        }));
+        let body = chrome::room(area).body;
+        let ask = chrome::Choice {
+            say: &c.ask,
+            lost: &c.lost,
+            rows: &answers,
+            lit: rows,
+        };
+        chrome::choice(f, area, body, v.th, &ask, &mut drawn);
+        return drawn;
     }
-    if let Some(c) = v.confirm.filter(|_| !v.panes.is_empty()) {
-        confirm_card(f, body_of(area), v.th, c);
-    }
-    if v.lost {
-        lost_card(f, area, v);
-    }
-}
-
-fn grid_board(f: &mut Frame, area: Rect, v: &View) {
-    let ord = order(v.panes);
-    let g = grid(area, ord.len());
-    // View.top is caller-supplied and the terminal can shrink under it
-    let v = &View {
-        top: v.top.min(g.rows.saturating_sub(1)),
-        ..*v
+    let drawn = match v.list {
+        Some(nav) => list_board(f, area, v, nav),
+        None => grid_board(f, area, v),
     };
-    let [head, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-
-    header(f, head, v, &g, ord.len(), None);
-    tiles(f, body, v, &ord, &g);
-    let p = &v.panes[ord[v.sel.min(ord.len() - 1)]];
-    footer(f, foot, v, Focus::Agent(needs(p)), Some(p));
+    if v.lost {
+        lost(f, chrome::room(area).body, v);
+    }
+    drawn
 }
 
-/// `sessions` is the list's: it adds the session and error counts (6.1).
-/// Parts that do not fit drop whole, never cut mid-word: the session count
-/// first, then the agent count, then the error and needs counts, then why the
-/// agent view cannot poll (#1738), its message cut to fit beside " board" and
-/// the stale age. The stale age goes last, as it is the one that says the rest
-/// may be wrong, and only it says that a read failed.
-fn header(f: &mut Frame, area: Rect, v: &View, g: &Grid, n: usize, sessions: Option<usize>) {
-    let th = v.th;
-    let needs = v.panes.iter().filter(|p| self::needs(p)).count();
-    let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
-    let d = th.g.dot;
-    let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let part = |rank: u8, t: String, c| (rank, Span::styled(t, Style::new().fg(c)));
-    // (drop rank, text): the lowest rank goes first; " board" never does
-    let mut parts = vec![
-        part(u8::MAX, " board".into(), th.label),
-        part(1, format!(" {d} {n} agent{}", plural(n)), th.label),
+/// Draws the frame of the board: its first row, and the key line with `hints` before `?` and `esc`, or the note in
+/// its place. A confirm's and the find's hints name their own.
+fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, count: String) -> Drawn {
+    let note = v.note.filter(|_| v.confirm.is_none());
+    // no action works then, but a question and the find field keep their own keys
+    if v.lost && v.confirm.is_none() {
+        hints.retain(|(k, _)| ["?", "F1", "esc"].contains(&k.as_str()));
+        hints.insert(0, ("^L".into(), "retry".into()));
+    }
+    if !hints.iter().any(|(k, _)| k == "esc") {
+        hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
+    }
+    let verb = v.confirm.map(Confirm::verb);
+    let screen = screen(area);
+    let title = chrome::room(screen).first;
+    let at = chrome::room(area);
+    let counts = match v.confirm {
+        Some(_) => String::new(),
+        None => counts(
+            v,
+            if title.height == 0 {
+                screen.width.saturating_sub(4)
+            } else {
+                title.width
+            },
+        ),
+    };
+    let shell = Shell {
+        title: Some(match (v.confirm.map(|c| &c.title), &verb) {
+            (Some((name, fact)), _) if !name.is_empty() => (name, fact),
+            (_, Some(verb)) => (verb, ""),
+            _ => (BOARD, &counts),
+        }),
+        hints: if note.is_some() { vec![] } else { hints },
+        count: if note.is_some() { String::new() } else { count },
+    };
+    let mut drawn = shell.draw_at(
+        f,
+        screen,
+        &chrome::Areas {
+            first: title,
+            ..chrome::room(area)
+        },
+        v.th,
+    );
+    // the row over the list: the empty one, or that of `under_line`
+    if v.confirm.is_none() && at.body.y > title.bottom() {
+        let row = Rect {
+            y: at.body.y - 1,
+            height: 1,
+            ..at.body
+        };
+        line_above(f, row, v);
+    }
+    if let Some(n) = note {
+        let line = note_line(v.th, n, usize::from(at.keys.width));
+        if n.failed {
+            let wide = DISMISS.len() as u16;
+            let on = Rect {
+                x: at.keys.x + (line.width() as u16).saturating_sub(wide),
+                width: wide,
+                ..at.keys
+            };
+            drawn.add(on.intersection(at.keys), Hit::Key(KeyCode::Esc.into()));
+        }
+        f.render_widget(line, at.keys);
+    }
+    drawn
+}
+
+fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
+    let n = v.panes.len();
+    // View.top is caller-supplied, and the terminal can shrink under it or the line above take a row
+    let (sel, top, g) = fit(area, n, v.sel, v.top);
+    let v = &View { top, ..*v };
+    let p = &v.panes[sel];
+    let count = format!("{} of {n}", sel + 1);
+    let mut drawn = frame(f, area, v, keys_on(v, Some(p), false), count);
+    // the tiles have frames of their own, so they take the margin too
+    let all = Rect {
+        x: area.x,
+        width: area.width,
+        ..chrome::room(area).body
+    };
+    tiles(f, all, v, &g, &mut drawn);
+    drawn.list = Some(rows_at(all, v.top));
+    drawn
+}
+
+/// [`Drawn::list`] of rows drawn in `at` from `top` on: they are others under a finger when either changes.
+fn rows_at(at: Rect, top: usize) -> u64 {
+    u64::from(at.y) << 32 | top as u64
+}
+
+/// The board's name in its border, or in the first row of a window of its own.
+const BOARD: &str = "Board";
+
+/// Who waits, what failed and what runs, for the border, in the `w` cells it has with the name. What does not fit drops
+/// whole, those that run first and those that wait last.
+fn counts(v: &View, w: u16) -> String {
+    let many = |s: State| v.panes.iter().filter(|p| !p.ended && drawn(p) == s).count();
+    let all = [
+        (State::NeedsInput, WAITS_FOR_YOU),
+        (State::Error, "failed"),
+        (State::Running, "running"),
     ];
-    if let Some(s) = sessions {
-        parts.push(part(0, format!(" {d} {s} session{}", plural(s)), th.label));
+    let mut says: Vec<String> = all
+        .into_iter()
+        .map(|(s, word)| (many(s), word))
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, word)| format!("{n} {word}"))
+        .collect();
+    let sep = format!(" {} ", v.th.g.dot);
+    while !says.is_empty() && BOARD.len() + 2 + says.join(&sep).width() > usize::from(w) {
+        says.pop();
     }
-    if needs > 0 {
-        parts.push(part(3, format!(" {d} {needs} needs you"), th.needs));
+    says.join(&sep)
+}
+
+impl View<'_> {
+    /// Whether [`line_above`] has something to say.
+    fn says(&self) -> bool {
+        line_says(self.stale.is_some() && !self.never, self.poll_err, self.list)
     }
-    if sessions.is_some() && errors > 0 {
-        parts.push(part(2, format!(" {d} {errors} error{}", plural(errors)), th.error));
+}
+
+fn line_says(stale: bool, poll_err: &str, list: Option<&Nav>) -> bool {
+    stale || !poll_err.is_empty() || list.is_some_and(|n| n.filtering() && !n.field)
+}
+
+/// The board's part of the screen `area`: under the row of [`line_above`] when it `says` something and no empty row
+/// stands over the list. [`screen`] gives the whole of it back.
+fn under_line(area: Rect, says: bool) -> Rect {
+    if !says || too_small(area) || chrome::roomy(area) {
+        return area;
     }
-    let stale = v.stale.filter(|_| !v.never).map(|s| format!(" {d} stale {}", fmt_dur(s)));
-    let stale_w = stale.as_ref().map_or(0, |s| s.width());
+    Rect {
+        y: area.y + 1,
+        height: area.height - 1,
+        ..area
+    }
+}
+
+/// Says that reads fail, with the age of the rows behind it.
+const NOT_UPDATED: &str = "not updated";
+
+fn not_updated(th: &Theme) -> Span<'static> {
+    Span::styled(NOT_UPDATED, Style::new().fg(th.error))
+}
+
+/// The line over the list, only when there is something to say: [`NOT_UPDATED`] while reads fail, why the agent view cannot
+/// poll (#1738), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
+/// fit drop whole, the filter first and the age last, as only it says that a read failed.
+fn line_above(f: &mut Frame, area: Rect, v: &View) {
+    let th = v.th;
+    let sep = ", ";
+    let w = usize::from(area.width);
+    // (drop rank, text, style): the lowest rank goes first
+    let mut parts = vec![];
+    let stale = v
+        .stale
+        .filter(|_| !v.never)
+        .map(|s| format!("{} for {}", not_updated(th).content, fmt_dur(s)));
+    let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push(part(5, s, th.error));
+        parts.push((3, s, not_updated(th).style));
     }
     if !v.poll_err.is_empty() {
-        let head = format!(" {d} {} agent view cannot poll: ", th.g.error);
-        let room = (area.width as usize).saturating_sub(" board".width() + head.width() + stale_w);
-        parts.push(part(4, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
+        let why = format!("{} agent view cannot poll: {}", th.g.error, v.poll_err);
+        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
     }
-    while parts.iter().map(|p| p.1.width()).sum::<usize>() > area.width as usize {
-        let Some(k) = (0..parts.len()).filter(|&k| parts[k].0 < u8::MAX).min_by_key(|&k| parts[k].0) else {
+    if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
+        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), Style::new().fg(th.value)));
+    }
+    while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
+        let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
             break;
         };
         parts.remove(k);
     }
-    let left: Vec<Span> = parts.into_iter().map(|p| p.1).collect();
-    f.render_widget(Line::from(left), area);
-    // the list says where it is in its own frame's title (D19)
-    if sessions.is_some() {
-        return;
+    let mut spans = vec![];
+    for (i, (_, t, style)) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep, Style::new().fg(th.meta)));
+        }
+        spans.push(Span::styled(t, style));
     }
-
-    let first = v.top * g.cols;
-    let last = n.min((v.top + g.rows_shown) * g.cols);
-    if first == 0 && last == n {
-        return;
-    }
-    let mut right = format!("{}-{last} of {n}   ", first + 1);
-    if first > 0 {
-        right.push_str(&format!("{}{first} ", th.g.up));
-    }
-    if last < n {
-        right.push_str(&format!("{}{} ", th.g.down, n - last));
-    }
-    f.render_widget(Line::from(Span::styled(right, Style::new().fg(th.meta))).right_aligned(), area);
+    f.render_widget(Line::from(spans), area);
 }
 
-/// `p` is the selected agent, which decides the extras offered (#301).
-fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
-    let th = v.th;
-    // the confirm owns the keys, so its keys are the bar, over any note (D19)
-    if let Some(c) = v.confirm {
-        f.render_widget(crate::chrome::footer(th, confirm_hints(c), area.width as usize, 3), area);
-        return;
-    }
-    if let Some(n) = v.note {
-        f.render_widget(note_line(th, n, area.width as usize), area);
-        return;
-    }
+/// The hints for what has the keys. `p` is the selected agent, which decides the extras offered (#301), and `wide`
+/// says that there is room for the live side.
+fn keys_on(v: &View, p: Option<&Pane>, wide: bool) -> Vec<(String, String)> {
     let live = Pane::default();
-    let mut ks = hints_on(&th.g, v.list.is_some(), focus, p.unwrap_or(&live));
-    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after `a`
-    if let (Some(nav), Focus::Agent(_), Some(p)) = (v.list, focus, p)
+    let mut ks = hints_on(&v.th.g, v.list.is_some(), p.unwrap_or(&live));
+    if v.list.is_some() && p.is_none() {
+        // all are done and hidden, so no key has an agent to act on
+        ks.retain(|(k, _)| ["/", "?", "esc"].contains(&k.as_str()));
+    }
+    // #313: `s` where the agent's tree gets a line, its verb the tree's state, after the second key
+    if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
     {
-        let verb = if nav.trees.contains(&p.id) { "hide" } else { "tree" };
-        let at = ks.iter().position(|(k, _)| k == "a").map_or(0, |k| k + 1);
-        ks.insert(at, ("s".into(), verb.into()));
+        let verb = if nav.trees.contains(&p.id) { "hide" } else { "subagents" };
+        ks.insert(2.min(ks.len()), ("s".into(), verb.into()));
+    }
+    if let Some(nav) = v.list.filter(|n| !n.filtering())
+        && v.panes.iter().any(|p| p.part == Part::Done)
+    {
+        let at = ks.iter().position(|(k, _)| k == "f" || k == "/").unwrap_or(0);
+        let verb = if nav.open() { "hide done" } else { "show done" };
+        ks.insert(at, ("d".into(), verb.into()));
+    }
+    if let Some(nav) = v.list.filter(|_| wide && p.is_some()) {
+        let at = ks.iter().position(|(k, _)| k == "d" || k == "f").unwrap_or(0);
+        let verb = if nav.live { "hide live" } else { "show live" };
+        ks.insert(at, ("w".into(), verb.into()));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
-        let at = ks.iter().position(|(k, _)| k == "?").unwrap_or(ks.len());
-        ks.insert(at, ("esc".into(), "clear filter".into()));
+        ks.retain(|(k, _)| k != "esc");
+        ks.push(("esc".into(), "clear filter".into()));
     }
-    f.render_widget(crate::chrome::footer(th, ks, area.width as usize, 3), area);
+    ks
 }
 
-/// A failure note ends with its way out, `esc dismiss`, which the cut never
+/// The way out of a failure note.
+const DISMISS: &str = "esc dismiss";
+
+/// A failure note ends with its way out, [`DISMISS`], which the cut never
 /// takes (D20). It starts with the glyph tier's cross.
 fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
     if !n.failed {
-        return Line::from(Span::styled(
-            format!(" {}", g.trunc(&n.text, w.saturating_sub(1))),
-            Style::new().fg(th.value),
-        ));
+        return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
     }
     let tail = format!(" {} ", g.dot);
-    let text = g.trunc(
-        &format!("{} {}", g.error, n.text),
-        w.saturating_sub(1 + tail.width() + "esc dismiss".width()),
-    );
+    let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
     Line::from(vec![
-        Span::styled(format!(" {text}"), Style::new().fg(th.error)),
+        Span::styled(text, Style::new().fg(th.needs)),
         Span::styled(tail, Style::new().fg(th.value)),
-        Span::styled("esc", Style::new().fg(th.accent)),
-        Span::styled(" dismiss", Style::new().fg(th.value)),
+        Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
+        Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
     ])
 }
 
-/// What has the keys: an agent (`true` on a `▲`), or a list header (`true`
-/// when folded). The tiles only ever have an agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Focus {
-    Agent(bool),
-    Head(bool),
-}
-
-/// The footer's hints from the key table, in priority order, for what has the
-/// keys (D19): `a` answers a ▲ and asks anything else (D14), and a header
-/// lists the fold keys instead. Only keys the dispatch takes there.
-pub fn hints(g: &Glyphs, list: bool, focus: Focus) -> Vec<(String, String)> {
-    hints_on(g, list, focus, &Pane::default())
-}
-
-/// [`hints`] on the agent `p`: only the extras it is offered (#301). `hints`
-/// is this on a live agent, which `o` is not offered on.
-pub fn hints_on(g: &Glyphs, list: bool, focus: Focus, p: &Pane) -> Vec<(String, String)> {
+/// The footer's hints on the agent `p` from the key table, in priority order: first `Enter`, then the key that fits the
+/// agent, `a` on a ▲ and `r` on a ◆, and only the extras `p` is offered (#301).
+pub fn hints_on(g: &Glyphs, list: bool, p: &Pane) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = KEYS
         .iter()
-        .filter(|k| k.on.shown(list))
-        .filter_map(|k| {
-            let verb = match focus {
-                Focus::Agent(_) => k.hint,
-                Focus::Head(_) => k.head,
+        .filter(|k| k.on.shown(list) && !k.hint.is_empty())
+        .map(|k| {
+            // the key line's own names: Enter, and esc for what closes (#3238)
+            let key = match k.keys.split_whitespace().next().unwrap_or(k.keys) {
+                "q" => "esc".to_string(),
+                k => names(g, k),
             };
-            if verb.is_empty() {
-                return None;
-            }
-            let verb = match (k.acts, focus) {
-                ([Act::Ask], Focus::Agent(true)) => "answer",
-                ([Act::Toggle], Focus::Head(true)) => "unfold",
-                _ => verb,
-            };
-            // `n p` is one hint for two keys, as the mockups draw it
-            let key = if k.acts == [Act::NextSess, Act::PrevSess] {
-                k.keys
-            } else {
-                k.keys.split_whitespace().next().unwrap_or(k.keys)
-            };
-            Some((names(g, key), verb.to_string()))
+            (key, k.hint.to_string())
         })
         .collect();
-    // #228's actions need an agent, or a header where they act on one (#2671); they go last
-    // before `?`, so the cut takes them first
+    // the second key fits the agent, and where none does its place stays empty, so that no other key moves
+    let second = match () {
+        _ if needs(p) => ("a", "answer"),
+        _ if p.review == "pending" => ("r", "review"),
+        _ => ("", "       "),
+    };
+    out.insert(1.min(out.len()), (second.0.into(), second.1.into()));
+    // #228's actions go last before `?`, so the cut takes them first
     let at = out.iter().position(|(k, _)| k == "?").unwrap_or(out.len());
-    let on = EXTRAS.iter().filter(|e| match focus {
-        Focus::Agent(_) => (e.offered)(p),
-        Focus::Head(_) => e.head.is_some(),
-    });
+    let on = EXTRAS.iter().filter(|e| (e.offered)(p));
     out.splice(at..at, on.map(|e| (e.key.to_string(), e.label.to_string())));
     out
 }
@@ -417,9 +626,8 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
     if !g.ascii {
         return s.to_string();
     }
-    s.replace("⇧⇥", &format!("S-{}", g.key_tab))
+    s.replace("⇧⇥", g.key_backtab)
         .replace('⇥', g.key_tab)
-        .replace('↵', g.key_enter)
         .replace('←', g.key_left)
         .replace('→', g.key_right)
         .replace("↑ ↓", g.key_updown)
@@ -434,8 +642,13 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
     let panes = ps.iter().map(|p| {
-        let mut e = p.since.map(fmt_dur).unwrap_or_default();
-        e.extend(p.allow.iter().flat_map(allow_parts).map(|(s, warn)| format!("{s}{warn}")));
+        let mut e = p.since.map(fmt_age).unwrap_or_default();
+        e.extend(
+            p.allow
+                .iter()
+                .flat_map(|a| allow_parts(a, Limits::All))
+                .map(|(s, tone)| format!("{s}{tone:?}")),
+        );
         e
     });
     let mut out = String::new();
@@ -446,28 +659,20 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     out
 }
 
-fn tiles(f: &mut Frame, area: Rect, v: &View, ord: &[usize], g: &Grid) {
+fn tiles(f: &mut Frame, area: Rect, v: &View, g: &Grid, drawn: &mut Drawn) {
     let rows = Layout::vertical(vec![Constraint::Ratio(1, g.rows_shown as u32); g.rows_shown]).split(area);
     for (r, row) in rows.iter().enumerate() {
         let cells = Layout::horizontal(vec![Constraint::Ratio(1, g.cols as u32); g.cols]).split(*row);
         for (c, cell) in cells.iter().enumerate() {
-            // the printed number is absolute, the one Act::Tile resolves
             let k = (v.top + r) * g.cols + c;
-            let Some(&i) = ord.get(k) else { continue };
+            let Some(p) = v.panes.get(k) else { continue };
+            if !v.lost {
+                drawn.add(*cell, Hit::Row(k));
+            }
             // a short pvs is "not fetched yet" and draws nothing; a stored
             // None is a failed capture and says so
-            let pv = v.pvs.get(i).map(|o| o.as_deref());
-            tile(
-                f,
-                *cell,
-                &v.panes[i],
-                k + 1,
-                pv,
-                k == v.sel,
-                v.panes[i].id == v.active,
-                g.full,
-                v.th,
-            );
+            let pv = v.pvs.get(k).map(|o| o.as_deref());
+            tile(f, *cell, p, pv, k == v.sel, p.id == v.active, g.full, v.th);
         }
     }
 }
@@ -498,66 +703,89 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     if p.ended { (th.g.ended, th.meta) } else { th.glyph(drawn(p)) }
 }
 
+/// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
+/// with, what failed, the last thing it said once it is done, else its newest tool call.
+fn doing(p: &Pane) -> (&'static str, String) {
+    match p.state {
+        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.msg.clone()),
+        State::Error if !p.msg.is_empty() => ("Failed", p.msg.clone()),
+        State::Error => ("Failed", p.does()),
+        State::Done if !p.said.is_empty() => ("Said", p.said.clone()),
+        _ => (p.kind, p.doing.clone()),
+    }
+}
+
+/// [`doing`], or the state's word where the agent does nothing or nothing is known of it yet.
+fn row_says(p: &Pane) -> (&'static str, String) {
+    match doing(p) {
+        _ if p.ended || p.state == State::Unknown => ("", pane_word(p).to_string()),
+        ("", text) if text.is_empty() => ("", pane_word(p).to_string()),
+        says => says,
+    }
+}
+
+/// [`doing`] on one line.
+pub(crate) fn does(p: &Pane) -> String {
+    let (kind, text) = doing(p);
+    words::line(kind, &text)
+}
+
+/// The least rows of its screen with which a tile wraps a long line.
+const WRAP_MIN: u16 = 5;
+
 /// The word an ended agent shows where the doing line goes.
 const ENDED: &str = "ended";
 
 #[allow(clippy::too_many_arguments)]
-fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>>, focused: bool, active: bool, full: bool, th: &Theme) {
+fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: bool, active: bool, full: bool, th: &Theme) {
     // ratatui caches layouts, so the grid is re-split every frame; a tile too
     // small for a border and one content row is skipped rather than drawn torn.
     if cell.width < 8 || cell.height < 3 {
         return;
     }
     let g = &th.g;
-    let needs = needs(p);
     let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
+    let (rv, rv_c) = if p.review.is_empty() {
+        ("", th.meta)
+    } else {
+        th.review_mark(&p.review)
+    };
 
-    let border_c = if needs {
-        th.needs
-    } else if p.state == State::Error && !p.ended {
-        th.error
-    } else if focused {
+    // the lit one is told by the color of the lit row, whatever it does (#3281)
+    let border_c = if focused {
         th.accent
+    } else if urgent(p) {
+        th.needs
     } else {
         th.meta
     };
 
     // the pane mark takes the title's right end, so the left one budgets for it
     let inner_w = (cell.width.saturating_sub(2) as usize).saturating_sub(if active { 3 } else { 0 });
-    let n = num.to_string();
+    let n = digit(p);
     let panel = panel_mark(p, th);
     let panel_w = panel.as_ref().map_or(0, |m| m.content.width() + 1);
     let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1 + panel_w;
-    let wher = g.trunc(&p.wher, inner_w.saturating_sub(fixed + 1));
-    let sep = format!(" {} ", g.dot);
-    let title_w = inner_w.saturating_sub(fixed + wher.width() + sep.width() + 1);
+    let title_w = inner_w.saturating_sub(fixed + 1);
 
     let title_c = if dimmed(p) { th.meta } else { th.value };
-    // the selection is ▎ plus reverse, so it survives NO_COLOR (D17)
-    let num_st = if focused {
-        Style::new().fg(th.accent).add_modifier(Modifier::REVERSED)
-    } else {
-        Style::new().fg(th.meta)
-    };
     let mut top = vec![
-        Span::styled(if focused { g.active } else { " " }, Style::new().fg(th.accent)),
-        Span::styled(n, num_st),
+        // the selection is the mark, the name and the thick border, so it survives NO_COLOR (D17)
+        chrome::lit(th, focused),
+        Span::styled(n, Style::new().fg(th.meta)),
         Span::raw(" "),
         Span::styled(
             gl,
             Style::new()
                 .fg(gl_c)
-                .add_modifier(if needs { Modifier::BOLD } else { Modifier::empty() }),
+                .add_modifier(if urgent(p) { Modifier::BOLD } else { Modifier::empty() }),
         ),
         Span::styled(rv, Style::new().fg(rv_c)),
         Span::raw(" "),
     ];
     top.extend(panel.into_iter().flat_map(|m| [m, Span::raw(" ")]));
-    top.push(Span::styled(wher, Style::new().fg(th.meta)));
     if title_w > 0 {
-        top.push(Span::styled(sep, Style::new().fg(th.faint)));
-        top.push(Span::styled(shown_label(p, g, title_w).0, Style::new().fg(title_c)));
+        top.extend(label_spans(row_label(p, g, title_w), focused, Style::new().fg(title_c), th));
         top.push(Span::raw(" "));
     }
 
@@ -567,7 +795,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
         .border_style(Style::new().fg(border_c))
         .title(Line::from(top));
     if active {
-        block = block.title(Line::from(Span::styled(format!(" {} ", pane_mark(g)), Style::new().fg(th.accent))).right_aligned());
+        block = block.title(Line::from(vec![Span::raw(" "), pane_mark(th), Span::raw(" ")]).right_aligned());
     }
     // #1330 A2, #1600: the bottom border holds nothing else, so nothing above moves for it
     if let Some(foot) = tile_foot(p, th, (cell.width as usize).saturating_sub(4)) {
@@ -581,15 +809,22 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
 
     let hdr = (if full { 2u16 } else { 1 }).min(inner.height);
     let [hd, body] = Layout::vertical([Constraint::Length(hdr), Constraint::Min(0)]).areas(inner);
-    f.render_widget(Paragraph::new(head_lines(p, inner.width as usize, hdr as usize, needs, th)), hd);
+    f.render_widget(Paragraph::new(head_lines(p, inner.width as usize, hdr as usize, th)), hd);
 
-    // the right pane's screen rules (#354, #284): the newest rows, the last on
-    // the bottom row, and a line cut at the edge marked. A failed capture says
+    // the screen rules (#354, #284): the newest rows, the last on
+    // the bottom row, and a long line wrapped, but cut in few rows and on an agent that waits,
+    // so that the choices of its question keep their first one. A failed capture says
     // so, never a blank body, or a gone pane and a quiet one look the same.
     if pv.is_none() {
         return;
     }
-    let (screen, _) = screen_lines(pv, body.height as usize, body.width as usize, th);
+    let screen = screen_lines(
+        pv,
+        body.height as usize,
+        body.width as usize,
+        body.height >= WRAP_MIN && p.state != State::NeedsInput,
+        th,
+    );
     let mut para = Paragraph::new(screen);
     if dimmed(p) {
         // expressed twice: a terminal that ignores DIM still gets the meta title
@@ -598,44 +833,70 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
     f.render_widget(para, body);
 }
 
-/// The card's bottom border: the account and its allowance, then the model and the context,
-/// else the account and its allowance alone, else the context alone, each whole in `w` or not
-/// at all (#1330 A2, #1600, #1601). A window at its warning line is drawn in the warning
+/// The card's bottom border: the account and its allowance, then the model and the context, each whole in `w` or
+/// not at all (#1330 A2, #1600, #1601). What does not fit goes in this order: when a limit that is not low
+/// resets, the model and the context, that limit, the less full one of two low ones and the word `ahead`, the end of the account's
+/// name. With no low limit the context alone is last. A low window is drawn in the warning
 /// colour, and the rest in the meta one (#1602). #2673: a tile that shows the spent notice
 /// ([`spent_shown`]) tries the account and the notice without the allowance, then the notice
 /// alone, before the context alone.
 fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let g = &th.g;
     let sep = format!(" {} ", g.dot);
-    let acct = acct_parts(p, g);
-    let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
-    let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
-    let spent = spent_shown(p).then(|| vec![(spent_tile(g), true)]);
+    let ctx = ctx_text(p, g).map(|c| vec![(c, Tone::Calm)]);
+    let with_ctx = |say| acct_parts(p, g, say).zip(ctx.clone()).map(|(a, c)| [a, c].concat());
+    let cells = |ps: &Vec<(String, Tone)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2;
+    let fits = |ps: &Vec<(String, Tone)>| cells(ps) <= w;
+    let low = p.allow.is_some_and(|a| [a.five, a.week].into_iter().flatten().any(|w| w.low()));
+    // the last step before the limits go: the name gives its cells, and then itself
+    let fullest = acct_parts(p, g, Limits::Fullest).filter(|_| low).map(|mut ps| {
+        let over = cells(&ps).saturating_sub(w);
+        if let Some(name) = p.account.as_ref().filter(|_| over > 0) {
+            match name.width().checked_sub(over).filter(|&n| n >= 3) {
+                Some(n) => ps[0].0 = g.trunc(name, n),
+                None => drop(ps.remove(0)),
+            }
+        }
+        ps
+    });
+    let accts = [
+        with_ctx(Limits::All),
+        with_ctx(Limits::CalmNoTime),
+        acct_parts(p, g, Limits::All),
+        acct_parts(p, g, Limits::CalmNoTime),
+        acct_parts(p, g, Limits::Low).filter(|_| low),
+    ];
+    let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
-        .map(|s| p.account.iter().map(|n| (n.clone(), false)).chain(s).collect::<Vec<_>>());
-    let fits =
-        |ps: &Vec<(String, bool)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2 <= w;
-    let parts = [both, acct, named, spent, ctx].into_iter().flatten().find(fits)?;
+        .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
+    let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
-    for (i, (s, warn)) in parts.into_iter().enumerate() {
+    for (i, (s, tone)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep.clone(), meta));
         }
-        spans.push(Span::styled(s, if warn { Style::new().fg(th.error) } else { meta }));
+        spans.push(Span::styled(
+            s,
+            match tone {
+                Tone::Calm => meta,
+                Tone::Low => Style::new().fg(th.limit(0, true)),
+                Tone::UsedUp => Style::new().fg(th.limit(100, true)),
+            },
+        ));
     }
     spans.push(Span::styled(" ", meta));
     Some(Line::from(spans))
 }
 
 /// #1601: the pane's account name, then the spent notice while auto mode leaves the pane there
-/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with whether
-/// it is at its warning line (#1602), the notice drawn as one; `None` with neither.
-fn acct_parts(p: &Pane, g: &Glyphs) -> Option<Vec<(String, bool)>> {
-    let name = p.account.iter().map(|n| (n.clone(), false));
-    let spent = spent_shown(p).then(|| (spent_tile(g), true));
-    let parts: Vec<(String, bool)> = name.chain(spent).chain(p.allow.iter().flat_map(allow_parts)).collect();
+/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with its tone,
+/// the notice's the one of a low limit; `None` with neither.
+fn acct_parts(p: &Pane, g: &Glyphs, say: Limits) -> Option<Vec<(String, Tone)>> {
+    let name = p.account.iter().map(|n| (n.clone(), Tone::Calm));
+    let spent = spent_shown(p).then(|| (spent_tile(g), Tone::Low));
+    let parts: Vec<(String, Tone)> = name.chain(spent).chain(p.allow.iter().flat_map(|a| allow_parts(a, say))).collect();
     (!parts.is_empty()).then_some(parts)
 }
 
@@ -673,65 +934,84 @@ fn ctx_text(p: &Pane, g: &Glyphs) -> Option<String> {
 /// answer, so an older reading is a quiet agent's, and its account may have moved since.
 pub(crate) const AGED: u64 = 5 * 60;
 
-/// #1600: `5h 58% 2h10m` and `7d 82% 3d`, what is left of each open window and the time to
-/// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
-/// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
-/// warning line (#1602).
-pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
-    let win =
-        |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
-    let mark = if a.ahead { " ahead" } else { "" };
-    let mut parts: Vec<(String, bool)> = [win("5h", a.five, ""), win("7d", a.week, mark)].into_iter().flatten().collect();
-    if a.age >= AGED {
-        parts.push((format!("{} ago", fmt_dur(a.age)), false));
+/// How a part of the bottom border is drawn: a limit as [`Theme::limit`] has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tone {
+    Calm,
+    Low,
+    UsedUp,
+}
+
+/// How much [`allow_parts`] says, the most first. A limit that is low ([`Window::low`](crate::data::Window::low))
+/// always has its reset.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Limits {
+    All,
+    /// not when a limit resets that is not low
+    CalmNoTime,
+    /// the low ones alone, and not how old the reading is
+    Low,
+    /// of the low ones the fullest, and not that it is ahead
+    Fullest,
+}
+
+/// #1600: `5h 92% used, resets in 48m` and `7d 55%, resets in 3d`, what is used of each open window and when it
+/// resets, with "used" once, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
+/// `12m ago` last once the reading is [`AGED`] old. Each part has its tone.
+pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
+    let mut used = " used";
+    let mut parts = vec![];
+    let some = matches!(say, Limits::Low | Limits::Fullest);
+    let mut windows = vec![("5h", a.five), ("7d", a.week)];
+    windows.retain(|(_, w)| w.is_some_and(|w| w.low() || !some));
+    if say == Limits::Fullest {
+        let most = windows.iter().filter_map(|(_, w)| w.map(|w| (w.used, w.left))).max();
+        windows.retain(|(_, w)| w.map(|w| (w.used, w.left)) == most);
+        windows.truncate(1);
+    }
+    for (label, w) in windows {
+        let Some(w) = w else { continue };
+        let mut s = format!("{label} {}%{}", w.used, std::mem::take(&mut used));
+        if label == "7d" && w.out.is_some() && say != Limits::Fullest {
+            s += ", ahead";
+        }
+        if w.low() || say == Limits::All {
+            s += &format!(", resets in {}", fmt_dur(w.left));
+        }
+        let tone = match w.low() {
+            true if w.used == 100 => Tone::UsedUp,
+            true => Tone::Low,
+            false => Tone::Calm,
+        };
+        parts.push((s, tone));
+    }
+    if a.age >= AGED && !some {
+        parts.push((format!("{} ago", fmt_dur(a.age)), Tone::Calm));
     }
     parts
 }
 
-fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<Line<'static>> {
+/// The kind and the text as in the list, and how long it has been so. What a waiting or failed agent says takes both
+/// `rows`.
+fn head_lines(p: &Pane, iw: usize, rows: usize, th: &Theme) -> Vec<Line<'static>> {
     let g = &th.g;
-    // one column of air before the rail, or a title that fills its budget
-    // runs straight into the elapsed time
-    let text_w = iw.saturating_sub(RAIL_W + 1);
-    let age = p.since.map(fmt_dur).unwrap_or_default();
-    // claudectl's escalation: "blocked 4m12s" in meta reads as a fact, in red as a queue
-    let rail_c = match (needs, p.since) {
-        (true, Some(s)) if s >= 300 => th.needs,
-        (true, Some(s)) if s >= 60 => th.error,
-        _ => th.meta,
-    };
-    // {:>w} is a minimum, not a maximum: a duration past 9999d would take six
-    // columns and render an age with its unit clipped off
-    let rail = Span::styled(format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)), Style::new().fg(rail_c));
-
-    let mut out = Vec::new();
-    if needs {
-        let parts = fold(&p.msg, text_w, iw, rows, g);
-        out.push(Line::from(vec![
-            Span::styled(pad(parts[0].clone(), text_w), Style::new().fg(th.needs)),
-            rail,
-        ]));
-        for extra in &parts[1..] {
-            out.push(Line::from(Span::styled(extra.clone(), Style::new().fg(th.needs))));
-        }
-    } else {
-        // never the word "unknown": a pane with no transcript reads as a dash
-        let doing = if p.ended {
-            g.trunc(ENDED, text_w)
-        } else if p.other {
-            g.trunc(NO_STATE, text_w)
-        } else if p.doing.is_empty() {
-            g.trunc(g.dash, text_w)
-        } else {
-            g.trunc_middle(&p.doing, text_w)
-        };
-        out.push(Line::from(vec![
-            Span::styled(pad(doing, text_w), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
-            rail,
-        ]));
-        if rows > 1 && !p.said.is_empty() {
-            out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
-        }
+    let urgent = urgent(p);
+    // idle has no age worth reading, as in the list
+    let age = p.since.filter(|_| p.state != State::Unknown).map(fmt_age).unwrap_or_default();
+    let rail = Span::styled(format!(" {age}"), Style::new().fg(th.meta));
+    let (kind, text) = row_says(p);
+    let kind = if kind.is_empty() { String::new() } else { format!("{kind}  ") };
+    let first_w = iw.saturating_sub(rail.width() + kind.width());
+    let parts = fold(&text, first_w, iw, if urgent { rows } else { 1 }, g);
+    let c = Style::new().fg(if dimmed(p) { th.meta } else { th.value });
+    let mut out = vec![Line::from(vec![
+        Span::styled(kind, Style::new().fg(th.meta)),
+        Span::styled(pad(parts[0].clone(), first_w), c),
+        rail,
+    ])];
+    out.extend(parts[1..].iter().map(|l| Line::styled(l.clone(), c)));
+    if !urgent && rows > 1 && !p.said.is_empty() && p.state != State::Done {
+        out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
     }
     out
 }
@@ -791,112 +1071,58 @@ fn fold(s: &str, first_w: usize, rest_w: usize, rows: usize, g: &Glyphs) -> Vec<
     out
 }
 
-/// A centred card, the shape every state screen shares. The body wraps, never
-/// cut: at 60 columns the advice is the half a reader needs.
-fn card(f: &mut Frame, area: Rect, th: &Theme, title: &str, body: &[&str], foot: &[(&str, &str)]) {
-    let g = &th.g;
-    let w = 62.min(area.width);
-    let lines: Vec<Line> = body
-        .iter()
-        .flat_map(|l| {
-            if l.is_empty() {
-                return vec![Line::default()];
-            }
-            wrap(l, w.saturating_sub(4) as usize)
-                .into_iter()
-                .map(|l| Line::from(Span::styled(l, Style::new().fg(th.value))))
-                .collect()
-        })
-        .collect();
-    let r = area.centered(Constraint::Length(w), Constraint::Length(lines.len() as u16 + 2));
-    let mut block = Block::bordered()
-        .border_set(g.round)
-        .border_style(Style::new().fg(th.faint))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.label))));
-    if !foot.is_empty() {
-        let mut spans = vec![];
-        for (i, (key, verb)) in foot.iter().enumerate() {
-            spans.push(Span::styled(
-                format!("{}{key}", if i == 0 { " " } else { "  " }),
-                Style::new().fg(th.accent),
-            ));
-            spans.push(Span::styled(format!(" {verb} "), Style::new().fg(th.value)));
-        }
-        block = block.title_bottom(Line::from(spans));
-    }
-    let inner = block.inner(r);
-    f.render_widget(Clear, r);
-    f.render_widget(block, r);
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
-fn empty(f: &mut Frame, area: Rect, th: &Theme) {
-    card(
-        f,
-        area,
-        th,
-        "board",
-        &[
-            "",
-            "no agent panes",
-            "",
-            "cockpit tracks a pane once an agent runs in it.",
-            "start an agent in any pane and it shows up here.",
-            "",
-        ],
-        &[("q", "close")],
-    );
-}
-
-/// D16's second stage, over the last good read's tiles. It names why the newest fetch gave no
+/// D16's second stage, over the last rows of the last good read. It names why the newest fetch gave no
 /// panes, the tmux call it failed on (#2378) or a listing tmux cut at each read (#2718), or says
 /// tmux is not answering while a read hangs with none failed. Only a failed call or a hang may
 /// mean the server exited: tmux answered every read of a cut listing.
-fn lost_card(f: &mut Frame, area: Rect, v: &View) {
-    let d = v.th.g.dot;
+fn lost(f: &mut Frame, body: Rect, v: &View) {
     let cause = v.cause.map_or_else(|| "tmux is not answering".to_string(), ReadFail::to_string);
-    if v.never {
-        let body = format!("{cause} {d} no read has worked yet.");
-        return card(f, area, v.th, "board", &["", &body, ""], &[("^L", "retry"), ("q", "close")]);
-    }
     let age = fmt_dur(v.stale.unwrap_or(0));
     let read = match v.cause {
-        Some(ReadFail::Listing(_)) => format!("last good read {age} ago."),
-        _ => format!("last good read {age} ago {d} the server may have exited."),
+        _ if v.never => "No read has worked yet.".to_string(),
+        Some(ReadFail::Listing(_)) => format!("The rows are from {age} ago."),
+        _ => format!("The rows are from {age} ago. The server may have exited."),
     };
-    card(
-        f,
-        area,
-        v.th,
-        &format!("board {d} stale {age}"),
-        &["", &cause, "", &read, "the tiles below are from that read.", ""],
-        &[("^L", "retry"), ("q", "close")],
-    );
+    let w = usize::from(body.width);
+    let say = [cause, read].iter().flat_map(|t| wrap(t, w)).collect::<Vec<_>>();
+    let (h, over) = (say.len() as u16, !v.panes.is_empty());
+    let h = if over { (h + 1).min(body.height) } else { body.height };
+    let at = Rect {
+        y: body.bottom() - h,
+        height: h,
+        ..body
+    };
+    f.render_widget(Clear, at);
+    let mut lines: Vec<Line> = if over { vec![Line::default()] } else { vec![] };
+    lines.extend(say.into_iter().map(|l| Line::styled(l, Style::new().fg(v.th.needs))));
+    f.render_widget(Paragraph::new(lines), at);
 }
 
 /// Drawn before the first fetch, which is slow enough that a black popup reads
 /// as a hang.
-pub fn loading(f: &mut Frame, area: Rect, th: &Theme) {
-    card(f, area, th, "board", &["", "reading the fleet \u{2026}", ""], &[]);
+pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
+    if let Some(card) = chrome::small(f, area, th, LEAST) {
+        return card;
+    }
+    let shell = Shell {
+        title: Some((BOARD, "")),
+        hints: vec![],
+        count: String::new(),
+    };
+    let drawn = shell.draw(f, area, th);
+    let say = format!("Reading the agents{}", th.g.ellipsis);
+    let body = chrome::room(area).body;
+    f.render_widget(Line::styled(say, Style::new().fg(th.meta)), body);
+    drawn
 }
 
 /// The `?` rows for the layout on screen (D2): the key table by group, then
 /// what each glyph means.
-pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
+pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(String, String)> {
+    let g = &th.g;
     let head = |t: &str| (String::new(), t.to_string());
     let mut out = vec![];
-    let grps: &[(Grp, &str)] = if list {
-        &[
-            (Grp::Move, "move"),
-            (Grp::Fold, "groups"),
-            (Grp::Act, "act on the selected agent"),
-            (Grp::View, "view"),
-        ]
-    } else {
-        &[(Grp::Move, "move"), (Grp::Act, "act on the selected agent"), (Grp::View, "view")]
-    };
-    for &(grp, title) in grps {
+    for (grp, title) in [(Grp::Move, "move"), (Grp::Act, "act on the selected agent"), (Grp::View, "view")] {
         if !out.is_empty() {
             out.push((String::new(), String::new()));
         }
@@ -921,7 +1147,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
                 ("⇥ ⇧⇥", "next / previous agent"),
                 ("⌫", "edit"),
                 ("^U", "clear the text"),
-                ("↵", "keep the filter, close the field"),
+                ("Enter", "keep the filter, close the field"),
                 ("esc", "clear the filter, close the field"),
                 ("F1", "this help"),
                 ("^C", "close the board"),
@@ -929,31 +1155,76 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
             .map(|(k, v)| (names(g, k).replace('⌫', g.key_bksp), v.to_string())),
         );
     }
+    if let Some((prefix, key)) = go {
+        out.push((String::new(), String::new()));
+        out.push(head(&format!("from any pane, after {prefix}")));
+        out.push((format!("{key} 2 5"), "open window 5 of session 2".into()));
+        out.push((format!("{key} 2"), "open session 2".into()));
+    }
     out.push((String::new(), String::new()));
     out.push(head(if list { "on a row" } else { "on a tile" }));
-    let mut legend = vec![
-        (g.needs, "needs you"),
-        (g.error, "error"),
-        (g.running, "running"),
-        (g.done, "done"),
-        (g.idle, "idle"),
-        (g.ended, "ended, or a subagent with no recorded end (may still run)"),
-        (g.review_pending, "review pending"),
-        (g.review_sent, "review sent"),
-        (g.panel, "an open panel, with what its call does"),
+    out.extend(
+        legend(th, list)
+            .into_iter()
+            .map(|(k, v)| (k.content.trim().to_string(), v.to_string())),
+    );
+    out
+}
+
+/// What each mark of a row or a tile means, the last rows of [`help_rows`]. Each mark comes from what draws it there, with
+/// its color.
+fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
+    let mark = |(mark, color): (&'static str, _)| Span::styled(mark, Style::new().fg(color));
+    let live = Pane::default();
+    let mut all = vec![
+        (mark(th.glyph(State::NeedsInput)), WAITS_FOR_YOU),
+        (mark(th.glyph(State::Error)), "failed"),
+        (mark(th.glyph(State::Running)), "running"),
+        (mark(th.glyph(State::Done)), "done"),
+        (mark(th.glyph(State::Unknown)), "idle"),
+        (
+            mark(sub_glyph(th, &live, SubState::EndUnknown)),
+            if list { "ended. For a subagent: it may still run" } else { "ended" },
+        ),
+        (mark(th.review_mark("pending")), "changes for you to review"),
+        (
+            mark(th.review_mark("sent")),
+            "it has your review. If it's still in its box, press Enter",
+        ),
     ];
+    let open = Pane {
+        panel: "open".into(),
+        ..Default::default()
+    };
+    all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     if list {
-        legend.extend([
-            (fold_mark(g, false), "an open group"),
-            (fold_mark(g, true), "a folded group"),
-            (g.sub, "subagents running, failed; s opens the tree"),
-            (if g.ascii { SUB_STOP.1 } else { SUB_STOP.0 }, "stopped by you"),
-            (if g.ascii { SUB_IDLE.1 } else { SUB_IDLE.0 }, "an idle teammate (between turns)"),
+        let one = Pane {
+            subs_n: 1,
+            ..Default::default()
+        };
+        let badge = badge(&one, th, usize::MAX, &Seen::default());
+        all.extend(badge.map(|b| (b, "its subagents: how many run and failed. s shows them")));
+        all.extend([
+            (mark(sub_glyph(th, &live, SubState::Stopped)), "stopped by you"),
+            (
+                mark(sub_glyph(th, &live, SubState::Idle)),
+                "a teammate that waits for its next task",
+            ),
         ]);
     }
-    legend.extend([(g.active, "the selection"), (pane_mark(g), "tmux's active pane")]);
-    out.extend(legend.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    out
+    all.push((age(300, th), "for how long, such as waiting or running"));
+    if list {
+        all.push((dirty_word(th), "done, with uncommitted changes"));
+    }
+    all.extend([
+        (
+            chrome::lit(th, true),
+            if list { "the row you are on" } else { "the tile you are on" },
+        ),
+        (pane_mark(th), "the pane you came from"),
+        (not_updated(th), "tmux does not answer, so what you see is old"),
+    ]);
+    all
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -978,11 +1249,6 @@ pub enum Act {
     Help,
     Refresh,
     Quit,
-    Fold,
-    Unfold,
-    Toggle,
-    FoldAll,
-    UnfoldAll,
     NextSess,
     PrevSess,
     Layout,
@@ -992,20 +1258,22 @@ pub enum Act {
     Find,
     /// one of [`EXTRAS`], by its key
     Extra(char),
-    /// `s`: open or close the selected agent's subagent tree, or a session's (#313)
+    /// `s`: open or close the selected agent's subagent tree (#313)
     Tree,
+    /// `d`: show or hide the agents that are done (#3281)
+    Done,
+    /// `w`: show or hide the live side (#3281)
+    Live,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Grp {
     Move,
-    Fold,
     Act,
     View,
 }
 
-/// Which layout a key row belongs to: `h`, `l` and the digits mean different
-/// things in the list and the tiles (D2, 9.1).
+/// Which layout a key row belongs to (D2).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum On {
     Both,
@@ -1028,16 +1296,13 @@ pub struct Key {
     pub desc: &'static str,
     pub grp: Grp,
     pub acts: &'static [Act],
-    /// the footer's verb on an agent; empty keeps the key out of that footer
+    /// the footer's verb; empty keeps the key out of it
     pub hint: &'static str,
-    /// the footer's verb on a list header (D19); empty keeps it out
-    pub head: &'static str,
     pub on: On,
 }
 
 /// One table feeds `action`, the footer and the `?` help, so none can drift.
-/// Its order is the footer's priority: the fold keys follow the acts, and `n p`
-/// follows the fold keys, as a header's footer lists them (6.2).
+/// Its order is the footer's priority.
 pub const KEYS: &[Key] = &[
     Key {
         keys: "h l  ← →",
@@ -1045,7 +1310,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Left, Act::Right],
         hint: "",
-        head: "",
         on: On::Tiles,
     },
     Key {
@@ -1054,7 +1318,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Up, Act::Down],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1063,7 +1326,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Next, Act::Prev],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1072,16 +1334,14 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Tile(0)],
         hint: "",
-        head: "",
         on: On::Tiles,
     },
     Key {
         keys: "1-9",
-        desc: "agent by its number on screen",
+        desc: "agent by its number, which stays while the board is open",
         grp: Grp::Move,
         acts: &[Act::Tile(0)],
         hint: "",
-        head: "",
         on: On::List,
     },
     Key {
@@ -1090,16 +1350,14 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::First, Act::Last],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
         keys: "u",
-        desc: "next blocked",
+        desc: "next one that waits for you",
         grp: Grp::Move,
         acts: &[Act::NextNeeds],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1108,7 +1366,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::PageUp, Act::PageDown],
         hint: "",
-        head: "",
         on: On::Tiles,
     },
     Key {
@@ -1117,34 +1374,22 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::PageUp, Act::PageDown],
         hint: "",
-        head: "",
         on: On::List,
     },
     Key {
-        keys: "↵",
-        desc: "jump to this pane, close the board",
+        keys: "Enter",
+        desc: "open this pane, close the board",
         grp: Grp::Act,
         acts: &[Act::Jump],
-        hint: "jump",
-        head: "",
-        on: On::Tiles,
-    },
-    Key {
-        keys: "↵",
-        desc: "jump to this pane; on a header, fold / unfold",
-        grp: Grp::Act,
-        acts: &[Act::Jump],
-        hint: "jump",
-        head: "",
-        on: On::List,
+        hint: "open",
+        on: On::Both,
     },
     Key {
         keys: "a",
         desc: "answer / ask this agent",
         grp: Grp::Act,
         acts: &[Act::Ask],
-        hint: "ask",
-        head: "",
+        hint: "",
         on: On::Both,
     },
     Key {
@@ -1152,8 +1397,7 @@ pub const KEYS: &[Key] = &[
         desc: "review its diff",
         grp: Grp::Act,
         acts: &[Act::Review],
-        hint: "review",
-        head: "",
+        hint: "",
         on: On::Both,
     },
     Key {
@@ -1162,7 +1406,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Act,
         acts: &[Act::Panel],
         hint: "panel",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1171,61 +1414,30 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Act,
         acts: &[Act::Info],
         hint: "info",
-        head: "",
         on: On::Both,
     },
     Key {
-        keys: "space",
-        desc: "fold / unfold the group",
-        grp: Grp::Fold,
-        acts: &[Act::Toggle],
-        hint: "fold",
-        head: "fold",
-        on: On::List,
-    },
-    Key {
-        keys: "h ←",
-        desc: "fold the group",
-        grp: Grp::Fold,
-        acts: &[Act::Fold],
-        hint: "",
-        head: "",
-        on: On::List,
-    },
-    Key {
-        keys: "l →",
-        desc: "unfold, or enter an open group",
-        grp: Grp::Fold,
-        acts: &[Act::Unfold],
-        hint: "",
-        head: "open",
-        on: On::List,
-    },
-    Key {
-        keys: "-",
-        desc: "fold all",
-        grp: Grp::Fold,
-        acts: &[Act::FoldAll],
-        hint: "",
-        head: "fold all",
-        on: On::List,
-    },
-    Key {
-        keys: "=",
-        desc: "unfold all",
-        grp: Grp::Fold,
-        acts: &[Act::UnfoldAll],
-        hint: "",
-        head: "open all",
-        on: On::List,
-    },
-    Key {
         keys: "s",
-        desc: "toggle its subagent tree; on a header, all",
-        grp: Grp::Fold,
+        desc: "show or hide its subagents",
+        grp: Grp::Act,
         acts: &[Act::Tree],
         hint: "",
-        head: "",
+        on: On::List,
+    },
+    Key {
+        keys: "d",
+        desc: "show / hide the agents that are done",
+        grp: Grp::View,
+        acts: &[Act::Done],
+        hint: "",
+        on: On::List,
+    },
+    Key {
+        keys: "w",
+        desc: "show / hide the live side, in a window of 96 columns or more",
+        grp: Grp::View,
+        acts: &[Act::Live],
+        hint: "",
         on: On::List,
     },
     Key {
@@ -1234,7 +1446,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::NextSess, Act::PrevSess],
         hint: "",
-        head: "sessions",
         on: On::List,
     },
     Key {
@@ -1243,7 +1454,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Find],
         hint: "find",
-        head: "find",
         on: On::List,
     },
     Key {
@@ -1252,7 +1462,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::View,
         acts: &[Act::Help],
         hint: "keys",
-        head: "keys",
         on: On::Both,
     },
     Key {
@@ -1261,16 +1470,14 @@ pub const KEYS: &[Key] = &[
         grp: Grp::View,
         acts: &[Act::Layout],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
         keys: "^L",
-        desc: "refresh now",
+        desc: "sort again",
         grp: Grp::View,
         acts: &[Act::Refresh],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1279,7 +1486,6 @@ pub const KEYS: &[Key] = &[
         grp: Grp::View,
         acts: &[Act::Layouts],
         hint: "",
-        head: "",
         on: On::Both,
     },
     Key {
@@ -1288,13 +1494,11 @@ pub const KEYS: &[Key] = &[
         grp: Grp::View,
         acts: &[Act::Quit],
         hint: "close",
-        head: "close",
         on: On::Both,
     },
 ];
 
-/// The key's act in the layout on screen: `h` `l` fold in the list and move a
-/// column in the tiles, tree-view convention against grid convention (9.1).
+/// The key's act in the layout on screen.
 pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
     use KeyCode as C;
     if k.modifiers.contains(KeyModifiers::CONTROL) {
@@ -1305,17 +1509,14 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
         };
     }
     Some(match k.code {
-        C::Char('h') | C::Left if list => Act::Fold,
-        C::Char('l') | C::Right if list => Act::Unfold,
-        C::Char(' ') if list => Act::Toggle,
-        C::Char('-') if list => Act::FoldAll,
-        C::Char('=') if list => Act::UnfoldAll,
         C::Char('n') if list => Act::NextSess,
         C::Char('p') if list => Act::PrevSess,
         C::Char('/') if list => Act::Find,
         C::Char('s') if list => Act::Tree,
-        C::Char('h') | C::Left => Act::Left,
-        C::Char('l') | C::Right => Act::Right,
+        C::Char('d') if list => Act::Done,
+        C::Char('w') if list => Act::Live,
+        C::Char('h') | C::Left if !list => Act::Left,
+        C::Char('l') | C::Right if !list => Act::Right,
         C::Char('k') | C::Up => Act::Up,
         C::Char('j') | C::Down => Act::Down,
         C::Tab => Act::Next,
@@ -1342,7 +1543,7 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
 
 /// Move the selection and pull the viewport after it. Index arithmetic, never
 /// a neighbour graph: the grid is uniform except for a short last row.
-pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane], ord: &[usize]) -> (usize, usize) {
+pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane]) -> (usize, usize) {
     let Some(last) = n.checked_sub(1) else { return (sel, top) };
     let sel = match a {
         // a column move, not a reading-order move: that is what tab is for
@@ -1356,8 +1557,8 @@ pub fn moved(a: Act, sel: usize, n: usize, g: &Grid, top: usize, ps: &[Pane], or
         Act::Prev => (sel + n - 1) % n,
         Act::First => 0,
         Act::Last => last,
-        Act::Tile(t) => (t.max(1) as usize - 1).min(last),
-        Act::NextNeeds => (1..=n).map(|d| (sel + d) % n).find(|&k| needs(&ps[ord[k]])).unwrap_or(sel),
+        Act::Tile(t) => ps.iter().position(|p| p.num == t).unwrap_or(sel),
+        Act::NextNeeds => (1..=n).map(|d| (sel + d) % n).find(|&k| needs(&ps[k])).unwrap_or(sel),
         Act::PageUp => sel.saturating_sub(g.cols * g.rows_shown),
         Act::PageDown => (sel + g.cols * g.rows_shown).min(last),
         _ => sel,
@@ -1385,6 +1586,17 @@ fn follow(sel: usize, top: usize, g: &Grid) -> usize {
     }
 }
 
+/// A wheel notch on the tiles: one row of them, and the selection stays on screen.
+fn wheel(down: bool, sel: usize, n: usize, g: &Grid, top: usize) -> (usize, usize) {
+    let top = if down {
+        (top + 1).min(g.rows.saturating_sub(g.rows_shown))
+    } else {
+        top.saturating_sub(1)
+    };
+    let row = (sel / g.cols).clamp(top, top + g.rows_shown - 1);
+    ((row * g.cols + sel % g.cols).min(n.saturating_sub(1)), top)
+}
+
 /// Clamp the selection and viewport to a pane count; the worker and the key
 /// loop both call it, so they agree on which tiles are visible.
 fn fit(area: Rect, n: usize, sel: usize, top: usize) -> (usize, usize, Grid) {
@@ -1396,15 +1608,6 @@ fn fit(area: Rect, n: usize, sel: usize, top: usize) -> (usize, usize, Grid) {
 
 // ------------------------------------------------ the list (D1, D3-D6)
 
-/// A list header's fold state. Local, as `PANE_MARK` is: theme.rs has no
-/// fold glyph. The ascii tier borrows tree-view convention.
-const FOLD_MARK: [(&str, &str); 2] = [("▾", "v"), ("▸", ">")];
-
-pub(crate) fn fold_mark(g: &Glyphs, folded: bool) -> &'static str {
-    let (u, a) = FOLD_MARK[usize::from(folded)];
-    if g.ascii { a } else { u }
-}
-
 /// The tmux session a pane lives in: `wher` is `session:window`, and a
 /// session name never holds a `:` (tmux swaps it for `_`).
 pub fn session(p: &Pane) -> &str {
@@ -1415,39 +1618,21 @@ fn window(p: &Pane) -> &str {
     p.wher.rsplit_once(':').map_or("", |(_, w)| w)
 }
 
-/// `▲` and `✕`: the rows a fold never hides (D4) and the hot band (D3). An
-/// ended agent is neither, whatever it was left with (#301).
+/// `▲` and `✕`. An ended agent is neither, whatever it was left with (#301).
 fn urgent(p: &Pane) -> bool {
     matches!(p.state, State::NeedsInput | State::Error) && !p.ended
 }
 
-/// D3: one group per session. Sessions holding a `▲` or `✕` first, then the
-/// rest, each band by name; inside a group, `(state rank, pane id)`. No clock:
-/// a group moves only when it starts or stops needing you.
-pub fn groups(ps: &[Pane]) -> Vec<(&str, Vec<usize>)> {
-    let mut gs: Vec<(&str, Vec<usize>)> = vec![];
-    for i in order(ps) {
-        let s = session(&ps[i]);
-        match gs.iter_mut().find(|(n, _)| *n == s) {
-            Some((_, v)) => v.push(i),
-            None => gs.push((s, vec![i])),
-        }
-    }
-    gs.sort_by_key(|(n, v)| (!v.iter().any(|&i| urgent(&ps[i])), *n));
-    gs
-}
-
-/// Every agent in list order, folds ignored: what D5's "first `▲`" reads.
-pub fn list_order(ps: &[Pane]) -> Vec<usize> {
-    groups(ps).into_iter().flat_map(|(_, v)| v).collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
-    /// a session's header
-    Head(String),
+    /// #3281: the line over a part of the list, which no key selects
+    Part(Part),
+    /// the empty line over a part, where the list has room for one
+    Gap,
     /// an index into the panes
     Agent(usize),
+    /// a narrow list's second line of agent `.0`: what it does
+    Text(usize),
     /// #313: a subagent line under agent `.0`, `.1` indexing its `subs`
     Sub(usize, usize),
     /// the `✓ N done` line: agent `.0`'s `.1` done or stopped subagents past
@@ -1464,6 +1649,11 @@ impl Row {
     /// A subagent tree's line, which no key selects (#313).
     pub fn tree(&self) -> bool {
         matches!(self, Row::Sub(..) | Row::Done(..) | Row::Quiet(..) | Row::More(..))
+    }
+
+    /// A line of the agent above it, which no key selects.
+    fn under(&self) -> bool {
+        self.tree() || matches!(self, Row::Text(_))
     }
 }
 
@@ -1616,7 +1806,7 @@ fn sub_glyph(th: &Theme, p: &Pane, st: SubState) -> (&'static str, ratatui::styl
     match st {
         SubState::Running | SubState::Idle if p.ended => (th.g.ended, th.meta),
         SubState::Running => (th.g.running, th.running),
-        SubState::Failed => (th.g.error, th.error),
+        SubState::Failed => (th.g.error, th.needs),
         SubState::Done => (th.g.done, th.done),
         SubState::Stopped => (pick(SUB_STOP), th.meta),
         SubState::Idle => (pick(SUB_IDLE), th.meta),
@@ -1675,23 +1865,116 @@ fn cut(lines: Vec<Row>, i: usize, k: usize) -> Vec<Row> {
     live
 }
 
-/// The selectable row at or above `r`: a tree line gives way to its agent.
+/// The selectable row at or above `r`: a line under an agent gives way to the agent.
 fn lift(rows: &[Row], r: usize) -> usize {
     let r = r.min(rows.len().saturating_sub(1));
-    (0..=r).rev().find(|&k| rows.get(k).is_some_and(|row| !row.tree())).unwrap_or(r)
+    (0..=r).rev().find(|&k| rows.get(k).is_some_and(|row| !row.under())).unwrap_or(r)
 }
 
-/// The rows on the list: each header, then its agents. A folded group keeps
-/// every `▲` and `✕` row, so folding never hides an agent waiting on you (D4).
-pub fn rows(ps: &[Pane], folds: &BTreeSet<String>) -> Vec<Row> {
-    let mut out = vec![];
-    for (s, v) in groups(ps) {
-        let shut = folds.contains(s);
-        out.push(Row::Head(s.to_string()));
-        out.extend(v.into_iter().filter(|&i| !shut || urgent(&ps[i])).map(Row::Agent));
-    }
-    out
+/// The last line of what agent row `r` is: its second line, where it has one.
+fn foot(rows: &[Row], r: usize) -> usize {
+    r + usize::from(matches!(rows.get(r + 1), Some(Row::Text(_))))
 }
+
+/// The agent's row nearest `r`: that of a line under it, and under a part's line the first agent.
+fn near(rows: &[Row], r: usize) -> usize {
+    let r = lift(rows, r);
+    let agent = |k: &usize| matches!(rows.get(*k), Some(Row::Agent(_)));
+    (r..rows.len()).find(agent).or_else(|| (0..r).rev().find(agent)).unwrap_or(r)
+}
+
+/// The rows on screen: `top..last` of the list. One that goes on above or below has a line there that says so
+/// ([`beyond`]), in place of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub top: usize,
+    pub last: usize,
+}
+
+impl Shown {
+    /// The view of `room` rows from `top`, which no agent leaves half in sight at the foot. A window too low for one
+    /// agent of two lines between the two edge lines has none of them.
+    fn at(rows: &[Row], top: usize, room: usize) -> Shown {
+        let left = rows.len().saturating_sub(top);
+        if room < EDGES_MIN {
+            return Shown {
+                top,
+                last: top + left.min(room),
+            };
+        }
+        let h = room - usize::from(top > 0);
+        let mut last = top + left.min(h);
+        if left > h {
+            last -= 1;
+            last -= usize::from(matches!(rows.get(last), Some(Row::Text(_))));
+            // a heading over none of its agents would say that it has none
+            last -= usize::from(last > top + 1 && matches!(rows[last - 1], Row::Part(_)));
+        }
+        Shown { top, last }
+    }
+
+    /// [`Shown::at`] the row of the list nearest `top`: never a line under an agent, so each stands under its own, and
+    /// never past the top that shows the last row.
+    fn from(rows: &[Row], top: usize, room: usize) -> Shown {
+        let edge = usize::from(room >= EDGES_MIN);
+        let end = if rows.len() <= room { 0 } else { rows.len() - (room - edge) };
+        let mut top = top.min(end);
+        while rows.get(top).is_some_and(Row::under) {
+            top += 1;
+        }
+        // the first row takes the room of the line that would say it is there, so it stays unless that shows more
+        let (at, whole) = (Shown::at(rows, top, room), Shown::at(rows, 0, room));
+        if top == 1 && whole.last >= at.last { whole } else { at }
+    }
+
+    /// The view nearest `top` with the agent on row `r`, whole.
+    pub fn with(rows: &[Row], top: usize, r: usize, room: usize) -> Shown {
+        let mut at = Shown::from(rows, top.min(r), room);
+        while !at.has(rows, r) && at.top < r {
+            let next = (at.top + 1..r).find(|&k| !rows[k].under()).unwrap_or(r);
+            at = Shown::at(rows, next, room);
+        }
+        at
+    }
+
+    /// Whether the agent on row `r` is in sight, both its lines.
+    fn has(&self, rows: &[Row], r: usize) -> bool {
+        self.top <= r && foot(rows, r) < self.last
+    }
+
+    /// A screenful on, with the last agent of this one still in sight.
+    fn page(&self, rows: &[Row], down: bool, room: usize) -> Shown {
+        if down {
+            let keep = Shown::from(rows, lift(rows, self.last.saturating_sub(1)), room);
+            return if keep.top > self.top {
+                keep
+            } else {
+                Shown::from(rows, self.last, room)
+            };
+        }
+        let keep = near(rows, self.top);
+        let up = (0..self.top)
+            .map(|t| Shown::from(rows, t, room))
+            .find(|at| at.top < self.top && at.has(rows, keep));
+        up.unwrap_or_else(|| Shown::from(rows, lift(rows, self.top.saturating_sub(1)), room))
+    }
+
+    /// The agent's row nearest `r` of those in sight, so a scroll moves the selection and the selection does not move
+    /// the list back.
+    fn nearest(&self, rows: &[Row], r: usize) -> usize {
+        (self.top..self.last)
+            .filter(|&k| matches!(rows[k], Row::Agent(_)) && self.has(rows, k))
+            .min_by_key(|k| k.abs_diff(r))
+            .unwrap_or_else(|| near(rows, self.top))
+    }
+}
+
+/// The least rows of a list that can say what is above and below: both lines, and an agent of two lines between.
+const EDGES_MIN: usize = 4;
+
+/// The row that a tap on the line at the top or at the foot of the list has: [`Nav::tap`] scrolls there.
+pub const ABOVE: usize = usize::MAX - 1;
+pub const BELOW: usize = usize::MAX;
 
 // ------------------------------------------------ find (D7, D21)
 
@@ -1699,7 +1982,7 @@ pub fn rows(ps: &[Pane], folds: &BTreeSet<String>) -> Vec<Row> {
 /// agent's is `ended` (#301), which `find_match` reads instead.
 pub fn state_word(s: State) -> &'static str {
     match s {
-        State::NeedsInput => "needs",
+        State::NeedsInput => WAITS_FOR_YOU,
         State::Error => "error",
         State::Running => "running",
         State::Done => "done",
@@ -1712,7 +1995,7 @@ pub fn state_word(s: State) -> &'static str {
 pub const NO_STATE: &str = "no known state";
 
 /// The state word of agent `p`: [`ENDED`], [`NO_STATE`] or [`state_word`]'s.
-fn pane_word(p: &Pane) -> &'static str {
+pub(crate) fn pane_word(p: &Pane) -> &'static str {
     match p.state {
         _ if p.ended => ENDED,
         State::Unknown if p.other => NO_STATE,
@@ -1723,10 +2006,10 @@ fn pane_word(p: &Pane) -> &'static str {
 /// D7: every space-separated term is a substring, ignoring case, of one of
 /// the session, the window index, the window name, the title, the bound job a
 /// viewer row draws in its place (#460), the pane's name (#1409), its project, folder and worktree
-/// (#3064), the state word, the message or doing line, or a subagent's type or description (#313). An empty
+/// (#3064), the text its row shows, the message or doing line, or a subagent's type or description (#313). An empty
 /// filter matches everything.
 pub fn find_match(p: &Pane, filter: &str) -> bool {
-    let word = pane_word(p);
+    let (word, row) = (pane_word(p), does(p));
     // #313: and its subagents' types and descriptions
     let subs: Vec<&str> = p.subs.iter().flat_map(|s| [s.ty.as_str(), s.desc.as_str()]).collect();
     let subs = subs.join("\n");
@@ -1741,7 +2024,7 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
         &project,
         &folder,
         facts::worktree(&p.loc),
-        word,
+        &row,
         &p.msg,
         &p.doing,
         &subs,
@@ -1752,28 +2035,26 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
     filter
         .to_lowercase()
         .split_whitespace()
-        .all(|t| hay.contains(t) || p.subs_unread.is_some())
+        .all(|t| hay.contains(t) || word.split(' ').any(|w| w.starts_with(t)) || p.subs_unread.is_some())
 }
 
 /// The longest filter the field takes; a `filter` line holds it whole.
 const FILTER_MAX: usize = 200;
 
-/// The rows under a filter: only matching agents, and a group with none is
-/// hidden. While the field is open (`open`) every group with a match shows
-/// unfolded, its fold kept for later; a kept filter folds as `rows` does.
-pub fn rows_with(ps: &[Pane], folds: &BTreeSet<String>, filter: &str, open: bool) -> Vec<Row> {
-    if filter.trim().is_empty() {
-        return rows(ps, folds);
-    }
+/// The rows on the list (#3281): the line of each part, then its agents in the order of `ps`, of those
+/// that `filter` keeps. A part with none has no line. Those that are done show below their line with `done`, or
+/// where a filter finds them.
+pub fn rows(ps: &[Pane], filter: &str, done: bool) -> Vec<Row> {
     let mut out = vec![];
-    for (s, v) in groups(ps) {
-        let hit: Vec<usize> = v.into_iter().filter(|&i| find_match(&ps[i], filter)).collect();
-        if hit.is_empty() {
-            continue;
+    for part in [Part::Needs, Part::Running, Part::Done] {
+        let its = |&i: &usize| ps[i].part == part && find_match(&ps[i], filter);
+        let mut agents = (0..ps.len()).filter(its).map(Row::Agent).peekable();
+        if agents.peek().is_some() {
+            out.push(Row::Part(part));
+            if part != Part::Done || done || !filter.trim().is_empty() {
+                out.extend(agents);
+            }
         }
-        let shut = !open && folds.contains(s);
-        out.push(Row::Head(s.to_string()));
-        out.extend(hit.into_iter().filter(|&i| !shut || urgent(&ps[i])).map(Row::Agent));
     }
     out
 }
@@ -1790,7 +2071,7 @@ pub enum FindKey {
     Clear,
     /// `↑↓ ^N ^P ⇥ ⇧⇥`, as the list's own move
     Move(Act),
-    /// `↵`: close the field, keep the filter
+    /// `Enter`: close the field, keep the filter
     Keep,
     /// `esc`: close the field, clear the filter
     Cancel,
@@ -1831,17 +2112,17 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
     })
 }
 
-/// What is open over the board, one at a time: it is drawn after the board and takes keys
+/// What is open over the board, one at a time: it is drawn in place of the board and takes keys
 /// before it.
 enum Overlay {
-    /// The info screen (#252), boxed: it is several times the ask popup's size.
+    /// The info screen (#252), boxed: it is several times the question window's size.
     Info(Box<crate::info::Screen>),
-    /// The ask popup (#1506) on the open ask of the agent `pane`.
+    /// The question window (#1506) on the open ask of the agent `pane`.
     Ask { pane: String, popup: Popup },
 }
 
 impl Overlay {
-    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
+    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> crate::chrome::Drawn {
         match self {
             Overlay::Info(s) => crate::info::render(f, area, th, s),
             Overlay::Ask { popup, .. } => popup.render(f, area, th),
@@ -1868,6 +2149,12 @@ pub enum AskGo<'a> {
     Popup(&'a crate::ask::model::Ask),
     Jump,
     NotWaiting,
+}
+
+/// Who asks, as the question window's title says it: the agent's name, or its title when it has none.
+fn asker(p: &Pane) -> String {
+    let l = p.full_label();
+    if l.role.is_empty() { l.title } else { l.role }
 }
 
 /// [`AskGo`] for the agent `p`.
@@ -1904,46 +2191,54 @@ pub fn esc_step(sticky_note: bool, overlay: bool, field: bool, filter: bool) -> 
     }
 }
 
-/// The selection is an identity, never an index (D5).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sel {
-    Pane(String),
-    Head(String),
-}
-
-/// The list's state: the selection, the viewport and the folds. Every method
+/// The list's state: the selection and the viewport. Every method
 /// takes the panes, so a refresh and a key go through the same rules.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nav {
-    pub sel: Sel,
+    /// the selected agent's pane id: an identity, never an index (D5)
+    pub sel: String,
     /// the first row on screen
     pub top: usize,
-    /// folded sessions; nothing unfolds by itself (D4)
-    pub folds: BTreeSet<String>,
     /// the row the selection was last placed on
     row: usize,
-    /// its session and its offset under that header, for D5's fallback
-    at: (String, usize),
     /// no row yet: the first placement scrolls only as far as it must
     placed: bool,
     /// the find filter, typed or kept (D7); empty is no filter
     pub filter: String,
     /// the find field is open and has the keys
     pub field: bool,
+    /// the agents under the done line show (`d`, #3281), as the next board has them too
+    pub done: bool,
+    /// they show on this board, whatever `done` says, as the selection came to one of them ([`Nav::reveal`])
+    now: bool,
+    /// the live side shows where there is room for it (`w`, #3281), as the next board has it too
+    pub live: bool,
     /// #313: the agents whose subagent tree is open, by pane id. Memory only,
-    /// never `board.state`: nothing unfolds by itself (D4)
+    /// never `board.state`
     pub trees: BTreeSet<String>,
+    /// the list was scrolled and the selection stayed, so it may be out of sight until the next key: the first agent in
+    /// sight, by pane id, and the rows above it, which hold the view while agents come and go
+    held: Option<(String, usize)>,
     /// #313: the read's clock and what earlier reads saw of the subagents
     pub seen: Seen,
-    /// the list rows on screen at the last placement, net of the field
-    room: usize,
+    /// the list's room at the last placement, net of the field
+    room: Room,
 }
 
-/// The list rows a screen of `area` shows: the header, the frame's two
-/// borders and the footer take four.
-pub fn list_room(area: Rect) -> usize {
-    area.height.saturating_sub(4) as usize
+/// A wheel notch on the list, in rows.
+const WHEEL: usize = 3;
+
+/// The room a screen gives the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub rows: usize,
+    /// too narrow for one line: an agent above the done line takes two
+    pub two: bool,
 }
+
+/// From this width an agent stands on one line of the list. Below it its name and what it does would leave each
+/// other too little.
+const ONE_LINE_W: u16 = 72;
 
 /// `n` steps along `ks` (sorted rows) from `r`, wrapping; `None` when empty.
 fn cycle(ks: &[usize], r: usize, fwd: bool) -> Option<usize> {
@@ -1952,30 +2247,6 @@ fn cycle(ks: &[usize], r: usize, fwd: bool) -> Option<usize> {
     } else {
         ks.iter().rev().find(|&&k| k < r).or(ks.last()).copied()
     }
-}
-
-/// The viewport's first row: in the list, with selection `r` on screen, and never
-/// a tree line (#313), so a tree shows under its agent. A top on one goes up to the
-/// agent when `r` still fits, else down past the tree; `r` is never a tree line.
-pub fn view_top(rows: &[Row], top: usize, r: usize, room: usize) -> usize {
-    let room = room.max(1);
-    let mut top = top.min(rows.len().saturating_sub(room));
-    if r < top {
-        top = r;
-    } else if r >= top + room {
-        top = r + 1 - room;
-    }
-    // a guard: the budget adds tree lines only to a list that fits, where top is
-    // 0, so no list reaches this today; it holds if that rule ever loosens
-    if rows.get(top).is_some_and(Row::tree) {
-        let up = lift(rows, top);
-        top = if r < up + room {
-            up
-        } else {
-            (top..r).find(|&k| !rows[k].tree()).unwrap_or(r)
-        };
-    }
-    top
 }
 
 impl Nav {
@@ -1997,30 +2268,65 @@ impl Nav {
         out
     }
 
-    pub fn new(sel: Sel, folds: BTreeSet<String>) -> Self {
+    pub fn new(sel: String) -> Self {
         Self {
             sel,
             top: 0,
-            folds,
             row: 0,
-            at: (String::new(), 0),
             placed: false,
             filter: String::new(),
             field: false,
+            done: false,
+            now: false,
+            live: false,
             trees: BTreeSet::new(),
+            held: None,
             seen: Seen::default(),
-            room: 0,
+            room: Room::default(),
         }
     }
 
-    /// The rows on screen: the folds, under the filter when there is one, and the
-    /// open trees in the room of the last placement.
+    /// The list's width beside the live side, `None` where it has the whole one.
+    fn list_w(&self, w: u16) -> Option<u16> {
+        list_w(w).filter(|_| self.live)
+    }
+
+    /// The room the list has on a screen of `area`.
+    pub fn list_room(&self, area: Rect) -> Room {
+        Room {
+            rows: chrome::room(area).rows() - usize::from(self.foot(area)),
+            two: self.list_w(area.width).unwrap_or(area.width) < ONE_LINE_W,
+        }
+    }
+
+    /// The rows that the part at the bottom takes from the list on a board of `area`: its text between two rules, the
+    /// lower one in the empty row over the key line where there is one. None beside the live side, in a low window, or where
+    /// it would leave the list no room for [`FOOT_AGENTS`] once the line above the list shows. The window's size alone says so,
+    /// so it does not come and go, with that line neither.
+    fn foot(&self, area: Rect) -> u16 {
+        let border = if chrome::popup().is_some() { 2 } else { 0 };
+        if self.list_w(area.width).is_some() || area.bottom() + border < FOOT_MIN {
+            return 0;
+        }
+        let at = chrome::room(under_line(screen(area), true));
+        let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
+        let each = if area.width < ONE_LINE_W { 2 } else { 1 };
+        // the lines over two parts and the one that says what is below
+        if at.body.height < takes + FOOT_AGENTS * each + 3 {
+            0
+        } else {
+            takes
+        }
+    }
+
+    /// The rows on screen: those the filter keeps, and the open trees in the room of the last
+    /// placement.
     pub fn rows(&self, ps: &[Pane]) -> Vec<Row> {
         self.rows_in(ps, self.room)
     }
 
     /// Whether agent `id`'s tree gets a line, open, in the room of the last
-    /// placement: not in a folded group, nor in a list with no slack (#313).
+    /// placement: not in a list with no slack (#313).
     pub fn shows(&self, ps: &[Pane], id: &str) -> bool {
         let mut trees = self.trees.clone();
         trees.insert(id.to_string());
@@ -2033,33 +2339,30 @@ impl Nav {
     /// leaves empty, and at most half of `room`, so they never push a row off
     /// screen (#313). The selected agent's tree gets them first, then the blocked
     /// agents', then the rest in board order; a tree with fewer than it wants ends
-    /// in `+N more`, and one with none shows its badge only. A folded group's trees
-    /// stay shut.
-    fn rows_in(&self, ps: &[Pane], room: usize) -> Vec<Row> {
+    /// in `+N more`, and one with none shows its badge only.
+    fn rows_in(&self, ps: &[Pane], room: Room) -> Vec<Row> {
         self.rows_for(ps, room, &self.trees)
     }
 
     /// [`Nav::rows_in`] with `trees` open.
-    fn rows_for(&self, ps: &[Pane], room: usize, trees: &BTreeSet<String>) -> Vec<Row> {
-        let base = rows_with(ps, &self.folds, &self.filter, self.field);
-        let budget = room.saturating_sub(base.len()).min(room / 2);
-        if budget == 0 || trees.is_empty() {
-            return base;
-        }
-        let shut = |i: usize| self.folds.contains(session(&ps[i])) && !(self.field && self.filtering());
-        let sel = match &self.sel {
-            Sel::Pane(id) => Some(id.as_str()),
-            Sel::Head(_) => None,
-        };
+    fn rows_for(&self, ps: &[Pane], room: Room, trees: &BTreeSet<String>) -> Vec<Row> {
+        let base = self::rows(ps, &self.filter, self.open());
+        let two = |i: usize| room.two && ps[i].part != Part::Done;
+        let mut lines = base.len() + base.iter().filter(|r| matches!(r, Row::Agent(i) if two(*i))).count();
+        // the empty lines come where the list is wide and all of it still fits
+        let gaps = base.iter().skip(1).filter(|r| matches!(r, Row::Part(_))).count();
+        let spaced = !room.two && lines + gaps <= room.rows;
+        lines += if spaced { gaps } else { 0 };
+        let budget = room.rows.saturating_sub(lines).min(room.rows / 2);
         let mut want: Vec<(usize, usize)> = base
             .iter()
             .enumerate()
             .filter_map(|(k, r)| match r {
-                Row::Agent(i) if trees.contains(&ps[*i].id) && !shut(*i) => Some((k, *i)),
+                Row::Agent(i) if trees.contains(&ps[*i].id) => Some((k, *i)),
                 _ => None,
             })
             .collect();
-        want.sort_by_key(|&(k, i)| (Some(ps[i].id.as_str()) != sel, !needs(&ps[i]), k));
+        want.sort_by_key(|&(k, i)| (ps[i].id != self.sel, !needs(&ps[i]), k));
         let mut left = budget;
         let mut got: HashMap<usize, Vec<Row>> = HashMap::new();
         for (_, i) in want {
@@ -2070,18 +2373,25 @@ impl Nav {
                 got.insert(i, cut(lines, i, k));
             }
         }
-        let mut out = Vec::with_capacity(base.len() + budget - left);
+        let mut out = Vec::with_capacity(lines + budget - left);
         for r in base {
-            let tree = if let Row::Agent(i) = r { got.remove(&i) } else { None };
+            if spaced && !out.is_empty() && matches!(r, Row::Part(_)) {
+                out.push(Row::Gap);
+            }
+            let agent = if let Row::Agent(i) = r { Some(i) } else { None };
             out.push(r);
-            out.extend(tree.into_iter().flatten());
+            out.extend(agent.filter(|&i| two(i)).map(Row::Text));
+            out.extend(agent.and_then(|i| got.remove(&i)).into_iter().flatten());
         }
         out
     }
 
-    /// The rows the list shows in `room`: the open field and its rule take two.
-    pub fn fit(&self, room: usize) -> usize {
-        room.saturating_sub(if self.field { 2 } else { 0 })
+    /// The rows the list shows in `room`: the open field and the empty row under it take two.
+    pub fn fit(&self, room: Room) -> Room {
+        Room {
+            rows: room.rows.saturating_sub(if self.field { 2 } else { 0 }),
+            ..room
+        }
     }
 
     /// A filter is set, typed or kept.
@@ -2090,21 +2400,35 @@ impl Nav {
     }
 
     /// `/`: open the field on the filter there is, so a kept one is edited.
-    pub fn open_find(&mut self, ps: &[Pane], room: usize) {
+    pub fn open_find(&mut self, ps: &[Pane], room: Room) {
         self.field = true;
         self.settle(ps, room);
     }
 
     /// `esc` on a kept filter, or the field's `esc`: no filter, no field. The
     /// selection stays on the agent it was on.
-    pub fn clear_find(&mut self, ps: &[Pane], room: usize) {
+    pub fn clear_find(&mut self, ps: &[Pane], room: Room) {
         self.filter.clear();
         self.field = false;
+        self.reveal(ps, self.sel.clone());
         self.settle(ps, room);
     }
 
+    /// The agents under the done line show.
+    pub fn open(&self) -> bool {
+        self.done || self.now
+    }
+
+    /// Selects agent `id`, where the person comes back to it. One under the closed done line opens the line on this
+    /// board, or another agent would take its keys.
+    pub fn reveal(&mut self, ps: &[Pane], id: String) {
+        self.held = None;
+        self.now |= ps.iter().any(|p| p.id == id && p.part == Part::Done);
+        self.sel = id;
+    }
+
     /// One key in the field. Close, Help and Refresh are the caller's.
-    pub fn find_act(&mut self, k: FindKey, ps: &[Pane], room: usize) {
+    pub fn find_act(&mut self, k: FindKey, ps: &[Pane], room: Room) {
         match k {
             FindKey::Type(c) if self.filter.len() + c.len_utf8() <= FILTER_MAX => self.filter.push(c),
             FindKey::Back => {
@@ -2115,85 +2439,56 @@ impl Nav {
             FindKey::Keep => {
                 self.field = false;
                 if !self.filtering() {
-                    self.filter.clear();
-                }
-                // a pick from find that lands in a folded group unfolds it (D4); with no
-                // match, or an empty field, nothing was picked and no fold opens
-                if self.filtering()
-                    && let Sel::Pane(id) = &self.sel
-                    && let Some(p) = ps.iter().find(|p| p.id == *id)
-                    && find_match(p, &self.filter)
-                {
-                    self.folds.remove(session(p));
+                    return self.clear_find(ps, room);
                 }
             }
             FindKey::Cancel => return self.clear_find(ps, room),
             _ => return,
         }
+        self.held = None;
         self.settle(ps, room);
     }
 
-    /// The selection's row: by identity; a pane a fold hides, its header; a
-    /// pane that is gone, the row now at its place in its session, else that
-    /// session's header; else the first row (D5). Pure, so render can call it.
-    pub fn find(&self, rows: &[Row], ps: &[Pane]) -> usize {
-        let head = |s: &str| rows.iter().position(|r| matches!(r, Row::Head(h) if h == s));
-        let first = || rows.iter().position(|r| matches!(r, Row::Agent(_)));
-        let hit = match &self.sel {
-            Sel::Pane(id) => rows
-                .iter()
-                .position(|r| matches!(r, Row::Agent(i) if ps[*i].id == *id))
-                .or_else(|| match ps.iter().find(|p| p.id == *id) {
-                    // the filter hid it: the first match, as the list narrows (D7)
-                    Some(p) if !find_match(p, &self.filter) => first().or_else(|| head(session(p))),
-                    Some(p) => head(session(p)),
-                    None => None,
-                }),
-            Sel::Head(s) => head(s),
-        };
-        hit.or_else(|| {
-            let (s, k) = &self.at;
-            let h = head(s)?;
-            let end = rows[h + 1..]
-                .iter()
-                .position(|r| matches!(r, Row::Head(_)))
-                .map_or(rows.len(), |e| h + 1 + e);
-            Some(if h + k < end { h + k } else { h })
-        })
-        .unwrap_or(0)
+    /// The rows of the list in sight in `room` rows, with the selection on row `r`.
+    pub fn view(&self, rows: &[Row], r: usize, room: usize) -> Shown {
+        if self.held.is_some() {
+            Shown::from(rows, self.top, room)
+        } else {
+            Shown::with(rows, self.top, r, room)
+        }
     }
 
-    /// Make row `r` the selection, and remember where it sat: a tree line's
-    /// agent, as no tree line is selected (#313).
+    /// The selection's row: by identity; one the filter hid, the first match, as the list narrows
+    /// (D7); one that is gone, the row now at its place (D5). Pure, so render can call it.
+    pub fn find(&self, rows: &[Row], ps: &[Pane]) -> usize {
+        let on = |r: &Row| matches!(r, Row::Agent(i) if ps[*i].id == self.sel);
+        let hid = ps.iter().any(|p| p.id == self.sel);
+        let place = if hid { 0 } else { self.row };
+        rows.iter().position(on).unwrap_or_else(|| near(rows, place))
+    }
+
+    /// Make the agent nearest row `r` the selection (#313).
     fn put(&mut self, rows: &[Row], ps: &[Pane], r: usize) {
-        let r = lift(rows, r);
-        let Some(row) = rows.get(r) else { return };
-        self.sel = match row {
-            Row::Head(s) => Sel::Head(s.clone()),
-            Row::Agent(i) | Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => Sel::Pane(ps[*i].id.clone()),
-        };
-        let h = rows[..=r].iter().rposition(|r| matches!(r, Row::Head(_))).unwrap_or(0);
-        if let Row::Head(s) = &rows[h] {
-            self.at = (s.clone(), r - h);
+        let r = near(rows, r);
+        if let Some(Row::Agent(i)) = rows.get(r) {
+            (self.sel, self.row) = (ps[*i].id.clone(), r);
         }
-        self.row = r;
     }
 
     /// Keep the viewport in the list and the selection in the viewport.
     fn clamp(&mut self, rows: &[Row], room: usize) {
-        self.top = view_top(rows, self.top, self.row, room);
+        self.top = self.view(rows, self.row, room).top;
     }
 
-    /// Re-place the selection after the rows changed under it, a refresh or a
-    /// fold: by identity, on the screen row it had where that fits, so the
+    /// Re-place the selection after the rows changed under it: by identity, on the screen row it had where that fits, so the
     /// viewport moves and the cursor does not (D5).
-    pub fn settle(&mut self, ps: &[Pane], room: usize) {
+    pub fn settle(&mut self, ps: &[Pane], room: Room) {
         self.seen.observe(ps);
         self.settle_in(ps, self.fit(room));
     }
 
     /// `settle` with `room` already net of the field.
-    fn settle_in(&mut self, ps: &[Pane], room: usize) {
+    fn settle_in(&mut self, ps: &[Pane], room: Room) {
         self.room = room;
         // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it; one not
         // read yet (#2876) stays open
@@ -2201,36 +2496,67 @@ impl Nav {
             .retain(|id| ps.iter().any(|p| p.id == *id && (!p.subs.is_empty() || p.subs_unread.is_some())));
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
+        if let Some((id, above)) = self.held.take() {
+            let first = rows.iter().position(|r| matches!(r, Row::Agent(i) if ps[*i].id == id));
+            let at = Shown::from(&rows, first.map_or(self.top, |k| k.saturating_sub(above)), room.rows.max(1));
+            let lost = !matches!(rows.get(r), Some(Row::Agent(i)) if ps[*i].id == self.sel);
+            // the choice falls on what is seen, or Enter would open an agent that is not
+            let r = if lost { at.nearest(&rows, at.top) } else { r };
+            self.put(&rows, ps, r);
+            return self.hold(at, &rows, ps);
+        }
         if self.placed {
             let screen = self.row.saturating_sub(self.top);
             self.top = r.saturating_sub(screen);
         }
         self.placed = !rows.is_empty();
         self.put(&rows, ps, r);
-        self.clamp(&rows, room);
+        self.clamp(&rows, room.rows);
     }
 
-    /// The selection's session and whether it is a header.
-    fn group_of(&self, rows: &[Row], ps: &[Pane], r: usize) -> Option<(String, bool)> {
-        match rows.get(r)? {
-            Row::Head(s) => Some((s.clone(), true)),
-            Row::Agent(i) | Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => {
-                Some((session(&ps[*i]).to_string(), false))
-            }
+    /// `d`: shows or hides the agents under the done line. Shown, the first of them comes in sight, with as many more
+    /// as fit under the line. The selection stays, in sight only where it still fits. One that goes with them moves to the
+    /// nearest agent above. A filter shows what it finds, so there it does nothing.
+    pub fn toggle_done(&mut self, ps: &[Pane], room: Room) {
+        if self.filtering() {
+            return;
         }
-    }
-
-    /// What has the keys, for the footer.
-    pub fn focus(&self, ps: &[Pane]) -> Focus {
+        self.done = !self.open();
+        self.now = false;
         let rows = self.rows(ps);
-        match rows.get(self.find(&rows, ps)) {
-            Some(Row::Head(s)) => Focus::Head(self.folds.contains(s)),
-            Some(Row::Agent(i)) => Focus::Agent(needs(&ps[*i])),
-            _ => Focus::Agent(false),
+        if !self.done && ps.iter().any(|p| p.id == self.sel && p.part == Part::Done) {
+            self.put(&rows, ps, self.row);
         }
+        self.held = None;
+        self.settle(ps, room);
+        let (rows, room) = (self.rows(ps), self.room.rows.max(1));
+        let line = rows.iter().position(|r| matches!(r, Row::Part(Part::Done)));
+        let Some(line) = line.filter(|_| self.done) else { return };
+        if self.view(&rows, self.row, room).last == rows.len() {
+            return;
+        }
+        let all = Shown::from(&rows, line, room);
+        let both = Shown::from(&rows, self.row, room);
+        let at = if !all.has(&rows, self.row) && both.has(&rows, line + 1) {
+            both
+        } else {
+            all
+        };
+        self.hold(at, &rows, ps);
     }
 
-    /// The selected agent; `None` on a header.
+    /// Scrolls to `at` and leaves the selection, which may be out of sight.
+    fn hold(&mut self, at: Shown, rows: &[Row], ps: &[Pane]) {
+        self.top = at.top;
+        // in a very low window it can stand just below the view
+        let k = near(rows, at.top);
+        self.held = match rows.get(k) {
+            Some(Row::Agent(i)) if !at.has(rows, self.row) => Some((ps[*i].id.clone(), k.saturating_sub(at.top))),
+            _ => None,
+        };
+    }
+
+    /// The selected agent; `None` when the filter keeps none, or when all are done and hidden.
     pub fn pane<'p>(&self, ps: &'p [Pane]) -> Option<&'p Pane> {
         let rows = self.rows(ps);
         match rows.get(self.find(&rows, ps)) {
@@ -2239,29 +2565,91 @@ impl Nav {
         }
     }
 
-    /// One key on the list, `room` rows on screen (D4, D6).
-    pub fn act(&mut self, a: Act, ps: &[Pane], room: usize) {
+    /// A tap on row `i` of the list selects it, a tree line its agent. The done line shows or hides its agents,
+    /// another part's line does nothing, and the line that says what is out of sight scrolls there and leaves the selection. True when
+    /// it was selected already.
+    pub fn tap(&mut self, i: usize, ps: &[Pane], room: Room) -> bool {
         self.room = self.fit(room);
         let rows = self.rows(ps);
-        let Some(last) = rows.len().checked_sub(1) else { return };
-        let room = self.fit(room).max(1);
+        if i >= ABOVE {
+            let room = self.room.rows.max(1);
+            let r = self.find(&rows, ps);
+            let at = self.view(&rows, r, room).page(&rows, i == BELOW, room);
+            self.row = r;
+            self.hold(at, &rows, ps);
+            return false;
+        }
+        match rows.get(i) {
+            Some(Row::Part(Part::Done)) => {
+                self.toggle_done(ps, room);
+                return false;
+            }
+            Some(Row::Part(_) | Row::Gap) => return false,
+            _ => {}
+        }
+        let (was, r) = (self.find(&rows, ps), lift(&rows, i.min(rows.len().saturating_sub(1))));
+        // the view stays where it was tapped
+        let top = self.view(&rows, was, self.room.rows.max(1)).top;
+        self.put(&rows, ps, r);
+        self.top = top;
+        self.held = None;
+        self.clamp(&rows, self.room.rows.max(1));
+        r == was
+    }
+
+    /// A wheel notch scrolls the list, and the selection stays on screen.
+    pub fn wheel(&mut self, down: bool, ps: &[Pane], room: Room) {
+        self.room = self.fit(room);
+        let (rows, room) = (self.rows(ps), self.room.rows.max(1));
+        let r = self.find(&rows, ps);
+        let at = self.view(&rows, r, room);
+        // no agent is scrolled past unseen
+        let n = WHEEL.min(at.last - at.top).max(1);
+        let top = if down { at.top + n } else { lift(&rows, at.top.saturating_sub(n)) };
+        self.show(Shown::from(&rows, top, room), &rows, ps, r, room);
+    }
+
+    /// Scrolls to `at`. The selection, on row `r`, only moves to stay in sight.
+    fn show(&mut self, at: Shown, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
+        self.top = at.top;
+        self.held = None;
+        self.put(rows, ps, at.nearest(rows, r));
+        self.clamp(rows, room);
+    }
+
+    /// One key on the list, `room` rows on screen (D4, D6).
+    pub fn act(&mut self, a: Act, ps: &[Pane], room: Room) {
+        self.room = self.fit(room);
+        let rows = self.rows(ps);
+        if rows.is_empty() {
+            return;
+        }
+        let (whole, room) = (self.room, self.room.rows.max(1));
         // the viewport render draws, which a resize may have moved
         let r = self.find(&rows, ps);
         self.row = r;
+        if matches!(a, Act::PageUp | Act::PageDown) {
+            let at = self.view(&rows, r, room).page(&rows, a == Act::PageDown, room);
+            return self.show(at, &rows, ps, r, room);
+        }
+        self.held = None;
         self.clamp(&rows, room);
         let agents: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
-        let heads: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Head(_))).collect();
+        // `n` and `p` stop at the first agent of each run of one session
+        let of = |k: usize| if let Row::Agent(i) = rows[k] { session(&ps[i]) } else { "" };
+        let firsts = || -> Vec<usize> {
+            let new = |(k, &a): (usize, &usize)| (k == 0 || of(agents[k - 1]) != of(a)).then_some(a);
+            agents.iter().enumerate().filter_map(new).collect()
+        };
         let to = match a {
-            // a tree line is never selected (#313): `put` gives one to its agent,
-            // which is ↑'s row, and ↓ steps over the tree
-            Act::Up => Some(r.saturating_sub(1)),
-            Act::Down => (r + 1..=last).find(|&k| !rows[k].tree()).or(Some(r)),
-            Act::First => Some(0),
-            Act::Last => Some(last),
+            Act::Up => agents.iter().rev().find(|&&k| k < r).copied(),
+            Act::Down => agents.iter().find(|&&k| k > r).copied(),
+            Act::First => agents.first().copied(),
+            Act::Last => agents.last().copied(),
             Act::Next => cycle(&agents, r, true),
             Act::Prev => cycle(&agents, r, false),
-            Act::NextSess => cycle(&heads, r, true),
-            Act::PrevSess => cycle(&heads, r, false),
+            Act::NextSess => cycle(&firsts(), r, true),
+            Act::PrevSess => cycle(&firsts(), r, false),
             Act::NextNeeds => {
                 let needs: Vec<usize> = agents
                     .iter()
@@ -2270,102 +2658,44 @@ impl Nav {
                     .collect();
                 cycle(&needs, r, true)
             }
-            // the Nth agent row on screen, never an absolute number (D6)
-            Act::Tile(n) => agents
-                .iter()
-                .copied()
-                .filter(|&k| k >= self.top && k < self.top + room)
-                .nth(usize::from(n.max(1)) - 1),
-            Act::PageUp | Act::PageDown => {
-                // a screenful; the selection only clamps to stay on screen
-                self.top = if a == Act::PageUp {
-                    self.top.saturating_sub(room)
-                } else {
-                    (self.top + room).min(rows.len().saturating_sub(room))
-                };
-                let k = r.clamp(self.top, (self.top + room - 1).min(last));
-                self.put(&rows, ps, k);
-                // a guard, as in view_top: a no-op while trees show only in a list that fits
-                self.clamp(&rows, room);
-                return;
-            }
-            Act::Fold | Act::Unfold | Act::Toggle | Act::FoldAll | Act::UnfoldAll => {
-                return self.fold(a, &rows, ps, r, room);
-            }
-            Act::Tree => return self.tree(&rows, ps, r, room),
+            Act::Tile(n) => agents.iter().copied().find(|&k| matches!(rows[k], Row::Agent(i) if ps[i].num == n)),
+            Act::Tree => return self.tree(&rows, ps, r, whole),
             _ => None,
         };
         let Some(t) = to else { return };
         self.put(&rows, ps, t);
-        // a digit or `u` that lands in a folded group unfolds it (D4)
-        if matches!(a, Act::Tile(_) | Act::NextNeeds)
-            && let Some((s, _)) = self.group_of(&rows, ps, t)
-            && self.folds.remove(&s)
-        {
-            return self.settle_in(ps, room);
-        }
         self.clamp(&rows, room);
+        // a part's line has no key of its own, so it shows with the part's first agent
+        // and the done line under the last agent shows with it
+        let to = if agents.last() == Some(&self.row) {
+            Shown::from(&rows, rows.len(), room)
+        } else if self.row == self.top && self.top > 0 && matches!(rows[self.top - 1], Row::Part(_)) {
+            Shown::from(&rows, self.top - 1, room)
+        } else {
+            return;
+        };
+        if to.has(&rows, self.row) {
+            self.top = to.top;
+        }
     }
 
-    /// `s` (#313): an agent's tree, or on a header every tree in its session: one
-    /// shut opens them all, else all shut. Only agents with subagents have one.
-    fn tree(&mut self, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
-        match rows.get(r) {
-            // only a tree that gets a line: the caller says why not
-            Some(Row::Agent(i)) if self.shows(ps, &ps[*i].id) => {
-                let id = &ps[*i].id;
-                if !self.trees.remove(id) {
-                    self.trees.insert(id.clone());
-                }
+    /// `s` (#313): opens or closes an agent's tree, one that gets a line: the caller says why not.
+    fn tree(&mut self, rows: &[Row], ps: &[Pane], r: usize, room: Room) {
+        if let Some(Row::Agent(i)) = rows.get(r)
+            && self.shows(ps, &ps[*i].id)
+        {
+            let id = &ps[*i].id;
+            if !self.trees.remove(id) {
+                self.trees.insert(id.clone());
             }
-            Some(Row::Head(s)) => {
-                let ids: Vec<&String> = ps.iter().filter(|p| session(p) == s && !p.subs.is_empty()).map(|p| &p.id).collect();
-                if ids.iter().all(|id| self.trees.contains(*id)) {
-                    ids.into_iter().for_each(|id| {
-                        self.trees.remove(id);
-                    });
-                } else {
-                    self.trees.extend(ids.into_iter().cloned());
-                }
-            }
-            _ => return,
+            self.settle_in(ps, room);
         }
-        self.settle_in(ps, room);
     }
+}
 
-    fn fold(&mut self, a: Act, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
-        let Some((s, on_head)) = self.group_of(rows, ps, r) else { return };
-        let folded = self.folds.contains(&s);
-        match a {
-            // on an open header, `l` enters the group
-            Act::Unfold if on_head && !folded => {
-                if let Some(Row::Agent(_)) = rows.get(r + 1) {
-                    self.put(rows, ps, r + 1);
-                    self.clamp(rows, room);
-                }
-                return;
-            }
-            Act::Unfold => {
-                self.folds.remove(&s);
-            }
-            Act::Fold => {
-                self.folds.insert(s);
-            }
-            Act::Toggle if folded => {
-                self.folds.remove(&s);
-            }
-            Act::Toggle => {
-                self.folds.insert(s);
-            }
-            Act::FoldAll => self.folds.extend(rows.iter().filter_map(|r| match r {
-                Row::Head(h) => Some(h.clone()),
-                _ => None,
-            })),
-            _ => self.folds.clear(),
-        }
-        // a selected agent the fold hid gives way to its header (find's rule)
-        self.settle_in(ps, room);
-    }
+/// The digit that picks agent `p`, or none.
+fn digit(p: &Pane) -> String {
+    if p.num == 0 { String::new() } else { p.num.to_string() }
 }
 
 /// The subagent badge (#313), running and failed only, the wider that fits `left`
@@ -2391,95 +2721,77 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
     // #301: an ended agent's badge is meta and dim, as the rest of its row
     let st = match (p.ended, f) {
         (true, _) => Style::new().fg(th.meta).add_modifier(Modifier::DIM),
-        (false, 1..) => Style::new().fg(th.error),
+        (false, 1..) => Style::new().fg(th.needs),
         (false, 0) => Style::new().fg(th.running),
     };
     let t = [wide, total].into_iter().find(|t| t.width() < left)?;
     Some(Span::styled(format!(" {t}"), st))
 }
 
-/// The list row's extra cells (#253), drawn between the message and the age:
-/// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
-/// branch (the review mark is the leading column's). `room` is the width they may take, which
-/// `agent_row` sizes so the name keeps its own width and the message [`MSG_MIN`]. A cell that does
-/// not fit is dropped, with every cell to its right. The branch cell is [`loc_cell`]'s. A row with no loc,
-/// `no repo`, [`facts::UNRESOLVED`] (#2094), [`facts::GIT_SLOW`] (#2363) while
-/// rev-parse has not answered, [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
-/// its limit, or [`facts::GIT_UNWAITED`] (#2459) when its wait failed, has none. A blank
-/// stat ([`facts::GIT_PENDING`], a first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
-/// filled on the fetch thread by `data::fleet`: nothing here forks. `folder` is whether the row's
-/// label shows the pane's folder.
-pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen, folder: bool) -> Vec<Span<'static>> {
+/// What is special about an agent, in the row's `room` cells between its name or text and its time: its subagents
+/// (#313), its panel's call (#3062), its account ran out (#2673), its branch with `apart`, and `dirty` when it is
+/// done and its changes are not committed. A cell with no room is left out.
+fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec<Span<'static>> {
     let g = &th.g;
-    let stat = facts::stat_text(&p.loc, &p.pm);
-    let stat_c = match stat.as_str() {
-        "clean" | "no repo" | "?" | facts::UNRESOLVED | facts::GIT_SLOW | facts::GIT_TIMED_OUT | facts::GIT_UNWAITED => th.meta,
-        _ => th.running,
-    };
-    let mut left = room as usize;
-    let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
-    left -= out.iter().map(|s| s.content.width()).sum::<usize>();
-    let fits = |t: &str, left: usize| t.width() < left;
-    if let Some(mark) = panel_mark(p, th).filter(|m| m.content.width() < left) {
-        left -= mark.content.width() + 1;
-        out.extend([Span::raw(" "), mark]);
-    }
-    // #2673: the spent notice, after the badge
-    if spent_shown(p) {
-        if !fits(SPENT_WORD, left) {
-            return out;
+    let mut left = room;
+    let mut out = vec![];
+    let mut add = |s: Span<'static>| {
+        if s.width() <= left {
+            left -= s.width();
+            out.push(s);
         }
-        out.push(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.error)));
-        left -= SPENT_WORD.width() + 1;
-    }
-    let left = if stat.is_empty() {
-        left
-    } else if fits(&stat, left) {
-        out.push(Span::styled(format!(" {stat}"), Style::new().fg(stat_c)));
-        left - stat.width() - 1
-    } else {
-        return out;
     };
-    if let Some(cell) = loc_cell(p, g, left, folder) {
-        out.push(Span::styled(format!(" {cell}"), Style::new().fg(th.label)));
+    if let Some(b) = badge(p, th, room, seen) {
+        add(b);
+    }
+    if let Some(m) = panel_mark(p, th) {
+        add(Span::styled(format!(" {}", m.content), m.style));
+    }
+    if spent_shown(p) {
+        add(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.needs)));
+    }
+    let dirty = drawn(p) == State::Done && !p.ended && facts::dirty(&p.pm);
+    if apart {
+        let br = facts::branch(&p.loc);
+        let w = room.saturating_sub(2 + if dirty { DIRTY.width() } else { 0 }).min(16);
+        if w >= BRANCH_MIN {
+            add(Span::styled(
+                format!(" {}{}", branch_mark(g, br), g.trunc_middle(br, w)),
+                Style::new().fg(th.meta),
+            ));
+        }
+    }
+    if dirty {
+        add(dirty_word(th));
     }
     out
 }
 
-/// The row's branch cell (#253, #312) in `left` cells, its leading space counted: the first
-/// of these that fits. `⑂branch`, plus ` · wt name` in a linked worktree whose name is not the
-/// folder the row's label shows (`folder`, [`shown_label`]); the name cut to at least one character; then
-/// `⑂branch` alone. None when not even that fits, or when the pane's `loc` names no branch. The
-/// branch and the worktree name are each cut to 16 cells first, and none is cut further but the
-/// worktree name. The repo is the row's project (#3064), so the cell does not say it again.
-fn loc_cell(p: &Pane, g: &Glyphs, left: usize, folder: bool) -> Option<String> {
-    let fits = |t: &str| t.width() < left;
-    let br = facts::branch(&p.loc);
-    if br.is_empty() {
-        return None;
+/// A done agent's changes that are not committed.
+const DIRTY: &str = " dirty";
+
+fn dirty_word(th: &Theme) -> Span<'static> {
+    Span::styled(DIRTY, Style::new().fg(th.meta))
+}
+
+/// How long the agent has been so, at the end of its row.
+fn age(secs: u64, th: &Theme) -> Span<'static> {
+    Span::styled(fmt_age(secs), Style::new().fg(th.meta))
+}
+/// The least a row's branch keeps.
+const BRANCH_MIN: usize = 6;
+
+/// The repos that agents work in on different branches.
+fn apart(ps: &[Pane]) -> BTreeSet<&str> {
+    let mut first: HashMap<&str, &str> = HashMap::new();
+    let mut out = BTreeSet::new();
+    for p in ps.iter().filter(|p| !p.ended) {
+        let (repo, br) = (facts::repo(&p.loc), facts::branch(&p.loc));
+        if !br.is_empty() && *first.entry(repo).or_insert(br) != br {
+            out.insert(repo);
+        }
     }
-    let cell = format!("{}{}", branch_mark(g, br), g.trunc(br, 16));
-    let wt = Some(facts::worktree(&p.loc))
-        .filter(|w| !folder || *w != place_of(p).1)
-        .unwrap_or_default();
-    let sep = format!(" {} wt ", g.dot);
-    let full = if wt.is_empty() {
-        cell.clone()
-    } else {
-        format!("{cell}{sep}{}", g.trunc(wt, 16))
-    };
-    let fit = left.saturating_sub(1 + cell.width() + sep.width());
-    if fits(&full) {
-        Some(full)
-    } else if !wt.is_empty() && fit > g.ellipsis.width() && g.trunc(wt, fit) != g.ellipsis {
-        // a cut keeps at least one character beside the ellipsis; a wide
-        // first character that cannot fit leaves only the ellipsis: drop it
-        Some(format!("{cell}{sep}{}", g.trunc(wt, fit)))
-    } else if fits(&cell) {
-        Some(cell)
-    } else {
-        None
-    }
+    out
 }
 
 /// Where the pane works (#3064): its project, the repo that all its worktrees share, else its
@@ -2495,74 +2807,32 @@ fn place_of(p: &Pane) -> (String, String) {
     }
 }
 
-/// The pane as the board names it, in `w` cells (#3064): `name · project/folder · description`,
-/// for the row, the tile and the header, and whether the folder is in it. With no description, the
-/// title of [`Pane::full_label`] stands there, unless it says only the name, the folder or
-/// the project again, or that there is none.
-///
-/// When it is too wide, a pane with a name has the description cut first, then it goes, then the
-/// folder, then the project. The name stays to the last, and is cut in its middle, so that two
-/// names that differ only at the end stay apart. In a pane with none the title tells it from the
-/// others of its project, so the project goes first, then the folder, and the title is cut last.
-/// With no title either, the folder stays to the last.
-///
-/// #460: a viewer pane bound to a background job has `→ <job>` right after its name and no
-/// description, so a bind to the wrong job is plain to see.
-fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> (String, bool) {
-    let sep = format!(" {} ", g.dot);
-    let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(&sep);
-    let job = if p.job.is_empty() {
-        String::new()
-    } else {
-        format!("{} {}", g.arrow, p.job)
-    };
-    let name = join(&[&p.role, &job]);
-    let (project, folder) = place_of(p);
-    let title = p.full_label().title;
-    let known = title == p.role || !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
-    let desc = if job.is_empty() && !known { title } else { String::new() };
-    let whole = if folder.is_empty() {
-        project.clone()
-    } else {
-        format!("{project}/{folder}")
-    };
-    if name.is_empty() {
-        let near = if folder.is_empty() { &project } else { &folder };
-        return [(join(&[&whole, &desc]), true), (join(&[near, &desc]), true)]
-            .into_iter()
-            .find(|(s, _)| s.width() <= w)
-            .unwrap_or_else(|| match desc.is_empty() {
-                true => (g.trunc_middle(near, w), near.width() <= w),
-                false => (g.trunc(&desc, w), false),
-            });
+/// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session is cut
+/// first, and goes where it has no room.
+fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
+    let name = row_name(p, g);
+    let head = format!("{name} {} ", g.dot);
+    let whole = format!("{head}{}", session(p));
+    if whole.width() <= w {
+        return whole;
     }
-    let head = join(&[&name, &whole]);
-    let room = w.saturating_sub(head.width() + sep.width());
-    // a cut keeps at least one character beside the ellipsis
-    let desc = if desc.width() <= room || room > g.ellipsis.width() {
-        g.trunc(&desc, room)
-    } else {
-        String::new()
-    };
-    [(join(&[&head, &desc]), true), (join(&[&name, &project]), false)]
-        .into_iter()
-        .find(|(s, _)| s.width() <= w)
-        .unwrap_or_else(|| {
-            // the job is cut at its end, as a title is, while the pane's own name fits beside it
-            let room = w.saturating_sub(if p.role.is_empty() { 0 } else { p.role.width() + sep.width() });
-            let short = if !job.is_empty() && room > g.arrow.width() + 1 + g.ellipsis.width() {
-                join(&[&p.role, &g.trunc(&job, room)])
-            } else {
-                g.trunc_middle(&name, w)
-            };
-            (short, false)
-        })
+    match w.saturating_sub(head.width()) {
+        SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
+        _ => g.trunc(&name, w),
+    }
 }
 
-/// The width the rows' name column asks for: the widest [`shown_label`] in the fleet.
-fn label_w(ps: &[Pane], g: &Glyphs) -> usize {
-    ps.iter().map(|p| shown_label(p, g, usize::MAX).0.width()).max().unwrap_or(0)
+/// An agent's name, and the background job it is bound to.
+fn row_name(p: &Pane, g: &Glyphs) -> String {
+    match (p.role.is_empty(), p.job.is_empty()) {
+        (_, true) => p.called(),
+        (true, false) => format!("{} {}", g.arrow, p.job),
+        (false, false) => format!("{} {} {} {}", p.role, g.dot, g.arrow, p.job),
+    }
 }
+
+/// The least a cut session keeps.
+const SESSION_MIN: usize = 6;
 
 /// The mark before a branch name: ascii's is `@`, which a detached HEAD's
 /// `@sha` already starts with.
@@ -2574,24 +2844,16 @@ fn branch_mark(g: &Glyphs, br: &str) -> &'static str {
     }
 }
 
-/// The window index column: as wide as the widest index in the fleet.
-fn win_w(ps: &[Pane]) -> usize {
-    ps.iter().map(|p| window(p).width()).max().unwrap_or(1).max(1)
-}
-
-/// The selected row's text is fg, never the dim role: dim on `sel` is only
-/// 3.4:1 (D17). The band is the `sel` background; under NO_COLOR, where every
-/// role is Reset, it is reverse video, which reads with no colour at all.
-fn band(st: Style, sel: bool, th: &Theme) -> Style {
-    if !sel {
-        return st;
-    }
-    // Reset, the default colour, is NO_COLOR's every role
-    if th.sel == Default::default() {
-        st.fg(th.value).add_modifier(Modifier::REVERSED)
-    } else {
-        st.fg(th.value).bg(th.sel)
-    }
+/// An agent's label, its name before the first separator and the rest dim. The name is the lit row's or tile's as in
+/// every list ([`chrome::name`]), else in `style`.
+fn label_spans(label: String, sel: bool, style: Style, th: &Theme) -> [Span<'static>; 2] {
+    let at = label.find(&format!(" {} ", th.g.dot)).unwrap_or(label.len());
+    let (name, rest) = label.split_at(at);
+    let style = if sel { chrome::name(th, true) } else { style };
+    [
+        Span::styled(name.to_string(), style),
+        Span::styled(rest.to_string(), Style::new().fg(th.meta)),
+    ]
 }
 
 /// #3062: the pane's open panel, and its call: running, answered, back with a question, or failed.
@@ -2602,123 +2864,100 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
         "running" => (g.running, th.running),
         "done" => (g.done, th.done),
         "asks" => ("?", th.needs),
-        "error" => (g.error, th.error),
+        "error" => (g.error, th.needs),
         _ => return None,
     };
     Some(Span::styled(format!("{}{call}", g.panel), Style::new().fg(c)))
 }
 
-/// The least a row's message keeps: the start of what a waiting agent asks, at 40 columns too.
-const MSG_MIN: usize = 8;
+/// `▎1 ▲ `: what stands before the name.
+const LEAD_W: usize = 5;
+/// The kinds' column on one line, `Message` and two of air.
+const KIND_W: usize = 9;
 
-/// One agent row (6.1): `▎ 1 ▲◆ 0 Builder · api  Do you want…  4m12◂`.
+/// The agent's own line, `▎1 ▲ Lead · shop   Ask      Which frame?   dirty ◆ 6h`, whose name column asks for `lw`
+/// cells. In a narrow list, `two`, what it does is on the line under it ([`text_row`]), but a done agent has one
+/// line in every list and shows no kind there.
 #[allow(clippy::too_many_arguments)]
-fn agent_row(
-    p: &Pane,
-    num: Option<usize>,
-    sel: bool,
-    active: bool,
-    ww: usize,
-    lw: usize,
-    w: usize,
-    seen: &Seen,
-    th: &Theme,
-) -> Line<'static> {
+fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, seen: &Seen, apart: bool, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
-    // `▎ 1 ▲◆ ` + window + ` ` + name + ` ` + msg + extra + ` ` + rail + mark
-    let fixed = 7 + ww + 1 + 1 + 1 + RAIL_W + 1;
-    let flex0 = w.saturating_sub(fixed);
-    // the name's own width, at least 6, and the start of a bound job (#460), never so much that
-    // the message keeps under MSG_MIN
-    let role_w = if p.role.is_empty() { 0 } else { p.role.width() + g.dot.width() + 2 };
-    let own = if p.job.is_empty() {
-        p.role.width().max(6)
-    } else {
-        role_w + g.arrow.width() + 1 + 6
-    };
-    let own = own.min(flex0.saturating_sub(MSG_MIN));
-    // the cells take a third of what the name and message would share, and nothing of either's least
-    let extra_room = (flex0 / 3).min(flex0.saturating_sub(own + MSG_MIN)) as u16;
-    let fill = |folder: bool| {
-        let extra = row_extra(p, th, extra_room, seen, folder);
-        let flex = flex0.saturating_sub(extra.iter().map(|s| s.content.width()).sum());
-        // #3064: as wide as the widest row asks, up to half of what name and message share
-        let name_w = lw.min(flex / 2).min(flex.saturating_sub(MSG_MIN)).max(own);
-        (extra, flex.saturating_sub(name_w), name_w, shown_label(p, g, name_w))
-    };
-    // a label with no room for the folder leaves the worktree's name to the branch cell
-    let mut row = fill(true);
-    if !row.3.1 {
-        row = fill(false);
+    let alone = two && p.part != Part::Done;
+    let mut end = vec![];
+    if !p.review.is_empty() {
+        let (rv, c) = th.review_mark(&p.review);
+        end.push(Span::styled(format!(" {rv}"), Style::new().fg(c)));
     }
-    let (extra, msg_w, name_w, (label, _)) = row;
-    let msg = match p.state {
-        _ if p.ended => ENDED.to_string(),
-        State::Unknown => g.trunc(pane_word(p), msg_w),
-        State::NeedsInput | State::Error if !p.msg.is_empty() => g.trunc(&p.msg, msg_w),
-        // #454: a done row whose last tool came back with an error says what the
-        // agent said of it, not the tool
-        State::Done if p.doing_failed && !p.said.is_empty() => g.trunc(&p.said, msg_w),
-        _ if p.doing.is_empty() => g.trunc(g.dash, msg_w),
-        _ => g.trunc_middle(&p.doing, msg_w),
-    };
     // idle has no age worth reading: the word says it (6.1)
-    let age = match p.state {
-        State::Unknown => String::new(),
-        _ => p.since.map(fmt_dur).unwrap_or_default(),
-    };
-    let rail_c = match (needs(p), p.since) {
-        (true, Some(s)) if s >= 300 => th.needs,
-        (true, Some(s)) if s >= 60 => th.error,
-        _ => th.meta,
-    };
-    let text_c = if dimmed(p) { th.quote } else { th.value };
-    // #301: the whole row, the name too; DIM besides the colour, off the band (D17)
-    let (name_c, dim) = if p.ended && !sel {
+    if let Some(s) = p.since.filter(|_| p.state != State::Unknown) {
+        end.push(Span::raw(" "));
+        end.push(age(s, th));
+    }
+    end.push(if active { pane_mark(th) } else { Span::raw(" ") });
+    let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    let flex = w.saturating_sub(LEAD_W + width(&end));
+    // the name comes before what is special, and that before the session
+    let own = row_label(p, g, usize::MAX).width() - session(p).width();
+    let extra = row_extra(
+        p,
+        th,
+        if alone { flex.saturating_sub(own + SESSION_MIN) } else { flex / 4 },
+        seen,
+        apart,
+    );
+    let flex = flex.saturating_sub(width(&extra));
+    // the same in each row that has a text beside the name, whatever stands at its end
+    let share = if two { w / 2 } else { w * 2 / 5 };
+    let name_w = if alone { flex } else { lw.min(share).min(flex) };
+    // #301: the whole row, the name too; DIM besides the colour (D17)
+    let (name_c, dim) = if p.ended {
         (th.quote, Modifier::DIM)
     } else {
         (th.value, Modifier::empty())
     };
-    let num = num.map_or(" ".to_string(), |n| n.to_string());
+    let bold = if urgent(p) { Modifier::BOLD } else { Modifier::empty() };
     let mut spans = vec![
-        Span::styled(if sel { g.active } else { " " }, Style::new().fg(th.accent)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(num, band(Style::new().fg(th.meta), sel, th)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(
-            gl,
-            band(
-                Style::new()
-                    .fg(gl_c)
-                    .add_modifier(if urgent(p) { Modifier::BOLD } else { Modifier::empty() }),
-                sel,
-                th,
-            ),
-        ),
-        Span::styled(rv, band(Style::new().fg(rv_c), sel, th)),
-        Span::styled(" ", band(Style::new(), sel, th)),
-        Span::styled(
-            format!("{:>ww$} ", g.trunc(window(p), ww)),
-            band(Style::new().fg(th.label), sel, th),
-        ),
-        Span::styled(pad(label, name_w + 1), band(Style::new().fg(name_c).add_modifier(dim), sel, th)),
-        Span::styled(pad(msg, msg_w), band(Style::new().fg(text_c).add_modifier(dim), sel, th)),
+        chrome::lit(th, sel),
+        Span::styled(format!("{:1} ", digit(p)), Style::new().fg(th.meta)),
+        Span::styled(gl, Style::new().fg(gl_c).add_modifier(bold)),
+        Span::raw(" "),
     ];
-    spans.extend(extra.into_iter().map(|s| {
-        let st = band(s.style, sel, th);
-        s.style(st)
-    }));
-    spans.push(Span::styled(
-        format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)),
-        band(Style::new().fg(rail_c), sel, th),
-    ));
-    spans.push(Span::styled(
-        if active { pane_mark(g) } else { " " },
-        band(Style::new().fg(th.accent), sel, th),
-    ));
+    let label = pad(row_label(p, g, name_w), name_w);
+    spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
+    if !alone {
+        let kind_w = if two { 0 } else { KIND_W };
+        spans.extend(text_spans(p, kind_w, flex.saturating_sub(name_w), th));
+    }
+    spans.extend(extra);
+    spans.extend(end);
     Line::from(spans)
+}
+
+/// What the agent does, in `w` cells after two of air: its kind in a column of `kind_w`, or none, and the text, cut
+/// at its end.
+fn text_spans(p: &Pane, kind_w: usize, w: usize, th: &Theme) -> [Span<'static>; 2] {
+    let (kind, text) = row_says(p);
+    let kind = if kind_w == 0 {
+        String::new()
+    } else {
+        pad(kind.to_string(), kind_w)
+    };
+    let kind = format!("  {kind}");
+    let left = w.saturating_sub(kind.width());
+    let c = if dimmed(p) { th.quote } else { th.value };
+    let dim = if p.ended { Modifier::DIM } else { Modifier::empty() };
+    [
+        Span::styled(kind, Style::new().fg(th.meta)),
+        Span::styled(pad(th.g.trunc(&text, left), left), Style::new().fg(c).add_modifier(dim)),
+    ]
+}
+
+/// A narrow list's second line: the kind and the text, under the name.
+fn text_row(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
+    let (kind, _) = doing(p);
+    let kind_w = if kind.is_empty() { 0 } else { kind.width() + 2 };
+    let [kind, text] = text_spans(p, kind_w, w.saturating_sub(LEAD_W - 1), th);
+    Line::from(vec![Span::raw(" ".repeat(LEAD_W - 2)), kind, text])
 }
 
 /// A subagent's type column: its `agentType`, else what kind it is.
@@ -2745,7 +2984,7 @@ fn age_of(p: &Pane, s: &Sub, now: u64) -> String {
         // an end nobody recorded (#361) is a quiet row, never a line: quiet_age ages it
         SubState::EndUnknown => s.active_at.or(s.started),
     };
-    from.map(|t| fmt_dur(now.saturating_sub(t))).unwrap_or_default()
+    from.map(|t| fmt_age(now.saturating_sub(t))).unwrap_or_default()
 }
 
 /// The `◌ N quiet` line's age: its newest sign of life.
@@ -2757,7 +2996,7 @@ fn quiet_age(p: &Pane, now: u64) -> String {
     let q = p.subs.iter().filter(|s| quiet(s.state));
     q.filter_map(|s| s.active_at.or(s.started))
         .max()
-        .map(|t| fmt_dur(now.saturating_sub(t)))
+        .map(|t| fmt_age(now.saturating_sub(t)))
         .unwrap_or_default()
 }
 
@@ -2805,14 +3044,14 @@ fn tree_cols(avail: usize, tcol: usize) -> (usize, usize, bool) {
 fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let branch = match (g.ascii, last) {
-        (false, false) => "     ├ ",
-        (false, true) => "     └ ",
-        (true, false) => "    |- ",
-        (true, true) => "    `- ",
+        (false, false) => "    ├ ",
+        (false, true) => "    └ ",
+        (true, false) => "   |- ",
+        (true, true) => "   `- ",
     };
     let mut spans = vec![Span::styled(branch, Style::new().fg(th.faint))];
-    // `     ├ ● ` + text + ` ` + rail + the mark column
-    let avail = w.saturating_sub(9 + 1 + RAIL_W + 1);
+    // `    ├ ● ` + text + ` ` + rail + the mark column
+    let avail = w.saturating_sub(8 + 1 + RAIL_W + 1);
     let (text, age) = match *row {
         Row::Done(i, n, stopped) => {
             // a stop is the user's (#336), not a finish: named apart when there is one,
@@ -2883,7 +3122,7 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
                 age_of(&ps[i], s, now),
             )
         }
-        Row::Head(_) | Row::Agent(_) => return Line::default(),
+        Row::Part(_) | Row::Gap | Row::Agent(_) | Row::Text(_) => return Line::default(),
     };
     spans.extend(text);
     spans.push(Span::styled(
@@ -2893,114 +3132,146 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
     Line::from(spans)
 }
 
-/// One header (6.1, 6.2): `▾ api ──── ▲1 ●2 ✓1`, folded `▸ web ── 3 folded · ▲1 ●1`.
-fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool, w: usize, th: &Theme) -> Line<'static> {
-    let g = &th.g;
-    let mut counts: Vec<Span> = vec![];
-    let live = [State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown].map(Some);
-    // #301: ended agents count under their own glyph, last
-    for st in live.into_iter().chain([None]) {
-        let n = members
-            .iter()
-            .filter(|&&i| st.map_or(ps[i].ended, |s| !ps[i].ended && ps[i].state == s))
-            .count();
-        if n > 0 {
-            let (gl, c) = st.map_or((g.ended, th.meta), |s| th.glyph(s));
-            counts.push(Span::styled(format!(" {gl}"), band(Style::new().fg(c), sel, th)));
-            counts.push(Span::styled(n.to_string(), band(Style::new().fg(th.value), sel, th)));
-        }
+/// The line over a part of the list (#3281): its name, and for those that rest what they are, `agents`.
+fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &Theme) -> Line<'static> {
+    let head = |t: &str| Line::styled(format!(" {t}"), Style::new().fg(th.value).add_modifier(Modifier::BOLD));
+    match part {
+        Part::Needs => return head("Waiting for you"),
+        Part::Running => return head("Running"),
+        Part::Done => {}
     }
-    if folded {
-        let hid = members.iter().filter(|&&i| !urgent(&ps[i])).count();
-        let lead = if hid > 0 {
-            format!(" {hid} folded {}", g.dot)
-        } else {
-            format!(" folded {}", g.dot)
-        };
-        counts.insert(0, Span::styled(lead, band(Style::new().fg(th.value), sel, th)));
-    }
-    let counts_w: usize = counts.iter().map(|s| s.content.width()).sum::<usize>() + 2;
-    // `▎ ▾ ` + name + ` ` + rule + counts + ` ` + the active column
-    let name = g.trunc(name, w.saturating_sub(4 + 1 + 3 + counts_w).max(1));
-    let rule = w.saturating_sub(4 + name.width() + 1 + counts_w);
-    let mut spans = vec![
-        Span::styled(if sel { g.active } else { " " }, Style::new().fg(th.accent)),
-        Span::styled(format!(" {} ", fold_mark(g, folded)), band(Style::new().fg(th.label), sel, th)),
-        Span::styled(
-            format!("{name} "),
-            band(Style::new().fg(th.value).add_modifier(Modifier::BOLD), sel, th),
-        ),
-        Span::styled(g.plain.horizontal_top.repeat(rule), band(Style::new().fg(th.faint), sel, th)),
-    ];
-    spans.extend(counts);
-    spans.push(Span::styled("  ", band(Style::new(), sel, th)));
+    // the word is what `d` and a tap on the line do; it ends where the ages do and is never cut
+    let word = show.map_or("", |shown| if shown { "Hide" } else { "Show" });
+    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    let mut spans = vec![Span::raw("   ")];
+    spans.extend(rest_words(agents, w.saturating_sub(word.len() + 2 + 3), th));
+    spans.push(Span::raw(
+        " ".repeat((w.saturating_sub(word.len() + 1)).saturating_sub(used(&spans))),
+    ));
+    spans.push(Span::styled(word, Style::new().fg(th.accent)));
     Line::from(spans)
 }
 
-fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
-    let th = v.th;
+/// What those that rest are, in `w` cells: `✓ 4 done (◆ 1 to review) · 1 idle · 1 ended`.
+fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
     let g = &th.g;
-    let [head, body, foot] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let gs = groups(v.panes);
-    header(f, head, v, &grid(area, 0), v.panes.len(), Some(gs.len()));
-    // D1: at 96 columns and over the selection's pane takes the right of the body
-    let (body, side) = match list_w(area.width) {
+    let dim = |t: String| Span::styled(t, Style::new().fg(th.meta));
+    let count = |f: &dyn Fn(&Pane) -> bool| agents.iter().filter(|p| f(p)).count();
+    let done = count(&|p| p.state == State::Done && !p.ended);
+    let review = count(&|p| p.state == State::Done && !p.ended && p.review == "pending");
+    let ended = count(&|p| p.ended);
+    let idle = agents.len() - done - ended;
+    let mut spans = vec![];
+    if done > 0 {
+        spans.extend([Span::styled(g.done, Style::new().fg(th.done)), dim(format!(" {done} done"))]);
+    }
+    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    if review > 0 {
+        let (mark, c) = th.review_mark("pending");
+        let say = [
+            dim(" (".into()),
+            Span::styled(mark, Style::new().fg(c)),
+            dim(format!(" {review} to review)")),
+        ];
+        // whole or not at all
+        if used(&spans) + used(&say) <= w {
+            spans.extend(say);
+        }
+    }
+    let rest = [(idle, "idle"), (ended, ENDED)].into_iter().filter(|(n, _)| *n > 0);
+    let rest: Vec<String> = rest.map(|(n, word)| format!("{n} {word}")).collect();
+    let sep = format!(" {} ", g.dot);
+    let rest = format!("{}{}", if done > 0 && !rest.is_empty() { &sep } else { "" }, rest.join(&sep));
+    let left = w.saturating_sub(used(&spans));
+    // a cut that leaves no number says nothing
+    if rest.width() <= left || left > sep.width() + g.ellipsis.width() {
+        spans.push(dim(g.trunc(&rest, left)));
+    }
+    spans
+}
+
+/// The line at an edge of the list, for the rows `gone` that lie beyond it: `↓ 1 waiting for you · 2 more · ✓ 4 done`. Who
+/// waits comes first, so no cut takes it. The done ones are named when their line is beyond too: those of `gone`, or
+/// `rest`, all of them, while they are hidden.
+fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: &Theme) -> Line<'static> {
+    let line = gone.iter().any(|r| matches!(r, Row::Part(Part::Done)));
+    let agents = gone.iter().filter_map(|r| if let Row::Agent(i) = r { Some(&ps[*i]) } else { None });
+    let (its, others): (Vec<&Pane>, Vec<&Pane>) = agents.partition(|p| line && p.part == Part::Done);
+    let (wait, more): (Vec<&Pane>, Vec<&Pane>) = others.into_iter().partition(|p| needs(p));
+    let rest = if rest.is_empty() { its.as_slice() } else { rest };
+    let mut spans = vec![Span::styled(format!(" {arrow} "), Style::new().fg(th.meta))];
+    if !wait.is_empty() {
+        spans.push(Span::styled(format!("{} {WAITS_FOR_YOU}", wait.len()), Style::new().fg(th.needs)));
+    }
+    let sep = |spans: &mut Vec<Span>| {
+        if spans.len() > 1 {
+            spans.push(Span::styled(format!(" {} ", th.g.dot), Style::new().fg(th.meta)));
+        }
+    };
+    if !more.is_empty() {
+        sep(&mut spans);
+        spans.push(Span::styled(format!("{} more", more.len()), Style::new().fg(th.meta)));
+    }
+    if !rest.is_empty() && line {
+        sep(&mut spans);
+        let used: usize = spans.iter().map(Span::width).sum();
+        spans.extend(rest_words(rest, w.saturating_sub(used), th));
+    }
+    Line::from(spans)
+}
+
+fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
+    let th = v.th;
+    let space = nav.fit(nav.list_room(area));
+    let room = space.rows.max(1);
+    let rows = nav.rows_in(v.panes, space);
+    let r = nav.find(&rows, v.panes);
+    // the same clamp Nav applies; a resize can land between a key and a draw
+    let Shown { top, last } = nav.view(&rows, r, room);
+    // which agent has the keys, of those the filter keeps
+    let kept: Vec<usize> = (0..v.panes.len()).filter(|&i| find_match(&v.panes[i], &nav.filter)).collect();
+    let listed: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
+    let count = match listed.iter().position(|&k| k == r) {
+        Some(k) => format!("{} of {}", k + 1, listed.len()),
+        None if kept.is_empty() => format!("0 of {}", v.panes.len()),
+        None => String::new(),
+    };
+    let hints = if nav.field {
+        // the field has the keys, so its keys are the bar (D19)
+        find_hints(&th.g, !rows.is_empty())
+    } else if rows.is_empty() && nav.filtering() {
+        chrome::pairs(&[("/", "edit"), ("?", "keys"), ("esc", "clear filter")])
+    } else {
+        keys_on(v, nav.pane(v.panes), list_w(area.width).is_some())
+    };
+    let mut drawn = frame(f, area, v, hints, count);
+    let mut body = chrome::with_margin(area, chrome::room(area).body);
+    let foot = nav.foot(area);
+    if foot > 0 {
+        body.height -= foot;
+        let text = Rect {
+            x: area.x,
+            y: body.bottom(),
+            width: area.width,
+            height: FOOT + 2,
+        };
+        let p = match rows.get(r) {
+            Some(Row::Agent(i)) => Some(&v.panes[*i]),
+            _ => None,
+        };
+        foot_part(f, text, chrome::room(area).body, p, th);
+    }
+    // D1: the live side takes the right of the body
+    let (mut inner, side) = match nav.list_w(area.width) {
         Some(lw) => {
             let [l, r] = Layout::horizontal([Constraint::Length(lw), Constraint::Min(0)]).areas(body);
             (l, Some(r))
         }
         None => (body, None),
     };
-
-    let room = nav.fit(list_room(area)).max(1);
-    let rows = nav.rows_in(v.panes, room);
-    let r = nav.find(&rows, v.panes);
-    // the same clamp Nav applies; a resize can land between a key and a draw
-    let top = view_top(&rows, nav.top, r, room);
-    // a confirm holds the rows still, and the title says so (D18)
-    let title = if v.confirm.is_some() {
-        format!(" sessions {} held ", g.dot)
-    } else {
-        " sessions ".to_string()
-    };
-    let mut block = Block::bordered()
-        .border_set(g.plain)
-        .border_style(Style::new().fg(th.faint))
-        .title(Line::from(Span::styled(title, Style::new().fg(th.label))));
-    let last = rows.len().min(top + room);
-    // what the filter keeps, then where the list is when it does not fit (D19, P10)
-    let mut right = vec![];
-    if nav.field || nav.filtering() {
-        let hits = v.panes.iter().filter(|p| find_match(p, &nav.filter)).count();
-        let of = format!("{hits} of {}", v.panes.len());
-        right.push(if nav.field {
-            of
-        } else {
-            format!("/ {} {} {of}", g.trunc(nav.filter.trim(), 24), g.dot)
-        });
-    }
-    if top > 0 || last < rows.len() {
-        right.push(format!("{}-{last} of {}", top + 1, rows.len()));
-    }
-    if !right.is_empty() {
-        let t = format!(" {} ", right.join(&format!(" {} ", g.dot)));
-        block = block.title(Line::from(Span::styled(t, Style::new().fg(th.value))).right_aligned());
-    }
-    let mut inner = block.inner(body);
-    f.render_widget(block, body);
-
     if nav.field && inner.height >= 2 {
-        let [field, rule, rest] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+        let [field, _, rest] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
         f.render_widget(find_field(th, &nav.filter, field.width as usize), field);
-        // the rule meets the frame: `├───┤`, over the borders
-        let (l, r) = if g.ascii { ("+", "+") } else { ("├", "┤") };
-        let line = format!("{l}{}{r}", g.plain.horizontal_top.repeat(body.width.saturating_sub(2) as usize));
-        let at = Rect {
-            x: body.x,
-            width: body.width,
-            ..rule
-        };
-        f.render_widget(Line::from(Span::styled(line, Style::new().fg(th.faint))), at);
         inner = rest;
     }
 
@@ -3008,28 +3279,28 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
         f.render_widget(Paragraph::new(no_match(th, nav, inner.width as usize)), inner);
     } else {
         let w = inner.width as usize;
-        let ww = win_w(v.panes);
-        let lw = label_w(v.panes, &th.g);
-        let mut digit = 0;
+        let two = space.two;
+        // in a narrow list only the done agents share a line with what they do
+        let lw = kept.iter().map(|&i| &v.panes[i]).filter(|p| !two || p.part == Part::Done);
+        let lw = lw.map(|p| row_label(p, &th.g, usize::MAX).width()).max().unwrap_or(0);
+        let apart = apart(v.panes);
         let lines: Vec<Line> = rows[top..last]
             .iter()
             .enumerate()
             .map(|(k, row)| {
                 let sel = top + k == r;
                 match row {
-                    Row::Head(s) => {
-                        let members = gs.iter().find(|(n, _)| n == s).map(|(_, m)| m.as_slice()).unwrap_or(&[]);
-                        // folded only where the fold applies: the open field shows every group
-                        let shut = nav.folds.contains(s) && !(nav.field && nav.filtering());
-                        head_row(s, members, v.panes, shut, sel, w, th)
+                    Row::Part(part) => {
+                        let agents: Vec<&Pane> = kept.iter().map(|&i| &v.panes[i]).filter(|p| p.part == *part).collect();
+                        part_row(*part, &agents, (!nav.filtering()).then_some(nav.open()), w, th)
                     }
                     Row::Agent(i) => {
-                        // the first nine agent rows on screen carry a digit (D6)
-                        digit += 1;
-                        let num = (digit <= 9).then_some(digit);
                         let p = &v.panes[*i];
-                        agent_row(p, num, sel, p.id == v.active, ww, lw, w, &nav.seen, th)
+                        let apart = apart.contains(facts::repo(&p.loc));
+                        agent_row(p, sel, p.id == v.active, two, lw, w, &nav.seen, apart, th)
                     }
+                    Row::Gap => Line::default(),
+                    Row::Text(i) => text_row(&v.panes[*i], w, th),
                     Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => {
                         let last = !rows.get(top + k + 1).is_some_and(Row::tree);
                         // the type column: the widest type among the tree's lines
@@ -3047,36 +3318,139 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) {
                 }
             })
             .collect();
-        f.render_widget(Paragraph::new(lines), inner);
+        let (more_up, more_down) = (room >= EDGES_MIN && top > 0, room >= EDGES_MIN && last < rows.len());
+        let edge = |on| Constraint::Length(u16::from(on));
+        let [above, list, below] = Layout::vertical([edge(more_up), Constraint::Min(0), edge(more_down)]).areas(inner);
+        f.render_widget(Paragraph::new(lines), list);
+        // those that show have rows of their own to count
+        let hidden = !(nav.open() || nav.filtering());
+        let rest: Vec<&Pane> = kept
+            .iter()
+            .map(|&i| &v.panes[i])
+            .filter(|p| hidden && p.part == Part::Done)
+            .collect();
+        let (up, down) = if th.g.ascii { ("^", "v") } else { ("↑", "↓") };
+        for (on, at, arrow, gone, hit) in [
+            (more_up, above, up, &rows[..top], ABOVE),
+            (more_down, below, down, &rows[last..], BELOW),
+        ] {
+            if on {
+                f.render_widget(beyond(arrow, gone, v.panes, &rest, w, th), at);
+                if !v.lost {
+                    drawn.add(at, Hit::Row(hit));
+                }
+            }
+        }
+        // after a scroll other rows stand there, which the second half of a double tap is not for
+        drawn.list = Some(rows_at(list, top));
+        // with tmux lost its words stand over the last rows, and no agent can be reached
+        for (at, k) in list.rows().zip(top..last).filter(|_| !v.lost) {
+            drawn.add(at, Hit::Row(k));
+        }
     }
     if let Some(side) = side {
         let i = match rows.get(r) {
             Some(Row::Agent(i)) => Some(*i),
             _ => None,
         };
-        side_pane(f, side, v, i);
+        side_pane(f, side, v, i, &mut drawn);
     }
-    if nav.field && v.confirm.is_none() {
-        // the field has the keys, so its keys are the bar (D19), under any note
-        if let Some(n) = v.note {
-            f.render_widget(note_line(th, n, foot.width as usize), foot);
-        } else {
-            f.render_widget(find_footer(th, !rows.is_empty(), foot.width as usize), foot);
-        }
-        return;
-    }
-    if rows.is_empty() && nav.filtering() && v.confirm.is_none() && v.note.is_none() {
-        let ks = [("/", "edit"), ("esc", "clear"), ("?", "keys"), ("q", "close")];
-        let ks = ks.map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
-        f.render_widget(crate::chrome::footer(th, ks, foot.width as usize, 3), foot);
-        return;
-    }
-    footer(f, foot, v, nav.focus(v.panes), nav.pane(v.panes));
+    drawn
 }
 
-// ------------------------------------------------ the right pane (D1, #284)
+// ------------------------------------------------ the part at the bottom (#3281)
 
-/// D1: from this board width the list shares the body with the selection's pane.
+/// The rows of its text: the agent, then the rest.
+const FOOT: u16 = 4;
+/// The least rows a window has for it, its border counted.
+const FOOT_MIN: u16 = 20;
+/// The agents that the list keeps room for above it.
+const FOOT_AGENTS: u16 = 5;
+
+/// What the selected agent asks, failed with, does or said, in more rows than its row has: a rule, [`FOOT`] rows and
+/// a rule in `at`, the text in the columns of `text`. A question has its choices in the row under it.
+fn foot_part(f: &mut Frame, at: Rect, text: Rect, p: Option<&Pane>, th: &Theme) {
+    let g = &th.g;
+    let rule = Line::styled(g.plain.horizontal_top.repeat(usize::from(at.width)), Style::new().fg(th.faint));
+    let [top, _, end] = Layout::vertical([Constraint::Length(1), Constraint::Length(FOOT), Constraint::Length(1)]).areas(at);
+    f.render_widget(rule.clone(), top);
+    f.render_widget(rule, end);
+    let Some(p) = p else { return };
+    let w = usize::from(text.width);
+    let (what, words, choices) = foot_words(p, g);
+    let room = usize::from(FOOT) - 1 - usize::from(choices.is_some());
+    let mut said = crate::panel::view::wrap(&words, w);
+    if said.len() > room {
+        let rest = said.split_off(room - 1).join(" ");
+        said.push(g.trunc(&rest, w));
+    }
+    let mut lines = vec![who_line(p, what, w, Style::new().fg(th.meta), th)];
+    lines.extend(said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))));
+    lines.extend(choices.map(|c| Line::styled(g.trunc(&c, w), Style::new().fg(th.value))));
+    f.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            y: at.y + 1,
+            height: FOOT,
+            ..text
+        },
+    );
+}
+
+/// The words of [`foot_part`]: what they are, such as `Failed`, the words, and the choices of a question.
+fn foot_words(p: &Pane, g: &Glyphs) -> (String, String, Option<String>) {
+    if needs(p)
+        && let Some(q) = &p.question
+    {
+        let what = match q.of {
+            1 => "question".into(),
+            n => format!("question 1 of {n}"),
+        };
+        return (what, q.text.clone(), Some(q.choices.join(&format!(" {} ", g.dot))));
+    }
+    let (kind, words) = match p.state {
+        _ if p.ended || p.state == State::Unknown => (pane_word(p), p.said_all.clone()),
+        State::Done if !p.said.is_empty() => ("Said", p.said_all.clone()),
+        _ => doing(p),
+    };
+    // `to Cart: keep 300 ms` of a message
+    match words.split_once(": ").filter(|(to, _)| kind == "Message" && to.starts_with("to ")) {
+        Some((to, says)) => (format!("{kind} {to}"), says.into(), None),
+        None if kind.is_empty() => (pane_word(p).into(), words, None),
+        None => (kind.into(), words, None),
+    }
+}
+
+/// The agent `p` in one line of `w` cells: its marks, its name, where it is, and `word` in `style`. Where it is gives
+/// way first, then the name, and the word never.
+fn who_line(p: &Pane, word: String, w: usize, style: Style, th: &Theme) -> Line<'static> {
+    let g = &th.g;
+    let (gl, gl_c) = glyph(th, p);
+    let (rv, rv_c) = th.review_mark(&p.review);
+    let word = format!(" {} {word}", g.dot);
+    let room = w.saturating_sub([gl, rv, &word].iter().map(|t| t.width()).sum::<usize>() + 1);
+    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
+    let left = room.saturating_sub(name.width() + 3);
+    let wher = match left >= SESSION_MIN.min(wher.width()) {
+        true => format!(" {} {}", g.dot, g.trunc(&wher, left)),
+        false => String::new(),
+    };
+    let name = g.trunc(&name, room.saturating_sub(wher.width()));
+    let name_c = if dimmed(p) { th.meta } else { th.value };
+    // as in the row
+    let bold = if urgent(p) { Modifier::BOLD } else { Modifier::empty() };
+    Line::from(vec![
+        Span::styled(gl, Style::new().fg(gl_c).add_modifier(bold)),
+        Span::styled(format!("{} ", rv.trim()), Style::new().fg(rv_c)),
+        Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
+        Span::styled(wher, Style::new().fg(th.meta)),
+        Span::styled(word, style),
+    ])
+}
+
+// ------------------------------------------------ the live side (D1, #284)
+
+/// D1: from this board width there is room for the live side.
 pub const SPLIT_W: u16 = 96;
 
 /// The list's width when the board splits, `clamp(w/3 + 8, 40, 64)`: 41 at 100
@@ -3086,84 +3460,60 @@ pub fn list_w(w: u16) -> Option<u16> {
     (w >= SPLIT_W).then(|| (w / 3 + 8).clamp(40, 64))
 }
 
-/// The pane's rows above the screen: where, asked, said, doing, a blank, the rule.
-const PANE_HEAD: u16 = 6;
+/// The live side's rows above the screen: the agent, `Live` with `Hide`, the rule.
+const PANE_HEAD: u16 = 3;
 
-/// The screen rows the pane shows on a board of `area`, which is what the worker
-/// captures: the top line, the frame and the footer take four.
-pub fn pane_rows(area: Rect) -> usize {
-    area.height.saturating_sub(4 + PANE_HEAD) as usize
+/// The rows and cells the live side has for the screen on a board of `area`, which the worker captures.
+pub fn pane_size(area: Rect) -> (usize, usize) {
+    let at = chrome::room(area);
+    let body = chrome::with_margin(area, at.body).width;
+    // its line and the cell after it
+    let w = body.saturating_sub(list_w(area.width).unwrap_or(body) + 2);
+    (at.rows().saturating_sub(usize::from(PANE_HEAD)), usize::from(w))
 }
 
 /// The mark on a screen line cut at the pane's edge, one cell in both tiers:
 /// the ellipsis is three in ascii, and a pane line may end in `…` of its own.
 const CLIP_MARK: (&str, &str) = ("›", ">");
 
-/// The selection's pane: its frame titled as the list names it, its state and age;
-/// where it runs, what was asked, said, and is being done; then its screen, the
-/// newest line on the last row. `i` indexes the panes; `None` is no agent selected.
-fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
+/// The live side: the selected agent behind one line, then its screen, the newest line on the last row. `i` indexes
+/// the panes; `None` is no agent selected.
+fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>, drawn: &mut Drawn) {
     let th = v.th;
     let g = &th.g;
-    let Some(i) = i else {
-        let block = Block::bordered()
-            .border_set(g.plain)
-            .border_style(Style::new().fg(th.faint))
-            .padding(Padding::horizontal(1))
-            .title(Line::from(Span::styled(" no agent selected ", Style::new().fg(th.label))));
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-        let say = Span::styled(
-            g.trunc("the agent you pick shows here.", inner.width as usize),
-            Style::new().fg(th.value),
-        );
-        f.render_widget(Paragraph::new(Line::from(say)), inner);
-        return;
-    };
-    let p = &v.panes[i];
-    let urgent_c = if needs(p) {
-        Some(th.needs)
-    } else if p.state == State::Error && !p.ended {
-        Some(th.error)
-    } else {
-        None
-    };
-    let word = if needs(p) { "needs you" } else { pane_word(p) };
-    // the list row's age rule: idle has none worth reading
-    let right = match (p.state, p.since) {
-        (State::Unknown, _) | (_, None) => format!(" {word} "),
-        (_, Some(s)) => format!(" {word} {} {} ", g.dot, fmt_dur(s)),
-    };
-    let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
-    let room = (area.width as usize).saturating_sub(2 + right.width() + 1 + 1 + gl.width() + rv.width() + 1);
-    let wher = format!("{} {} ", crate::pick::clean(&p.wher), g.dot);
-    let name = g.trunc(&format!("{wher}{}", shown_label(p, g, room.saturating_sub(wher.width())).0), room);
-    let block = Block::bordered()
-        .border_set(g.thick)
-        .border_style(Style::new().fg(urgent_c.unwrap_or(th.accent)))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(vec![
-            Span::raw(" "),
-            Span::styled(gl, Style::new().fg(gl_c)),
-            Span::styled(rv, Style::new().fg(rv_c)),
-            Span::raw(" "),
-            Span::styled(format!("{name} "), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
-        ]))
-        .title(Line::from(Span::styled(right, Style::new().fg(urgent_c.unwrap_or(th.meta)))).right_aligned());
+    let block = Block::new()
+        .borders(Borders::LEFT)
+        .border_set(g.plain)
+        .border_style(Style::new().fg(th.faint))
+        .padding(Padding::left(1));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let w = inner.width as usize;
-    let head_h = PANE_HEAD.min(inner.height);
-    let [hd, body] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
+    let dim = Style::new().fg(th.meta);
+    let Some(i) = i else {
+        f.render_widget(Line::styled(g.trunc("The agent you pick shows here.", w), dim), inner);
+        return;
+    };
+    let p = &v.panes[i];
+    // the list row's age rule: idle has none worth reading
+    let age = match (p.state, p.since) {
+        (State::Unknown, _) | (_, None) => String::new(),
+        (_, Some(s)) => fmt_age(s),
+    };
+    let style = Style::new().fg(if urgent(p) { th.needs } else { th.meta });
+    // a blank before the age
+    let title = who_line(p, pane_word(p).into(), w.saturating_sub(age.width() + 1), style, th);
+    let head = [Constraint::Length(1); PANE_HEAD as usize];
+    let [who, live, line, body] = Layout::vertical(head.into_iter().chain([Constraint::Min(0)])).areas(inner);
+    f.render_widget(title, who);
+    f.render_widget(Line::from(Span::styled(age, dim)).right_aligned(), who);
+    f.render_widget(Line::styled("Live", dim), live);
+    f.render_widget(Line::from(Span::styled("Hide", Style::new().fg(th.accent))).right_aligned(), live);
+    // the whole line, as a finger is wide
+    drawn.add(live, Hit::Key(KeyCode::Char('w').into()));
+    f.render_widget(Line::styled(g.plain.horizontal_top.repeat(w), Style::new().fg(th.faint)), line);
     let pv = v.pvs.get(i).map(|o| o.as_deref());
-    let (screen, shot) = screen_lines(pv, body.height as usize, w, th);
-    let mut head = vec![where_line(p, w, th)];
-    head.extend(said_lines(p, w, th));
-    head.push(Line::default());
-    head.push(rule(&shot, w, th));
-    f.render_widget(Paragraph::new(head), hd);
-    let mut para = Paragraph::new(screen);
+    let mut para = Paragraph::new(screen_lines(pv, body.height as usize, w, true, th));
     if dimmed(p) {
         // as the tile's: a terminal that ignores DIM still has the meta title
         para = para.style(Style::new().add_modifier(Modifier::DIM));
@@ -3171,151 +3521,61 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     f.render_widget(para, body);
 }
 
-/// `/src/api · ⑂feat/rate-limit   ◆ review pending`: the work dir gives way first, cut
-/// in its middle, then goes, so the branch stays. No pane id: the info screen's first
-/// row and the log keep it (#1409).
-fn where_line(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
-    let g = &th.g;
-    let (rv, rv_c) = th.review_mark(&p.review);
-    let review = match p.review.as_str() {
-        "pending" => format!("{rv} review pending"),
-        "sent" | "pasted" => format!("{rv} review sent"),
-        _ => String::new(),
-    };
-    let sep = format!(" {} ", g.dot);
-    let br = facts::branch(&p.loc);
-    let tail = if br.is_empty() {
-        String::new()
-    } else {
-        format!("{}{}", branch_mark(g, br), g.trunc(br, 32))
-    };
-    let gap = if review.is_empty() { 0 } else { 3 + review.width() };
-    let room = w.saturating_sub(gap);
-    // the branch and the separator before it, when there is a branch
-    let path_w = room.saturating_sub(if tail.is_empty() { 0 } else { tail.width() + sep.width() });
-    // #452: the dir the branch came from; `path` only where no fetch set one
-    let dir = if p.dir.is_empty() { &p.path } else { &p.dir };
-    let text = if dir.is_empty() || path_w < 8 {
-        g.trunc(&tail, room)
-    } else if tail.is_empty() {
-        g.trunc_middle(dir, path_w)
-    } else {
-        format!("{}{sep}{tail}", g.trunc_middle(dir, path_w))
-    };
-    let mut spans = vec![Span::styled(text, Style::new().fg(th.meta))];
-    if !review.is_empty() && w >= gap {
-        spans.push(Span::raw("   "));
-        spans.push(Span::styled(review, Style::new().fg(rv_c)));
-    }
-    Line::from(spans)
-}
-
-/// The `asked`, `said` and `doing` rows: the info screen's three. A blocked
-/// agent's third row is its question, an erring one's its error, and an ended
-/// agent's says `ended`.
-fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
-    let g = &th.g;
-    let tw = w.saturating_sub(7);
-    let urgent = !p.msg.is_empty() && urgent(p);
-    let (label, text, c) = match p.state {
-        _ if p.ended => ("doing", ENDED.to_string(), th.meta),
-        State::Unknown if p.other => ("doing", g.trunc(NO_STATE, tw), th.meta),
-        State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
-        State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
-        _ if p.doing.is_empty() => ("doing", String::new(), th.value),
-        _ => ("doing", g.trunc_middle(&p.doing, tw), th.value),
-    };
-    let row = |label: &str, text: String, c| {
-        // never the word "unknown": nothing there reads as a dash
-        let (text, c) = if text.is_empty() {
-            (g.trunc(g.dash, tw), th.meta)
-        } else {
-            (text, c)
-        };
-        Line::from(vec![
-            Span::styled(format!("{label:<7}"), Style::new().fg(th.label)),
-            Span::styled(text, Style::new().fg(c)),
-        ])
-    };
-    vec![
-        row("asked", g.trunc(&p.asked, tw), th.value),
-        row("said", g.trunc(&p.said, tw), th.quote),
-        row(label, text, c),
-    ]
-}
-
-/// What the screen part shows, for the rule over it.
-enum Shot {
-    /// no capture has come back yet
-    Unread,
-    Failed,
-    Blank,
-    Lines(usize),
-}
-
-/// `── live · 17 lines ───`, in the faint role but for its words.
-fn rule(s: &Shot, w: usize, th: &Theme) -> Line<'static> {
-    let g = &th.g;
-    let words = match s {
-        Shot::Unread | Shot::Failed => "live".to_string(),
-        Shot::Blank => format!("live {} blank", g.dot),
-        Shot::Lines(1) => format!("live {} 1 line", g.dot),
-        Shot::Lines(n) => format!("live {} {n} lines", g.dot),
-    };
-    let bar = g.plain.horizontal_top;
-    let words = g.trunc(&words, w.saturating_sub(4));
-    let rest = w.saturating_sub(3 + words.width() + 1);
-    Line::from(vec![
-        Span::styled(format!("{bar}{bar} "), Style::new().fg(th.faint)),
-        Span::styled(words, Style::new().fg(th.meta)),
-        Span::styled(format!(" {}", bar.repeat(rest)), Style::new().fg(th.faint)),
-    ])
-}
-
-/// The screen in `h` rows of `w` cells: ANSI kept, never wrapped, drawn from the
-/// top, and a line cut at the edge ends in [`CLIP_MARK`]. The worker has chosen
+/// The screen in `h` rows of `w` cells: ANSI kept, drawn from the top. A line that is too long goes on in the next
+/// row with `wrap` ([`crate::data::wrap_row`]), and else ends in [`CLIP_MARK`]. The worker has chosen
 /// the view already (`data::view`), whose last row is its anchor, so a view
 /// taller than `h` (the terminal shrank since) keeps its last rows. `pv` is as
 /// `View::pvs` holds it.
-fn screen_lines(pv: Option<Option<&str>>, h: usize, w: usize, th: &Theme) -> (Vec<Line<'static>>, Shot) {
+fn screen_lines(pv: Option<Option<&str>>, h: usize, w: usize, wrap: bool, th: &Theme) -> Vec<Line<'static>> {
     let say = |t: &str, c| vec![Line::from(Span::styled(th.g.trunc(t, w), Style::new().fg(c)))];
     let text = match pv {
-        None => return (say("reading the screen \u{2026}", th.meta), Shot::Unread),
+        None => return say("reading the screen \u{2026}", th.meta),
         // a failed capture is a gone pane, never a quiet one (the tiles' rule)
-        Some(None) => return (say("capture failed", th.error), Shot::Failed),
+        Some(None) => return say("capture failed", th.needs),
         Some(Some(t)) => t,
     };
     let lines: Vec<Line<'static>> = text.as_bytes().into_text().unwrap_or_default().lines.iter().map(lay).collect();
     if lines.iter().all(|l| cols(l) == trailing_blanks(l)) {
-        return (vec![], Shot::Blank);
+        return if wrap { say("The screen is empty.", th.meta) } else { vec![] };
     }
-    let n = lines.len().min(h);
     let mark = Span::styled(if th.g.ascii { CLIP_MARK.1 } else { CLIP_MARK.0 }, Style::new().fg(th.meta));
-    let out = lines[lines.len() - n..].iter().map(|l| clip(l, w, &mark)).collect();
-    (out, Shot::Lines(n))
+    let out: Vec<Line> = lines
+        .iter()
+        .flat_map(|l| if wrap { wrapped(l, w) } else { vec![clip(l, w, &mark)] })
+        .collect();
+    out[out.len().saturating_sub(h)..].to_vec()
 }
 
-/// A line as the terminal lays it out: a tab pads to the next stop of 8, and a
-/// grapheme holding any other control takes no cell, as ratatui drops it.
+/// A laid line over as many rows of `w` cells as [`crate::data::wrap_row`] gives it.
+fn wrapped(l: &Line<'static>, w: usize) -> Vec<Line<'static>> {
+    let text: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
+    let rows = crate::data::wrap_row(&text, w);
+    if let [_] = rows[..] {
+        // what still passes the edge is a frame or blanks
+        return vec![clip(l, w, &Span::raw(""))];
+    }
+    let row = |(at, pad): (std::ops::Range<usize>, usize)| {
+        let mut spans = vec![Span::raw(" ".repeat(pad))];
+        let mut from = 0;
+        for sp in &l.spans {
+            let (a, b) = (at.start.max(from), at.end.min(from + sp.content.len()));
+            if a < b {
+                spans.push(Span::styled(sp.content[a - from..b - from].to_string(), sp.style));
+            }
+            from += sp.content.len();
+        }
+        Line::from(spans).style(l.style)
+    };
+    rows.into_iter().map(row).collect()
+}
+
+/// A line as the terminal lays it out ([`crate::data::lay_text`]).
 fn lay(l: &Line<'static>) -> Line<'static> {
     let mut col = 0;
     let spans: Vec<Span<'static>> = l
         .spans
         .iter()
-        .map(|sp| {
-            let mut t = String::new();
-            for g in sp.content.graphemes(true) {
-                if g == "\t" {
-                    let n = 8 - col % 8;
-                    t.extend(std::iter::repeat_n(' ', n));
-                    col += n;
-                } else if !g.contains(char::is_control) {
-                    t.push_str(g);
-                    col += g.width();
-                }
-            }
-            Span::styled(t, sp.style)
-        })
+        .map(|sp| Span::styled(crate::data::lay_text(&sp.content, &mut col), sp.style))
         .collect();
     Line::from(spans).style(l.style)
 }
@@ -3366,11 +3626,11 @@ fn trailing_blanks(l: &Line) -> usize {
     n
 }
 
-/// The field's line: ` / text▏`. A filter wider than the line shows its end,
+/// The field's line: `  Find: text▏`. A filter wider than the line shows its end,
 /// where the typing is.
 fn find_field(th: &Theme, filter: &str, w: usize) -> Line<'static> {
     let g = &th.g;
-    let room = w.saturating_sub(3 + g.cursor.width());
+    let room = w.saturating_sub("  Find: ".len() + g.cursor.width());
     let mut shown: Vec<char> = vec![];
     let mut used = 0;
     for c in filter.chars().rev() {
@@ -3383,70 +3643,31 @@ fn find_field(th: &Theme, filter: &str, w: usize) -> Line<'static> {
     }
     let shown: String = shown.into_iter().rev().collect();
     Line::from(vec![
-        Span::styled(" / ", Style::new().fg(th.accent)),
+        Span::styled("  Find: ", Style::new().fg(th.meta)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(g.cursor, Style::new().fg(th.accent)),
     ])
 }
 
-/// D21: the field stays, and the list says what find reads and the way out.
+/// D21: the field stays, and the list says what find reads.
 fn no_match(th: &Theme, nav: &Nav, w: usize) -> Vec<Line<'static>> {
-    let g = &th.g;
-    let tw = w.saturating_sub(2);
-    let say = |t: &str| Line::from(Span::styled(format!(" {t}"), Style::new().fg(th.value)));
-    let mut out = vec![Line::default()];
-    out.push(say(&g.trunc(&format!("no agent matches \"{}\"", nav.filter.trim()), tw)));
-    out.push(Line::default());
-    out.extend(
-        wrap(
-            "find reads the session, name, project, folder, title, state word and last line.",
-            tw,
-        )
+    let none = format!("No agent matches \"{}\".", nav.filter.trim());
+    let reads = "Find reads the session, name, project, folder, title, state word and last line.";
+    [none.as_str(), reads]
         .iter()
-        .map(|l| say(l)),
-    );
-    out.push(Line::default());
-    let keys: &[(&str, &str)] = if nav.field {
-        &[(g.key_bksp, "edits"), ("^U", "clears"), ("esc", "clears")]
-    } else {
-        &[("/", "edits"), ("esc", "clears")]
-    };
-    let mut spans = vec![Span::raw(" ")];
-    for (i, (k, v)) in keys.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw("  "));
-        }
-        spans.push(Span::styled(k.to_string(), Style::new().fg(th.accent)));
-        spans.push(Span::styled(format!(" {v} "), Style::new().fg(th.value)));
-    }
-    out.push(Line::from(spans));
-    out
+        .flat_map(|t| wrap(t, w.saturating_sub(2)))
+        .map(|l| Line::styled(format!("  {l}"), Style::new().fg(th.meta)))
+        .collect()
 }
 
-/// The field's key bar (D19). `move` only with a row to move to (D21). The
-/// cut takes the least needed first, never `↵ keep` or `esc clear`.
-pub fn find_hints(g: &Glyphs, any: bool, w: usize) -> Vec<(String, String)> {
-    let mut ks: Vec<(String, String)> = vec![("type".into(), "to filter".into())];
+/// The field's key bar (D19). `move` only with a row to move to (D21).
+pub fn find_hints(g: &Glyphs, any: bool) -> Vec<(String, String)> {
+    let mut ks = chrome::pairs(&[("Enter", "keep")]);
     if any {
         ks.push((g.key_updown.into(), "move".into()));
     }
-    ks.extend([
-        (g.key_bksp.to_string(), "edit".to_string()),
-        ("^U".into(), "clear".into()),
-        (g.key_enter.into(), "keep".into()),
-        ("esc".into(), "clear".into()),
-    ]);
-    for drop in ["type", g.key_bksp, "^U", g.key_updown] {
-        if crate::chrome::fit(ks.clone(), w, 3).len() == ks.len() {
-            break;
-        }
-        ks.retain(|(k, _)| k != drop);
-    }
+    ks.extend(chrome::pairs(&[("F1", "keys"), ("esc", "clear")]));
     ks
-}
-
-fn find_footer(th: &Theme, any: bool, w: usize) -> Line<'static> {
-    crate::chrome::footer(th, find_hints(&th.g, any, w), w, 3)
 }
 
 // ------------------------------------------------ the return trip (D9, D20)
@@ -3580,10 +3801,10 @@ pub fn opts(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-/// D5 on open, as a position in `order()`: the pane asked for, else the first
+/// D5 on open, as an index into `ps`: the pane asked for, else the first
 /// `▲`, else the client's pane, else the first row.
-pub fn open_sel(ps: &[Pane], ord: &[usize], want: Option<&str>, active: &str) -> usize {
-    let at = |f: &dyn Fn(&Pane) -> bool| ord.iter().position(|&i| f(&ps[i]));
+pub fn open_sel(ps: &[Pane], want: Option<&str>, active: &str) -> usize {
+    let at = |f: &dyn Fn(&Pane) -> bool| ps.iter().position(f);
     want.and_then(|w| at(&|p| p.id == w))
         .or_else(|| at(&|p| needs(p)))
         .or_else(|| at(&|p| p.id == active))
@@ -3595,13 +3816,17 @@ pub const STATE_MAX: u64 = 64 * 1024;
 /// One line of the wrapper's; far over any message it writes.
 pub const NOTE_MAX: u64 = 4 * 1024;
 
-/// What `board.state` version 1 keeps, each line optional: the selection, then
-/// one `fold <session>` line per folded session, then the kept find filter (D7).
-/// A change to this layout bumps `STATE_HEAD`.
+/// What `board.state` version 1 keeps, each line optional: the selection, whether the done agents show and
+/// whether the live side does, then the kept find filter (D7).
+/// A board before #3281 also wrote `fold <session>` lines, which are read and dropped: the owner's saved
+/// state still loads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     pub sel: Option<String>,
-    pub folds: BTreeSet<String>,
+    /// `done show`: the agents under the done line show
+    pub done: bool,
+    /// `live show`: the live side shows
+    pub live: bool,
     pub filter: Option<String>,
 }
 
@@ -3617,8 +3842,11 @@ pub fn state_text(s: &Saved) -> String {
     if let Some(p) = &s.sel {
         b.push_str(&format!("sel {p}\n"));
     }
-    for f in &s.folds {
-        b.push_str(&format!("fold {f}\n"));
+    if s.done {
+        b.push_str("done show\n");
+    }
+    if s.live {
+        b.push_str("live show\n");
     }
     if let Some(t) = &s.filter {
         b.push_str(&format!("filter {t}\n"));
@@ -3647,8 +3875,10 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
     let mut s = Saved::default();
     for l in lines {
         match l.split_once(' ') {
-            Some(("sel", p)) if s.sel.is_none() && s.folds.is_empty() && s.filter.is_none() && is_pane_id(p) => s.sel = Some(p.to_string()),
-            Some(("fold", n)) if s.filter.is_none() && fold_name(n) && s.folds.insert(n.to_string()) => {}
+            Some(("sel", p)) if s.sel.is_none() && !s.done && !s.live && s.filter.is_none() && is_pane_id(p) => s.sel = Some(p.to_string()),
+            Some(("fold", n)) if s.filter.is_none() && fold_name(n) => {}
+            Some(("done", "show")) if !s.done && !s.live && s.filter.is_none() => s.done = true,
+            Some(("live", "show")) if !s.live && s.filter.is_none() => s.live = true,
             Some(("filter", t)) if s.filter.is_none() && filter_text(t) => s.filter = Some(t.to_string()),
             _ => return Err(format!("a bad line [{}]", l.chars().take(40).collect::<String>())),
         }
@@ -3719,30 +3949,34 @@ pub fn read_note(path: &std::path::Path) -> Result<Option<String>, String> {
     Ok((!line.is_empty()).then(|| line.to_string()))
 }
 
-/// The folds a save keeps: a fold outlives its tmux session only until the
-/// next save, but not a moment with no agent in a session that is still there.
-pub fn kept_folds(folds: &BTreeSet<String>, sessions: &BTreeSet<String>) -> BTreeSet<String> {
-    folds.intersection(sessions).cloned().collect()
-}
-
 /// The tile a pane id sits on, `0` when it is gone.
 fn tile_of(ps: &[Pane], id: &str) -> usize {
-    order(ps).iter().position(|&i| ps[i].id == id).unwrap_or(0)
+    ps.iter().position(|p| p.id == id).unwrap_or(0)
 }
 
-/// The list selection as a pane id: a header gives its first agent, which is
-/// what `sel %N` can hold. `ps` is never empty here.
-fn sel_id(ps: &[Pane], nav: &Nav) -> String {
-    if let Some(p) = nav.pane(ps) {
-        return p.id.clone();
-    }
-    let lo = list_order(ps);
-    let first = match &nav.sel {
-        Sel::Head(s) => lo.iter().find(|&&i| session(&ps[i]) == s),
-        // a filter that matches nothing shows no row: the pane is still the selection
-        Sel::Pane(id) => lo.iter().find(|&&i| ps[i].id == *id),
+/// The agent after a kill of `ps[i]`: the next one on screen, or the one before the last. `None` when it was alone. One
+/// that is done now goes under the done line of the board that opens, so it counts only where those show.
+fn after_kill(ps: &[Pane], nav: &Nav, list: bool, i: usize) -> Option<String> {
+    let rows = if list {
+        nav.rows(ps)
+    } else {
+        (0..ps.len()).map(Row::Agent).collect()
     };
-    ps[*first.unwrap_or(&lo[0])].id.clone()
+    let shown = |p: &Pane| nav.open() || nav.filtering() || part_of(p) != Part::Done;
+    let on = |r: &Row| match r {
+        Row::Agent(k) if *k == i || shown(&ps[*k]) => Some(*k),
+        _ => None,
+    };
+    let ks: Vec<usize> = rows.iter().filter_map(on).collect();
+    let at = ks.iter().position(|&k| k == i)?;
+    let k = ks.get(at + 1).or_else(|| ks.get(at.checked_sub(1)?))?;
+    Some(ps[*k].id.clone())
+}
+
+/// The list selection as a pane id, also when a filter keeps no row. `ps` is never empty here.
+fn sel_id(ps: &[Pane], nav: &Nav) -> String {
+    let p = nav.pane(ps).or_else(|| ps.iter().find(|p| p.id == nav.sel));
+    p.unwrap_or(&ps[0]).id.clone()
 }
 
 // #228: the one place `i` opens a view. `None` keeps the board open: the info
@@ -3754,7 +3988,7 @@ fn info(_id: &str) -> Option<String> {
 // ------------------------------------------------ extra actions and the confirm (D8, D18)
 
 /// One board action beyond the key table: a key on an agent that exits with
-/// `<verb> %N` for the wrapper to run. On a list header only where [`Extra::head`] is set.
+/// `<verb> %N` for the wrapper to run, or for a whole session where [`Extra::all`] is set.
 pub struct Extra {
     pub key: char,
     /// the footer's verb, and `y`'s on the confirm
@@ -3782,19 +4016,19 @@ pub struct Extra {
     pub offered: fn(&Pane) -> bool,
     /// the note when the key is pressed where it is not offered
     pub not_here: &'static str,
-    /// #2671: the key on a list header, given the session, its panes in list order and the pane
+    /// #2671: the key for a whole session, given the session, its panes in list order and the pane
     /// the board was opened from: the question for all of them, with the panes a yes acts on
     /// ([`ConfirmAsk::targets`]), or the note of a refusal. The board runs it off the key loop
     /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
-    pub head: Option<HeadRead>,
+    pub all: Option<SessionRead>,
 }
 
 /// [`Extra::expect`]'s read of an agent: the value, or why it cannot be read.
 pub type ExpectRead = fn(&Pane) -> Result<String, String>;
 
-/// #2671: [`Extra::head`]'s read: the session, its panes in list order and the opener's pane id,
-/// to the header's question and the panes a yes acts on.
-pub type HeadRead = fn(&str, Vec<Pane>, &str) -> Asked;
+/// #2671: [`Extra::all`]'s read: the session, its panes in list order and the opener's pane id,
+/// to the session's question and the panes a yes acts on.
+pub type SessionRead = fn(&str, Vec<Pane>, &str) -> Asked;
 
 // #228: the board's extra actions. A key here must not clash with KEYS, D6's
 // keys, D7's `/` or D8's `a`; the wrapper's arms live under `# #228 verbs` in
@@ -3803,7 +4037,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'x',
         label: "kill",
-        help: "kill its pane, after a confirm; on an ended agent, close the pane",
+        help: "kill it, asks first; close its pane if it has ended",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
         confirm: kill_ask,
@@ -3822,12 +4056,12 @@ pub static EXTRAS: &[Extra] = &[
         offered: |_| true,
         not_here: "",
         reads: Some("what runs in the pane"),
-        head: None,
+        all: None,
     },
     Extra {
         key: 'o',
         label: "resume",
-        help: "on an ended agent: claude --resume its session in a new pane",
+        help: "resume an ended one in a new pane",
         verb: "resume",
         confirm: resume_ask,
         // the session the row showed; the wrapper resumes only if the pane holds it still
@@ -3836,12 +4070,12 @@ pub static EXTRAS: &[Extra] = &[
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
         reads: Some("its last claude"),
-        head: None,
+        all: None,
     },
     Extra {
         key: 'm',
         label: "switch",
-        help: "move its claude to the next open account, through the account mod or a restart",
+        help: "switch it to the next open account",
         verb: "switch",
         confirm: switch_ask,
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
@@ -3855,12 +4089,12 @@ pub static EXTRAS: &[Extra] = &[
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",
         reads: Some("the accounts"),
-        head: None,
+        all: None,
     },
     Extra {
         key: 'R',
         label: "restart",
-        help: "restart and resume its claude, after a confirm; on a header, every idle claude there",
+        help: "restart it, or all idle ones in its session; asks first",
         verb: "restart",
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
@@ -3870,53 +4104,21 @@ pub static EXTRAS: &[Extra] = &[
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
         reads: Some("the accounts"),
-        head: Some(header_restart_ask),
+        all: Some(session_restart_ask),
     },
 ];
 
-/// #2978: `x`'s question: the pane by its label (#1407), and [`kill_words`].
+/// #2978: `x`'s question ([`crate::kill::pane`]).
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd).1);
+    let (a, _) = crate::kill::pane(&p.id)?.ok_or("its pane is gone, kill not sent")?;
     Ok(Some(ConfirmAsk {
-        text,
+        title: (a.title(), a.fact.clone()),
+        text: a.say(),
+        lost: a.lost.clone(),
+        kill: Some(a),
         yes: None,
         targets: None,
     }))
-}
-
-/// What a kill's question says when the agents it ends cannot be told.
-pub const CANNOT_TELL: &str = "it may hold other agents, cockpit cannot tell";
-
-/// The end of a question that kills pane `id`, whose program is `cmd`, the question mark included:
-/// each agent that the kill ends besides the program in front ([`behind`](crate::data::behind)).
-/// Where that cannot be told it says so, and a yes still kills: the person chose the pane. Before it,
-/// the agent in front, for a question that does not name it as the board's label does.
-pub fn kill_words(id: &str, cmd: &str) -> (Option<String>, String) {
-    // the pane's process now
-    let pid = crate::data::tmux(&["display-message", "-p", "-t", id, crate::data::PANE_PID]);
-    let found = match pid.as_deref().map(str::trim) {
-        Some(pid) if !pid.is_empty() => crate::data::behind(pid, crate::data::agentish(cmd), &mut None),
-        _ => Err("tmux did not answer the read of the pane"),
-    };
-    let Ok(b) = found else {
-        return (None, format!("? {CANNOT_TELL}"));
-    };
-    let words = match &b.others[..] {
-        [] => "?".into(),
-        [(name, false)] => format!(", and {name}, in the background?"),
-        [(name, true)] if b.front.is_some() => format!(", and {name}, stopped behind it?"),
-        [(name, true)] => format!(", and {name}, stopped in its shell?"),
-        more => {
-            let names: Vec<&str> = more.iter().map(|(n, _)| n.as_str()).collect();
-            let what = if b.front.is_some() {
-                "more agents behind it"
-            } else {
-                "agents in its shell"
-            };
-            format!(", and {} {what}: {}?", more.len(), names.join(", "))
-        }
-    };
-    (b.front, words)
 }
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
@@ -3933,7 +4135,10 @@ fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let trace = read.map_err(|why| format!("not resumed: {}: {why}", p.wher))?;
     let why = trace.as_deref().and_then(crate::data::ran_apart);
     Ok(why.map(|why| ConfirmAsk {
+        title: Default::default(),
         text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
+        lost: String::new(),
+        kill: None,
         yes: Some("sandbox".into()),
         targets: None,
     }))
@@ -4015,7 +4220,10 @@ pub(crate) fn ask_before_restart(
     text.push("Restart anyway?".into());
     let text = text.join(" ");
     Some(ConfirmAsk {
+        title: Default::default(),
         text,
+        lost: String::new(),
+        kill: None,
         yes: Some(words),
         targets: None,
     })
@@ -4033,15 +4241,18 @@ pub fn restartable(p: &Pane) -> bool {
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
 /// that cannot be read, one in a sandbox, one with a bill a restart could not make again and flags a save cannot pass again
 /// are refused there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
-/// never of the board's, whose may not be read yet (#2876).
+/// never of the board's, whose may not be read yet (#2876). Only the line on what the agent does is the board's.
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
-    Ok(Some(ask))
+    Ok(Some(ConfirmAsk {
+        text: crate::kill::doing(&Theme::load(), p),
+        ..ask
+    }))
 }
 
-/// #2671: `R`'s read of `p` at the key press, for a row and a header alike: its question
+/// #2671: `R`'s read of `p` at the key press, for one pane and a whole session alike: its question
 /// ([`ask_before_resume`]) and the draft mark it read, or why no yes would restart it.
 fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
     let (own, changes) = resume_changes(&p.id)?;
@@ -4049,7 +4260,7 @@ fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
     Ok((ask_before_resume(&own, draft, changes), draft))
 }
 
-/// #2671: why `R` refuses a pane at the key press, by the kind a header counts it as.
+/// #2671: why `R` refuses a pane at the key press, by the kind a session's question counts it as.
 #[derive(Clone, Debug, PartialEq)]
 enum Refusal {
     /// the pane, its tmux row or the accounts could not be read
@@ -4070,21 +4281,30 @@ impl Refusal {
     }
 }
 
-/// #2671: the kinds `R` on a header skips, in the order its question counts them (the
-/// orchestrator's words, 2026-12-25). [`header_restart_ask`] counts by index.
-const SKIPS: [&str; 9] = [
-    "busy",
-    "without a session cockpit knows",
-    "with typed text",
-    "that may run a background command",
-    "would lose part of its session",
-    "with a bill a restart can't make again",
-    "with flags cockpit can't pass on",
-    "in a sandbox",
-    "unreadable",
+/// #2671: the agents that `R` for a session leaves alone, one and many of a kind, in the order its question counts them.
+/// [`session_restart_ask`] counts by index.
+const SKIPS: [(&str, &str); 9] = [
+    ("busy agent", "busy agents"),
+    ("agent without a session cockpit knows", "agents without a session cockpit knows"),
+    ("agent with typed text", "agents with typed text"),
+    (
+        "agent that may run a background command",
+        "agents that may run a background command",
+    ),
+    (
+        "agent that would lose part of its session",
+        "agents that would lose part of their sessions",
+    ),
+    (
+        "agent with a bill a restart can't make again",
+        "agents with a bill a restart can't make again",
+    ),
+    ("agent with flags cockpit can't pass on", "agents with flags cockpit can't pass on"),
+    ("agent in a sandbox", "agents in a sandbox"),
+    ("agent that cockpit can't read", "agents that cockpit can't read"),
 ];
 
-/// #2671: `R` on the list header of `session`: one question that restarts every idle claude of
+/// #2671: `R` for the whole `session`: one question that restarts every idle claude of
 /// `panes` (the session's panes as the list holds them, in its order), one at a time, the opener
 /// (the pane the board was opened from) last, as its restart ends the board. Each pane is read by
 /// the row's own check ([`restart_read_ask`]), and one whose row R would ask about more than
@@ -4096,7 +4316,7 @@ const SKIPS: [&str; 9] = [
 /// that run no claude are not counted. `Err` is the note when nothing is left to restart, or when
 /// the panes' claudes or yes words would not fit one `.expect` or `.yes` line
 /// ([`EXPECT_MAX`](crate::panel::action::EXPECT_MAX)).
-pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Asked {
+pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Asked {
     use crate::panel::action::EXPECT_MAX;
     let mut skipped = [0usize; SKIPS.len()];
     let (mut targets, mut unmarked, mut unread, mut last) = (vec![], vec![], vec![], None);
@@ -4165,14 +4385,17 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         }
     }
     targets.extend(last);
-    let mut skip = SKIPS
+    let kinds: Vec<String> = SKIPS
         .iter()
         .zip(skipped)
         .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{n} {k}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    // the row's R says why a pane cannot be read: so does the header, for the first
+        .map(|((one, many), n)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+    let mut skip = match kinds.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => kinds.concat(),
+    };
+    // the row's R says why a pane cannot be read: so does the session's, for the first
     match unread.as_slice() {
         [] => {}
         [one] => skip.push_str(&format!(" ({one})")),
@@ -4183,30 +4406,29 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
         return Err(format!("nothing to restart in {session}: {why}"));
     }
-    let mut text = if n == 1 {
-        format!("Restart 1 idle claude in {session}? It resumes its session.")
-    } else {
-        format!("Restart {n} idle claudes in {session}? Each resumes its session.")
+    let lost = match unmarked.as_slice() {
+        [] => crate::kill::UNSENT.to_string(),
+        [a] => format!("Can't tell if {a} has unsent text: it would be lost."),
+        [a, b] => format!("Can't tell if {a} and {b} have unsent text: it would be lost."),
+        [a, b, rest @ ..] => format!("Can't tell if {a}, {b} and {} more have unsent text: it would be lost.", rest.len()),
     };
-    match unmarked.as_slice() {
-        [] => {}
-        [a] => text.push_str(&format!(" Can't tell if {a} has unsent text: it would be lost.")),
-        [a, b] => text.push_str(&format!(" Can't tell if {a} and {b} have unsent text: it would be lost.")),
-        [a, b, rest @ ..] => text.push_str(&format!(
-            " Can't tell if {a}, {b} and {} more have unsent text: it would be lost.",
-            rest.len()
-        )),
-    }
-    if !skip.is_empty() {
-        text.push_str(&format!(" Skipped: {skip}."));
-    }
+    let text = if skip.is_empty() {
+        String::new()
+    } else {
+        let are = if skipped.iter().sum::<usize>() == 1 { "is" } else { "are" };
+        format!("{skip} {are} left alone.")
+    };
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
     if over(&exit.expect) || over(&exit.yes) {
         return Err(format!("too many to restart at once in {session}: {n}"));
     }
     Ok(Some(ConfirmAsk {
+        // [`land`] knows if a filter is on
+        title: Default::default(),
         text,
+        lost,
+        kill: None,
         yes: None,
         targets: Some(targets),
     }))
@@ -4237,7 +4459,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
     Ok((read.pane, resumed.changes))
 }
 
-/// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
+/// #2671: `R`'s question, in the owner's words: the restart and that any unsent text is lost, then,
 /// for a claude [`Pane::busy`] doubts, that a background command may still run ([`BG_LOST`],
 /// `m`'s words), and what the resume starts it without that changes its session, `changes`,
 /// joined as `resume restart`'s refusal joins them. A yes covers what it names that
@@ -4246,16 +4468,13 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
 /// text typed after the question leaves the pane), and `background` for the doubt.
 pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
-    let mut text = format!(
-        "restart {} and resume its conversation? Unsent text in its prompt is lost.",
-        p.full_label().spelled("·")
-    );
+    let mut lost = crate::kill::UNSENT.to_string();
     if doubt {
-        text.push_str(&format!(" {BG_LOST}"));
+        lost.push_str(&format!(" {BG_LOST}"));
     }
     let dropped = !changes.is_empty();
     if dropped {
-        text.push_str(&format!(" It starts without {}.", changes.join(", ")));
+        lost.push_str(&format!(" It starts without {}.", changes.join(", ")));
     }
     let yes = Yes {
         dropped,
@@ -4264,17 +4483,31 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
         conversation: false,
     }
     .words();
-    ConfirmAsk { text, yes, targets: None }
+    ConfirmAsk {
+        title: (format!("Restart {}?", p.called()), p.wher.clone()),
+        text: String::new(),
+        lost,
+        kill: None,
+        yes,
+        targets: None,
+    }
 }
 
 /// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
 /// (#2673), `None` for a question whose yes carries nothing past the action line.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConfirmAsk {
+    /// the question and where it is, for the border; both empty for one that `text` asks
+    pub title: (String, String),
+    /// what stands under the title
     pub text: String,
+    /// what a yes loses, which stands under the question in the warning color
+    pub lost: String,
+    /// `x`'s: the yes is to its [`crate::kill::Ask::seen`]
+    pub kill: Option<crate::kill::Ask>,
     pub yes: Option<String>,
     /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
-    /// a header's ([`header_restart_ask`]); `None` for a row's key, whose pane the confirm holds
+    /// a session's ([`session_restart_ask`]); `None` for a row's key, whose pane the confirm holds
     pub targets: Option<Vec<Target>>,
 }
 
@@ -4322,6 +4555,8 @@ pub struct Exit {
     /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
     /// `$COCKPIT_ACTION.yes` carries, `;` between targets ([`exit_for`])
     pub yes: Option<String>,
+    /// #3281: the agent the board comes back on after the action, `$COCKPIT_ACTION.next`. [`run`] sets it
+    pub next: Option<String>,
 }
 
 /// #2671: one pane an action acts on: its id, the value `$COCKPIT_ACTION.expect` carries for it,
@@ -4352,6 +4587,7 @@ pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
         line: format!("{verb} {}", panes.join(" ")),
         expect: values.map(|v| v.join(" ")),
         yes,
+        next: None,
     }
 }
 
@@ -4359,19 +4595,34 @@ pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
     /// what `y` acts on, in order: the one agent of a row's key, or the panes of `R` on a
-    /// header (#2671), each with its `.expect` value and what a yes to it covers
+    /// session (#2671), each with its `.expect` value and what a yes to it covers
     /// ([`ConfirmAsk::yes`])
     pub targets: Vec<Target>,
     pub verb: &'static str,
     /// `y`'s verb in the footer
     pub yes: &'static str,
-    /// the frame's title: the action and the target as the board names it
-    pub title: String,
+    /// the target in few words, which the row of the yes ends with
+    pub target: String,
+    /// The row that is lit: 0 is "No, go back", 1 the yes, and 2 the yes to `all`. A new question lights the
+    /// no again.
+    pub lit: usize,
+    /// #3281: the session of `R`'s pane, where it holds another claude `R` can restart: the question then has
+    /// a row for the whole session, which asks a question of its own ([`Confirm::session_reading`]). With the
+    /// agents that row names ([`idle`]), once they are read
+    pub all: Option<(String, String)>,
+    /// A filter is on, so a session's question takes only the agents that it keeps, and says so ([`idle`])
+    pub filtered: bool,
+    /// [`ConfirmAsk::title`]
+    pub title: (String, String),
     pub ask: String,
+    /// [`ConfirmAsk::lost`]
+    pub lost: String,
+    /// [`ConfirmAsk::kill`]
+    pub kill: Option<crate::kill::Ask>,
     /// #2880: the read its question waits on, while it runs: `y` does nothing then
     pub reading: Option<Reading>,
-    /// #2978: the question `x` got its yes to, while it is read again: the same one kills, and
-    /// another one is asked
+    /// #2978: what `x` got its yes to ([`crate::kill::Ask::seen`]), while it is read again: the same kills, and
+    /// anything else is asked
     pub sure: Option<String>,
 }
 
@@ -4383,19 +4634,42 @@ pub struct Reading {
     pub since: Instant,
 }
 
+/// The `n` idle agents that `R` restarts in a session. `other`: the one it was pressed on is not among them.
+/// `filtered`: there may be more that a filter hides, so it is not all of them.
+fn idle(n: usize, other: bool, filtered: bool) -> String {
+    if filtered {
+        let other = if other { "other " } else { "" };
+        return match n {
+            1 if other.is_empty() => "the one idle agent you see".into(),
+            1 => "the other idle agent you see".into(),
+            _ => format!("the {n} {other}idle agents you see"),
+        };
+    }
+    match (n, other) {
+        (1, false) => "the one idle agent".into(),
+        (1, true) => "the other idle agent".into(),
+        (2, false) => "both idle agents".into(),
+        (2, true) => "both other idle agents".into(),
+        (_, false) => format!("all {n} idle agents"),
+        (_, true) => format!("all {n} other idle agents"),
+    }
+}
+
 /// #2880: what a confirm of `e` says while its question is read.
 fn checking(e: &Extra) -> String {
     format!("checking {} ...", e.reads.unwrap_or("it"))
 }
-
-/// #2978: before a question that is not the one the yes was to.
-const CHANGED: &str = "This changed meanwhile: ";
 
 /// #2880: how long a confirm's read runs before the board draws [`checking`], so a read that
 /// lands sooner shows its question with nothing before it.
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
+    /// What the yes does, as the first word of its row.
+    fn verb(&self) -> String {
+        format!("{}{}", self.yes[..1].to_uppercase(), &self.yes[1..])
+    }
+
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
     /// is [`expected`]'s value.
     pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {
@@ -4410,8 +4684,7 @@ impl Confirm {
     pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
         let ask = ConfirmAsk {
             text: checking(e),
-            yes: None,
-            targets: None,
+            ..Default::default()
         };
         Self::frame(e, p, None, ask, Some(Reading { seq, since }))
     }
@@ -4435,31 +4708,35 @@ impl Confirm {
             }],
             verb: e.verb,
             yes: e.label,
-            // #460: a bound pane by its job, as its row names it (no mark: no glyphs here);
-            // the place and the rest through the label, so both are cleaned (#1409)
-            title: {
-                let mut name = p.full_label();
-                if !p.job.is_empty() {
-                    name.title = p.job.clone();
-                }
-                format!("{} · {}", e.label, name.spelled("·"))
-            },
+            target: p.called(),
+            lit: 0,
+            all: None,
+            filtered: false,
+            title: ask.title,
             ask: ask.text,
+            lost: ask.lost,
+            kill: ask.kill,
             reading,
             sure: None,
         }
     }
 
-    /// #2671: `e`'s confirm on the list header of `session` while read number `seq` reads its
-    /// question and its panes on a thread of its own ([`Extra::head`]): it says [`checking`] and
-    /// acts on no pane until [`land`] fills it.
-    pub fn header_reading(e: &Extra, session: &str, seq: u64, since: Instant) -> Self {
+    /// #2671: `e`'s confirm for every claude of `session` while read number `seq` reads its question and
+    /// its panes on a thread of its own ([`Extra::all`]): it says [`checking`] and acts on no pane until
+    /// [`land`] fills it.
+    pub fn session_reading(e: &Extra, session: &str, seq: u64, since: Instant) -> Self {
         Self {
             targets: vec![],
             verb: e.verb,
             yes: e.label,
-            title: format!("{} · {session}", e.label),
+            target: session.to_string(),
+            lit: 0,
+            all: None,
+            filtered: false,
+            title: Default::default(),
             ask: checking(e),
+            lost: String::new(),
+            kill: None,
             reading: Some(Reading { seq, since }),
             sure: None,
         }
@@ -4468,8 +4745,10 @@ impl Confirm {
     /// #2978: the yes to `x`'s question, held while read number `seq` reads it again. The confirm
     /// says so at once, so a slow read shows that the `y` was taken.
     fn again(&mut self, e: &Extra, seq: u64) {
-        self.sure = Some(self.ask.strip_prefix(CHANGED).unwrap_or(&self.ask).to_string());
+        self.sure = self.kill.as_ref().map(|k| k.seen.clone());
         self.ask = checking(e);
+        self.lost.clear();
+        self.lit = 0;
         self.reading = Some(Reading {
             seq,
             since: Instant::now(),
@@ -4478,6 +4757,20 @@ impl Confirm {
 
     pub fn exit(&self) -> Exit {
         exit_for(self.verb, &self.targets)
+    }
+
+    /// The rows to answer: the no, the yes, and the session's.
+    fn len(&self) -> usize {
+        2 + usize::from(self.all.is_some())
+    }
+
+    /// The row that is lit, where a board of `area` shows the rows to answer. `None` where it shows
+    /// none: while the question is read, as nobody has read it (#2880), under the floor, and where
+    /// the whole question has no room (#2671).
+    pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<usize> {
+        let body = chrome::room(area).body;
+        let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, &self.lost, self.len(), body);
+        there.then_some(self.lit)
     }
 }
 
@@ -4495,18 +4788,20 @@ pub fn at_once(e: &Extra, p: &Pane, expect: Option<String>) -> Exit {
 pub type Asked = Result<Option<ConfirmAsk>, String>;
 
 /// #2986: what a confirm's read gives: its question, and the `.expect` value of a row's pane
-/// ([`expected`]), read before it, so the yes is for the claude the question is about. A header's
+/// ([`expected`]), read before it, so the yes is for the claude the question is about. A session's
 /// question holds each pane's value in its targets, so it gives none here.
 pub struct KeyRead {
     pub expect: Option<String>,
     pub ask: Option<ConfirmAsk>,
+    /// #3281: the panes that a restart of the row's whole session takes now, for the row that offers it
+    pub all: Vec<String>,
 }
 
 /// #2986: [`Extra::reads`]'s job for `e` on `p`.
 pub fn row_read(e: &Extra, p: &Pane) -> Result<KeyRead, String> {
     let expect = expected(e, p)?;
     let ask = (e.confirm)(p)?;
-    Ok(KeyRead { expect, ask })
+    Ok(KeyRead { expect, ask, all: vec![] })
 }
 
 /// #2880: runs `job`, a confirm's reads, on a thread of its own, in one
@@ -4521,6 +4816,35 @@ pub fn read_on_thread(
         let _pass = crate::data::ReadPass::begin();
         let _ = tx.send((seq, job()));
     });
+}
+
+/// The agents of `session` that the list counts: those under a closed done line too, and with a filter only the ones
+/// it keeps.
+fn in_session<'p>(ps: &'p [Pane], nav: &'p Nav, session: &'p str) -> impl Iterator<Item = &'p Pane> {
+    ps.iter().filter(move |p| self::session(p) == session && find_match(p, &nav.filter))
+}
+
+/// #2671: `e`'s confirm for `session`'s agents `ps`, and read number `seq`, which fills it. `opener` is the
+/// pane the board was opened from.
+fn read_session<'p>(
+    e: &'static Extra,
+    session: &str,
+    ps: impl Iterator<Item = &'p Pane>,
+    seq: u64,
+    opener: &str,
+    tx: &mpsc::Sender<(u64, Result<KeyRead, String>)>,
+) -> Confirm {
+    let (s, ps, opener) = (session.to_string(), ps.cloned().collect(), opener.to_string());
+    let read = move || match e.all {
+        Some(all) => all(&s, ps, &opener).map(|ask| KeyRead {
+            expect: None,
+            ask,
+            all: vec![],
+        }),
+        None => Err(format!("{} acts on one agent", e.verb)),
+    };
+    read_on_thread(seq, read, tx.clone());
+    Confirm::session_reading(e, session, seq, Instant::now())
 }
 
 /// #2880: what the board does with the answer to a confirm's read ([`land`]).
@@ -4544,20 +4868,32 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
     let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
         return Landed::Dropped;
     };
-    let got = got.map(|KeyRead { expect, ask }| {
+    let got = got.map(|KeyRead { expect, ask, all }| {
+        // the session's row counts what it restarts, and goes where that is this agent alone or nobody
+        let own = o.targets.first().map(|t| t.pane.clone()).unwrap_or_default();
+        let other = !all.contains(&own);
+        o.all = o.all.take().filter(|_| all.iter().any(|id| *id != own));
+        if let Some((_, who)) = &mut o.all {
+            *who = idle(all.len(), other, o.filtered);
+        }
         if expect.is_some() {
             o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
         }
         ask
     });
     let done = match got {
-        Ok(Some(ask)) if o.sure.as_ref() == Some(&ask.text) => Landed::Exit(o.exit()),
+        Ok(Some(ask)) if o.sure.is_some() && o.sure == ask.kill.as_ref().map(|k| k.seen.clone()) => Landed::Exit(o.exit()),
         Ok(Some(ask)) => {
-            let new = if o.sure.take().is_some() { CHANGED } else { "" };
-            (o.ask, o.reading) = (format!("{new}{}", ask.text), None);
-            // #2671: a header's read chose its panes; a row's confirm holds its one pane
+            let new = if o.sure.take().is_some() { crate::kill::CHANGED } else { "" };
+            (o.title, o.ask) = (ask.title, format!("{new}{}", ask.text));
+            (o.lost, o.kill, o.reading, o.lit) = (ask.lost, ask.kill, None, 0);
+            // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
-                Some(targets) => o.targets = targets,
+                Some(targets) => {
+                    o.target = format!("{} in {}", idle(targets.len(), false, o.filtered), o.target);
+                    o.title.0 = format!("{} {}?", o.verb(), o.target);
+                    o.targets = targets;
+                }
                 None => o.targets.iter_mut().for_each(|t| t.yes.clone_from(&ask.yes)),
             }
             return Landed::Asks;
@@ -4574,54 +4910,66 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
 }
 
 /// What a key does on the confirm. It owns the keyboard: any other key is
-/// `None` and does nothing, `↵` included, so a held Enter cannot send (D8).
+/// `None` and does nothing, a digit included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Yes,
     Back,
+    /// light the next row, or the one before
+    Move(bool),
     Help,
     Close,
 }
 
-pub fn confirm_key(k: KeyEvent) -> Option<Answer> {
+/// `rows` is [`Confirm::rows`]: with no rows on screen only the way back and the help are taken. Enter answers
+/// what is lit, and "No, go back" is lit until an arrow moves off it (#3238). An Esc and an Enter that come
+/// together read as Alt+Enter, so a key with Alt answers nothing.
+pub fn confirm_key(k: KeyEvent, rows: Option<usize>) -> Option<Answer> {
     if k.modifiers.contains(KeyModifiers::CONTROL) {
         return matches!(k.code, KeyCode::Char('c')).then_some(Answer::Close);
     }
-    match k.code {
-        KeyCode::Char('y') => Some(Answer::Yes),
-        KeyCode::Char('n') | KeyCode::Esc => Some(Answer::Back),
-        KeyCode::Char('?') => Some(Answer::Help),
-        KeyCode::Char('q') => Some(Answer::Close),
+    if k.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    match (k.code, rows) {
+        (KeyCode::Char('n') | KeyCode::Esc, _) | (KeyCode::Enter, Some(0)) => Some(Answer::Back),
+        (KeyCode::Char('?'), _) => Some(Answer::Help),
+        (KeyCode::Char('q'), _) => Some(Answer::Close),
+        (KeyCode::Char('y'), Some(_)) | (KeyCode::Enter, Some(_)) => Some(Answer::Yes),
+        (KeyCode::Down | KeyCode::Char('j'), Some(_)) => Some(Answer::Move(true)),
+        (KeyCode::Up | KeyCode::Char('k'), Some(_)) => Some(Answer::Move(false)),
         _ => None,
     }
 }
 
-/// The confirm's footer, those keys only (D19).
-pub fn confirm_hints(c: &Confirm) -> Vec<(String, String)> {
-    // #2880: no y while the question is read, as y does nothing then
-    let y = c.reading.is_none().then_some(("y", c.yes));
-    y.into_iter()
-        .chain([("n", "back"), ("esc", "back"), ("?", "keys"), ("q", "close")])
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+/// The confirm's footer, those keys only (D19): what the yes does, and the no.
+pub fn confirm_hints(g: &Glyphs, yes: &str, no: &str, rows: Option<usize>) -> Vec<(String, String)> {
+    let mut ks = vec![];
+    if let Some(lit) = rows {
+        ks = vec![("Enter", if lit > 0 { yes } else { no }), ("y", yes), (g.key_updown, "move")];
+    }
+    ks.extend([("?", "keys"), ("esc", no)]);
+    chrome::pairs(&ks)
 }
 
-/// `?` on the confirm: its keys, and nothing it would ignore.
-pub fn confirm_help_rows() -> Vec<(String, String)> {
+/// `?` on the confirm: its keys, and nothing it would ignore. `both`: it has a row for the session too.
+pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
     [
-        ("", "on the confirm"),
-        ("y", "yes, do it"),
-        ("n esc", "back to the board, nothing done"),
+        ("", "on a question"),
+        ("Enter", "take the lit row"),
+        ("↑ ↓ j k", "move"),
+        ("y", if both { "this agent" } else { "yes, do it" }),
+        ("n esc", "back, nothing done"),
         ("?", "this help"),
-        ("q ^C", "close the board, nothing done"),
+        ("q ^C", "close this screen, nothing done"),
         ("", ""),
-        ("", "every other key does nothing here, ↵ included"),
+        ("", "every other key does nothing here"),
     ]
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .into()
 }
 
-/// D18 on a refresh while the confirm is open: no row moves, folds or goes,
+/// D18 on a refresh while the confirm is open: no row moves or goes,
 /// so each pane keeps its state, with where it came from (#1725), and its
 /// place and takes the rest of its row (the age, the message) from `new`. A
 /// target that is gone closes the confirm: `Err` is the note to show.
@@ -4646,70 +4994,6 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
         .collect())
 }
 
-/// The board's body in `area`: the area less the header row and the key bar, where the list or
-/// the tiles go and the confirm opens.
-pub fn body_of(area: Rect) -> Rect {
-    let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    body
-}
-
-/// #2671: whether the confirm's whole question shows in the board's body `body`
-/// ([`body_of`]): its lines as [`confirm_card`] wraps them, in the card's frame. The card cuts
-/// its own lines from the bottom, so a question that fits is never cut. Where it does not fit the
-/// card says so in place of a cut question, and `y` does nothing, as below the floor.
-pub fn confirm_fits(body: Rect, g: &Glyphs, c: &Confirm) -> bool {
-    let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
-    wrap(&ask, 62.min(body.width).saturating_sub(4) as usize).len() + 2 <= body.height as usize
-}
-
-/// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
-fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
-    let g = &th.g;
-    let dot = |s: &str| if g.ascii { s.replace('·', g.dot) } else { s.to_string() };
-    let w = 62.min(area.width);
-    let tw = w.saturating_sub(4) as usize;
-    let enter = format!("{} is off here, so a held Enter cannot send.", g.enter);
-    // a question cut would hide what a yes loses: below its height the card asks for room
-    let ask = if confirm_fits(area, g, c) {
-        dot(&c.ask)
-    } else {
-        "make the window taller to read the whole question; y does nothing until then".to_string()
-    };
-    let mut lines: Vec<Line> = vec![];
-    for (i, para) in [ask, String::new(), enter, "the list holds still while this is open.".into()]
-        .iter()
-        .enumerate()
-    {
-        if para.is_empty() {
-            lines.push(Line::default());
-            continue;
-        }
-        let st = Style::new().fg(th.value);
-        let st = if i == 0 { st.add_modifier(Modifier::BOLD) } else { st };
-        lines.extend(wrap(para, tw).into_iter().map(|l| Line::styled(l, st)));
-    }
-    let h = (lines.len() as u16 + 2).min(area.height);
-    // at the foot of the body, over the list's empty rows rather than its top,
-    // which is where the selection opens; the frame's bottom edge stays
-    let r = area.centered_horizontally(Constraint::Length(w));
-    let r = Rect {
-        y: area.y + area.height.saturating_sub(h + 1),
-        height: h,
-        ..r
-    };
-    let title = g.trunc(&dot(&c.title), tw.saturating_sub(10));
-    let block = Block::bordered()
-        .border_set(g.thick)
-        .border_style(Style::new().fg(th.accent))
-        .padding(Padding::horizontal(1))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.value))))
-        .title(Line::from(Span::styled(" confirm ", Style::new().fg(th.label))).right_aligned());
-    let inner = block.inner(r);
-    f.render_widget(Clear, r);
-    f.render_widget(block, r);
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
 const DRAW_BUDGET: u8 = 5;
 
 fn transient(e: &std::io::Error) -> bool {
@@ -4720,37 +5004,36 @@ fn transient(e: &std::io::Error) -> bool {
 #[derive(Clone, Debug)]
 pub struct Want {
     pub area: Rect,
-    pub sel: usize,
-    pub top: usize,
-    /// the tiles are on screen; else the list, which captures `pick` only
-    pub tiles: bool,
-    /// the list's selected agent, by pane id; `None` on a header
+    /// the tiles on screen, each with the rows it draws ([`tiles_of`]); none for the list, which captures `pick`
+    pub tiles: Vec<(String, usize)>,
+    /// the list's selected agent, by pane id; `None` when a filter keeps none
     pub pick: Option<String>,
 }
 
 /// The captures one fetch makes, `(pane id, rows)`, for the panes `ps` the
 /// read gave (`ok`: the read worked). Each is a fork, so only what is on
-/// screen: the visible tiles, or the list's selection when its right pane
+/// screen: the visible tiles, or the list's selection when its live side
 /// shows (#284), one capture at most. A server that did not answer
 /// list-panes fails every capture too, and the last ones stay.
 pub fn captures(ps: &[Pane], ok: bool, want: &Want) -> Vec<(String, usize)> {
-    if !want.tiles {
-        let rows = pane_rows(want.area);
+    if want.tiles.is_empty() {
+        let (rows, _) = pane_size(want.area);
         return split_pick(ps, ok, want)
             .filter(|_| rows > 0)
             .map(|id| vec![(id.clone(), rows)])
             .unwrap_or_default();
     }
-    let (_, top, g) = fit(want.area, ps.len(), want.sel, want.top);
-    let tile_h = (want.area.height.saturating_sub(2) as usize) / g.rows_shown;
+    let there = |id: &str| ok && ps.iter().any(|p| p.id == id);
+    want.tiles.iter().filter(|(id, _)| there(id)).cloned().collect()
+}
+
+/// The tiles a board of `area` shows, and the rows of screen each draws.
+fn tiles_of(ps: &[Pane], area: Rect, sel: usize, top: usize) -> Vec<(String, usize)> {
+    let (_, top, g) = fit(area, ps.len(), sel, top);
+    let tile_h = chrome::room(area).rows() / g.rows_shown;
     let rows = tile_h.saturating_sub(if g.full { 4 } else { 3 }).max(1);
-    let ord = order(ps);
-    let shown = if ok && want.tiles {
-        top * g.cols..ps.len().min((top + g.rows_shown) * g.cols)
-    } else {
-        0..0
-    };
-    shown.map(|k| (ps[ord[k]].id.clone(), rows)).collect()
+    let shown = ps.iter().skip(top * g.cols).take(g.rows_shown * g.cols);
+    shown.map(|p| (p.id.clone(), rows)).collect()
 }
 
 /// A batch's stdout cut at its marks (#492): the chunk each finished capture
@@ -4897,10 +5180,8 @@ pub struct Snapshot {
     /// how the list-panes read failed (#2378), `None` when it worked; `panes` is the last
     /// good one either way
     pub fail: Option<ReadFail>,
-    /// every tmux session, agents or not, off the last good read
-    pub sessions: BTreeSet<String>,
     /// #1738: `@cockpit_poll_err` off the last good read, as `panes`: a failed read keeps it, and
-    /// the header's stale age says the read failed
+    /// the line above the list says that the read failed
     pub poll_err: String,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
@@ -5181,11 +5462,11 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
         let caps = captures(&fleet.panes, fail.is_none(), want);
-        let pvs = if want.tiles {
+        let pvs = if !want.tiles.is_empty() {
             previews(&crate::data::tmux_argv(), &caps)
         } else {
             caps.into_iter()
-                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows)))
+                .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows, pane_size(want.area).1)))
                 .collect()
         };
         parts.previews = shot.elapsed();
@@ -5195,7 +5476,6 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             took: t0.elapsed(),
             parts,
             fail: fail.clone(),
-            sessions: fleet.sessions.clone(),
             poll_err: fleet.poll_err.clone(),
             fresh,
             unread: crate::data::subagents::take_unread(),
@@ -5378,16 +5658,21 @@ impl SubsRead {
     }
 }
 
+/// Each pane's preview, in the order of `ps`. One never fetched draws as an empty body, not as a failed capture.
+fn pvs_of(ps: &[Pane], seen: &HashMap<String, Option<String>>) -> Vec<Option<String>> {
+    ps.iter().map(|p| seen.get(&p.id).cloned().unwrap_or(Some(String::new()))).collect()
+}
+
 /// The pane under the cursor: the list's selection, else the tiles' `sel`.
 fn under(list: bool, nav: &Nav, ps: &[Pane], sel: usize) -> Option<String> {
     if list {
         nav.pane(ps).map(|p| p.id.clone())
     } else {
-        order(ps).get(sel).map(|&i| ps[i].id.clone())
+        ps.get(sel).map(|p| p.id.clone())
     }
 }
 
-/// The list's pick, when the read worked, still has it, and the right pane shows:
+/// The list's pick, when the read worked, still has it, and the live side shows:
 /// the one pane the list captures.
 fn split_pick<'a>(ps: &[Pane], ok: bool, want: &'a Want) -> Option<&'a String> {
     want.pick
@@ -5395,10 +5680,10 @@ fn split_pick<'a>(ps: &[Pane], ok: bool, want: &'a Want) -> Option<&'a String> {
         .filter(|id| ok && list_w(want.area.width).is_some() && ps.iter().any(|p| p.id == **id))
 }
 
-/// The agent whose screen the board wants: the list's selection when the right
-/// pane shows on `area`; `None` on a header, in the tiles and under 96 columns.
+/// The agent whose screen the board wants: the list's selection when the live side
+/// shows on `area`; `None` with no agent selected, and in the tiles.
 pub fn pick_of(list: bool, area: Rect, nav: &Nav, ps: &[Pane]) -> Option<String> {
-    (list && list_w(area.width).is_some())
+    (list && nav.list_w(area.width).is_some())
         .then(|| nav.pane(ps).map(|p| p.id.clone()))
         .flatten()
 }
@@ -5439,6 +5724,34 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
     }
 }
 
+/// tmux's prefix in words and the key that opens a window by its numbers after it. scripts/cockpit-board gives the key,
+/// as `cockpit_noted_key` finds it, and none where no key has it.
+fn by_number() -> Option<(String, String)> {
+    let key = std::env::var("COCKPIT_GO_KEY").ok().filter(|k| !k.is_empty())?;
+    let prefix = crate::data::tmux(&["display-message", "-p", "#{prefix}"])?;
+    let prefix = prefix.trim_end_matches('\n');
+    (!prefix.is_empty() && prefix != "None").then(|| (key_words(prefix), key_words(&key)))
+}
+
+/// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.
+fn key_words(key: &str) -> String {
+    let (mut out, mut rest, mut ctrl) = (String::new(), key, false);
+    while let Some((m, word)) = [("C-", "Ctrl+"), ("M-", "Alt+"), ("S-", "Shift+")]
+        .into_iter()
+        .find(|(m, _)| rest.len() > m.len() && rest.starts_with(m))
+    {
+        ctrl |= m == "C-";
+        out.push_str(word);
+        rest = &rest[m.len()..];
+    }
+    // with Alt alone a capital is another key
+    if ctrl && rest.len() == 1 {
+        out + &rest.to_uppercase()
+    } else {
+        out + rest
+    }
+}
+
 pub fn run(o: &Opts) -> Option<Exit> {
     // #2876: the board's start, until its first rows are drawn
     let mut unpainted = Some(Instant::now());
@@ -5458,6 +5771,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         .unwrap_or_default()
         .trim()
         .to_string();
+    let go = by_number();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
     let mut note = o.note.as_ref().and_then(|h| {
@@ -5486,12 +5800,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // the selection to restore once the first good read names its pane
     let mut want = Some(o.select.clone().or(saved.sel));
     // the list is the default layout; `v` swaps to the tiles (D2)
-    let (mut list, mut nav) = (true, Nav::new(Sel::Head(String::new()), saved.folds));
+    let (mut list, mut nav) = (true, Nav::new(String::new()));
     // a kept filter comes back kept: the list narrowed, the field closed
     nav.filter = saved.filter.unwrap_or_default();
+    nav.done = saved.done;
+    nav.live = saved.live;
     let push = Push::start();
-    // no text box to paste into: the board keeps the input it always had
-    let mut term = match crate::backend::init(false, false) {
+    // no text box to paste into
+    let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {
             // Push::start() already listed the channel and exit() skips Drop
@@ -5501,14 +5817,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
     };
     let (mut panes, mut pvs) = (Vec::<Pane>::new(), Vec::<Option<String>>::new());
-    // every tmux session at the last good read, for which folds to keep
-    let mut sessions = BTreeSet::<String>::new();
-    // #1738: @cockpit_poll_err at the last good read, which the header shows
+    // #1738: @cockpit_poll_err at the last good read, which the line above the list shows
     let mut poll_err = String::new();
     // previews survive between snapshots, so a tile scrolled into view shows
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
+    // the highest digit given since the order was set, `None` to have the next read sort ([`arrange`])
+    let mut last_num = None;
     let mut help: Option<usize> = None;
     // what is open over the board (#252), while it is open
     let mut overlay: Option<Overlay> = None;
@@ -5520,6 +5836,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut dirty, mut draw_fails) = (true, 0u8);
     let (mut action_line, mut expect, mut yes) = (None, None::<String>, None);
     let mut confirm: Option<Confirm> = None;
+    // an Enter that comes too soon after the screen changed was pressed for the one before, or is still held.
+    // `--select`: the board opens again after an action, whose Enter may be down still
+    let clock = Instant::now();
+    let ms = || clock.elapsed().as_millis() as u64;
+    let mut wait = Wait::default();
+    let mut taps = Taps::default();
+    wait.frame((false, None), ms(), 0);
+    if o.select.is_none() {
+        wait.end();
+    }
     // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
     // whether that has been drawn for the open one
     let (read_tx, read_rx) = mpsc::channel::<(u64, Result<KeyRead, String>)>();
@@ -5528,33 +5854,36 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #2978: the row `x` asked about, for its second read
     let mut asked_of: Option<Pane> = None;
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
+    // the board's part of the screen, as [`render`] draws it
+    macro_rules! here {
+        () => {{
+            let says = line_says(stale_shown.is_some() && reads.good.is_some(), &poll_err, list.then_some(&nav));
+            under_line(area(term.size().unwrap_or_default()), confirm.is_none() && says)
+        }};
+    }
 
     let (want_tx, want_rx) = mpsc::channel::<Ask>();
     let (snap_tx, snap_rx) = mpsc::channel::<Snapshot>();
     let first = Want {
         area: area(term.size().unwrap_or_default()),
-        sel,
-        top,
-        tiles: !list,
+        tiles: vec![],
         pick: None,
     };
     // the size the captures were last cut to, which a resize event may not move
     let mut sized = first.area;
     std::thread::spawn(move || worker(want_rx, snap_tx, first));
     // a failed send means the worker is gone, which the snapshot arm notices
-    let want_of = |a: Rect, sel: usize, top: usize, list: bool, pick: &Option<String>| Want {
-        area: a,
-        sel,
-        top,
-        tiles: !list,
-        pick: pick.clone(),
+    let ask = |kind: Kind, area: Rect, pick: &Option<String>, tiles: &[(String, usize)]| {
+        let (pick, tiles) = (pick.clone(), tiles.to_vec());
+        let _ = want_tx.send(Ask {
+            kind,
+            want: Want { area, tiles, pick },
+        });
     };
-    let ask = |kind: Kind, a: Rect, sel: usize, top: usize, list: bool, pick: &Option<String>| {
-        let want = want_of(a, sel, top, list, pick);
-        let _ = want_tx.send(Ask { kind, want });
-    };
-    // #284: the agent whose screen the list's right pane shows, as last asked for
+    // #284: the agent whose screen the live side shows, as last asked for
     let mut pick: Option<String> = None;
+    // the tiles on screen, as last asked for
+    let mut tiles: Vec<(String, usize)> = vec![];
     // #1921: where the hook's folders are, and whether one the store refuses went on the footer
     let hook_root = crate::store::state_root(
         std::env::var("XDG_STATE_HOME").ok().as_deref(),
@@ -5588,7 +5917,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // #2876: subagent reads that landed fill their panes
         let (landed, unread) = subs.poll(Instant::now());
         if landed && subs.fill(&mut panes) {
-            nav.settle(&panes, list_room(area(term.size().unwrap_or_default())));
+            nav.settle(&panes, nav.list_room(here!()));
             dirty = true;
         }
         dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
@@ -5604,20 +5933,21 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // #2876: the fetch's unread panes, for the subagent thread's order once the
                 // selection is placed; none before the first rows are drawn
                 let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
-                dirty |= !ok;
-                if ok {
-                    sessions = s.sessions;
-                }
+                // tmux answers again, so the counts that the border did not get are written now
+                dirty |= !ok || chrome::border_missed();
                 poll_err = s.poll_err;
+                // an agent that ends moves the tiles after it, so the selected one can move
+                let on = panes.get(sel).map(|p| p.id.clone());
+                let was = std::mem::take(&mut panes);
                 // D18: a confirm holds the rows still, and closes if its target went
-                match confirm.as_ref().map(|c| held(c, &panes, &s.panes)) {
-                    None => panes = s.panes,
-                    Some(_) if !ok => {}
-                    Some(Ok(ps)) => panes = ps,
+                match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
+                    None => panes = arrange(&was, s.panes, &mut last_num),
+                    Some(_) if !ok => panes = was,
+                    Some(Ok(ps)) => panes = arrange(&was, ps, &mut last_num),
                     Some(Err(msg)) => {
                         confirm = None;
                         note = Some(Note::failed(msg, Instant::now()));
-                        panes = s.panes;
+                        panes = arrange(&was, s.panes, &mut last_num);
                         dirty = true;
                     }
                 }
@@ -5632,34 +5962,32 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
-                // never fetched draws as an empty body, not as a failed capture
-                pvs = panes
-                    .iter()
-                    .map(|p| seen.get(&p.id).cloned().unwrap_or(Some(String::new())))
-                    .collect();
-                let here = area(term.size().unwrap_or_default());
+                pvs = pvs_of(&panes, &seen);
+                let here = here!();
                 if ok
                     && !panes.is_empty()
                     && let Some(w) = want.take()
                 {
-                    // D5 reads "the first ▲" in the order on screen: the list's
-                    let lo = list_order(&panes);
-                    let id = panes[lo[open_sel(&panes, &lo, w.as_deref(), &active)]].id.clone();
-                    sel = tile_of(&panes, &id);
-                    nav.sel = Sel::Pane(id);
+                    sel = open_sel(&panes, w.as_deref(), &active);
+                    let id = panes[sel].id.clone();
+                    // a new board starts on its first row when last time's agent is under the closed line
+                    if o.select.as_ref() == Some(&id) {
+                        nav.reveal(&panes, id)
+                    } else {
+                        nav.sel = id
+                    }
                 }
                 if let Some(ps) = &fetched_panes {
                     subs.order(ps, under(list, &nav, &panes, sel).as_deref());
                 }
                 subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
-                nav.settle(&panes, list_room(here));
-                let was = top;
-                (sel, top, _) = fit(here, panes.len(), sel, top);
-                // the restored selection can sit below the first fetch's viewport
-                if top != was && !list {
-                    ask(Kind::Look, here, sel, top, list, &pick);
+                nav.settle(&panes, nav.list_room(here));
+                // by identity, as the list (D5). One that is gone leaves its place to the next
+                if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
+                    sel = tile_of(&panes, &id);
                 }
+                (sel, top, _) = fit(here, panes.len(), sel, top);
                 let mut extra = gate_extra(&panes, &pvs);
                 // #1738: a message that comes or goes with the tiles the same redraws too
                 extra.push_str("\u{2}poll");
@@ -5700,16 +6028,22 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
-            let here = area(term.size().unwrap_or_default());
+            let here = here!();
             if repick(&mut pick, pick_of(list, here, &nav, &panes)) {
                 forget(&mut seen, pick.as_deref());
-                ask(Kind::Look, here, sel, top, list, &pick);
+                ask(Kind::Look, here, &pick, &tiles);
+            }
+            // and so do tiles that came into view
+            let now = if list { vec![] } else { tiles_of(&panes, here, sel, top) };
+            if now != tiles {
+                tiles = now;
+                ask(Kind::Look, here, &pick, &tiles);
             }
         }
         if dirty && !loaded && stale_shown.is_none() {
             // the first fetch can take most of a second, and a popup that is a
             // blank rectangle until it returns reads as a hang
-            if term.draw(|f| loading(f, f.area(), &th)).is_ok() {
+            if taps.draw(&mut term, |f| loading(f, f.area(), &th)).is_ok() {
                 dirty = false;
             }
         }
@@ -5721,6 +6055,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // a first read that hangs must not leave the loading card up forever
         if dirty && (loaded || stale.is_some()) {
+            number_done(&mut panes, list.then_some(&nav), &mut last_num);
             let v = View {
                 panes: &panes,
                 pvs: shown(pick.as_deref(), &seen, &pvs),
@@ -5730,6 +6065,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 active: &active,
                 note: note.as_ref(),
                 help,
+                go: go.as_ref(),
                 stale,
                 lost: reads.lost(now),
                 never: reads.good.is_none(),
@@ -5740,13 +6076,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
             };
             // size() errno can name its tput fallback rather than the terminal,
             // so count failures instead of printing them
-            match term.draw(|f| {
-                render(f, f.area(), &v);
-                if let Some(o) = &overlay {
-                    o.render(f, f.area(), &th);
-                }
+            // one of the two: each names the popup's border
+            match taps.draw(&mut term, |f| match &overlay {
+                Some(o) => o.render(f, f.area(), &th),
+                None => render(f, f.area(), &v),
             }) {
-                Ok(_) => {
+                Ok(()) => {
+                    let here = area(term.size().unwrap_or_default());
+                    let asks = confirm.as_ref().map(|c| (c.ask.clone(), c.rows(here, &th.g).is_some()));
+                    wait.frame((help.is_some(), asks), ms(), 0);
                     draw_fails = 0;
                     dirty = false;
                     // #2876: once a run, how long the board took to draw its first rows; the first
@@ -5755,6 +6093,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     if reads.good.is_some()
                         && let Some(t) = unpainted.take()
                     {
+                        // the double tap that opened the board jumps nowhere
+                        wait.guard_taps(ms());
                         if !panes.is_empty() {
                             log(&format!(
                                 "board first rows {}ms, {} subagent files opened",
@@ -5775,35 +6115,80 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
 
         // short, because this poll is also how soon a finished fetch is drawn
-        let ev = match event::poll(Duration::from_millis(50)) {
-            Ok(true) => match event::read() {
-                Ok(e) => Some(e),
-                Err(e) if transient(&e) => None,
-                Err(_) => break,
-            },
-            Ok(false) => None,
-            Err(e) if transient(&e) => None,
+        let got = match taps.next(Some(Duration::from_millis(50))) {
+            Ok(got) => got,
+            Err(e) if transient(&e) => Some(Input::Nothing),
             Err(_) => break,
         };
+        if got.is_none() && !(wait.over() && wait.takes_tap()) {
+            wait.no_input(ms(), crate::backend::wake_unread());
+        }
         // a push only pulls the next fetch forward, so a missed wake costs one
         // second and never a hang; a resize to a new size recaptures now
-        let size = || area(term.size().unwrap_or_default());
-        let resize = matches!(ev, Some(Event::Resize(..))).then(size);
+        let resize = matches!(got, Some(Input::Nothing)).then(|| here!());
         if let Some(here) = resize {
-            nav.settle(&panes, list_room(here));
+            nav.settle(&panes, nav.list_room(here));
         }
         let t = turn(push.pending(), resize, &mut sized);
-        let here = size();
+        let here = here!();
         for k in t.asks {
-            ask(k, here, sel, top, list, &pick);
+            ask(k, here, &pick, &tiles);
         }
         dirty |= t.redraw;
-        let Some(Event::Key(k)) = ev else { continue };
-        if k.kind != KeyEventKind::Press {
-            continue;
-        }
+        let room = nav.list_room(here);
+        let mut tapped = taps.tapped();
+        let k = match got {
+            Some(Input::Key(k)) => k,
+            Some(Input::Row(i)) => {
+                // a question that is not drawn yet has the keys already
+                if !wait.press(ms(), false) || confirm.is_some() {
+                    continue;
+                }
+                dirty = true;
+                note = note.filter(|n| n.ttl.is_some());
+                let lit = if list {
+                    nav.tap(i, &panes, room)
+                } else {
+                    std::mem::replace(&mut sel, i) == i
+                };
+                if !lit {
+                    continue;
+                }
+                if list && nav.field {
+                    nav.find_act(FindKey::Keep, &panes, room);
+                }
+                tapped = true;
+                KeyCode::Enter.into()
+            }
+            Some(Input::Answer(i)) => {
+                let Some(c) = &mut confirm else { continue };
+                let Some(lit) = c.rows(here, &th.g) else { continue };
+                dirty = true;
+                c.lit = i.min(c.len() - 1);
+                if lit != c.lit {
+                    continue;
+                }
+                tapped = true;
+                KeyCode::Enter.into()
+            }
+            Some(Input::Mouse(m)) => {
+                let down = m.kind == MouseEventKind::ScrollDown;
+                let covered = confirm.is_some() || help.is_some() || overlay.is_some() || too_small(here) || panes.is_empty();
+                if !(down || m.kind == MouseEventKind::ScrollUp) || covered {
+                    continue;
+                }
+                dirty = true;
+                if list {
+                    nav.wheel(down, &panes, room);
+                } else {
+                    (sel, top) = wheel(down, sel, panes.len(), &grid(here, panes.len()), top);
+                }
+                continue;
+            }
+            Some(Input::Nothing) | None => continue,
+        };
         dirty = true;
-        let here = area(term.size().unwrap_or_default());
+        let here = here!();
         if too_small(here) {
             help = None;
         }
@@ -5814,23 +6199,33 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(t) = help {
             // a help screen you have to learn a key to leave is a joke: any
             // key but a scroll key closes it
-            let rows = here.height.saturating_sub(2) as usize;
-            let n = if confirm.is_some() {
-                confirm_help_rows().len()
-            } else {
-                help_rows(&th.g, list).len()
+            let ks = match &confirm {
+                Some(c) => confirm_help_rows(c.all.is_some()),
+                None => help_rows(&th, list, go.as_ref()),
             };
-            help = crate::chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
+            help = chrome::help_scroll(k.code, t, &ks, screen(here));
+            continue;
+        }
+        if k.code == KeyCode::Enter && !tapped && !wait.takes_enter(ms()) {
             continue;
         }
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
         if let Some(c) = &mut confirm {
-            match confirm_key(k) {
-                // under the floor the confirm is not on screen to say yes to, nor where its
-                // whole question is not (#2671)
-                // #2880: a y typed while the question is read is dropped, as nobody has read it
-                Some(Answer::Yes) if c.reading.is_some() => {}
-                Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
+            match confirm_key(k, c.rows(here, &th.g)) {
+                // a tap on a hint that is not lit yet only lights the yes, as one on its row does
+                Some(Answer::Yes) if tapped && k.code != KeyCode::Enter && c.lit != 1 => c.lit = 1,
+                // #3281: the session's row asks for all of it
+                Some(Answer::Yes) if c.lit == 2 && k.code == KeyCode::Enter => {
+                    if let (Some((s, _)), Some(e)) = (c.all.take(), extra('R')) {
+                        read_seq += 1;
+                        checking_drawn = false;
+                        read_runs.push((read_seq, e.reads));
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
+                    }
+                }
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
                     if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
@@ -5841,7 +6236,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         // the window its first read gave stays: the yes is for the pane seen then
                         read_on_thread(
                             read_seq,
-                            move || kill_ask(&p).map(|ask| KeyRead { expect: None, ask }),
+                            move || {
+                                kill_ask(&p).map(|ask| KeyRead {
+                                    expect: None,
+                                    ask,
+                                    all: vec![],
+                                })
+                            },
                             read_tx.clone(),
                         );
                         continue;
@@ -5850,10 +6251,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);
                     break;
                 }
+                Some(Answer::Move(down)) => {
+                    c.lit = if down {
+                        (c.lit + 1).min(c.len() - 1)
+                    } else {
+                        c.lit.saturating_sub(1)
+                    }
+                }
                 Some(Answer::Back) => {
                     // the rows the confirm held may be old: a fetch, paced
                     confirm = None;
-                    ask(Kind::Soon, here, sel, top, list, &pick);
+                    ask(Kind::Soon, here, &pick, &tiles);
                 }
                 Some(Answer::Help) if !too_small(here) => help = Some(0),
                 Some(Answer::Close) => break,
@@ -5869,18 +6277,18 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // the overlay's own help takes its esc first
                 EscStep::Overlay => {
                     if let Some(o) = &mut overlay
-                        && o.key(&th, k.code, here) == Step::Close
+                        && o.key(&th, k.code, screen(here)) == Step::Close
                     {
                         overlay = None;
                     }
                 }
-                EscStep::Field | EscStep::Filter => nav.clear_find(&panes, list_room(here)),
+                EscStep::Field | EscStep::Filter => nav.clear_find(&panes, nav.list_room(here)),
                 EscStep::Board => break,
             }
             continue;
         }
         if let Some(o) = &mut overlay {
-            match o.key(&th, k.code, here) {
+            match o.key(&th, k.code, screen(here)) {
                 Step::Stay => {}
                 Step::Close => overlay = None,
                 Step::Jump => {
@@ -5904,12 +6312,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
         }
         // the field has the keys: every printable key is text, q and x included (D14)
-        if list && nav.field && !too_small(here) && !panes.is_empty() {
+        // a tap on Hide is `w`, and no text
+        let hide = tapped && k.code == KeyCode::Char('w');
+        if list && nav.field && !hide && !too_small(here) && !panes.is_empty() {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
-                Some(FindKey::Refresh) => ask(Kind::Now, here, sel, top, list, &pick),
-                Some(fk) => nav.find_act(fk, &panes, list_room(here)),
+                Some(FindKey::Refresh) => {
+                    last_num = None;
+                    ask(Kind::Now, here, &pick, &tiles);
+                }
+                Some(fk) => nav.find_act(fk, &panes, nav.list_room(here)),
                 None => {}
             }
             continue;
@@ -5920,77 +6333,64 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match a {
                 Act::Quit => break,
                 Act::Help if !too_small(here) => help = Some(0),
-                Act::Refresh => ask(Kind::Now, here, sel, top, list, &pick),
+                Act::Refresh => ask(Kind::Now, here, &pick, &tiles),
                 _ => {}
             }
             continue;
         }
-        let ord = order(&panes);
         let g = grid(here, panes.len());
-        let room = list_room(here);
-        // the agent the act keys work on; `None` on a list header, which offers none
-        let p = if list { nav.pane(&panes) } else { Some(&panes[ord[sel]]) };
+        let room = nav.list_room(here);
+        // the agent the act keys work on; `None` when a filter keeps none
+        let p = if list { nav.pane(&panes) } else { Some(&panes[sel]) };
         let id = p.map(|p| p.id.clone()).unwrap_or_default();
         match (a, p) {
             (Act::Quit, _) => break,
             (Act::Help, _) => help = Some(0),
-            (Act::Refresh, _) => ask(Kind::Now, here, sel, top, list, &pick),
+            // #3281: the next read sorts, as when the board opens. The selection stays on its agent,
+            // or goes to the first row when that one is then under the closed done line
+            (Act::Refresh, _) => {
+                last_num = None;
+                ask(Kind::Now, here, &pick, &tiles);
+            }
             (Act::Find, _) => nav.open_find(&panes, room),
+            (Act::Done, _) => {
+                nav.toggle_done(&panes, room);
+            }
+            (Act::Live, _) if list_w(here.width).is_none() => {
+                note = Some(Note::timed(
+                    format!("the live side needs a window of {SPLIT_W} columns"),
+                    SHORT_NOTE,
+                    Instant::now(),
+                ));
+            }
+            (Act::Live, _) => {
+                nav.live = !nav.live;
+                // no screen from before it was hidden shows as live
+                seen.clear();
+                nav.settle(&panes, nav.list_room(here));
+            }
             (Act::Layout, _) => {
-                // the selection crosses over by identity; a header gives its first agent
+                // the selection crosses over by identity
                 if list {
                     sel = tile_of(&panes, &sel_id(&panes, &nav));
                     (sel, top, _) = fit(here, panes.len(), sel, 0);
                 } else {
-                    nav.sel = Sel::Pane(id);
+                    nav.reveal(&panes, id);
                     nav.settle(&panes, room);
                 }
                 list = !list;
-                ask(Kind::Look, here, sel, top, list, &pick);
             }
-            // ↵ on a header toggles its fold (D4)
-            (Act::Jump, None) => nav.act(Act::Toggle, &panes, room),
-            // #2671: an extra with a header action, on the selected header's session
-            (Act::Extra(c), None) if list => {
-                let (Some(e), Sel::Head(s)) = (extra(c), &nav.sel) else {
-                    continue;
-                };
-                let Some(head) = e.head else { continue };
-                // #2880: one read at a time, as on a row
-                if read_runs.iter().any(|(_, what)| *what == e.reads) {
-                    let msg = format!("{s} {} still reading {}, {} not sent", th.g.dot, e.reads.unwrap_or("it"), e.verb);
-                    note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
-                    continue;
-                }
-                // what the person sees is what is acted on: the rows a filter keeps, and all of a
-                // folded group, as folds hide no agent from the header's count
-                let ps: Vec<Pane> = list_order(&panes)
-                    .into_iter()
-                    .map(|i| &panes[i])
-                    .filter(|p| session(p) == s && find_match(p, &nav.filter))
-                    .cloned()
-                    .collect();
-                read_seq += 1;
-                checking_drawn = false;
-                read_runs.push((read_seq, e.reads));
-                confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
-                let (s, opener) = (s.clone(), active.clone());
-                read_on_thread(
-                    read_seq,
-                    move || head(&s, ps, &opener).map(|ask| KeyRead { expect: None, ask }),
-                    read_tx.clone(),
-                );
-                continue;
-            }
-            (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
-            // #313: a tree that would get no line: a folded group, or no slack
+            (Act::Jump | Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
+            // #313: a tree that would get no line
             (Act::Tree, Some(p)) if !p.subs.is_empty() && !nav.shows(&panes, &p.id) => {
-                let msg = format!("{} {} no room for its subagent tree", p.wher, th.g.dot);
+                let msg = format!("{} {} no room for its subagents", p.wher, th.g.dot);
                 note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
             }
             (Act::Extra(c), Some(p)) => {
                 let Some(e) = extra(c) else { continue };
-                if !(e.offered)(p) {
+                // #3281: another agent of its session that `R` takes, of the rows a filter keeps
+                let whole = list && e.all.is_some() && in_session(&panes, &nav, session(p)).any(|o| o.id != p.id && (e.offered)(o));
+                if !(e.offered)(p) && !whole {
                     let msg = format!("{} {} {}", p.wher, th.g.dot, e.not_here);
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                     continue;
@@ -6006,9 +6406,34 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     checking_drawn = false;
                     read_runs.push((read_seq, e.reads));
                     asked_of = Some(p.clone());
-                    confirm = Some(Confirm::reading(e, p, read_seq, Instant::now()));
-                    let p = p.clone();
-                    read_on_thread(read_seq, move || row_read(e, &p), read_tx.clone());
+                    // an agent that is busy itself leaves only its session to ask about
+                    if !(e.offered)(p) {
+                        let s = session(p).to_string();
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
+                        continue;
+                    }
+                    confirm = Some(Confirm {
+                        all: whole.then(|| (session(p).to_string(), String::new())),
+                        filtered: nav.filtering(),
+                        ..Confirm::reading(e, p, read_seq, Instant::now())
+                    });
+                    let (p, opener) = (p.clone(), active.clone());
+                    let its: Vec<Pane> = in_session(&panes, &nav, session(&p)).filter(|_| whole).cloned().collect();
+                    let read = move || {
+                        let mut read = row_read(e, &p)?;
+                        // a session with nothing to restart has no row, and the log says why
+                        let said = |why: &String| log(&format!("cockpit-tui: board: {} offers no whole session: {why}", e.verb));
+                        let all = e
+                            .all
+                            .filter(|_| whole)
+                            .and_then(|all| all(session(&p), its, &opener).inspect_err(said).ok()?);
+                        read.all = all.and_then(|a| a.targets).into_iter().flatten().map(|t| t.pane).collect();
+                        Ok(read)
+                    };
+                    read_on_thread(read_seq, read, read_tx.clone());
                     continue;
                 }
                 let value = match expected(e, p) {
@@ -6036,8 +6461,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 action_line = Some(format!("review {id}"));
                 break;
             }
-            // The whole layout, not this agent, so a header opens it too. The pane named is the
-            // one the board comes back to: a header's first agent, as `v` takes it.
+            // The whole layout, not this agent. The pane named is the one the board comes back to.
             (Act::Layouts, _) => {
                 let back = if list { sel_id(&panes, &nav) } else { id };
                 action_line = Some(format!("layouts {back}"));
@@ -6058,7 +6482,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 AskGo::Popup(a) => {
                     overlay = Some(Overlay::Ask {
                         pane: id,
-                        popup: Popup::open(a.clone()),
+                        popup: Popup::open(a.clone(), &asker(p)),
                     })
                 }
                 AskGo::Jump => {
@@ -6067,44 +6491,48 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 AskGo::NotWaiting => {
                     let msg = format!(
-                        "{} is not waiting on you {} {} jumps there, /btw asks it while it works",
-                        p.wher, th.g.dot, th.g.enter
+                        "{} is not {WAITS_FOR_YOU} {} Enter opens it, /btw asks it while it works",
+                        p.wher, th.g.dot
                     );
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                 }
             },
             _ if list => nav.act(a, &panes, room),
             _ => {
-                let was = top;
-                (sel, top) = moved(a, sel, panes.len(), &g, top, &panes, &ord);
-                // newly visible tiles need a capture now, not at the next second
-                if top != was {
-                    ask(Kind::Look, here, sel, top, list, &pick);
-                }
+                (sel, top) = moved(a, sel, panes.len(), &g, top, &panes);
             }
         }
     }
     crate::backend::restore(crate::backend::Screen::Stdout, false);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
-    if let (Some(p), false) = (&path, crate::data::readonly() || panes.is_empty() || want.is_some()) {
-        let id = if list {
+    let id = (!panes.is_empty()).then(|| {
+        if list {
             sel_id(&panes, &nav)
         } else {
-            panes[order(&panes)[sel.min(panes.len() - 1)]].id.clone()
-        };
-        let folds = kept_folds(&nav.folds, &sessions);
+            panes[sel.min(panes.len() - 1)].id.clone()
+        }
+    });
+    if let (Some(p), Some(id), false) = (&path, &id, crate::data::readonly() || want.is_some()) {
         let filter = nav.filtering().then(|| nav.filter.clone());
         if let Err(e) = write_state(
             p,
             &Saved {
-                sel: Some(id),
-                folds,
+                sel: Some(id.clone()),
+                done: nav.done,
+                live: nav.live,
                 filter,
             },
         ) {
             crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
-    action_line.map(|line| Exit { line, expect, yes })
+    action_line.map(|line| {
+        let killed = line.strip_prefix("kill ").and_then(|t| panes.iter().position(|p| p.id == t));
+        let next = match killed {
+            Some(i) => after_kill(&panes, &nav, list, i),
+            None => id,
+        };
+        Exit { line, expect, yes, next }
+    })
 }

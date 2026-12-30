@@ -280,7 +280,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
              w:0.0  restored: claude 0b5e7c1a ({acct_s}) {words} in {s_s}\n\
              w:1.0  restored: shell in {a_s}\n\
              w:1.1  restored: shell in {a_s}\n\
-             restored 4 of 4 panes, 0 already there or running, 0 failed\n"
+             restored 4 of 4 panes\n"
         )
     );
     let windows = r.tmux(&[
@@ -323,11 +323,19 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     // the resumed claude marked its pane; everything is there
     let again = restore(&r);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stdout), "restored 0 of 4 panes, 4 already there or running\n");
+
+    // a shell closed in a window that stays is named, and the window is not changed (#3337)
+    r.tmux(&["kill-pane", "-t", "=w:1.1"]);
     assert_eq!(
-        text(&again.stdout),
-        "alpha:0.0  already there\nw:0.0  already there\nw:1.0  already there\nw:1.1  already there\n\
-         restored 0 of 4 panes, 4 already there or running, 0 failed\n"
+        text(&restore(&r).stdout),
+        format!(
+            "w:1.1  missing: shell in {a_s}\n\
+             w:1    is open, so no pane is added: split it in the folder of a missing one\n\
+             restored 0 of 4 panes, 1 missing, 3 already there or running\n"
+        )
     );
+    assert_eq!(r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_index}"]), "0");
 
     // a folder gone since the save: that pane fails, its window with it, the rest is restored
     fresh(&mut r);
@@ -338,16 +346,14 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}) {words})\n");
     assert!(lines.contains(&gone), "{lines}");
     assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
-    assert!(
-        lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
-        "{lines}"
-    );
+    assert!(lines.ends_with("restored 3 of 4 panes, 1 failed\n"), "{lines}");
 }
 
 /// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
 /// it a session's name with `-s`, a window's with `-n` and a folder with `-c`. A session, a window
 /// and a folder named so come back whole: new-session, split-window and new-window each start
-/// their pane in that folder, and the names are the saved ones.
+/// their pane in that folder, and the names are the saved ones. A folder that `workdir --set` hands
+/// tmux as it is comes back whole too (#3238).
 #[test]
 fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
     let Some(mut r) = Rig::start("semi") else {
@@ -387,16 +393,24 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         .unwrap();
     let said = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stderr));
-    assert!(
-        said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
-        "{said}"
-    );
+    assert!(said.ends_with("restored 4 of 4 panes\n"), "{said}");
     fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want);
     assert_eq!(
         r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
         "w; 0"
     );
+    let pane = r.tmux(&["display-message", "-p", "-t", "=s;:0.0", "#{pane_id}"]);
+    let set = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["workdir", "--set", &x_s, &pane])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    assert_eq!(r.tmux(&["show-options", "-pqv", "-t", &pane, "@cockpit_dir"]), x_s);
 }
 
 /// #2008: a Claude pane started with JSON typed as a value of `--mcp-config`, between two of its
@@ -741,8 +755,8 @@ fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() 
         (
             Some(0),
             format!(
-                "alpha:0.0  already there\nw:0.0  already there, claude 0b5e7c1a runs in {id}\nw:0.1  already there\n\
-                 restored 0 of 3 panes, 3 already there or running, 0 failed\n"
+                "w:0.0  already there, claude 0b5e7c1a runs in {id}\n\
+                 restored 0 of 3 panes, 3 already there or running\n"
             ),
             String::new()
         )

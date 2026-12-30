@@ -194,23 +194,23 @@ JSON on its stdin to `cockpit-tui hook statusline` (#1627), which records the pa
 `@panestate_ctx` and prints the toolbar, one line under Claude Code's text box (#3238):
 
 ```
-context █████░░░░░ · 5h ████░░░░░░ · 7d ██░░░░░░░░ · Fable 5.2
+context ━━━━━───── 52% used · 5h ━━━━────── 42% · 7d ━╸──────── 18% · Fable 5.2
 ```
 
-Each bar grows with use, and a full one is used up. The board and the accounts picker say what is left. By
-the whole percents cockpit stores, a bar is empty only at 0 and full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
+Each bar and its number say what is used, as the board and the accounts picker do. A bar goes in steps of half a
+cell and is full only at 100. The context is rounded down, a limit up. A part the payload does not give is left out, as is a limit whose reset is past,
 so a new session shows its model alone. The line stays 4 columns under the width Claude Code gives in
 `COLUMNS`, as its page asks ("Size output to the terminal"). With no room for all, the bars go from 10
-cells to 6 where that lets more in, then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
+cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
-The used part of a bar is in `@thm_fg` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
+The used part of a bar is in `@thm_done` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
 `@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
 `@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit that runs ahead of its
 pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, and the day alone for the week, as one point of its
 share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_out` in `tui/src/data.rs`): 15 points or more over the
-share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The board and the
-accounts say `ahead` for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
+share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The accounts picker
+goes by the same rules and says `runs out in 2h`. The board says `ahead`, for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
 After the model comes the thinking level, `effort.level`, when it is not `medium`,
 and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). A pane the account mod
 bills to another account (#1817) shows that name and no limit. The name needs `@cockpit_session` to be the payload's `session_id`, so
@@ -228,6 +228,15 @@ The used plugin (`tui/src/hook/plugins/used.rs`) writes a line at each name's fi
 and in a fork, which have a new session id. A file that took no new name for 30 days goes at the next `SessionEnd`, and the count starts again.
 A typed skill needs the `UserPromptExpansion` hook. Until `install.sh --hooks` has run again, typed ones are missing from the number,
 and `install.sh --check` names the hook.
+
+Each limit is a link (OSC 8) to `cockpit:accounts`, and `skills` and `mcp` are links to `cockpit:used`, with their words underlined. tmux
+keeps the address as `#{mouse_hyperlink}`, and cockpit's root `MouseDown1Pane` presses the menu's `y` or `u` for that pane. Claude Code
+sets the links' ids itself, so only the address tells them apart. The verb draws them only while `@cockpit_links` is `on`, which a load sets when
+that key is cockpit's, and tmux's `mouse` is on.
+
+The menu's `Skills and MCP servers…` row (`prefix + a u`) lists them for the pane, in the order of first use: each one's name, whether
+Claude or you used it first, and how long ago. Typing searches the list, and a tap only selects a row.
+It says so when that session has ended, when `@cockpit_plugin_used` is not `on`, and when the file can't be read.
 
 The verb never blocks
 or errors at the agent: an unparseable payload or a writer
@@ -248,8 +257,22 @@ subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 context figure and neither window unsets the option. The minute is part of the value, so
 figures that stay the same are written once a minute at most.
 
-It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
-status line and the pane border show for a pane with no description (#2091, #3064). The name is the payload's
+The payload doesn't say whose limits it has, and it repeats those of the last answer. So the option and
+the account's file get them only when they are surely of the pane's login (#3254):
+
+- the account mod bills the pane to no other account, and
+- an answer came since that last changed. `@cockpit_rl_from` holds the session's id and the payload's `cost.total_api_duration_ms`,
+  the "Total time spent waiting for API responses in milliseconds", of the first line since then. Once a line of that session has a
+  higher time, the mark is `own`. A line of another session sets the mark anew and proves nothing, as `/clear` starts the
+  time at 0 again. Each write that changes the bill unsets the mark in the same call, as a switch, the mod's `held` and a
+  new claude's `SessionStart` do. An `own` mark stays through a `/clear`, so the limits do too.
+
+The toolbar shows limits by the same rule, and the board draws none on a pane with a bill. A new claude's first line sets the mark, so
+its limits come with the first answer after it. A payload with no such time never counts, and
+`tui.log` says so once for each claude.
+
+It also writes the session's name to `@cockpit_title`, the title the
+status line and the pane border show for a pane with no description (#2091, #3064), and the board's rows and tiles for one with no name either. The name is the payload's
 `session_name`, which the status line page gives as "Session name. Uses the custom name set
 with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
 title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
@@ -265,7 +288,7 @@ The name is one the user gave with `--name` or `/rename`, the pane's name, which
 (#3151, "A session has its pane's name" below), or a title Claude Code generates from the first prompt
 (https://code.claude.com/docs/en/sessions, "Name your sessions"). Claude Code generates none for a session that
 has a name. The verb takes the name cockpit gave, the one in `@cockpit_titled`, as no title, and so any title that
-is the pane's name in other letters or with spaces, since the pane shows it already. So a pane with a name and no description shows its folder there.
+is the pane's name in other letters or with spaces, since the pane shows it already. So a pane with a name and no description shows its folder on the status line and the border. The board shows the name alone.
 
 The page says when the name can change on the pane: "Your script runs once when a session starts,
 including when you resume one", then again when a new assistant message arrives, when `/compact`
@@ -401,61 +424,42 @@ write lag plus the board's 1 s tick.
 Needs-input, error and done stay the hooks', and a pane bound to a background job keeps
 the poller's state.
 
-**No agent panes:** the header says ` board · 0 agents`, and under it this card
-sits centred. On a narrow board it wraps, never cuts.
-
-```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ no agent panes                                             │
-│                                                            │
-│ cockpit tracks a pane once an agent runs in it.            │
-│ start an agent in any pane and it shows up here.           │
-│                                                            │
-╰ q close ───────────────────────────────────────────────────╯
-```
+**No agent panes:** in place of the rows the board says
+`No agents yet. Start claude in any pane, and it shows up here.`
 
 **tmux not answering**, in two stages, never an instant blank screen. A read
-that fails, or none arriving for 3 s, keeps the last-known tiles and the header
-carries `· stale 34s`, counted from the last good read. A tmux call that does
+that fails, or none arriving for 3 s, keeps the last-known rows and the line above them
+says `not updated for 34s`, counted from the last good read. A tmux call that does
 not answer in 2 s (`TMUX_WAIT`) is killed and fails its read, so a tmux
 that is hung when a read starts fails it at 2 s, and the reader is free for the
 next one. The tile previews, which the same worker reads right after the panes,
 wait the same 2 s: a preview call past it is killed, its tiles show a
 failed capture for that read, and the worker is free for the next one. After
-30 s or three consecutive failures this card covers the grid. `^L` asks again.
+30 s or three consecutive failures these lines cover the last rows. `^L` asks again.
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
 <tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
 three times` when tmux's format time limit cut each of the read's three listings (#2718). After a
-cut listing the age line ends at the age, `last good read 34s ago.`, as tmux answered every
-read. A failed read leaves the board as it was: the last tiles, the folds, a confirm with its
+cut listing the second line ends at the age, `The rows are from 34s ago.`, as tmux answered every
+read. A failed read leaves the board as it was: the last agents in their order, a confirm with its
 rows held, and an open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
-╭ board · stale 34s ─────────────────────────────────────────╮
-│                                                            │
-│ tmux did not answer list-panes in 2 s                      │
-│                                                            │
-│ last good read 34s ago · the server may have exited.       │
-│ the tiles below are from that read.                        │
-│                                                            │
-╰ ^L retry   q close ────────────────────────────────────────╯
+  tmux did not answer list-panes in 2 s
+  The rows are from 34s ago. The server may have exited.
+
+  ^L retry  ? keys  esc close
 ```
 
 When no read has worked since the board opened, there is no age and no tile
-to vouch for. The card comes as soon as the first read fails, at 2 s for a hung
-tmux, or after 3 s if the read hangs elsewhere, and says only that, after the
+to vouch for. The lines come as soon as the first read fails, at 2 s for a hung
+tmux, or after 3 s if the read hangs elsewhere, and say only that, after the
 same cause:
 
 ```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ tmux list-panes failed: error connecting to <socket> (No   │
-│ such file or directory) · no read has worked yet.          │
-│                                                            │
-╰ ^L retry   q close ────────────────────────────────────────╯
+  tmux list-panes failed: error connecting to <socket> (No such file or directory)
+  No read has worked yet.
 ```
 
 **Run outside tmux** (`$TMUX` unset and no `COCKPIT_TMUX`): no TUI at all, one
@@ -470,11 +474,7 @@ cockpit-tui: no tmux server — run this from inside tmux, or set COCKPIT_TMUX
 black rectangle while `claude agents --json` takes its measured 380 ms.
 
 ```
-╭ board ─────────────────────────────────────────────────────╮
-│                                                            │
-│ reading the fleet …                                        │
-│                                                            │
-╰ q close ───────────────────────────────────────────────────╯
+  Reading the agents…
 ```
 
 **No transcript for a pane:** the tile still renders, the preview is the
@@ -485,27 +485,16 @@ the word "unknown".
 once, for that tile only, and the errno goes to the log. One unreadable file
 must never take the screen.
 
-**Under the floor:** below 40 usable columns the board refuses to draw the
-tiles. Better than a row that lies about which agent it names. It draws the
-panel's floor card instead:
+**Under the floor:** below 40 usable columns or 8 rows the board refuses to draw the
+rows. Better than a row that lies about which agent it names. It draws the card that all
+of cockpit's screens share: `Make the window larger or rotate`, and `esc close`. Under it
+only `q`, `esc` and `^L` act. Any other key is dropped, since nobody can see what it would do.
 
-```
-╭ board ─────────────────────╮
-│ make the window larger or  │
-│ rotate                     │
-│ esc or q closes            │
-╰────────────────────────────╯
-```
-
-Under 8 rows, where the width is fine, the card says `too short · make the
-window larger or rotate`. Under the card only `q`, `esc` and `^L` act. Any
-other key is dropped, since nobody can see what it would do.
-
-**`a` on a tile that is not waiting on you:** one line in the footer row for
+**`a` on a tile that is not waiting for you:** one line in the footer row for
 2 s, replacing the key hints.
 
 ```
- work:2 is not waiting on you — ↵ jumps there, /btw asks it while it works
+ work:2 is not waiting for you — Enter opens it, /btw asks it while it works
 ```
 
 **No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken
@@ -829,7 +818,7 @@ of the goal hook's block (2.1.246: the Stop handler returns on a hook's
 can concede:
 
 ```
-review-gate --concede "push denied by the permission classifier; needs you"
+review-gate --concede "push denied by the permission classifier; it is your turn"
 ```
 
 ends its next turn with that line as the stop reason, whatever the count, while the concession is
@@ -869,7 +858,7 @@ What the poller is, and why a background job needs one, is in
 [how-it-works.md](../how-it-works.md#background-jobs-and-the-poller).
 
 A worker's hook exits 0. A job's
-`state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
+`state` maps `blocked` to `needs-input` (the ask is `<name> is waiting for you`), `failed` to
 `error`, `working` to `running`, `done` to `done`. Anything else is idle.
 
 **The worker's wake (#2255).** A job's start, each of its prompts and each turn's end run the
@@ -1063,7 +1052,7 @@ the poller's own (tui/src/poll/tick.rs): it runs `claude agents --json --all` un
 5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
 read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing. One a
 marked pane waits on is said once in `@cockpit_poll_err`. While it is set, `install.sh --check`
-warns with it on its `poller` row and points here, and the board's header ends with
+warns with it on its `poller` row and points here, and the line above the board's list says
 `✕ agent view cannot poll: <message>` (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
@@ -1164,7 +1153,7 @@ cause end, and only while the option holds that exact text, so no writer takes b
   pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`, and the
-board's header part goes with it at the board's next good read. A read error whose cause lasts
+board's line goes with it at the board's next good read. A read error whose cause lasts
 comes back at its poller's next failing tick.
 
 **The wake.** The poller waits on a FIFO of its own, `<server pid>.<key or 0>` in

@@ -31,7 +31,7 @@ its own is offered.
 
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
-`↵` opens the highlighted row, `esc` closes it, and typing filters. When the line
+`Enter` opens the highlighted row, `esc` closes it, and typing filters. When the line
 yields nothing, the status line says so and no popup appears. When no popup opens,
 as for a `@cockpit_popup_width` that is no size, the status line of the client that
 clicked says why (#2629). So does the viewer popup a lone markdown file
@@ -59,16 +59,16 @@ terminal accepts clipboard writes. The key line names the key.
 
 **The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
 the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
-popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
+popup on the pane's current folder (#363). Type to filter; `Enter` on a folder goes
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
-`.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
-never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
+`.ignore` and git's global excludes hide (shown entries are drawn dim, but for the lit one; `.git` is
+never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `Enter` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
 the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses
 is said on that client's status line, as the picker's is.
 
-`↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
+`Enter` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
 browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
 routing below. When no client is attached to the pane's session, `tmux-open-path` opens
 the editor instead, decided before it opens the popup, since the popup's status is then
@@ -115,7 +115,7 @@ picker's own popup when it was chosen there (tmux has one popup per client).
 `e` closes the viewer and opens the file in the editor, at the source line of
 the top row it showed. A clicked `README.md:40` opens the viewer at line 40.
 `set -g @cockpit_md_view off` sends markdown to the editor directly, as before, and
-the file browser's `↵` stops viewing too: every file goes to the editor. On a touch client the
+the file browser's `Enter` stops viewing too: every file goes to the editor. On a touch client the
 viewer's `e` opens the terminal editor (see above), at the line when the editor takes `+N`
 (see the editor list below), instead of VS Code on the PC.
 The viewer's keys are in [docs/panel.md](panel.md#the-markdown-viewer).
@@ -250,8 +250,10 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --fact api --header 'switch to' --preview notes.txt
 ```
+
+`--fact` shows only in the border of a cockpit popup, dim after the title. In a plain window it is left out.
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
 display, and a line with no key is skipped. The chosen key is the only thing on
@@ -266,7 +268,7 @@ is the rows and stdout is the answer.
 | 10 | `alt-c` on a row, only with `--copy`, and its key is on stdout |
 
 A screen built on `pick` whose letters are commands sets `Pick.filter` off: it then has
-no search line, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+no search line, and letters, ⌫ and ^U type nothing, and `?` opens the keys (the saves picker, `s` saves).
 
 `--copy` adds `alt-c` and its hint. Without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with
@@ -278,9 +280,12 @@ acts on the key. Row, header and preview text have control characters stripped
 before they are drawn, and drawn in `value`. Under 28x12 the
 screen is the card "Make the window larger or rotate".
 
-The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`, but only where no
-popup border names the list. The row lit and how many there are stand at the right end of the key line, as
-`3 of 12`. A name too long for its row is cut in the middle.
+The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`. In one of cockpit's
+popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
+`3 of 12`. A path too long for its row is cut in the middle.
+On every screen the names of agents, sessions, accounts, templates, skills and MCP servers are cut at the
+end, and branches, models and paths keep both ends. So do a setting's value and the dim part of a title, as they
+may be a path. The one exception is the branch in a pane's border, which is cut at its end.
 
 The filter is a case-insensitive substring over the display text, never the key.
 The picker is a text-entry screen: every printable key, `j` `k` `q` `g` `G` `?`
@@ -289,14 +294,14 @@ command. Ctrl and Alt chords are not letters.
 
 | key | does |
 |-----|------|
-| letters | add to the filter |
-| `⌫` `^U` | delete a letter / clear the filter |
+| letters | add to the search |
+| `⌫` `^U` | delete a letter, clear the search |
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
-| `↵` | print the selected row's key, exit 0 |
-| click | select the row under the pointer, and `↵` chooses |
+| `Enter` | print the selected row's key, exit 0 |
+| click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
-| `F1` | the keys, and any key but a scroll key closes it |
+| `F1` | the keys, and any key but a scroll key closes it. A text too long for the window goes on in the next line. `?` too where nothing is typed. A narrow key line shows four keys at most, and the others stand here |
 | `esc` `^C` | close |
 
 The key is bytes: rows are split on `\n` and the first tab as bytes and the key is
@@ -304,11 +309,18 @@ printed exactly as sent (a path need not be UTF-8). Only the display is decoded.
 Input is read up to 8 MiB and cut at a line boundary, and the header then ends with
 `(first N rows)`. Bidi and zero-width controls are stripped with the other
 controls, so a row cannot show one name and print another. If stdout cannot be
-written the exit is 2. At the narrowest popup the key line keeps `Enter choose` and
-`esc close`.
+written the exit is 2. A key line too short for `Enter open`, `F1 keys` and
+`esc close` leaves out the last one first.
 
-Mouse capture is on for the picker, unlike the board: a list you click is the
-point of it.
+Mouse capture is on for the picker: a list you click is the
+point of it. In each list, the board, the settings, the viewer and the info popup a click on a hint of the key line,
+such as `esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that
+just changed take no click for 300 ms, nor do the rows of a list that has just become another one. A click on a
+hint, an answer or a button that takes two starts that wait too, and each further click in it starts it again,
+so a burst of clicks counts as one. The panel and the question after a review keep the same rule
+(`Wait::press`). A double click never answers the question that its first half brought up, and opens nothing in
+a folder that it opened. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a click is
+looked up only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
@@ -319,8 +331,8 @@ stdout is empty and the exit is 1.
 **Reusing it.** `sessions` (and the branch picker) build on the same `Pick`:
 `Pick::set_rows` swaps the rows of an open list and keeps the query and the
 selection on the row with the same key; `Look` swaps the
-key line's hints, the `F1` help, each row's line and the empty-list text without
-redrawing the screen; `Pick::entry` borrows the search line to ask for something
+key line's hints, each row's line and the empty-list text without
+redrawing the screen; `Pick::keys` has the rows of the `F1` help; `Pick::entry` borrows the search line to ask for something
 else; `Pick::list_pct` moves the divider when a preview sits beside the list;
 `open_screen` and `screen` are the tty setup both pickers share.
 
@@ -336,17 +348,17 @@ too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#
 
 ### Click the branch to switch branch
 
-Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
+Type to filter. `Enter` switches; `alt-Enter` creates a branch named by what you typed;
 a remote-only branch becomes a local tracking branch. The list is most recent
-first and marks the branch you are on with `●`. A branch held by a linked
-worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` goes to that worktree
+first and writes `(here)` beside the branch you are on. A branch held by a linked
+worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `Enter` opens that worktree
 instead. It selects the pane already working there (the tree its board row
 shows is inside it), an agent's pane before a shell, and opens a new window in
 the tree when no pane is there. An agent pane with no session id counts by its
 `@cockpit_dir`, else its launch dir, as in [review.md](review.md). The board's
 row may show its transcript's tree. It never `cd`s a pane. The header says
 `detached HEAD` when no branch is checked out. When git refuses a switch (a dirty
-tree, say), or the worktree to go to is gone, or needs a new window and can't be
+tree, say), or the worktree to open is gone, or needs a new window and can't be
 entered (#1796), the popup stays open: the first line is the `✕` note above the
 list, and the whole message takes the preview's place until the next key. With
 `submodule.recurse` set, the popup's switch leaves each submodule where it was: run
@@ -355,18 +367,30 @@ list, and the whole message takes the preview's place until the next key. With
 The click target is the branch on the active pane's top border (a control
 range, `control|3`, acting on release). When the border has no room for it, the
 menu's Switch branch row stands in. The **path** beside it (`control|2`), the cockpit table's
-`o` and the menu's Browse folder row open the pane's folder in the file browser (`↵` views a file, `alt-e` edits it, see
+`o` and the menu's Browse folder row open the pane's folder in the file browser (`Enter` views a file, `alt-e` edits it, see
 [the path picker](#the-path-picker)).
 
 With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
 [status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
 its own, so it never takes over the click that selects a window.
 
+## The frame of popups and menus
+
+Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
+in the text's colour, and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+next-3.9 a popup is a pane, whose corners tmux draws square.
+
+What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
+other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
+these when it loads. With `@cockpit_statusbar off` a popup still has cockpit's background, text and border colours, for
+the light or the dark of your terminal, as the text in it is drawn for them (#3305). A `popup-style` of your own stays. A menu
+keeps the colours of tmux's theme then, as tmux takes no format in a menu's style.
+
 ## The menus
 
 ### prefix + M: move a window between sessions
 
-One row per other session, plus `new session…` which asks for a name. Stock
+One row per other session, plus `New session…` which asks for a name. Stock
 `prefix + .` moves the window but leaves you behind in the old session, and if
 that window was the session's last, tmux destroys the session and detaches
 you: you are out of tmux. This binding switches the client first, then moves,
@@ -384,34 +408,41 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 ### prefix + a: the menu
 
-One menu for the cockpit and the window: `prefix + a` opens it centred, and
-tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
-opens it where you tapped. Every row has its letter on screen: the board `w`
-and `t`, the panel `f`, browse folder `o` (the pane's folder
-in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
-`M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
-`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
-does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
-and kill session ask first.
+One menu for the cockpit and the window: `prefix + a` opens it centred, and tapping `≡` at the
+top left of the border opens it where you tapped. A tap or a click on a row of the tapped menu
+does what the row says. The menu of `prefix + a` has its first row lit instead, for `Enter` and the
+arrows, and takes no mouse: tmux gives a menu one or the other. The move menu does as the menu
+it was opened from. Every row has its letter on screen: the board `w` and `t`, the panel `f`,
+browse folder `o` (the pane's folder in the editor), switch branch `b`, new window `c`, split
+right `\` and down `-`, move window `M`, rename window `,`, name this pane `n`, kill pane (kill
+window on a single pane) `x`, full screen `e`, pane info `i`, the skills and MCP servers its
+session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload `R`, kill session
+`Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r` does at a terminal
+(see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, kill window and kill session ask
+first.
 
-The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
+The lit row of this menu and of the move menu has the accent colour, and with `NO_COLOR` and the
+bar on it is white on grey. It comes with the menu, so
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
 
-The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
-running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
-`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A window that another session has too
+The question says what closes, what still runs there and what is lost, the ones stopped with `^Z` or
+running in the background too: `Kill server?` with what it does now, or `Kill session api?` with
+`3 agents close, ▲ 1 waiting for you, ● 1 is running, 1 is stopped`
+([What a kill ends](board.md#keys)). A popup asks it, with a row for each answer:
+`No, go back`, which is lit, and `Kill server`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on
+the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for
+the popup gets the question on its status line, with `(y/n)`. A window that another session has too
 stays open there with its agents, and the question says so:
-`kill session view? no agent ends · 2 windows stay open in another session (y/n)` (#3050). A read that takes longer than a moment
+`No agent closes.` and `2 windows stay open in another session.` (#3050). A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
-as `This changed: ...`, when the kill would end something else by then. So over a loop in a shell,
+as `This changed meanwhile: ...`, when the kill would end something else by then. So over a loop in a shell,
 whose program changes all the time, it can ask more than once. The kill goes to the pane or the
-session the menu was opened on. On a narrow client a long session name is cut first, then the end of
-the question. Where cockpit cannot read what runs there, or its binary is missing or older
-than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
+session the menu was opened on. The status line says as much of it as has room, `3 agents close.` or
+`Any unsent text is lost.` at the least, and cuts a long name first. Where cockpit cannot read what runs there, or its binary is missing or older
+than the plugin, the question says `It may hold other agents, cockpit cannot tell.`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
-A pane's question also names each other program in it, as `Kill pane 1 · top? (y/n)`: the jobs of
+A pane's question also names each other program in it, as `It runs top.`: the jobs of
 its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when
@@ -452,7 +483,8 @@ get the note after a compaction too.
 
 A row is there only when nothing on screen does its job: Browse folder and
 Switch branch appear when the border has no room for the path or the branch
-(or `prefix + e` hid it), and the splits are left out on a touch client.
+(or `prefix + e` hid it), and the splits are left out on a touch client and on one under 26 rows, where
+the menu's last rows would be cut off.
 
 A row for a plugin key replays that key, so a rebound key moves its row and an
 `off` key drops it. `@cockpit_menu_key` rebinds the menu, `off` disables it. Moving it

@@ -10,15 +10,14 @@ prompt that follows. revdiff is required: without it `r` says
 ([install](install.md) has the steps).
 
 revdiff's frames, file list and status line take cockpit's [colours](status-bar.md), the light set
-on a light terminal. The colours of the diff itself are revdiff's. A theme or a colour that you set
-in revdiff's config file or in a `REVDIFF_COLOR_` variable wins. Set the text and the background of
+on a light terminal. The colours of the diff itself are revdiff's, on a light terminal those of its
+light theme, `catppuccin-latte`. A theme or a colour that you set in revdiff's config file, or in
+`REVDIFF_THEME`, `REVDIFF_CHROMA_STYLE` or a `REVDIFF_COLOR_` variable, wins. Set the text and the background of
 the selected file together. A role that you set to a colour's name, not to `#rrggbb`, is left to
-revdiff. A role that is empty or has a space in it leaves all nine colours to revdiff.
+revdiff. A role that is empty or has a space in it leaves all nine colours of frames, list and status line to revdiff.
 
 The board lists every agent pane, on every session, blocked ones first. Each row
-shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
-`git timed out`, `git wait failed`,
-`?N new`, or blank while a folder's first scan is under 1 s old) and branch, so
+says when its changes wait for a review (`◆`), and a done one with changes that are not committed says `dirty`, so
 "which of my agents needs my eyes" is answered without visiting each pane.
 
 The tree a row diffs is the pane option `@cockpit_dir` when it names a
@@ -83,15 +82,15 @@ worktree, which is what the `WorktreeCreate` hook above arranges for
 The board opens in a popup. `set -g @cockpit_review_window on` opens it as a
 real window (`new-window -n board`) instead.
 
-The order is that question's answer: agents grouped by session, blocked ones
-first (see the board's own docs). A blocked pane is listed even with a clean
-tree. There is nothing to review there, only someone to unblock. The row's
-name says the project, and its branch cell is `⑂branch`, plus ` · wt <name>` in a
-linked worktree whose folder the name does not show. That tells two worktrees of
-one repo apart. A detached HEAD reads `@<short sha>`. A narrow row cuts a
-worktree's name first, then drops it, and drops the branch last.
+The order is that question's answer: who waits for
+you first (see the board's own docs). A blocked pane is listed even with a clean
+tree. There is nothing to review there, only someone to unblock. The row has
+the agent's name and its session. Where agents work in one repo on different
+branches, it also says `⑂branch`, or `⑂@<short sha>` for a detached HEAD, which
+tells two worktrees of one repo apart. A done agent with uncommitted changes says
+`dirty`. `i` shows the folder.
 
-The row's leading column carries the review mark: `◆` a finished diff nobody has read
+The end of the row, before the age, has the review mark: `◆` a finished diff nobody has read
 yet (the `Stop` gate flagged it), `↵` a review already pasted into that pane
 and not yet sent. Without them the board keeps sending you back to a pane you
 have already been through.
@@ -448,7 +447,8 @@ paste. The popup opens, by name, on the most recently active client attached
 to the agent's session that is not in control mode (#2630). tmux 3.8's
 `list-clients -O activity` sorts the clients by activity time to the microsecond,
 and an exact tie goes to the first by name. With no such client, `--request` says
-so and exits 1. So it does when tmux refuses the popup, with tmux's words (#2629), or `@cockpit_popup_width` is no size, and when no review popup ran, most
+so and exits 1. So it does when tmux refuses the popup, with tmux's words (#2629), or `@cockpit_popup_width` or
+`@cockpit_popup_height` is no size, and when no review popup ran, most
 likely because a popup is already open where it would show, which tmux turns
 down with no words (#2768). Then the agent asks the human to close that popup,
 or to finish it if it is this review, and runs `--request` again only when

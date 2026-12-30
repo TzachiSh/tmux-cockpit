@@ -7,11 +7,11 @@ use super::claude::{self, Part, Preview};
 use super::saved::{self, Undo, Values};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
-use crate::chrome;
+use crate::chrome::{self, Hit};
 use crate::panel::app::{edit, pasted, put};
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{self, Look, Opts, Outcome, Pick, Row};
-use crate::theme::Theme;
+use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -24,10 +24,14 @@ use unicode_width::UnicodeWidthStr;
 
 /// The list keeps this many rows, whatever the lines below it need.
 const LIST_MIN: usize = 3;
-/// From this height on there is a blank line above the list and one above the lines below the list.
+/// From this height on there is a blank line above the list.
 const TALL: u16 = 30;
-/// The lines below the list for most settings, so the list moves only for a long value.
-const BELOW: usize = 5;
+/// The most columns of a text that has the whole screen.
+const PAGE: u16 = 86;
+/// The rows of the text under the list, whatever it says. A change may take more of the list's.
+const TEXT: usize = 5;
+/// The columns of a fact's name before what it says.
+const FACT: usize = 10;
 /// How often the loop looks whether `install.sh` answered, in ms.
 const LOOK_MS: u64 = 100;
 /// The most columns of a name, its indent with it.
@@ -43,7 +47,8 @@ const fn group(name: &'static str, about: &'static str) -> Group {
     Group { name, about, inside: &[] }
 }
 
-/// These two list settings that have a group of their own too, and are left out when they are empty.
+/// These two list settings that have a group of their own too, are open from the start, and are left out when they
+/// are empty.
 const PROBLEMS: Group = group("Problems", "What the check says is wrong. A setting here is in its own group too.");
 const CHANGED: Group = group(
     "Changed by you",
@@ -191,9 +196,18 @@ impl View {
         }
     }
 
-    /// Whether the first button takes many settings or a command from elsewhere, so that Cancel is lit.
+    /// Whether it stands under the list or beside it, which stays in sight.
+    fn with_list(&self) -> bool {
+        matches!(self, View::List | View::Words(..) | View::Box(..))
+    }
+
+    /// Whether the first button takes many settings or a command from elsewhere, or writes to Claude Code's own file,
+    /// so that a safe one is lit.
     fn asks(&self) -> bool {
-        self.read_first() && !matches!(self, View::Command(..))
+        match self {
+            View::Changes(offer) => !offer.changes.is_empty(),
+            _ => matches!(self, View::All(_) | View::Runs(_) | View::Repair(_)),
+        }
     }
 
     /// Whether it is read to its end before the button that takes it comes. [`Screen::buttons`] and
@@ -217,19 +231,17 @@ enum Do {
     Repair,
 }
 
-fn cancel() -> Button<Act> {
-    button(Act::Back, "Cancel", "Nothing changes.".into())
-}
-
-/// The list with its search, its text and the footer keep this many rows before buttons are boxes.
+/// The list with its search, its text and the footer keep this many rows before the buttons get theirs.
 const LIST_ROOM: usize = 20;
 
 struct Screen {
     /// The search line and the scrolling. Its rows are those of `nodes`.
     pick: Pick,
     nodes: Vec<Node>,
-    /// The open group of each level.
+    /// The open group of each level of the tree.
     open: [Option<&'static str>; 2],
+    /// Which of [`PROBLEMS`] and [`CHANGED`] are open, each by itself.
+    own: Vec<&'static str>,
     /// The chosen row from before a search.
     kept: Place,
     /// A group was opened just now, so what is in it has to come on the screen.
@@ -251,8 +263,9 @@ struct Screen {
     view: View,
     /// The name of the button that was lit, and where: see [`Screen::lit`].
     light: Option<(Spot, &'static str)>,
-    /// The first line of a text that is longer than its room.
+    /// The first line of a text that is longer than its room, and where that text was.
     top: usize,
+    top_at: Option<Spot>,
     /// Whether the last line of the command was on screen: before that it cannot be saved.
     read: bool,
     /// What the last change did, or why it did not, until the next key.
@@ -278,9 +291,26 @@ fn changed(e: &Entry) -> bool {
     e.changed && !e.option.is_empty()
 }
 
-/// The rows between the list and the lines below it: "more below", and a blank one with room for it.
-fn gaps(area: Rect) -> usize {
-    1 + usize::from(area.height >= TALL)
+fn is_own(g: &Group) -> bool {
+    [PROBLEMS.name, CHANGED.name].contains(&g.name)
+}
+
+/// What a text is about, then what it says, in lines of `w`.
+fn fact(th: &Theme, name: &str, says: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    named(th, name, many(says, w.saturating_sub(FACT), "", st))
+}
+
+fn named(th: &Theme, name: &str, mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    for (i, l) in lines.iter_mut().enumerate() {
+        let name = if i == 0 { name } else { "" };
+        l.spans.insert(0, Span::styled(format!("{name:<FACT$}"), Style::new().fg(th.meta)));
+    }
+    lines
+}
+
+/// The columns of a name, its indent with it, in a row of `w`: the value comes after them.
+fn name_cells(w: usize) -> usize {
+    (w.saturating_sub(2) * 3 / 5).min(NAME)
 }
 
 /// `text` in `w` columns, cut or filled up.
@@ -295,13 +325,23 @@ fn whole_text() -> Button<Act> {
     button(Act::Show(View::Whole), "Show whole", line.into())
 }
 
+/// The mark of a group: open or folded.
+fn fold_mark(g: &Glyphs, open: bool) -> &'static str {
+    match (open, g.ascii) {
+        (true, false) => "▾",
+        (true, true) => "v",
+        (false, false) => "▸",
+        (false, true) => ">",
+    }
+}
+
 fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
     Button {
         act,
         name,
         now: String::new(),
         line,
-        short: String::new(),
+        whole: String::new(),
         twice: false,
         opens: false,
         row: false,
@@ -312,6 +352,7 @@ impl Screen {
     fn new(all: Vec<Entry>, wrong: Vec<Found>, saw: saved::Saw, tablet: bool) -> Self {
         let opts = Opts {
             title: "Settings".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
@@ -321,6 +362,7 @@ impl Screen {
             pick,
             nodes: vec![],
             open: [None; 2],
+            own: vec![PROBLEMS.name, CHANGED.name],
             kept: ("", String::new()),
             opened: false,
             all,
@@ -334,6 +376,7 @@ impl Screen {
             view: View::List,
             light: None,
             top: 0,
+            top_at: None,
             read: false,
             said: None,
             todo: None,
@@ -380,7 +423,7 @@ impl Screen {
     }
 
     /// The lit button. A light belongs to the view and the row it was set on: anywhere else, and when its
-    /// button is gone, the first button is lit, or Cancel where the first one changes many settings.
+    /// button is gone, the first button is lit, or a safe one where [`View::asks`].
     fn lit(&self) -> usize {
         let light = self.light.as_ref().filter(|(at, _)| *at == self.spot());
         light
@@ -392,8 +435,13 @@ impl Screen {
         self.light = self.buttons().get(i).map(|b| (self.spot(), b.name));
     }
 
-    /// Forgets the light of a row that was left, so it is not there again on the way back.
-    fn forget_light(&mut self) {
+    /// Forgets the light of a row that was left, so it is not there again on the way back, and how far its text
+    /// was scrolled.
+    fn forget_row(&mut self) {
+        let spot = Some(self.spot());
+        if self.top_at != spot {
+            (self.top, self.top_at) = (0, spot);
+        }
         if self.light.as_ref().is_some_and(|(at, _)| *at != self.spot()) {
             self.light = None;
         }
@@ -467,7 +515,7 @@ impl Screen {
             }
             (View::List, None, _) => {
                 match self.chosen() {
-                    Some(Node::Group(g, d)) if self.open[d] == Some(g.name) => {
+                    Some(Node::Group(g, d)) if self.is_open(g, d) => {
                         all.push(button(Act::Turn(g, d), "Close group", format!("Closes {}.", g.name)));
                     }
                     Some(Node::Group(g, d)) => all.push(button(Act::Turn(g, d), "Open", format!("Shows what is in {}.", g.name))),
@@ -487,9 +535,9 @@ impl Screen {
                 all.push(self.check());
                 all.push(more());
             }
-            (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, "Back", String::new())),
+            (View::Whole | View::Answer(_), ..) => all.push(button(Act::Back, buttons::BACK, String::new())),
             (View::Both(_), Some(e), Some(s)) => {
-                all.push(button(Act::Back, "Keep", "Nothing changes.".into()));
+                all.push(self.leave());
                 all.extend(self.reset(e).map(|b| Button {
                     name: "Use the one from tmux.conf",
                     ..b
@@ -501,7 +549,7 @@ impl Screen {
                     let line = format!("Saves {word}. It counts {when}.");
                     button(Act::Make(Do::Set(s.option, word.to_string())), "Use it", line)
                 }));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Box(_, text, _, from), _, Some(s)) if s.change == Change::AfterShowing => {
                 all.push(button(
@@ -509,12 +557,12 @@ impl Screen {
                     "Go on",
                     "Shows the whole command before it is saved.".into(),
                 ));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Box(_, text, ..), _, Some(s)) => {
-                let make = Act::Make(Do::Set(s.option, text.clone()));
+                let make = Act::Make(Do::Set(s.option, s.typed(text)));
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Command(s, text, from), ..) => {
                 let (name, line) = match text.as_str() {
@@ -526,19 +574,23 @@ impl Screen {
                     None => Do::Set(s.option, text.clone()),
                 };
                 all.push(button(Act::Make(make), name, line));
-                all.push(button(Act::Back, "Back", "To the box, with its text. Nothing is saved.".into()));
+                all.push(button(
+                    Act::Back,
+                    buttons::BACK,
+                    "To the box, with its text. Nothing is saved.".into(),
+                ));
             }
             (View::Repair(p), ..) => {
                 let (name, line) = p.fix.button();
                 all.push(button(Act::Make(Do::Repair), name, line.into()));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
                 let make = Act::Make(Do::Reset(list.iter().map(|u| u.option.clone()).collect()));
                 all.push(button(make, "Reset them", format!("Changes {n} setting{s} at once.")));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::More, ..) => {
                 all.push(button(
@@ -553,19 +605,19 @@ impl Screen {
                     "Takes settings from a file, after a list and a question.".into(),
                 ));
                 self.reset_all(&mut all);
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Export(out, text, _), ..) => {
                 if !out.set.is_empty() {
                     let make = Act::Make(Do::Export(out.set.clone(), text.clone()));
                     all.push(button(make, "Write it", "A file that is there is never replaced.".into()));
                 }
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Import(text, _), ..) => {
                 let line = "Shows what would change. Nothing is saved before you say so.";
                 all.push(button(Act::Read(text.clone()), "Go on", line.into()));
-                all.push(cancel());
+                all.push(self.leave());
             }
             (View::Runs(_), ..) => {
                 all.push(button(
@@ -578,7 +630,11 @@ impl Screen {
                     "Leave it out",
                     "The list of the other changes comes next.".into(),
                 ));
-                all.push(cancel());
+                all.push(button(
+                    Act::Back,
+                    "Import nothing",
+                    "The import ends here, and nothing changes.".into(),
+                ));
             }
             (View::Changes(offer), ..) => {
                 let n = offer.changes.len();
@@ -587,14 +643,20 @@ impl Screen {
                     let make = Act::Make(Do::Import(offer.changes.clone()));
                     all.push(button(make, "Import them", format!("Changes {n} setting{s} at once.")));
                 }
-                all.push(cancel());
+                all.push(self.leave());
             }
-            _ => all.push(cancel()),
+            _ => all.push(self.leave()),
         }
         if self.tablet && matches!(self.view, View::List) {
             all.push(button(Act::Close, "Close", String::new()));
         }
         all
+    }
+
+    /// The button that changes nothing.
+    fn leave(&self) -> Button<Act> {
+        let name = if self.view.asks() { buttons::NO } else { buttons::BACK };
+        button(Act::Back, name, "Nothing changes.".into())
     }
 
     fn check(&self) -> Button<Act> {
@@ -609,7 +671,7 @@ impl Screen {
         if e.hides.is_some() && matches!(self.view, View::List) {
             View::Both(s)
         } else if words.is_empty() {
-            let text = e.raw.clone().unwrap_or_default();
+            let text = s.typed(e.raw.as_deref().unwrap_or_default());
             let end = text.len();
             View::Box(s, text, end, None)
         } else {
@@ -821,10 +883,13 @@ impl Screen {
         self.light(at.unwrap_or(0));
     }
 
-    /// The whole tree again, with this group open.
+    /// The whole tree again, with this one of the own groups open and those of the tree closed.
     fn go_into(&mut self, group: &'static str) {
         self.pick.query.clear();
-        self.open = [Some(group), None];
+        self.open = [None; 2];
+        if !self.own.contains(&group) {
+            self.own.push(group);
+        }
         self.opened = true;
         self.list();
     }
@@ -832,6 +897,10 @@ impl Screen {
     /// Presses the lit button.
     fn press(&mut self) -> bool {
         let lit = self.buttons().into_iter().nth(self.lit());
+        if matches!(self.view, View::List) {
+            // what it did shows from its first line
+            self.top = 0;
+        }
         lit.is_some_and(|b| self.act(b.act))
     }
 
@@ -942,9 +1011,13 @@ impl Screen {
         self.under(g, 0).into_iter().chain(inside).collect()
     }
 
+    fn is_open(&self, g: &Group, depth: usize) -> bool {
+        self.own.contains(&g.name) || self.open[depth] == Some(g.name)
+    }
+
     fn branch(&self, g: &'static Group, depth: usize, out: &mut Vec<Node>) {
         out.push(Node::Group(g, depth));
-        if self.open[depth] == Some(g.name) {
+        if self.is_open(g, depth) {
             for inner in g.inside {
                 self.branch(inner, depth + 1, out);
             }
@@ -1000,9 +1073,13 @@ impl Screen {
     /// Makes the rows anew, after the search or an open group changed.
     fn list(&mut self) {
         self.nodes = if self.pick.query.is_empty() { self.tree() } else { self.found() };
-        let row = |i: usize| Row {
-            key: i.to_string().into_bytes(),
-            text: String::new(),
+        // what stands there, as `Pick` takes no tap on rows that have just become others
+        let row = |i: usize| {
+            let (around, own) = self.place(i);
+            Row {
+                key: format!("{around}\n{own}").into_bytes(),
+                text: String::new(),
+            }
         };
         self.pick.rows = (0..self.nodes.len()).map(row).collect();
         self.pick.shown = (0..self.nodes.len()).collect();
@@ -1045,10 +1122,13 @@ impl Screen {
 
     /// Opens a group or closes it. The light stays on it.
     fn turn(&mut self, g: &'static Group, depth: usize) {
-        self.opened = self.open[depth] != Some(g.name);
-        self.open[depth..].fill(None);
-        if self.opened {
-            self.open[depth] = Some(g.name);
+        self.opened = !self.is_open(g, depth);
+        if is_own(g) {
+            self.own.retain(|n| *n != g.name);
+            self.own.extend(self.opened.then_some(g.name));
+        } else {
+            self.open[depth..].fill(None);
+            self.open[depth] = self.opened.then_some(g.name);
         }
         self.list();
         let at = |n: &Node| matches!(n, Node::Group(o, _) if o.name == g.name);
@@ -1074,13 +1154,13 @@ impl Screen {
         if !searched {
             match (k.code, self.chosen()) {
                 (KeyCode::Right, Some(Node::Group(g, d))) => {
-                    match self.open[d] == Some(g.name) {
+                    match self.is_open(g, d) {
                         true => self.pick.sel += 1,
                         false => self.turn(g, d),
                     }
                     return false;
                 }
-                (KeyCode::Left, Some(Node::Group(g, d))) if self.open[d] == Some(g.name) => {
+                (KeyCode::Left, Some(Node::Group(g, d))) if self.is_open(g, d) => {
                     self.turn(g, d);
                     return false;
                 }
@@ -1109,71 +1189,136 @@ impl Screen {
         false
     }
 
-    /// What the setting of the open view is, or else the chosen row, in lines of `w`.
+    /// The line over the text of the chosen row: its name, the group it is in, and how many rows are below the list.
+    fn rule(&self, th: &Theme, w: usize, more: usize) -> Line<'static> {
+        let of = match (self.entry(), self.chosen()) {
+            (Some(e), _) => format!(" in {} ", e.group.0),
+            (_, Some(Node::Part(..))) => format!(" in {} ", CLAUDE.name),
+            _ => String::new(),
+        };
+        let below = below(more);
+        let line = th.g.round.horizontal_top;
+        // two cells of line before the name and at least two after it
+        let (_, (_, name)) = self.spot();
+        if name.is_empty() {
+            return Line::styled(line.repeat(w), Style::new().fg(th.faint));
+        }
+        let name = th.g.trunc(&name, w.saturating_sub(6 + below.width()));
+        let left = w.saturating_sub(4 + name.width() + below.width());
+        let of = Some(of).filter(|of| of.width() + 4 <= left).unwrap_or_default();
+        let (faint, meta) = (Style::new().fg(th.faint), Style::new().fg(th.meta));
+        let first = if of.is_empty() { 0 } else { 2 };
+        Line::from(vec![
+            Span::styled(line.repeat(2), faint),
+            Span::styled(format!(" {name} "), chrome::heading(th)),
+            Span::styled(line.repeat(first), faint),
+            Span::styled(of.clone(), meta),
+            Span::styled(line.repeat(left.saturating_sub(first + of.width())), faint),
+            Span::styled(below, meta),
+        ])
+    }
+
+    /// What the setting of the open view is, or else the chosen row, in lines of `w`. Under the list it leaves out
+    /// when a change counts, which its button says, and the option.
     fn about(&self, th: &Theme, w: usize) -> Vec<Line<'static>> {
-        let (value, meta, needs) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.needs));
+        let (value, needs) = (Style::new().fg(th.value), Style::new().fg(th.needs));
         let e = match (self.entry(), self.chosen()) {
             (Some(e), _) => e,
-            (_, Some(Node::Group(g, _))) => return many(&format!("{}: {}", g.name, g.about), w, "", value),
+            (_, Some(Node::Group(g, _))) => return many(g.about, w, "", value),
             (_, Some(Node::Stray(i, _))) => {
                 let f = &self.wrong[i];
-                let mut out = many(&format!("! {} {}: {}.", f.option, f.wrong, f.right), w, "", needs);
-                out.extend(many(&format!("Now: {}", super::or_unset(&f.now)), w, "", value));
+                let mut out = many(&format!("! It {}: {}.", f.wrong, f.right), w, "", needs);
+                out.extend(fact(th, "Now", &super::or_unset(&f.now), w, value));
                 return out;
             }
             (_, Some(Node::Part(i, _))) => {
                 let p = &self.parts[i];
-                let mut out = many(&format!("{}: {}", p.name, p.about), w, "", value);
                 // what a button does needs no command to run by hand
                 let right = Some(&p.right).filter(|r| p.fix.is_none() && !r.is_empty());
                 let now = right.map_or(p.now.clone(), |r| format!("{}: {r}", p.now));
-                out.extend(match is_wrong(p) {
-                    true => many(&format!("! {now}."), w, "", needs),
-                    false => many(&format!("Now: {now}"), w, "", value),
-                });
-                return out;
+                let about = many(p.about, w, "", value);
+                return match is_wrong(p) {
+                    // first, as a small screen cuts the end
+                    true => [fact(th, "Now", &format!("! {now}."), w, needs), about].concat(),
+                    false => [about, fact(th, "Now", &now, w, value)].concat(),
+                };
             }
             _ => return vec![],
         };
-        let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
-        if let Some(f) = self.wrong(e) {
-            out.extend(many(&format!("! It {}: {}.", f.wrong, f.right), w, "", needs));
-        }
-        let mut was = vec![e.was.as_str()];
-        if !e.option.is_empty() && !e.changed {
-            was.insert(0, "the default");
-        }
-        was.retain(|w| !w.is_empty());
+        let mut out = many(e.about, w, "", value);
+        let own = !e.option.is_empty() && !e.changed;
+        let was: Vec<&str> = own
+            .then_some("the default")
+            .into_iter()
+            .chain([e.was.as_str()])
+            .filter(|w| !w.is_empty())
+            .collect();
         let was = if was.is_empty() {
             String::new()
         } else {
             format!(" ({})", was.join(", "))
         };
-        out.extend(many(&format!("Now: {}{was}", e.now), w, "", value));
-        if let Some(s) = e.setting {
-            let when = match s.change {
-                Change::Never => "Only shown: it goes in tmux.conf.".into(),
-                _ => format!("A change here counts {}.", self.counts(s)),
-            };
-            out.extend(many(&format!("Allowed: {}. {when}", s.allowed), w, "", meta));
+        // what stands under it has the value of now and the default
+        let words = matches!(self.view, View::Words(..) | View::Both(_));
+        match self.wrong(e) {
+            // first, as a small screen cuts the end
+            Some(f) => {
+                let now = format!("! {}{was}. It {}: {}.", e.now, f.wrong, f.right);
+                out.splice(0..0, fact(th, "Now", &now, w, needs));
+            }
+            None if words => {}
+            None => out.extend(fact(th, "Now", &format!("{}{was}", e.now), w, value)),
         }
-        if !e.option.is_empty() {
-            out.extend(many(&format!("Option: {}", e.option), w, "", meta));
+        if words {
+            return out;
+        }
+        let all = !self.view.with_list();
+        if let Some(s) = e.setting {
+            out.extend(fact(th, "Allowed", &s.allowed.to_string(), w, value));
+            if !e.default.is_empty() {
+                out.extend(fact(th, "Default", &e.default, w, value));
+            }
+            match s.change {
+                Change::Never => out.extend(fact(th, "Change", "in tmux.conf, as this is only shown", w, value)),
+                _ if all => out.extend(fact(th, "Counts", &self.counts(s), w, value)),
+                _ => {}
+            }
+        }
+        if all && !e.option.is_empty() {
+            out.extend(fact(th, "Option", e.option, w, value));
         }
         out
     }
 
-    /// The parts of the frame. An open view names itself in the first row, as the border names the screen.
+    /// The parts of the frame. An open view has a name of its own.
     fn frame(&self, area: Rect) -> chrome::Areas {
-        match self.view {
-            View::List => self.pick.frame(area),
-            _ => chrome::areas(area, true),
+        if self.view.with_list() {
+            self.pick.frame(area)
+        } else {
+            chrome::room(area)
         }
+    }
+
+    /// The part of the frame that is the view's own.
+    fn part(&self, area: Rect) -> Rect {
+        if self.view.with_list() {
+            pick::geo(area, &self.pick).part
+        } else {
+            let body = self.frame(area).body;
+            Rect {
+                width: body.width.min(PAGE),
+                ..body
+            }
+        }
+    }
+
+    fn cols(&self, area: Rect) -> usize {
+        usize::from(self.part(area).width)
     }
 
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
-        let w = self.frame(area).cols();
+        self.pick.beside = area.width >= crate::fit::TWO_PARTS_INSIDE;
         let feet = self.feet(th, area).0.len();
         if self.view.read_first() {
             let (n, room) = self.page_room(th, area);
@@ -1182,12 +1327,20 @@ impl Screen {
                 self.top = n.saturating_sub(room);
             }
         }
-        let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
-        // the search has a row
-        let room = self.frame(area).rows().saturating_sub(gaps(area) + LIST_MIN);
-        self.pick.below = need.min(room) as u16;
-        self.pick.header = "\n".repeat(gaps(area) - 1);
-        self.pick.help_len = help(th).len();
+        let blank = usize::from(area.height >= TALL);
+        // the line over the text and the search have a row each
+        let room = self.frame(area).rows().saturating_sub(1 + blank + LIST_MIN);
+        let text = match self.view {
+            View::Words(..) | View::Box(..) => {
+                let (info, main) = self.page(th, self.cols(area));
+                TEXT.max(info.len() + main.len() + self.said_lines(th, area).len())
+            }
+            _ => TEXT,
+        };
+        self.pick.below = (1 + text + feet.max(2)).min(room) as u16;
+        self.pick.header = "\n".repeat(blank);
+        self.pick.cursor = matches!(self.view, View::List);
+        self.pick.keys = chrome::pairs(&help(th));
         let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..) | Node::Part(..))).count();
         let all = self.all.len() + self.parts.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
@@ -1212,7 +1365,7 @@ impl Screen {
     fn mark(&self, th: &Theme, wrong: bool, changed: bool) -> Span<'static> {
         let (text, colour) = match (wrong, changed) {
             (true, _) => ("!", th.needs),
-            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.accent),
+            (_, true) => ("*", th.value),
             _ => (" ", th.value),
         };
         Span::styled(text, Style::new().fg(colour))
@@ -1223,32 +1376,45 @@ impl Screen {
             Node::Gap => return Line::default(),
             Node::Found(of, name) => {
                 let name = if of.is_empty() { name.into() } else { format!("{of}: {name}") };
-                let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-                return Line::styled(th.g.trunc(&name, w), st);
+                return Line::styled(th.g.trunc(&name, w), chrome::heading(th));
             }
             Node::Group(g, depth) => {
                 let holds = self.holds(g);
-                let open = self.open[depth] == Some(g.name);
-                let any = |is: &dyn Fn(&Entry) -> bool| holds.iter().any(|n| matches!(n, Node::Setting(i, _) if is(&self.all[*i])));
-                let own = [PROBLEMS.name, CHANGED.name].contains(&g.name);
-                let mark = match open || own {
-                    true => self.mark(th, false, false),
-                    false => {
-                        let part = holds.iter().any(|n| matches!(n, Node::Part(i, _) if is_wrong(&self.parts[*i])));
-                        self.mark(th, part || any(&|e| self.wrong(e).is_some()), any(&changed))
-                    }
+                let open = self.is_open(g, depth);
+                let many = |is: &dyn Fn(&Entry) -> bool| {
+                    holds
+                        .iter()
+                        .filter(|n| matches!(n, Node::Setting(i, _) if is(&self.all[*i])))
+                        .count()
                 };
-                let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
-                if chosen {
-                    st = st.add_modifier(Modifier::BOLD);
-                }
+                let parts = holds.iter().filter(|n| matches!(n, Node::Part(i, _) if is_wrong(&self.parts[*i])));
+                // a closed group says what is in it
+                let (fix, changes) = match open || is_own(g) {
+                    true => (0, 0),
+                    false => (parts.count() + many(&|e| self.wrong(e).is_some()), many(&changed)),
+                };
+                let mark = self.mark(th, fix > 0, changes > 0);
+                let (says, colour) = match (fix, changes) {
+                    (0, 0) => (String::new(), th.meta),
+                    (0, n) => (format!("{n} changed"), th.meta),
+                    (n, _) => (format!("{n} to fix"), th.needs),
+                };
+                let st = match chosen {
+                    true => chrome::name(th, true),
+                    false if g.name == PROBLEMS.name => chrome::heading(th).fg(th.needs),
+                    false => chrome::heading(th),
+                };
                 let count = format!(" {}", holds.len());
-                let name = format!(" {} {}", crate::board::fold_mark(&th.g, !open), g.name);
+                let name = format!(" {} {}", fold_mark(&th.g, open), g.name);
+                let to = if says.is_empty() { w } else { 1 + name_cells(w) };
+                let name = th.g.trunc(&name, to.saturating_sub(1 + 2 * depth + count.width()));
+                let gap = to.saturating_sub(2 * depth + name.width() + count.width());
                 return Line::from(vec![
                     Span::raw(" ".repeat(2 * depth)),
                     mark,
-                    Span::styled(th.g.trunc(&name, w.saturating_sub(1 + 2 * depth + count.width())), st),
+                    Span::styled(name, st),
                     Span::styled(count, Style::new().fg(th.meta)),
+                    Span::styled(format!("{}{says}", " ".repeat(gap)), Style::new().fg(colour)),
                 ]);
             }
             Node::Setting(i, _) => {
@@ -1273,71 +1439,81 @@ impl Screen {
                 th.needs,
             ),
         };
-        let mut st = Style::new().fg(colour);
-        if chosen {
-            st = st.add_modifier(Modifier::BOLD);
-        }
+        // the value is second text, and has a colour only where something is wrong
+        let (st, second) = match colour == th.value {
+            true => (chrome::name(th, chosen), th.meta),
+            false if chosen => (chrome::name(th, true), colour),
+            false => (Style::new().fg(colour), colour),
+        };
         let indent = 2 * node.depth();
+        let of_name = name_cells(w);
         // the mark and a blank cell after it
         let w = w.saturating_sub(2);
-        let of_name = (w * 3 / 5).min(NAME);
         let room = of_name.saturating_sub(indent);
         // the last cell stays empty, so two long texts don't run together
-        let name = cell(th, &th.g.trunc(&name, room.saturating_sub(1)), room);
+        let most = room.saturating_sub(1);
+        let name = match name.width() > most {
+            true => th.g.trunc(&name.replacen(", account ", ", ", 1), most),
+            false => name,
+        };
+        let name = cell(th, &name, room);
+        // a value may be a path, a model or a command, and a check's is a sentence
+        let now = match node {
+            Node::Setting(..) => th.g.trunc_middle(&now, w - of_name),
+            _ => th.g.trunc(&now, w - of_name),
+        };
         Line::from(vec![
             Span::raw(" ".repeat(indent)),
             mark,
             Span::styled(format!(" {name}"), st),
-            Span::styled(th.g.trunc(&now, w - of_name), st),
+            Span::styled(now, Style::new().fg(second)),
         ])
     }
 
     /// The buttons and their line over the footer, and where each is.
     fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let at = self.frame(area);
-        let w = at.cols();
-        // boxes only in the rows that the text leaves
-        let free = match self.view {
-            View::List => usize::from(area.height).saturating_sub(LIST_ROOM),
-            _ => {
-                let (info, main) = self.page(th, w);
-                at.rows()
-                    .saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
-            }
+        let at = self.part(area);
+        let (w, rows) = (usize::from(at.width), usize::from(at.height));
+        // only the rows that the text leaves
+        let free = if !self.view.with_list() {
+            let (info, main) = self.page(th, w);
+            rows.saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
+        } else if self.pick.beside {
+            rows.saturating_sub(1 + 2 * TEXT)
+        } else {
+            usize::from(area.height).saturating_sub(LIST_ROOM)
         };
         let place = |all: &[Button<Act>], lit, row| buttons::place(th, all, lit, row, buttons::TEXT, buttons::TEXT + free);
         let own = self.buttons();
-        let row = buttons::measure(th, &own, w);
+        let row = buttons::measure(th, &own, w, self.tablet);
         let (mut lines, mut places) = place(&own, self.lit(), &row);
         if self.view.read_first() {
             // the text has the same rows with each button there and lit, so none hides a row that was read
             let all = self.every_button();
-            let row = buttons::measure(th, &all, w);
+            let row = buttons::measure(th, &all, w, self.tablet);
             let most = (0..all.len()).map(|lit| place(&all, lit, &row).0.len()).max().unwrap_or(0);
             let over = most.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
             places.iter_mut().for_each(|(r, _)| r.y += over as u16);
         }
-        let y = at.body.bottom().saturating_sub(lines.len() as u16);
-        places.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + at.body.x, r.y + y));
+        let y = at.bottom().saturating_sub(lines.len() as u16);
+        places.iter_mut().for_each(|(r, _)| (r.x, r.y) = (r.x + at.x, r.y + y));
         (lines, places)
     }
 
-    /// The place of the text under the list, over `feet` rows of buttons.
+    /// The place of the text in the part with the list, over `feet` rows of buttons.
     fn text_at(&self, area: Rect, feet: usize) -> Rect {
-        let below = pick::geo(area, &self.pick).below;
-        let over = gaps(area) as u16;
+        let part = self.part(area);
         Rect {
-            y: below.y + over,
-            height: below.height.saturating_sub(over + feet as u16),
-            ..below
+            y: part.y + 1,
+            height: part.height.saturating_sub(1 + feet as u16),
+            ..part
         }
     }
 
     /// The text of an open view, and under it the lines that have to stay in sight.
     fn page(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
-        let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let e = self.entry();
         let mut info = match &self.view {
             View::All(_) | View::Import(..) => vec![],
@@ -1414,7 +1590,7 @@ impl Screen {
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
-                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.needs)));
+                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.error)));
                     main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
                 }
             }
@@ -1423,16 +1599,18 @@ impl Screen {
                     let now = e.is_some_and(|e| e.raw.as_deref() == Some(*word)).then_some("now");
                     let default = (s.default == *word).then_some("the default");
                     let notes: Vec<&str> = [*means].into_iter().filter(|m| !m.is_empty()).chain(now).chain(default).collect();
-                    let (cur, st) = if i == *at { (th.g.active, bold) } else { (" ", value) };
-                    let line = format!("{cur} {word:<9}{}", notes.join(", "));
-                    main.push(Line::styled(th.g.trunc(line.trim_end(), w), st));
+                    main.push(Line::from(vec![
+                        chrome::lit(th, i == *at),
+                        Span::styled(format!(" {word:<9}"), chrome::name(th, i == *at)),
+                        Span::styled(th.g.trunc(&notes.join(", "), w.saturating_sub(2 + word.width().max(9))), meta),
+                    ]));
                 }
             }
             View::Box(_, text, cur, _) => {
                 if e.is_some_and(|e| e.raw.is_none()) {
                     info.extend(many("A part of the value now is hidden, so the box starts empty.", w, "", meta));
                 }
-                main.extend(typed(&th.g, text, *cur, w, value, cursor_style(th)).0);
+                main.extend(typed_new(th, text, *cur, w).0);
             }
             View::All(list) => {
                 for u in list {
@@ -1457,15 +1635,38 @@ impl Screen {
 
     /// How many of the page's text lines there are, and the rows they have.
     fn page_room(&self, th: &Theme, area: Rect) -> (usize, usize) {
-        let (info, main) = self.page(th, self.frame(area).cols());
-        // a blank line over the buttons
-        let taken = 1 + self.feet(th, area).0.len() + main.len() + usize::from(!main.is_empty()) + self.said_lines(th, area).len();
-        (info.len(), self.frame(area).rows().saturating_sub(taken))
+        let (info, main) = self.page(th, self.cols(area));
+        let gap = usize::from(!main.is_empty() && !self.view.with_list());
+        let taken = main.len() + gap + self.said_lines(th, area).len();
+        let rows = self.rows(area, self.feet(th, area).0.len());
+        (info.len(), rows.saturating_sub(taken))
+    }
+
+    /// The rows of the view's text, over `feet` rows of buttons.
+    fn rows(&self, area: Rect, feet: usize) -> usize {
+        match self.view.with_list() {
+            true => usize::from(self.text_at(area, feet).height),
+            // a blank line over the buttons
+            false => self.frame(area).rows().saturating_sub(1 + feet),
+        }
     }
 
     fn said_lines(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
-        let w = self.frame(area).cols();
+        let w = self.cols(area);
         self.said.as_ref().map_or_else(Vec::new, |said| answer(th, said, w))
+    }
+
+    /// The text of the chosen row. What a change did stands in for it, as both may not fit.
+    fn list_text(&self, th: &Theme, area: Rect) -> Vec<Line<'static>> {
+        let said = self.said_lines(th, area);
+        if said.is_empty() { self.about(th, self.cols(area)) } else { said }
+    }
+
+    /// Scrolls a text of `n` lines in `room` rows. One that fits stays.
+    fn scroll(&mut self, c: KeyCode, n: usize, room: usize) {
+        if let Some(top) = chrome::scroll(c, self.top, last_top(n, room), room) {
+            self.top = top;
+        }
     }
 
     /// Opens what a button said when it is cut under the list.
@@ -1478,9 +1679,14 @@ impl Screen {
         is_cut
     }
 
-    fn render(&self, f: &mut Frame, th: &Theme) {
+    fn render(&self, f: &mut Frame, th: &Theme) -> chrome::Drawn {
         let area = f.area();
-        let lit = self.buttons().get(self.lit()).map(|b| b.name.to_lowercase());
+        // a long name has a short word here, so that a phone's line keeps esc: the lit button says the rest
+        let lit = self.buttons().get(self.lit()).map(|b| match b.name {
+            "Use the default" | "Use the right name" => "use it".into(),
+            "Show the change" => "show it".into(),
+            name => name.to_lowercase(),
+        });
         let mut hints = vec![];
         if let Some(does) = &lit {
             hints.push(("Enter", does.as_str()));
@@ -1494,23 +1700,21 @@ impl Screen {
         let row = |i: usize, chosen: bool, w: usize| self.nodes.get(i).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
             hints: Some(hints.clone()),
-            help: Some(chrome::pairs(&help(th))),
             row: Some(&row),
             ..Look::default()
         };
         // the card for a small window and the help take the whole area
         if pick::too_small(area) || self.pick.help.is_some() {
-            pick::render_with(f, area, &self.pick, th, &look);
-            return;
+            return pick::render_with(f, area, &self.pick, th, &look);
         }
-        let w = self.frame(area).cols();
-        let at = self.frame(area);
+        let w = self.cols(area);
+        let at = self.part(area);
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let (feet, _) = self.feet(th, area);
         let feet_at = Rect {
-            y: at.body.bottom().saturating_sub(feet.len() as u16),
+            y: at.bottom().saturating_sub(feet.len() as u16),
             height: feet.len() as u16,
-            ..at.body
+            ..at
         };
         let said = self.said_lines(th, area);
         let (name, fact) = match &self.view {
@@ -1525,50 +1729,77 @@ impl Screen {
             View::Repair(p) => (p.part.name.clone(), "what would change"),
             _ => (self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()), ""),
         };
-        if matches!(self.view, View::List) {
-            pick::render_with(f, area, &self.pick, th, &look);
+        let mut drawn;
+        let body;
+        if self.view.with_list() {
+            drawn = pick::render_with(f, area, &self.pick, th, &look);
             let g = pick::geo(area, &self.pick);
-            let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
-            let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
-            lines.resize(gaps(area), Line::default());
-            // what a change did stands in for the text, as both may not fit
-            let text = if said.is_empty() { self.about(th, w) } else { said };
-            let room = usize::from(self.text_at(area, feet.len()).height);
-            let is_cut = text.len() > room;
-            lines.extend(cut(th, text, 0, room));
-            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
-                last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
+            let more = self.pick.shown.len().saturating_sub(self.pick.top + usize::from(g.list.height));
+            // beside the list the line is not under its last row, which has one of its own then
+            f.render_widget(self.rule(th, w, if self.pick.beside { 0 } else { more }), g.part);
+            if let Some(at) = g.under.filter(|_| more > 0) {
+                let below = below(more);
+                let line =
+                    th.g.round
+                        .horizontal_top
+                        .repeat(usize::from(at.width).saturating_sub(below.width()));
+                let (faint, meta) = (Style::new().fg(th.faint), Style::new().fg(th.meta));
+                f.render_widget(Line::from(vec![Span::styled(line, faint), Span::styled(below, meta)]), at);
             }
-            f.render_widget(Paragraph::new(lines), g.below);
+            body = self.text_at(area, feet.len());
         } else {
-            let (info, mut main) = self.page(th, w);
-            let (_, room) = self.page_room(th, area);
-            if let Some((text, cur)) = self.view.typed() {
-                // a text longer than its room is shown up to the cursor's line
-                let line = typed(&th.g, text, cur, w, Style::new(), Style::new()).1;
-                let most = at.rows().saturating_sub(1 + feet.len() + said.len()).max(1);
-                let first = (line + 1).saturating_sub(most);
-                main = main.into_iter().skip(first).take(most).collect();
-            }
-            let mut lines = cut(th, info, self.top, room);
-            if !main.is_empty() {
-                lines.push(Line::default());
-                lines.extend(main);
-            }
-            lines.extend(said);
             let shell = chrome::Shell {
                 title: Some((&name, fact)),
                 hints,
                 count: String::new(),
             };
-            shell.draw(f, area, th);
-            let body = Rect {
-                height: at.body.height.saturating_sub(feet.len() as u16),
-                ..at.body
+            drawn = shell.draw(f, area, th);
+            body = Rect {
+                height: at.height.saturating_sub(feet.len() as u16),
+                ..at
             };
+        }
+        if matches!(self.view, View::List) {
+            let text = self.list_text(th, area);
+            let room = usize::from(body.height);
+            let top = self.top.min(last_top(text.len(), room));
+            let is_cut = text.len() - top > room;
+            let mut lines = cut(th, text, top, room);
+            if let Some(last) = lines.last_mut().filter(|_| is_cut) {
+                last.spans.push(Span::styled(format!(" {}", th.g.key_right), bold));
+            }
             f.render_widget(Paragraph::new(lines), body);
+        } else {
+            let (info, mut main) = self.page(th, w);
+            let (_, room) = self.page_room(th, area);
+            // a text or a list of words longer than its room is shown up to the line of the cursor
+            let line = match &self.view {
+                View::Words(_, at) => *at,
+                View::Box(_, text, cur, _) => typed_new(th, text, *cur, w).1,
+                view => view
+                    .typed()
+                    .map_or(0, |(text, cur)| typed(&th.g, text, cur, w, Style::new(), Style::new()).1),
+            };
+            let most = self.rows(area, feet.len()).saturating_sub(said.len()).max(1);
+            let skipped = (line + 1).saturating_sub(most);
+            main = main.into_iter().skip(skipped).take(most).collect();
+            let mut lines = cut(th, info, self.top, room);
+            if !main.is_empty() && !self.view.with_list() {
+                lines.push(Line::default());
+            }
+            let (first, words) = (lines.len(), main.len());
+            lines.extend(main);
+            lines.extend(said);
+            f.render_widget(Paragraph::new(lines), body);
+            if matches!(self.view, View::Words(..)) {
+                // their numbers come after those of the list's rows, which take no tap here
+                for (i, row) in body.rows().skip(first).take(words).enumerate() {
+                    drawn.add(row, Hit::Row(self.nodes.len() + skipped + i));
+                }
+            }
         }
         f.render_widget(Paragraph::new(feet), feet_at);
+        drawn
     }
 
     /// Whether the key closes the screen.
@@ -1613,40 +1844,42 @@ impl Screen {
                     self.light = None;
                     return false;
                 }
-                if let Some(top) = chrome::scroll(c, self.top, n.saturating_sub(room.saturating_sub(1)), room) {
-                    self.top = if n > room { top } else { 0 };
-                }
+                self.scroll(c, n, room);
             }
         }
         false
     }
 
-    /// Whether the tap closes the screen.
-    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64) -> bool {
+    /// Whether the tap closes the screen. `drawn` is what the last frame showed.
+    fn mouse(&mut self, th: &Theme, m: MouseEvent, area: Rect, now: u64, drawn: &chrome::Drawn) -> bool {
+        let on = drawn.at(&m);
+        if let Some(Hit::Key(k)) = on {
+            return self.wait.press(now, true) && self.key(th, k, area);
+        }
         let tap = matches!(m.kind, MouseEventKind::Down(MouseButton::Left));
         // no key has to be there in tablet mode: the help and the small card close with a tap too
         if pick::too_small(area) {
             return tap && self.tablet;
         }
         if self.pick.help.is_some() {
-            if tap {
+            if tap && self.wait.press(now, true) {
                 self.pick.help = None;
             }
             return false;
         }
         if tap {
-            if !self.wait.takes_tap() {
+            let hit = |r: &Rect| r.contains((m.column, m.row).into());
+            let button = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i);
+            if !self.wait.press(now, button.is_some()) {
                 return false;
             }
-            let hit = |r: &Rect| r.contains((m.column, m.row).into());
-            if let Some(i) = self.feet(th, area).1.iter().find(|(r, _)| hit(r)).map(|(_, i)| *i) {
+            if let Some(i) = button {
                 self.said = None;
                 let was = self.lit();
                 self.light(i);
                 let makes = self.buttons().get(i).is_some_and(|b| matches!(b.act, Act::Make(_)));
                 if was != i && makes && self.view.asks() {
                     // what it does is read first
-                    self.wait.guard_taps(now);
                     return false;
                 }
                 return self.press();
@@ -1656,44 +1889,55 @@ impl Screen {
                 return false;
             }
             let said = self.said.take().is_some();
-            let lines = self.about(th, self.frame(area).cols()).len();
+            let lines = self.about(th, self.cols(area)).len();
             if matches!(self.view, View::List) && !said && hit(&text_at) && lines > usize::from(text_at.height) {
                 self.show(View::Whole);
                 return false;
             }
         }
-        if matches!(self.view, View::List) {
-            self.list_mouse(m, area);
-        } else if tap {
-            // the words are the page's last lines over the buttons
-            let (_, main) = self.page(th, self.frame(area).cols());
-            let (n, room) = self.page_room(th, area);
-            let first = self.frame(area).body.y + n.min(room) as u16 + 1;
-            if let View::Words(_, at) = &mut self.view
-                && (first..first + main.len() as u16).contains(&m.row)
-            {
-                *at = usize::from(m.row - first);
-            }
-        } else if let Some(c) = match m.kind {
+        let wheel = match m.kind {
             MouseEventKind::ScrollUp => Some(KeyCode::PageUp),
             MouseEventKind::ScrollDown => Some(KeyCode::PageDown),
             _ => None,
-        } {
+        };
+        // with two halves the wheel scrolls the one it is over
+        let on_text = self.part(area).contains((m.column, m.row).into());
+        let halves = self.pick.beside && self.view.with_list();
+        if let (Some(c), View::List, true) = (wheel, &self.view, halves && on_text) {
+            let room = self.text_at(area, self.feet(th, area).0.len()).height;
+            self.scroll(c, self.list_text(th, area).len(), usize::from(room));
+        } else if matches!(self.view, View::List) {
+            self.list_mouse(m, area, on);
+        } else if tap {
+            let word = |i: usize| i.checked_sub(self.nodes.len());
+            if let (View::Words(_, at), Some(Hit::Row(i))) = (&mut self.view, on) {
+                *at = word(i).unwrap_or(*at);
+            }
+        } else if let Some(c) = wheel.filter(|_| !halves || on_text) {
             self.key(th, KeyEvent::from(c), area);
         }
         false
     }
 
-    fn list_mouse(&mut self, m: MouseEvent, area: Rect) {
+    fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
         let was = self.pick.sel;
-        let rows = pick::geo(area, &self.pick).list;
-        self.pick.mouse(m, area);
-        let tapped = matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) && rows.contains((m.column, m.row).into());
-        // below the last row there is none to tap
-        let on_row = self.pick.top + usize::from(m.row.saturating_sub(rows.y)) == self.pick.sel;
+        let tapped = on.is_some();
+        let again = match on {
+            Some(Hit::Row(i)) => self.pick.tap(i),
+            _ => {
+                self.pick.wheel(m, area);
+                false
+            }
+        };
         match self.chosen() {
             Some(n) if n.only_read() && tapped => self.pick.sel = was,
-            Some(Node::Group(g, depth)) if tapped && on_row => self.turn(g, depth),
+            Some(Node::Group(g, depth)) if tapped => self.turn(g, depth),
+            // a second tap opens the row, and never presses a button that sets a value
+            Some(_) if again => {
+                let e = self.entry();
+                let change = e.and_then(|e| Some((e, e.setting.filter(|s| s.change != Change::Never)?)));
+                self.show(change.map_or(View::Whole, |(e, s)| self.change(e, s)));
+            }
             _ => self.step_off(was),
         }
     }
@@ -1736,16 +1980,20 @@ fn free(name: &str) -> String {
 fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
     vec![
         ("any key", "adds to the search"),
-        ("⌫  ^U", "delete a letter / clear the search"),
+        ("⌫  ^U", "delete a letter, clear the search"),
         (th.g.key_updown, "one row"),
         ("PgUp PgDn", "a page"),
-        ("Home End", "first / last"),
-        (th.g.key_right, "open a group / go into it / read all on a setting"),
-        (th.g.key_left, "close a group / go to the one around it / back"),
-        ("tab", "the next button"),
+        ("Home End", "the first, the last"),
+        (th.g.key_right, "open a group, go into it, or read all about a setting"),
+        (th.g.key_left, "close a group, go to the one around it, or go back"),
+        (th.g.key_tab, "the next button"),
         ("Enter", "does what the lit button says"),
-        ("click, wheel", "choose a row, open or close a group / scroll"),
+        ("click", "choose a row, open or close a group"),
+        ("wheel", "scroll"),
+        ("click again", "change the setting, or read all about it"),
         ("esc", "back, or close"),
+        ("*", "stands before a setting you changed"),
+        ("!", "stands before one with a problem"),
     ]
 }
 
@@ -1782,9 +2030,32 @@ fn answer(th: &Theme, said: &Result<String, String>, w: usize) -> Vec<Line<'stat
     }
 }
 
+/// The box for a new value, in lines of `w`, and the line of its cursor.
+fn typed_new(th: &Theme, text: &str, cur: usize, w: usize) -> (Vec<Line<'static>>, usize) {
+    let (lines, at) = typed(
+        &th.g,
+        text,
+        cur,
+        w.saturating_sub(FACT),
+        Style::new().fg(th.value),
+        cursor_style(th),
+    );
+    (named(th, "New value", lines), at)
+}
+
 /// A command as it runs, with a character that would not show as its code.
 fn whole(text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
     many(&crate::layout::restore::escaped(text), w, "", st)
+}
+
+/// How many rows of the list are below its last one, in words.
+fn below(more: usize) -> String {
+    if more == 0 { String::new() } else { format!(" {more} more below") }
+}
+
+/// The last line that a text of `n` lines may begin at in `room` rows: with one row less, as [`cut`] takes one.
+fn last_top(n: usize, room: usize) -> usize {
+    if n > room { n - room.saturating_sub(1) } else { 0 }
 }
 
 /// `text` from its line `top` on in `room` rows, the last one saying how much is left.
@@ -1800,7 +2071,7 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
 
 fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Saw), String> {
     let now = crate::data::every_global()?;
-    let mut wrong = super::wrong(&now);
+    let mut wrong = super::wrong(&now, "the share used");
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
     let saw = saved::saw(now);
@@ -1847,11 +2118,13 @@ pub(super) fn main() -> i32 {
             s.said = Some(Ok(format!("{what}{}", th.g.ellipsis)));
         }
         s.fit(&th, area);
-        s.forget_light();
-        if term.draw(|f| s.render(f, &th)).is_err() {
+        s.forget_row();
+        let mut drawn = chrome::Drawn::default();
+        if term.draw(|f| drawn = s.render(f, &th)).is_err() {
             break 1;
         }
         s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
+        s.wait.list(drawn.list, ms());
         if leaving && s.wait.over() {
             break 0;
         }
@@ -1874,7 +2147,7 @@ pub(super) fn main() -> i32 {
                 Err(_) => break 1,
             }
         }
-        let closes = match event::read() {
+        let closes = match crate::backend::read() {
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                 let enter = k.code == KeyCode::Enter;
                 if enter && !s.wait.takes_enter(ms()) || leaving {
@@ -1891,7 +2164,7 @@ pub(super) fn main() -> i32 {
                 }
                 closes
             }
-            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms()),
+            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms(), &drawn),
             Ok(Event::Paste(text)) if !leaving => {
                 s.paste(&text);
                 if s.view.typed().is_some() {

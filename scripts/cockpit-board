@@ -88,6 +88,11 @@ f="$d/act" said_f="$d/said" failed_f="$d/failed"
 # brings the board back once, as it is the only place a refusal is said (#2583).
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
+# let_go: ends once no key came for 750 ms, which is the board's own wait too (QUIET_MS in tui/src/buttons.rs).
+# A popup that closes while the Enter of a yes is still held gives its repeats to the pane under it,
+# and they submit what is typed there.
+let_go() { while IFS= read -rsn1 -t 0.75 _; do :; done; }
+
 # Why x or o could not read its pane, from marked_read's exit (#2933). A pane that is gone is no
 # failed read: tmux answers it whole, and empty.
 unread_why() {                # <1 or 2>
@@ -266,16 +271,18 @@ restart_all() {
 args=()
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's tui_glyphs.
 tui_glyphs
+# The key that opens a window by its numbers, which the board's help names. None noted: no such rows.
+go_key=$(cockpit_noted_key go @cockpit_go_bound)
 while :; do
     : > "$f" || exit 0
     # The binary creates its sidecars new and refuses a stale one: a kill's
     # .expect or a resume's, switch's or restart's .yes from the last trip must not stand in for the next action's.
-    rm -f -- "$f.expect" "$f.yes"
+    rm -f -- "$f.expect" "$f.yes" "$f.next"
     # The popup closes on exit, so log stderr. The binary starts with none of one Claude
     # session's variables (claude_unset_session, #2096). A subshell sets the variables and
     # execs the binary by its path: as env's command, a path holding = is a setting (#1808).
     (   claude_unset_session
-        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG"
+        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_GO_KEY="$go_key"
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
@@ -289,7 +296,7 @@ while :; do
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || exit 0                 # nothing chosen: the ordinary q
     bad=
-    # #2671: restart alone takes more targets, each a pane id, as R on a header names several
+    # #2671: restart alone takes more targets, each a pane id, as R for a session names several
     more=()
     [ -z "$rest" ] || { [ "$verb" = restart ] && read -ra more <<< "$rest"; } || bad=1
     for t in ${more[@]+"${more[@]}"}; do is_pane "$t" || bad=1; done
@@ -306,7 +313,7 @@ while :; do
     case "$verb" in
         # need_client first: a bare switch-client would move the most recently active client (#296).
         jump)
-            if need_client jump; then
+            if need_client "pane opened"; then
                 tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
@@ -515,7 +522,7 @@ while :; do
                         tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
                         tmux select-window -t "$new" 2>/dev/null
                         tmux select-pane -t "$new" 2>/dev/null
-                        exit 0
+                        let_go; exit 0
                     fi
                     log "resume of $want: no pane holds the mark $tok, and the split exited $split"
                     if [ "$split" != 0 ]; then
@@ -651,7 +658,13 @@ while :; do
             exit 0
             ;;
     esac
-    [ -s "$failed_f" ] || back || exit 0
+    [ -s "$failed_f" ] || back || { let_go; exit 0; }
+    # #3281: the board that ended names the agent to come back to: the one it was on, as R for a session may
+    # restart only others, or the next one when a kill took it.
+    on=
+    [ ! -f "$f.next" ] || [ -L "$f.next" ] || on=$(head -c 64 -- "$f.next" 2>/dev/null | head -n 1)
+    [ "$verb" != kill ] || [ -s "$said_f" ] || on=
+    ! is_pane "$on" || target=$on
     args=(--select "$target")
     if [ -s "$failed_f" ]; then args+=(--failed "$failed_f")
     elif [ -s "$said_f" ]; then args+=(--said "$said_f"); fi

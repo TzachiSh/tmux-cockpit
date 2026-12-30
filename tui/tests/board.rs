@@ -1,16 +1,14 @@
-//! The board's contracts on TestBackend: the fold that never hides an urgent row and
-//! the strict read of its state file. No tmux, no clock, no env: every fixture is
+//! The board's contracts: who waits for you on top with no row that moves, and the strict read of
+//! its state file. No tmux, no clock, no env: every fixture is
 //! a literal.
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 
-use cockpit_tui::board::{self, Nav, Row, Sel};
+use cockpit_tui::board::{self, Row};
 
-use cockpit_tui::data::Pane;
+use cockpit_tui::data::{Pane, Part};
 
 use fake::Scratch;
-
-use std::collections::BTreeSet;
 
 fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     Pane {
@@ -50,6 +48,10 @@ fn board_state_is_read_strictly() {
         std::fs::write(&p, body).unwrap();
         assert!(board::read_state(&p).is_err(), "{why}");
     }
+    // a file from before #3281, with a folded session, still loads
+    std::fs::write(&p, "cockpit-board-state 1\nsel %1\nfold api\nfilter web\n").unwrap();
+    let old = board::read_state(&p).unwrap().unwrap();
+    assert_eq!((old.sel.as_deref(), old.filter.as_deref()), (Some("%1"), Some("web")));
     // oversize, even with a good head
     let mut big = String::from("cockpit-board-state 1\n");
     big.push_str(&"x".repeat(board::STATE_MAX as usize));
@@ -66,12 +68,16 @@ fn board_state_is_read_strictly() {
         &p,
         &board::Saved {
             sel: Some("%2".into()),
+            done: true,
+            live: true,
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(std::fs::read_to_string(&real).unwrap(), "cockpit-board-state 1\nsel %1\n");
     assert!(!std::fs::symlink_metadata(&p).unwrap().file_type().is_symlink());
+    let back = board::read_state(&p).unwrap().unwrap();
+    assert!(back.done && back.live);
 }
 
 // ------------------------------------------------------- the list (step 3)
@@ -90,17 +96,17 @@ fn fleet() -> Vec<Pane> {
     };
     let mut ps = vec![
         a("%3", "api:0", "server", "needs-input", "Do you want to run npm test?", Some(252)),
-        a("%4", "api:1", "tests", "running", "Bash: cargo test --workspace", Some(63)),
-        a("%5", "api:3", "migrate", "running", "Edit src/db/migrate.rs", Some(22)),
+        a("%4", "api:1", "tests", "running", "Run  cargo test --workspace", Some(63)),
+        a("%5", "api:3", "migrate", "running", "Edit  migrate.rs", Some(22)),
         a("%6", "api:4", "auth", "done", "Pushed PR #231, waiting on review", Some(720)),
         a("%7", "web:2", "docs", "needs-input", "plan ready: approve?", Some(38)),
-        a("%8", "web:0", "ui", "running", "Bash: pnpm test Board", Some(220)),
+        a("%8", "web:0", "ui", "running", "Run  pnpm test Board", Some(220)),
         a("%9", "web:1", "checkout", "done", "Opened PR #88: card form a11y", Some(1500)),
         a("%10", "web:5", "a11y", "", "", None),
         a("%11", "infra:0", "terraform", "error", "terraform plan: state lock held", Some(362)),
-        a("%12", "infra:1", "dns", "running", "Bash: dig +short api.internal", Some(9)),
+        a("%12", "infra:1", "dns", "running", "Run  dig +short api.internal", Some(9)),
         a("%13", "infra:2", "k8s", "", "", None),
-        a("%14", "ml:0", "train", "running", "Bash: python train.py --epochs 40", Some(2460)),
+        a("%14", "ml:0", "train", "running", "Run  python train.py --epochs 40", Some(2460)),
         a("%15", "ml:1", "eval", "done", "Wrote eval/test_report.md", Some(7500)),
     ];
     ps[0].review = "pending".into();
@@ -128,20 +134,13 @@ fn fleet() -> Vec<Pane> {
     ps
 }
 
-fn folds(ss: &[&str]) -> BTreeSet<String> {
-    ss.iter().map(|s| s.to_string()).collect()
-}
-
-/// The list as text: `[api]` for a header, the pane id for an agent.
-fn shown(ps: &[Pane], f: &BTreeSet<String>) -> Vec<String> {
-    board::rows(ps, f)
-        .into_iter()
-        .map(|r| match r {
-            Row::Head(s) => format!("[{s}]"),
-            Row::Agent(i) => ps[i].id.clone(),
-            r => format!("{r:?}"),
-        })
-        .collect()
+/// The list as text: a part's line, and each agent's digit and pane id.
+fn shown(ps: &[Pane], done: bool) -> Vec<String> {
+    let say = |r| match r {
+        Row::Agent(i) => format!("{} {}", ps[i].num, ps[i].id),
+        r => format!("{r:?}"),
+    };
+    board::rows(ps, "", done).into_iter().map(say).collect()
 }
 
 fn set(ps: &mut [Pane], id: &str, state: &str) {
@@ -149,31 +148,170 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
     p.state = state.into();
 }
 
-fn nav_on(ps: &[Pane], sel: Sel, f: &[&str], room: usize) -> Nav {
-    let mut n = Nav::new(sel, folds(f));
-    n.settle(ps, room);
-    n
-}
-
-/// D4: a folded group shows its header and every ▲ and ✕ row, and nothing
-/// unfolds by itself.
+/// Claim 7, #3281: who waits for you stands on top when the board opens. While it is open no row changes its
+/// place or its digit, and one under the done line that starts to wait comes in above that line.
 #[test]
-fn a_fold_never_hides_an_urgent_row_and_never_opens_by_itself() {
-    let mut ps = fleet();
-    let f = folds(&["api", "infra", "web", "ml"]);
-    assert_eq!(shown(&ps, &f), ["[api]", "%3", "[infra]", "%11", "[web]", "%7", "[ml]"]);
-    // a folded session that gains a ▲ stays folded and shows the row
-    let mut nav = nav_on(&ps, Sel::Head("ml".into()), &["api", "infra", "web", "ml"], 20);
-    set(&mut ps, "%15", "needs-input");
-    nav.settle(&ps, 20);
-    assert!(nav.folds.contains("ml"), "nothing unfolds by itself");
-    assert_eq!(
-        shown(&ps, &nav.folds),
-        ["[api]", "%3", "[infra]", "%11", "[ml]", "%15", "[web]", "%7"]
+fn who_waits_is_on_top_and_no_row_moves() {
+    let mut last = None;
+    let mut ps = board::arrange(&[], fleet(), &mut last);
+    let opened = [
+        "Part(Needs)",
+        "1 %3",
+        "2 %7",
+        "3 %11",
+        "Part(Running)",
+        "4 %4",
+        "5 %5",
+        "6 %12",
+        "7 %14",
+        "8 %8",
+        "Part(Done)",
+        "9 %6",
+        "0 %13",
+        "0 %15",
+        "0 %9",
+        "0 %10",
+    ];
+    // the done ones are one line, with a digit only once they show
+    assert_eq!(shown(&ps, false), opened[..11]);
+    // coming back to a done one shows them on this board, and the choice for the next one stays
+    let mut nav = board::Nav::new(String::new());
+    board::number_done(&mut ps, Some(&nav), &mut last);
+    assert_eq!(shown(&ps, true)[11], "0 %6");
+    nav.reveal(&ps, "%9".into());
+    nav.settle(&ps, board::Room { rows: 30, two: false });
+    assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
+    // no digit while a sort is due
+    board::number_done(&mut ps, Some(&nav), &mut None);
+    assert_eq!(shown(&ps, true)[11], "0 %6");
+    board::number_done(&mut ps, Some(&nav), &mut last);
+    assert_eq!(shown(&ps, true), opened);
+    // the next read: one that waited goes on, one that ran is done, a done one waits, and one is new
+    let mut read = fleet();
+    set(&mut read, "%3", "running");
+    set(&mut read, "%4", "done");
+    set(&mut read, "%6", "needs-input");
+    read.push(pane("%20", "new:0", "fresh", "running"));
+    let ps = board::arrange(&ps, read.clone(), &mut last);
+    let later = [
+        "Part(Needs)",
+        "1 %3",
+        "2 %7",
+        "3 %11",
+        "Part(Running)",
+        "4 %4",
+        "5 %5",
+        "6 %12",
+        "7 %14",
+        "8 %8",
+        "9 %6",
+        "0 %20",
+        "Part(Done)",
+        "0 %13",
+        "0 %15",
+        "0 %9",
+        "0 %10",
+    ];
+    assert_eq!(shown(&ps, true), later);
+    assert_eq!(shown(&ps, false), later[..13]);
+    // a wheel shows the last row and then the first one again, however little of the list fits, with the agents on
+    // one line or on two
+    for (done, two) in [(true, false), (false, false), (true, true), (false, true)] {
+        let all = board::Room { rows: 99, two };
+        for rows in 4..=30 {
+            let room = board::Room { rows, two };
+            let mut nav = board::Nav::new(ps[0].id.clone());
+            nav.done = done;
+            nav.settle(&ps, all);
+            (0..60).for_each(|_| nav.wheel(true, &ps, room));
+            let all = nav.rows(&ps);
+            let r = nav.find(&all, &ps);
+            assert_eq!(nav.view(&all, r, rows).last, all.len(), "{room:?}");
+            (0..60).for_each(|_| nav.wheel(false, &ps, room));
+            assert_eq!(nav.top, 0, "{room:?}");
+            // the lines at its edges scroll there and back, past no agent, and the selection stays
+            let mut nav = board::Nav::new(ps[0].id.clone());
+            nav.done = done;
+            nav.settle(&ps, room);
+            for (edge, want) in [(board::BELOW, all.len()), (board::ABOVE, 0)] {
+                let mut was = nav.view(&all, 1, rows);
+                for _ in 0..60 {
+                    nav.tap(edge, &ps, room);
+                    nav.settle(&ps, room);
+                    let at = nav.view(&all, 1, rows);
+                    let gap = if edge == board::BELOW { was.last..at.top } else { at.last..was.top };
+                    assert!(!gap.into_iter().any(|k| matches!(all[k], Row::Agent(_))), "{room:?} {was:?} {at:?}");
+                    was = at;
+                }
+                assert_eq!(if edge == board::BELOW { was.last } else { was.top }, want, "{room:?}");
+                assert_eq!(nav.sel, ps[0].id);
+            }
+        }
+    }
+    // `d` in a low window shows the first of the done ones and leaves the selection, and a key goes back to it
+    let room = board::Room { rows: 16, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    nav.toggle_done(&ps, room);
+    nav.settle(&ps, room);
+    let all = nav.rows(&ps);
+    let first = all.iter().position(|r| matches!(r, Row::Part(Part::Done))).unwrap() + 1;
+    let at = nav.view(&all, 1, room.rows);
+    assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
+    assert_eq!(nav.sel, ps[0].id);
+    // scrolled into the done ones, a new agent above moves no row in sight, and when the selected one goes, the first in
+    // sight is selected
+    let low = board::Room { rows: 5, two: true };
+    let seen = |nav: &board::Nav, ps: &[Pane]| {
+        let rows = nav.rows(ps);
+        let at = nav.view(&rows, nav.find(&rows, ps), low.rows);
+        let id = |k: usize| {
+            if let Row::Agent(i) = rows[k] {
+                Some(ps[i].id.clone())
+            } else {
+                None
+            }
+        };
+        (at.top..at.last).map(id).collect::<Vec<_>>()
+    };
+    let mut held = nav.clone();
+    (0..60).for_each(|_| _ = held.tap(board::BELOW, &ps, low));
+    let was = seen(&held, &ps);
+    assert!(was.iter().all(Option::is_some), "{was:?}");
+    let (mut next, mut num) = (read.clone(), last);
+    next.push(pane("%21", "new:1", "later", "running"));
+    let more = board::arrange(&ps, next.clone(), &mut num);
+    held.settle(&more, low);
+    assert_eq!(seen(&held, &more), was);
+    assert_eq!(held.sel, ps[0].id);
+    next.retain(|p| p.id != ps[0].id);
+    let less = board::arrange(&more, next, &mut num);
+    held.settle(&less, low);
+    assert_eq!(seen(&held, &less), was);
+    assert_eq!(Some(&held.sel), was[0].as_ref());
+    nav.act(board::Act::Down, &ps, room);
+    assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
+    // a tap on either line of an agent is a tap on the agent
+    let room = board::Room { rows: 30, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    assert_eq!(nav.rows(&ps)[3..5], [Row::Agent(1), Row::Text(1)]);
+    assert!(!nav.tap(4, &ps, room));
+    assert!(nav.tap(3, &ps, room));
+    assert_eq!(nav.sel, ps[1].id);
+    // ^L sorts again, and only then a digit goes to another agent
+    last = None;
+    let ps = board::arrange(&ps, read, &mut last);
+    assert_eq!(shown(&ps, true)[..3], ["Part(Needs)", "1 %6", "2 %7"]);
+    let one = board::arrange(
+        &[],
+        vec![pane("%1", "a:0", "one", "running"), pane("%2", "a:1", "two", "running")],
+        &mut None,
     );
-    assert_eq!(nav.sel, Sel::Head("ml".into()), "the selection stays on its header");
-    // a new session appears unfolded
-    ps.push(pane("%20", "new:0", "fresh", "running"));
-    nav.settle(&ps, 20);
-    assert!(shown(&ps, &nav.folds).ends_with(&["[new]".to_string(), "%20".to_string()]));
+    let two = board::arrange(
+        &one,
+        vec![pane("%1", "a:0", "one", "running"), pane("%3", "a:2", "new", "running")],
+        &mut Some(2),
+    );
+    assert_eq!(shown(&two, true), ["Part(Running)", "1 %1", "3 %3"]);
 }

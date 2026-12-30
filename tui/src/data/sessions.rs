@@ -28,6 +28,7 @@ fn format() -> String {
         msg,
         // a separator in a hand-set value must not shift the name fields after it
         "#{s/\u{1f}//:#{@panestate_since}}",
+        "#{@cockpit_num}",
         "#{window_name}",
         "#{session_name}",
     ]
@@ -43,11 +44,13 @@ pub struct Win {
     /// session is killed (#3050).
     pub kept: bool,
     pub agents: usize,
-    /// Agent panes waiting on you.
+    /// Agent panes waiting for you.
     pub waiting: usize,
+    /// Agent panes at work.
+    pub running: usize,
     /// The worst agent state in the window; `Unknown` with `agents > 0` is idle.
     pub state: State,
-    /// The worst pane's message, when it needs you or failed.
+    /// The worst pane's message, when it waits for you or failed.
     pub ask: String,
     /// The oldest `@panestate_since` of its waiting agent panes (#225).
     pub since: Option<u64>,
@@ -57,6 +60,8 @@ pub struct Win {
 pub struct Sess {
     pub id: String,
     pub name: String,
+    /// Its number (#3287), 1 to 9. None when nine others had them all.
+    pub num: Option<char>,
     pub attached: usize,
     /// Epoch seconds of the last attach, else of creation.
     pub last: u64,
@@ -130,14 +135,9 @@ impl Sess {
         self.wins.iter().filter(|w| w.agents > 0).map(|w| w.state).min()
     }
 
-    /// Waiting on you, or failed: the band that sorts first.
+    /// Waiting for you, or failed: the band that sorts first.
     pub fn urgent(&self) -> bool {
         matches!(self.state(), Some(State::NeedsInput | State::Error))
-    }
-
-    /// The agent panes waiting on you that a kill of the session ends.
-    pub fn waiting_ends(&self) -> usize {
-        self.wins.iter().filter(|w| !w.kept).map(|w| w.waiting).sum()
     }
 
     /// When its longest-waiting pane entered needs-input; `None` when nothing waits
@@ -176,17 +176,17 @@ pub fn is_sid(s: &str) -> bool {
 /// counted, in one line for the read ([`super::skipped_rows`], #2544).
 pub fn parse(out: &str) -> Vec<Sess> {
     let (mut v, mut skipped): (Vec<Sess>, usize) = (vec![], 0);
-    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.splitn(13, US).collect()).collect();
+    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.splitn(14, US).collect()).collect();
     // each window, and a session it is in
     let mut homes = std::collections::HashMap::new();
     let mut shared = std::collections::HashSet::new();
-    for f in rows.iter().filter(|f| f.len() == 13) {
+    for f in rows.iter().filter(|f| f.len() == 14) {
         if *homes.entry(f[5]).or_insert(f[0]) != f[0] {
             shared.insert(f[5]);
         }
     }
     for f in &rows {
-        let [id, att, last, widx, wact, wid, pid, agent, st, msg, since, wname, name] = f[..] else {
+        let [id, att, last, widx, wact, wid, pid, agent, st, msg, since, num, wname, name] = f[..] else {
             continue;
         };
         let (Ok(att), Ok(last)) = (att.parse(), last.parse()) else {
@@ -202,6 +202,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
                 v.push(Sess {
                     id: id.into(),
                     name: name.into(),
+                    num: num.parse().ok(),
                     attached: att,
                     last,
                     wins: vec![],
@@ -225,6 +226,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
                     kept,
                     agents: 0,
                     waiting: 0,
+                    running: 0,
                     state: State::Unknown,
                     ask: String::new(),
                     since: None,
@@ -248,6 +250,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
         }
         w.agents += 1;
         w.waiting += usize::from(st == State::NeedsInput);
+        w.running += usize::from(st == State::Running);
         if st == State::NeedsInput
             && let Ok(t) = since.parse::<u64>()
         {
@@ -272,7 +275,7 @@ pub fn fetch() -> Result<Vec<Sess>, String> {
         .map_err(super::listing_why)
 }
 
-/// Needs-you first (waiting, the longest wait first and the unstamped after
+/// Waiting for you first (the longest wait first and the unstamped after
 /// them, then failed), then the most recently used; the session this popup was
 /// opened from goes last.
 pub fn order(v: &mut [Sess], current: Option<&str>, now: u64) {
@@ -287,8 +290,8 @@ pub fn order(v: &mut [Sess], current: Option<&str>, now: u64) {
 }
 
 /// The frozen order: the ids in the order of the first read. A refresh keeps
-/// every session that is still there where it was, so a digit and the cursor keep
-/// their session, drops the ones that went, and puts new ones at the end.
+/// every session that is still there where it was, so the cursor keeps
+/// its session, drops the ones that went, and puts new ones at the end.
 /// `only` (the `--needs` view) takes no new ones.
 pub fn freeze(ids: &[String], fresh: Vec<Sess>, only: bool) -> Vec<Sess> {
     let mut late = vec![];

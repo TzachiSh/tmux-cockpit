@@ -2,9 +2,9 @@
 //! when a key came nor what came with it. The thread says "up to this moment, this came", also when it was
 //! nothing, and the loop takes only that word for it, never its own look at the clock.
 use super::view::NEAR_MS;
-use crate::backend::wake_unread;
+use crate::backend::{read, wake_unread};
 use crate::buttons::Wait;
-use crossterm::event::{Event, poll, read};
+use crossterm::event::{Event, poll};
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;

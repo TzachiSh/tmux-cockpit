@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -135,6 +135,12 @@ while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
 home_re=$(printf '%s' "$home" | sed -e 's/[][\\.*^$+?(){}|]/\\&/g' -e 's/%/%%/g')
 tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
+# Whether the tmux option $1 is as tmux ships it: its value is $2. What the user has set stays, so cockpit gives its
+# own look only then. An empty value is the user's too, and a read that fails says nothing, so both leave it alone.
+is_stock() {
+    local v
+    v=$(tmux show-option -gv "$1" 2>/dev/null) && [ "$v" = "$2" ]
+}
 # --- status line and borders -----------------------------------------------------
 # What this part sets, with the bar on, it can take back (#3114). For each tmux option that the load
 # changes, @cockpit_bar_set_<option> keeps cockpit's value and @cockpit_bar_had_<option> the one
@@ -161,12 +167,20 @@ bar_was=$(bar_opts)
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
+# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
+menu_lit='bg=themeblue,fg=themeblack'
+
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's), and the current
+# tab's fill is a slot. tmux expands
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
+[ -z "${NO_COLOR:-}" ] || tmux set-option -gq @cockpit_no_color 1 ';' set-option -gq @cockpit_no_color 1
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
-    set --
+    # its slots would show nothing, and tmux takes only colours for the lit row: a grey, and white on it
+    menu_lit='bg=colour242,fg=colour231'
+    set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
@@ -273,6 +287,23 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
         "$stock"|*@cockpit_window_name*) tmux set-option -g automatic-rename-format "$ours" ;;
     esac
 fi
+# tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for a running agent. They
+# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238).
+if [ "$bar" != off ]; then
+    look() { ! is_stock "$1" "$2" || tmux set-option -g "$1" "$3"; }    # <option> <tmux's value> <cockpit's>
+    marked='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_marked},fg=#{E:@cockpit_look_fg}'
+    message='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_message},fg=#{E:@cockpit_look_fg}'
+    lit='#{E:@cockpit_look_attr},bg=themeblue,fg=themeblack'
+    # a prompt inside a pane fills no more than its own cells
+    fill='#{?#{m/r:(^|#,)IS(PANE|MODE)($|#,),#{prompt_flags}},,fill='
+    look message-style "bg=themeyellow,fg=themeblack,${fill}themeyellow}" "$message,$fill#{E:@cockpit_look_message}}"
+    look message-command-style "bg=themeblack,fg=themeyellow,${fill}themeblack}" "$message,$fill#{E:@cockpit_look_message}}"
+    look mode-style noattr,bg=themeyellow,fg=themeblack "noattr,$marked"
+    look copy-mode-match-style bg=themecyan,fg=themeblack "$marked"
+    look copy-mode-current-match-style bg=thememagenta,fg=themeblack "#{?#{E:@cockpit_look_plain},underscore#,,}$lit"
+    look copy-mode-mark-style bg=themeyellow,fg=themeblack "$lit"
+    look copy-mode-current-line-number-style fg=themeyellow fg=themeblue
+fi
 bar_opts | bar_keep "$bar_was"
 
 # --- keys ---------------------------------------------------------------------
@@ -285,10 +316,10 @@ bar_opts | bar_keep "$bar_was"
 # tmux's "unknown key" (stock has none) unbinds. A lookup that fails any other way
 # (no dir, no server, no answer) is not "binds nothing": the key stays as it is,
 # a message says why, and the 1 sends it to the next load's retry (#290).
-give_back() {                 # <key> -> 1 when tmux's own binding could not be read
-    local key=$1 k d out="" err="" r note cmd
-    # tmux reads an argument that ends in ; as a command separator: ;, M-; and C-; (#1151).
-    k=$(cockpit_key_arg "$key")
+# stock_keys asks that server: list-keys' own words in out, or 1 with the reason in err.
+stock_keys() {                # <list-keys argument>...
+    local d
+    out="" err=""
     # /tmp first for its short path; TMPDIR where /tmp is read-only (Termux). Each answer is
     # taken only when it is a fresh dir of the user's own, as the rm -rf below removes it (#947).
     if ! own_tmpdir d /tmp/cockpit-gb.XXXXXX 2>/dev/null &&
@@ -296,18 +327,26 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
         # :-unknown: an empty or cut tmpdir.sh leaves it unset, and set -u would end the load.
         err="no temp dir, own_tmpdir: ${own_tmpdir_why:-unknown}"
     elif out=$(env -u TMUX tmux -S "$d/s" -f /dev/null start-server \; \
-            list-keys -T prefix -F "#{key_repeat}"$'\037'"#{key_note}"$'\037'"#{key_command}" -- "$k" 2>"$d/err") \
-            && [ -n "$out" ]; then
+            list-keys "$@" 2>"$d/err") && [ -n "$out" ]; then
         rm -rf -- "$d"
-        IFS=$'\037' read -r r note cmd <<< "$out"
-        [ "$r" = 1 ] && r=-r || r=""
-        tmux bind-key ${r:+"$r"} -N "$note" -T prefix -- "$k" "$cmd"
         return 0
     else
         read -r err < "$d/err"
         rm -rf -- "$d"
-        case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     fi
+    return 1
+}
+give_back() {                 # <key> -> 1 when tmux's own binding could not be read
+    local key=$1 k out err r note cmd
+    # tmux reads an argument that ends in ; as a command separator: ;, M-; and C-; (#1151).
+    k=$(cockpit_key_arg "$key")
+    if stock_keys -T prefix -F "#{key_repeat}"$'\037'"#{key_note}"$'\037'"#{key_command}" -- "$k"; then
+        IFS=$'\037' read -r r note cmd <<< "$out"
+        [ "$r" = 1 ] && r=-r || r=""
+        tmux bind-key ${r:+"$r"} -N "$note" -T prefix -- "$k" "$cmd"
+        return 0
+    fi
+    case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     err="tmux-cockpit: could not read tmux's own binding for $key (${err:-no answer})"
     dmsg "$err; left it bound, the next load tries again"
     return 1
@@ -323,6 +362,26 @@ owned() {                     # <name> <key> -> 0 ours, 1 the user's
     local f
     f="#{?#{==:#{key_note},$(cockpit_key_note "$1")},noted,}"
     [ "$(tmux -N list-keys -T prefix -F "$f" -- "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
+}
+# A key with no option to move it, such as a click, is cockpit's to take only while it is free: it runs
+# what tmux's own does, or it has the note of cockpit's <name>. read_keys reads a table once for all of
+# its keys, and free_key says of one whether it is free, with the command of tmux's own in REPLY.
+# tmux lists the ; between two commands as \;. Only bind-key reads that so: in an if-shell it is an
+# argument, and the command fails. So both lists get a plain one.
+read_keys() {                 # <name> <table> -> 1 when either could not be read, and why in err
+    local out
+    stock_keys -T "$2" -F "#{key_string}"$'\037'"#{key_command}" || return 1
+    keys_stock=${out// \\; / ; }
+    keys_live=$(tmux -N list-keys -T "$2" -F "#{key_string}"$'\037'"#{?#{==:#{key_note},$(cockpit_key_note "$1")},ours,}"$'\037'"#{key_command}" 2>/dev/null)
+    keys_live=${keys_live// \\; / ; }
+    [ -n "$keys_live" ]
+}
+free_key() {                  # <key, as list-keys writes it> -> 1 when it is the user's
+    local k by cmd whose='' live=''
+    REPLY=''
+    while IFS=$'\037' read -r k cmd; do [ "$k" != "$1" ] || REPLY=$cmd; done <<< "$keys_stock"
+    while IFS=$'\037' read -r k by cmd; do [ "$k" != "$1" ] || whose=$by live=$cmd; done <<< "$keys_live"
+    [ "$whose" = ours ] || [ "$live" = "$REPLY" ]
 }
 
 # Lowercase keys: a Shift-letter chord dies under Caps Lock or a non-Latin layout.
@@ -386,6 +445,7 @@ mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 brk=$(key @cockpit_branch_key b)
+gk=$(key @cockpit_go_key 0)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
@@ -398,6 +458,17 @@ brk=$(key @cockpit_branch_key b)
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
      review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak"
      branch "$brk")
+# 0 is tmux's window 0, so with no option set cockpit takes it only where no window has that number, no other key of
+# cockpit's is on it, and it is free.
+if [ -z "$(keyopt @cockpit_go_key)" ]; then
+    gk=""
+    for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
+    if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
+    elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
+    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
+    fi
+fi
+now+=(go "$gk")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -463,13 +534,18 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # outside copy mode. The SideStatus ones of tmux 3.9 are left out: 3.8 refuses a key it does not know.
 # The panel takes the mouse itself, so it gets the release, as the terminal writes it. A tab press lost to
 # #21 looks the same here, but its own release still comes, at the same column, and MouseUp1Status takes it.
-drag_on="send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d"
+# Any other tab click begins with a press, and MouseDown1Status below then ends what an earlier drag left.
+# In copy mode the release would be keys, so the panel gets none there, and the window stays all the same.
+drag_on="if-shell -F -t '{active}' '#{!:#{pane_in_mode}}' { send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d }"
 drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
-drag_in="if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' \"$drag_on\""
-tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '#{&&:#{@cockpit_for},#{mouse_sgr_flag}}' {
+drag_to='#{&&:#{@cockpit_for},#{mouse_sgr_flag}}'
+drag_in="if-shell -F -t '{active}' '$drag_to' \"$drag_on\""
+tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" "if-shell -F -t '{active}' '$drag_to' {
     $drag_on ; set-option -gF @cockpit_drag_end '#{mouse_x}' } 'switch-client -t ='"
-tmux bind-key -n MouseDragEnd1Pane "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
+# A press on a link of the Claude toolbar may come here too, as below, and its release then opens the link.
+to_link='#{m/r:^cockpit:(used|accounts)$,#{mouse_hyperlink}}'
+tmux bind-key -n MouseDragEnd1Pane if-shell -F "$to_link" 'set-option -g @cockpit_link_press late' '\;' "${drag_out[@]}" "if-shell -F -t = '#{pane_active}' 'send-keys -M' { $drag_in 'send-keys -M' }"
 drag_out+=("$drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
   tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
@@ -480,8 +556,35 @@ done
 # release is the drag end itself, so a drag that ends over another pane keeps focus. These
 # do what stock's MouseDown1Pane and MouseDown1Border do, and send-keys -M hands the release
 # on, as stock's unbound key did. A root MouseUp1Pane or MouseUp1Border of yours is replaced.
-tmux bind-key -n MouseUp1Pane select-pane -t= '\;' send-keys -M
+# A click on a link of the Claude toolbar (tui/src/hook/statusline.rs) opens what the menu's key does for
+# that pane (#3238). It acts on the press, so a double click opens once, and the program in the pane gets
+# none of it. The address is only compared, as any program can print one. @cockpit_links tells the toolbar
+# that its links work, so it draws none while MouseDown1Pane is the user's.
+# The rest of a click belongs to whoever took its press, which @cockpit_link_press says: taken, by
+# cockpit, or late, for one that tmux made a drag end. That one went to the program, so its release does too.
+pressed="#{?$to_link,#{@cockpit_link_press},}"
+opens="set-option -g @cockpit_link_press taken ; select-pane -t= ; switch-client -T cockpit ;
+    if-shell -F '#{==:#{mouse_hyperlink},cockpit:used}' 'send-keys -K u' 'send-keys -K y'"
+tmux set-option -gu @cockpit_link_press
+tmux bind-key -n MouseUp1Pane if-shell -F "#{==:$pressed,taken}" '' \
+    "select-pane -t= ; send-keys -M ; if-shell -F '#{==:$pressed,late}' { $opens }"
 tmux bind-key -n MouseUp1Border select-pane -t=
+if err='' && read_keys clicks root; then
+    links=off
+    for k in MouseDown1Pane SecondClick1Pane DoubleClick1Pane TripleClick1Pane; do
+        free_key "$k" || continue
+        case "$k" in
+            MouseDown1Pane) links=on; ours=("$to_link" "$opens") ;;
+            *) ours=("#{==:$pressed,taken}" '') ;;
+        esac
+        tmux bind-key -N "$(cockpit_key_note clicks)" -n "$k" if-shell -F "${ours[@]}" "${REPLY:-send-keys -M}"
+    done
+    ! free_key MouseDown1Status ||
+        tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Status "set-option -gu @cockpit_drag_end${REPLY:+ ; $REPLY}"
+    tmux set-option -g @cockpit_links "$links"
+else
+    dmsg "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
+fi
 # A goto moves the pressing client, not the most recently active one (#360): key-popup passes
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
@@ -489,7 +592,7 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
 tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+Branches '##{@cockpit_branch_title}' $(fesc "$Q_BRANCH")"
 [ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -512,7 +615,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' ' info ' \
+'#{client_width}' '#{client_height}' Info '' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -524,9 +627,12 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
+# The menu's Skills and MCP servers… row (#3238).
+tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
+'#{client_height}' 'Skills and MCP servers' '' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Settings '' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -535,10 +641,9 @@ fi
 # An open panel is in view only while it is the active pane, or a jump to an agent that waits would
 # land under it (#3062): behind another pane it lies past the window's right edge, and runs on. tmux
 # shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
-place="move-pane -t #{pane_id} #{?pane_active,$PANEL_PLACE,-X 100% -Y 0} ;"
-for h in "window-pane-changed $place" "window-resized resize-pane -t #{pane_id} $PANEL_SIZE ; $place"; do
-    tmux set-hook -g "${h%% *}[12]" \
-        "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},${h#* },}}'"
+for h in window-pane-changed window-resized; do
+    tmux set-hook -g "${h}[12]" \
+        "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},#{E:@cockpit_panel_put} ;,}}'"
 done
 
 # A pane that closes wakes each open panel, which asks whether it was its own (push::watch_pane), and
@@ -551,6 +656,74 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 #{S:#{W:#{P:#{?#{@cockpit_for},wait-for -S cockpit-for-#{pane_id} ; \
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
+
+# Session numbers (#3287). The hook gives a new session its number inside the server, with no program between the read
+# and the write, so no two sessions get the same one. A load gives one to each session that has none, the oldest first.
+free='' list=''
+for d in 9 8 7 6 5 4 3 2 1; do
+    free="#{?#{m:*<$d>*,#{S:<#{@cockpit_num}>}},$free,$d}"
+    list="#{S:#{?#{==:#{@cockpit_num},$d},#{E:@cockpit_go_name},}}$list"
+done
+tmux set-option -g @cockpit_num_free "$free"
+tmux set-hook -g 'session-created[13]' \
+    'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\""'
+tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
+
+# prefix 0, a session's number, a window's number. The session's opens it at once, and the window's may be left out.
+# Each wait is a key table that ends by itself, so a digit typed later is text again. Any other key goes to the pane,
+# and one of the root table, such as an Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which
+# loses the mouse and the start mark of a paste, so only the keys that are bound there when cockpit loads get it.
+# go_wait goes into a binding. Each wait takes the next number and leaves it for its client, and its end asks for that
+# number alone. The client's activity won't do: a focus event moves it and leaves the table as it is.
+go_wait() {                   # <seconds>
+    cat <<EOF
+set-option -gF @cockpit_wait_n '#{e|+:#{@cockpit_wait_n},1}'
+    set-option -gF '@cockpit_wait_#{client_pid}' '#{@cockpit_wait_n}'
+    run-shell -b -d $1 -C "if-shell -F '##{==:##{@cockpit_wait_#{client_pid}},#{@cockpit_wait_n}}' {
+        set-option -gu @cockpit_wait_#{client_pid}
+        if-shell -F '##{m:cockpit-go*,##{client_key_table}}' 'switch-client -T root'
+    }"
+EOF
+}
+if [ -n "$gk" ]; then
+    skey go "$gk" <<EOF || gk=""
+bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
+    switch-client -T cockpit-go
+    display-message -C -d 5000 "#[fill=themeblack]$list"
+    $(go_wait 5)
+}
+EOF
+fi
+for t in window none; do tmux unbind-key -a -q -T "cockpit-go-$t"; done   # a key you bind no more
+no_num='display-message "cockpit: no session has that number"'
+{
+    for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
+bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
+    run-shell -C "switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'"
+    switch-client -T cockpit-go-window
+    $(go_wait 2)
+} {
+    switch-client -T cockpit-go-none
+    $no_num
+    $(go_wait 2)
+}
+bind-key -T cockpit-go-window $d if-shell -F '#{W:#{?#{==:#{window_index},$d},1,}}' {
+    select-window -t :=$d
+} {
+    display-message "cockpit: no window $d in #{session_name}"
+}
+bind-key -T cockpit-go-none $d $no_num
+EOF
+    done
+    roots=$(tmux -N list-keys -T root -F '#{key_string}' 2>/dev/null)
+    for t in window none; do
+        echo "bind-key -T cockpit-go-$t Any if-shell -F '#{!=:#{mouse_x},}' 'send-keys -M' 'send-keys'"
+        while IFS= read -r k; do
+            case $k in ''|Any|[1-9]|Mouse*|Wheel*|SecondClick*|DoubleClick*|TripleClick*) continue ;; esac
+            echo "bind-key -T cockpit-go-$t -- $(shq "$k") send-keys -K"
+        done <<< "$roots"
+    done
+} | tmux source-file -
 
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
@@ -565,7 +738,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Board '' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
@@ -648,9 +821,50 @@ if [ -n "$rlk" ]; then
     } | skey reload "$rlk" || rlk=""
 fi
 
-# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
-# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
-menu_lit='bg=themeblue,fg=themeblack'
+# The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
+# or a menu of the user's own keeps its look. With the bar off tmux's theme colours are its own or the user's, and the
+# text that cockpit draws in a popup or in the panel can't be read on their background. So both get cockpit's background,
+# text and blue by their values, for the light or the dark of the client that opens them (#3305). A menu can't: its style takes no format, and
+# tmux draws its text in its own colour, so its line keeps its colour too. popup_open, kill-menu and the move menu read
+# the flags from an option, the popup's as a format of the client, as cockpit-panel reads the panel's.
+corners=$(tmux show-option -gqv @cockpit_popup_corners)
+frame() {                     # <popup or menu>
+    local look=""
+    [ "$corners" = square ] || ! is_stock "$1-border-lines" single || look="-b rounded"
+    [ "$bar" = off ] || ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
+    printf '%s' "${look# }"
+}
+popup_frame=$(frame popup) panel_look='-s bg=themedarkgrey,fg=themewhite'
+if [ "$bar" = off ]; then
+    ground='bg=#{E:@cockpit_look_ground},fg=' line='#{E:@cockpit_look_line}'
+    panel_look="-s $ground#{E:@cockpit_look_fg}"
+    if is_stock popup-style bg=themedarkgrey,fg=themewhite; then
+        popup_frame="$popup_frame $panel_look"
+        ! is_stock popup-border-style bg=themedarkgrey,fg=themelightgrey || popup_frame="$popup_frame -S $ground$line"
+    fi
+    ! is_stock pane-border-style fg=themelightgrey || panel_look="$panel_look -R $ground#{E:@cockpit_look_dim}"
+    # shellcheck disable=SC2016  # tmux's own format
+    ! is_stock pane-active-border-style 'fg=#{?pane_modal_flag,themeblue,#{?pane_marked,thememagenta,#{?synchronize-panes,themered,#{?pane_in_mode,themeyellow,themegreen}}}}' ||
+        panel_look="$panel_look -S $ground$line"
+fi
+tmux set-option -g @cockpit_popup_frame "$popup_frame" \; set-option -g @cockpit_panel_look "$panel_look"
+# In the border the name is bold in the text's colour, and the fact dim. On a border colour that is not cockpit's
+# both have that one.
+title_style() {               # <the frame's flags>
+    case $1 in
+        *"-S bg=theme"*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;;
+        *-S*) name='#[fg=#{E:@cockpit_look_fg}]#[bold]' fact='#[fg=#{E:@cockpit_look_dim}]' ;;
+        *) name='#[bold]' fact='' ;;
+    esac
+}
+title_style "$popup_frame"
+tmux set-option -g @cockpit_popup_name "$name"
+tmux set-option -g @cockpit_popup_fact "$fact"
+read -ra menu_frame <<< "$(frame menu)"
+tmux set-option -g @cockpit_menu_frame "${menu_frame[*]-}"
+title_style "${menu_frame[*]-}"
+tmux set-option -g @cockpit_menu_name "$name"
+tmux set-option -g @cockpit_menu_fact "$fact"
 
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).
@@ -663,7 +877,8 @@ menu_lit='bg=themeblue,fg=themeblack'
 # the source is. run-shell without -b waits for it, and the key unsets the option first, so a
 # failed or missing run leaves it empty and the if-shell creates nothing. The path waits in an
 # option, as @cockpit_rename_cmd's does: the block below is quoted. The key is the option's one
-# reader, so it is set with the key alone.
+# reader, so it is set with the key alone. @cockpit_move_tap is -M when the row of a tapped menu sent
+# the key, so that this menu takes taps too.
 if [ -n "$mk" ]; then
     tmux set-option -g @cockpit_menu_lit "$menu_lit"
     tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
@@ -673,7 +888,8 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -H '#{@cockpit_menu_lit}' -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session…' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu #{@cockpit_move_tap} -H '#{@cockpit_menu_lit}' #{@cockpit_menu_frame} -T '#[align=centre] #{@cockpit_menu_name}Move#[nobold]  #{@cockpit_menu_fact}##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'New session…' n \"command-prompt -p 'Name of the new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    set -gu @cockpit_move_tap
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -712,14 +928,13 @@ fi
 [ -n "$fsk" ] || tmux set-option -gu @cockpit_fs_hint     # off or refused: nothing reads it
 
 # --- the menu and the taps ---------------------------------------------------------
-# One menu: prefix a (centred), ≡ on the border and a right-click on the bar (at
-# the pointer). A row exists only if nothing on screen does that job: Browse
-# folder and Switch branch show when the border has no room for the path or the
-# branch. A row replays its action's key (send-keys -K), so a rebound key moves
-# its row and an off key drops it. ##: display-menu expands an item's command
-# once, so a quote in a path or name reaches the command as data. A key is quoted: a #, a
-# quote or a $ means something else there, and a row ending in ; cut the menu's bind-key
-# short, as an escape is spent before the row runs (#1152).
+# One menu: prefix a (centred) and ≡ on the border (at the pointer). A row exists only if nothing
+# on screen does that job: Browse folder and Switch branch show when the border has no room for
+# the path or the branch. A row replays its action's key (send-keys -K), so a rebound key moves
+# its row and an off key drops it. ##: display-menu expands an item's command once, so a quote in
+# a path or name reaches the command as data. A key is quoted: a #, a quote or a $ means something
+# else there, and a row ending in ; cut the menu's bind-key short, as an escape is spent before
+# the row runs (#1152).
 rows=()
 row() {
     local k=$3
@@ -733,8 +948,12 @@ rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+# With both folder rows and the splits the menu is 26 rows high, and on a shorter client tmux 3.8 cuts its
+# last rows off, as a try at 110 by 24 showed. So a short client has no splits here either.
+no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
+rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+moves=$((${#rows[@]} + 2))      # its command's place
 row 'Move window to a session…' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
@@ -747,9 +966,9 @@ row 'Move window to a session…' M "$mk"
 # pressed, and the client's current pane then is the one named.
 tmux set-option -g @cockpit_rename_cmd "$(shq "$DIR/scripts/tmux-rename")"
 Q_REN='##{@cockpit_rename_cmd}'
-rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
+rows+=('Rename window' ',' "command-prompt -p 'New name for this window:' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
 Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{E:@cockpit_at}' '#{client_name}'\\\""
-rows+=('Name this pane' n "set -gF -t '#{E:@cockpit_at}' @cockpit_rename_to '##{@cockpit_role}' ; command-prompt -p '(pane name)' -I '##{@cockpit_rename_to}' \"$Q_NAME\"")
+rows+=('Name this pane' n "set -gF -t '#{E:@cockpit_at}' @cockpit_rename_to '##{@cockpit_role}' ; command-prompt -p 'Name of this pane:' -I '##{@cockpit_rename_to}' \"$Q_NAME\"")
 # How many panes a window has but cockpit's own (#3062), read when the menu opens and by kill-menu. A
 # border or a tab must not read it: it walks the window's panes.
 tmux set-option -g @cockpit_panes '#{n:#{P:#{?#{E:@cockpit_own},,x}}}'
@@ -763,14 +982,15 @@ if [ -n "$kill_ok" ]; then
 else
     # the (y/n) comes first, as a phone's line cuts the end
     cannot='(y/n) it may hold other agents, cockpit cannot tell'
-    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{?#{@cockpit_for},#{@cockpit_for},#{pane_index}}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{E:@cockpit_at}'\""
+    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{?#{@cockpit_for},#{@cockpit_for},#{pane_index}}?,Kill window #{window_index}?} $cannot' \"kill-pane -t '#{E:@cockpit_at}'\""
     kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
 fi
-rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_pane")
+rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Kill window…}' x "$kill_pane")
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
-rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
+rows+=('Skills and MCP servers…' u 'switch-client -T cockpit ; send-keys -K u')
+rows+=('Rename session' '$' "command-prompt -p 'New name for this session:' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
@@ -778,9 +998,13 @@ rows+=('Detach' d detach-client)
 rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
 rows+=('Kill session…' Q "$kill_sess")
-tmux bind-key -T cockpit m display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
+# tmux gives a menu either a lit first row or the mouse (3.8's menu.c, menu_display). $menuk's has the
+# row, for Enter and the arrows. ≡ sends the key m, and its menu has the mouse, by -M (#3238).
+taps=("${rows[@]}")
+[ -z "$mk" ] || taps[moves]="set -g @cockpit_move_tap -M ; ${rows[moves]}"
+tmux bind-key -T cockpit m display-menu -M -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T '#[align=centre] #{@cockpit_menu_name}#{session_name} ' -x M -y M "${taps[@]}"
 if [ -n "$menuk" ]; then
-    ckey menu "$menuk" display-menu -H "$menu_lit" -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+    ckey menu "$menuk" display-menu -H "$menu_lit" ${menu_frame[@]+"${menu_frame[@]}"} -T '#[align=centre] #{@cockpit_menu_name}#{session_name} ' -x C -y C "${rows[@]}"
 fi
 
 # The save to restore (#1691 task 4). tm offers it only on a server it starts itself, and tm <name>,
@@ -940,7 +1164,7 @@ fi
 # cockpit loads on it all the same, and says so once in a server's life. It is not a load hint:
 # one load shows one of those, and the reload key shows it again each time. It waits 15 s, so
 # "config reloaded" is read first, and stays 10 s or until a key, with -C, so the panes go on
-# drawing. It covers the status line, so it is not shown while a window needs you, nor after an
+# drawing. It covers the status line, so it is not shown while a window waits for you, nor after an
 # attach that puts up a line which stays until a key: the load hint's one-shot, or tm's attach line.
 # Whoever puts up such a line sets @cockpit_line_up, and the hook takes it back. Each time the hook
 # stays, and the next session change or reload tries again. A cut test (docs/troubleshooting.md)
@@ -1046,8 +1270,6 @@ tmux bind-key -n MouseUp1Control3 switch-client -T cockpit '\;' send-keys -K b
 tmux bind-key -n MouseUp1Status if-shell -F '#{==:#{mouse_status_range},cp-prev}' previous-window \
     "if-shell -F '#{==:#{mouse_status_range},cp-next}' next-window {
         if-shell -F '#{==:#{mouse_x},#{@cockpit_drag_end}}' 'set-option -gu @cockpit_drag_end ; switch-client -t =' }"
-tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
-    'switch-client -T cockpit ; send-keys -K m'
 
 # Click a line of output to pick a path off it. The line travels in a pane option
 # (-F), since pane output is full of quotes that would tear a shell string apart.

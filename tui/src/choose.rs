@@ -4,22 +4,24 @@
 //! A key that came before the screen could be read answers nothing. It is judged as the panel judges its Enter, by
 //! [`Input`] and [`Wait`], and [`Pace`] tells a paste from a press.
 use crate::buttons::{TAP_GUARD_MS, Wait};
-use crate::chrome::{self, Shell};
+use crate::chrome::{self, Answer, Drawn, Hit, Shell};
 use crate::panel::input::Input;
-use crate::panel::view::{Came, Pace, many, plain};
+use crate::panel::view::{Came, Pace};
 use crate::theme::{Glyphs, Theme};
 use crate::{backend, out, pick};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthStr;
 
-const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
+const USAGE: &str =
+    "usage: cockpit-tui choose <title> <fact> <question> <lost> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
+
+/// Whether `area` shows the whole question and its `n` rows.
+pub fn fits(g: &Glyphs, question: &str, lost: &str, n: usize, area: Rect) -> bool {
+    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, lost, n, chrome::room(area).body)
+}
 
 struct Row {
     key: char,
@@ -31,6 +33,7 @@ struct Screen {
     title: String,
     fact: String,
     question: String,
+    lost: String,
     esc: String,
     rows: Vec<Row>,
     lit: usize,
@@ -47,7 +50,7 @@ enum Shown {
 }
 
 fn parse(args: &[String]) -> Option<Screen> {
-    let [title, fact, question, esc, rows @ ..] = args else {
+    let [title, fact, question, lost, esc, rows @ ..] = args else {
         return None;
     };
     let (rows, rest) = rows.as_chunks::<3>();
@@ -65,7 +68,8 @@ fn parse(args: &[String]) -> Option<Screen> {
     (rest.is_empty() && !rows.is_empty()).then(|| Screen {
         title: pick::clean(title),
         fact: pick::clean(fact),
-        question: pick::clean(question),
+        question: question.split('\n').map(pick::clean).collect::<Vec<_>>().join("\n"),
+        lost: pick::clean(lost),
         esc: pick::clean(esc),
         rows,
         lit: 0,
@@ -82,53 +86,38 @@ impl Screen {
         ks
     }
 
-    fn shown(&self, area: Rect) -> Shown {
+    /// Whether the window has no room for the question with its rows.
+    fn too_small(&self, g: &Glyphs, area: Rect) -> bool {
+        !fits(g, &self.question, &self.lost, self.rows.len(), area)
+    }
+
+    fn shown(&self, g: &Glyphs, area: Rect) -> Shown {
         match self.help {
-            _ if chrome::too_small(area, LEAST) => Shown::TooSmall,
+            _ if self.too_small(g, area) => Shown::TooSmall,
             Some(_) => Shown::Help,
             None => Shown::Question,
         }
     }
 
-    /// Where the question and the rows go in `area`, and the lines before the first row.
-    fn lines(&self, area: Rect, th: &Theme) -> (Rect, Vec<Line<'static>>) {
-        let body = chrome::areas(area, true).body;
-        // the lit row's mark stands in the margin, so the rows' keys stand under the question
-        let at = Rect {
-            x: area.x,
-            width: body.right().saturating_sub(area.x),
-            ..body
-        };
-        let margin = " ".repeat(usize::from(body.x - area.x));
-        let mut lines = vec![];
-        if body.y == area.y + 1 {
-            lines.push(plain("")); // a low window has no empty row under its title
-        }
-        lines.extend(many(&self.question, usize::from(at.width), &margin, Style::new().fg(th.value)));
-        lines.push(plain(""));
-        (at, lines)
+    /// A question with a yes and a no has the board's look and key line, and no letters on its rows.
+    fn yes_no(&self) -> bool {
+        self.rows.iter().map(|r| r.key).eq(['n', 'y'])
     }
 
-    /// The row that a tap over `area` chooses: the first one on a row lights it, as an answer may not be undone.
-    fn tap(&mut self, th: &Theme, m: MouseEvent, area: Rect) -> Option<usize> {
-        let (at, before) = self.lines(area, th);
-        let y = usize::from(m.row).checked_sub(usize::from(at.y) + before.len())?;
-        if !at.contains((m.column, m.row).into()) || y >= self.rows.len() {
-            return None;
-        }
-        (std::mem::replace(&mut self.lit, y) == y).then_some(y)
+    /// The row that a tap on it chooses: the first one lights it, as an answer may not be undone.
+    fn tap(&mut self, i: usize) -> Option<usize> {
+        (std::mem::replace(&mut self.lit, i) == i).then_some(i)
     }
 
     /// The row that `k` chooses over `area`, once keys are taken.
     fn key(&mut self, g: &Glyphs, k: KeyEvent, area: Rect) -> Option<usize> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let back = k.code == KeyCode::Esc || ctrl && k.code == KeyCode::Char('c');
-        if chrome::too_small(area, LEAST) {
+        if self.too_small(g, area) {
             return back.then_some(0);
         }
         if let Some(top) = self.help {
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(k.code, top, self.help_rows(g).len().saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(k.code, top, &self.help_rows(g), area);
             return None;
         }
         match k.code {
@@ -147,50 +136,48 @@ impl Screen {
         None
     }
 
-    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
-        if chrome::small(f, area, th, LEAST) {
-            return;
+    fn render(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
+        if let Some(card) = chrome::small(f, area, th, LEAST) {
+            return card;
         }
         if let Some(top) = self.help {
-            chrome::help(f, area, th, &self.help_rows(&th.g), top);
-            return;
+            return chrome::help(f, area, th, &self.help_rows(&th.g), top).2;
         }
         let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
-        Shell {
+        let mut drawn = Shell {
             title: Some((&self.title, &self.fact)),
-            hints: vec![
-                kv("Enter", "choose"),
-                kv(th.g.key_updown, "move"),
-                kv("?", "keys"),
-                kv("esc", &self.esc),
-            ],
+            hints: if self.yes_no() {
+                let verb = self.rows[1].text.split(' ').next().unwrap_or_default().to_lowercase();
+                crate::board::confirm_hints(&th.g, &verb, &self.esc, Some(self.lit))
+            } else {
+                vec![
+                    kv("Enter", "choose"),
+                    kv(th.g.key_updown, "move"),
+                    kv("?", "keys"),
+                    kv("esc", &self.esc),
+                ]
+            },
             count: String::new(),
         }
         .draw(f, area, th);
-        let (at, mut lines) = self.lines(area, th);
-        let wide = self.rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
-        for (i, r) in self.rows.iter().enumerate() {
-            lines.push(self.row(th, r, i == self.lit, wide, usize::from(at.width)));
-        }
-        f.render_widget(Paragraph::new(lines), at);
-    }
-
-    fn row(&self, th: &Theme, r: &Row, lit: bool, wide: usize, w: usize) -> Line<'static> {
-        let head = format!(" {}  ", r.key);
-        let text = format!("{}{}", r.text, " ".repeat(wide - r.text.width()));
-        let text = th.g.trunc(&text, w.saturating_sub(1 + head.width()));
-        let left = w.saturating_sub(1 + head.width() + text.width() + 3);
-        let name = Style::new().fg(th.value);
-        let (name, note) = if lit {
-            (name.add_modifier(Modifier::BOLD), name.add_modifier(Modifier::BOLD))
-        } else {
-            (name, Style::new().fg(th.meta))
+        let rows: Vec<Answer> = self
+            .rows
+            .iter()
+            .map(|r| Answer {
+                key: Some(r.key).filter(|_| !self.yes_no()),
+                text: &r.text,
+                note: &r.note,
+            })
+            .collect();
+        let body = chrome::room(area).body;
+        let ask = chrome::Choice {
+            say: &self.question,
+            lost: &self.lost,
+            rows: &rows,
+            lit: Some(self.lit),
         };
-        Line::from(vec![
-            chrome::lit(th, lit),
-            Span::styled(format!("{head}{text}"), name),
-            Span::styled(format!("   {}", th.g.trunc(&r.note, left)), note),
-        ])
+        chrome::choice(f, area, body, th, &ask, &mut drawn);
+        drawn
     }
 }
 
@@ -211,18 +198,27 @@ pub fn main(args: &[String]) -> i32 {
     let (mut wait, mut pace) = (Wait::default(), Pace::default());
     let chosen = loop {
         // as it was drawn: the window may have grown since, and what it shows then nobody has read
-        let area = match term.draw(|f| s.render(f, f.area(), &th)) {
+        let mut drawn = Drawn::default();
+        let area = match term.draw(|f| drawn = s.render(f, f.area(), &th)) {
             Ok(drawn) => drawn.area,
             Err(e) => break Err(e),
         };
-        wait.frame(s.shown(area), ms(), TAP_GUARD_MS);
+        wait.frame(s.shown(&th.g, area), ms(), TAP_GUARD_MS);
         let (at, k) = match input.next(&mut wait, None) {
             Ok(Some((at, Event::Key(k)))) if k.kind != KeyEventKind::Release => (at, k),
             Ok(Some((at, Event::Mouse(m)))) => {
                 let down = m.kind == MouseEventKind::Down(MouseButton::Left);
-                if down && wait.takes_tap() && s.shown(area) == Shown::Question {
-                    wait.guard_taps(at); // the second half of a double tap chooses nothing
-                    if let Some(i) = s.tap(&th, m, area) {
+                if down && wait.press(at, true) {
+                    let chosen = match drawn.at(&m) {
+                        Some(Hit::Answer(i)) => s.tap(i),
+                        // a tap on the hint of a row lights the row first, as one on the row does
+                        Some(Hit::Key(k)) => match s.rows.iter().position(|r| k.code == KeyCode::Char(r.key)) {
+                            Some(i) => s.tap(i),
+                            None => s.key(&th.g, k, area),
+                        },
+                        Some(Hit::Row(_)) | None => None,
+                    };
+                    if let Some(i) = chosen {
                         break Ok(s.rows[i].key);
                     }
                 }
@@ -249,6 +245,17 @@ pub fn main(args: &[String]) -> i32 {
             break Ok(s.rows[i].key);
         }
     };
+    // the rest of a double tap or a double Enter must not reach the program behind this one
+    let mut quiet = Wait::<()>::default();
+    quiet.guard_taps(ms());
+    while chosen.is_ok() && !quiet.takes_tap() {
+        match input.next(&mut quiet, None) {
+            Ok(Some((at, Event::Key(_)))) => quiet.guard_taps(at),
+            Ok(Some((at, Event::Mouse(m)))) if matches!(m.kind, MouseEventKind::Down(_)) => quiet.guard_taps(at),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
     input.end(reader);
     drop(term);
     backend::restore(backend::Screen::Tty, false);

@@ -1,7 +1,7 @@
 //! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
-//! row per account: its name, its login's email, then what is left of its 5-hour and its weekly
-//! window, each as a bar, the share left and the time to the window's reset, from the account's
-//! kept reading (data/accounts.rs). As the picker opens, each folder's claude says whether it is
+//! row per account: its number, its name, its login's email, then what is used of its 5-hour and its
+//! weekly window, each as a bar and a number, from the account's kept reading (data/accounts.rs). A
+//! window that is low has a mark, and the row says when it resets or runs out. As the picker opens, each folder's claude says whether it is
 //! logged in (#1846): a row's name is faint until it answers, and a folder that is not logged in,
 //! or whose claude gives no answer, says `not logged in` or `login unknown` in place of its
 //! windows. Enter still starts claude on it. The screen is pick.rs's with no filter, since its
@@ -9,12 +9,13 @@
 //! (`scripts/tm`) acts on it: `start <name>` or `add`.
 use crate::backend::WideCellBackend;
 use crate::board::AGED;
+use crate::chrome::{self, Input, Taps};
 use crate::data::accounts::{Said, said};
-use crate::data::{Lines, Window, fmt_dur};
+use crate::data::{Allowance, Lines, Window, fmt_dur};
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::Rect;
@@ -57,94 +58,105 @@ pub enum Step {
 /// The widest a name is drawn: a longer one is cut with an ellipsis.
 pub const NAME_MAX: usize = 12;
 
-/// The narrowest the email column is drawn, cut in the middle: narrower, the email moves to the
-/// header.
+/// The least cells a name is cut to for the time of a low window.
+const NAME_LEAST: usize = 4;
+
+/// The narrowest the email column is drawn, cut at its end: narrower, the email moves to the
+/// title.
 pub const EMAIL_MIN: usize = 20;
 
 /// #1817: what the email's place says for an account whose global config cannot be read, never
 /// the dash of no email.
 pub const EMAIL_UNKNOWN: &str = "email unknown";
 
-/// The blank between two columns.
+/// What the title says after its name, where it does not say an email.
+const WHAT: &str = "start Claude as";
+
+/// The number of a row, by which its digit starts it, and a blank.
+const NUMBER_W: usize = 2;
+
+/// What a row calls its two windows.
+const LABELS: [&str; 2] = ["5h", "7d"];
+
+/// The blank between the name and the email.
 const GAP: &str = "  ";
 
-/// After the weekly window, when the row has room: it runs ahead of its pace (#1602).
-const AHEAD: &str = " ahead";
+/// The cells before a window, in which the mark of a low one stands, and those before what comes next for one.
+const MARK_W: usize = 3;
 
-/// What a row has room for: the email's cells, none when the email is in the header, the cells of
-/// each bar, none for no bar, and whether each window shows the time to its reset.
+/// The cells of the longest text of what comes next, "runs out in 2h10m".
+const NEXT_W: usize = 17;
+
+/// What a row has room for: the email's cells, none when the email is in the title, and the cells of each bar,
+/// none for no bar. `times` is the room behind each window's share for the time to the reset of a low one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fit {
     pub email: usize,
     pub bar: usize,
-    pub resets: bool,
+    pub times: [usize; 2],
 }
 
 impl Fit {
-    /// One window's cells: `5h `, the bar and a blank, the share in 4, then a blank and the reset
-    /// in 5.
-    fn window(self) -> usize {
-        let bar = if self.bar > 0 { self.bar + 1 } else { 0 };
-        3 + bar + 4 + if self.resets { 6 } else { 0 }
+    /// The cells of window `i`: `5h `, the bar and a blank, the share in 4, and the room for a time.
+    fn window(self, i: usize) -> usize {
+        3 + if self.bar > 0 { self.bar + 1 } else { 0 } + 4 + self.times[i]
     }
 
-    /// The cells before the windows: the name `name_w` wide, and the email's column.
+    /// The cells before the windows: the number and the name, `name_w` wide, and the email's column.
     fn lead(self, name_w: usize) -> usize {
-        name_w + GAP.len() + if self.email > 0 { self.email + GAP.len() } else { 0 }
+        NUMBER_W + name_w + if self.email > 0 { GAP.len() + self.email } else { 0 }
     }
 
     /// The cells a row with names `name_w` wide has.
     fn cells(self, name_w: usize) -> usize {
-        self.lead(name_w) + 2 * self.window() + GAP.len()
-    }
-
-    /// The cells such a row needs: one more while the windows show their reset, as the header's
-    /// last `resets` runs a cell past its window.
-    fn need(self, name_w: usize) -> usize {
-        self.cells(name_w) + usize::from(self.resets)
+        self.lead(name_w) + 2 * MARK_W + self.window(0) + self.window(1)
     }
 }
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
-/// `email_w`: the email's column, cut in the middle to fit but [`EMAIL_MIN`] wide at least, with
-/// bars of 10 cells, then of 5. Then, the email in the header, bars of 10, of 5, none, and no
-/// reset, the floor, whatever `w` is.
+/// `email_w`: the email's column, cut at its end to fit but [`EMAIL_MIN`] wide at least, beside
+/// bars of 10 cells and what comes next for a low window. Then, the email in the title, bars of 10, of 5, and
+/// none, the floor, whatever `w` is. [`View::layout`] adds the times.
 pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
-    const BARS: [(usize, bool); 4] = [(10, true), (5, true), (0, true), (0, false)];
-    let column = BARS[..2].iter().filter(|_| email_w > 0).find_map(|&(bar, resets)| {
-        let f = Fit { email: 0, bar, resets };
-        let email = email_w.min(w.saturating_sub(f.need(name_w) + GAP.len()));
-        (email >= email_w.min(EMAIL_MIN)).then_some(Fit { email, ..f })
-    });
-    column.unwrap_or_else(|| {
-        BARS.into_iter()
-            .map(|(bar, resets)| Fit { email: 0, bar, resets })
-            .find(|f| f.need(name_w) <= w)
-            .unwrap_or(Fit {
-                email: 0,
-                bar: 0,
-                resets: false,
-            })
-    })
-}
-
-/// `left`, the share left in percent, as `w` cells: how many are whole, and whether a half cell
-/// follows them, for half a cell or more, as claude-swap draws its bar (tui/widgets.py).
-pub fn bar_cells(left: u8, w: usize) -> (usize, bool) {
-    let halves = usize::from(left.min(100)) * w * 2 / 100;
-    (halves / 2, halves % 2 == 1)
-}
-
-/// A window's colour: needs while it is the full window that keeps its account closed, error at
-/// or under its warning line, done above it.
-pub fn colour(w: Window, closed: bool, th: &Theme) -> Color {
-    if closed && w.used == 100 {
-        th.needs
-    } else if w.warn {
-        th.error
-    } else {
-        th.done
+    let of = |bar| Fit {
+        email: 0,
+        bar,
+        times: [0; 2],
+    };
+    let wide = of(10);
+    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len() + MARK_W + NEXT_W));
+    if email > 0 && email >= email_w.min(EMAIL_MIN) {
+        return Fit { email, ..wide };
     }
+    let bar = [10, 5].into_iter().find(|&bar| of(bar).cells(name_w) <= w);
+    of(bar.unwrap_or(0))
+}
+
+/// What comes next for the low window `w`.
+fn next(w: Window) -> String {
+    match w.runs_out() {
+        Some(s) => format!("runs out in {}", fmt_dur(s)),
+        None => format!("resets in {}", fmt_dur(w.left)),
+    }
+}
+
+/// What comes next for each low window of `open`. With both low each text says which window it is of.
+fn coming(open: &Allowance) -> Vec<(String, Window)> {
+    let low = LABELS.into_iter().zip([open.five, open.week]);
+    let low: Vec<_> = low.filter_map(|(label, w)| Some((label, w.filter(Window::low)?))).collect();
+    let one = low.len() == 1;
+    let text = |(label, w)| (if one { next(w) } else { format!("{label} {}", next(w)) }, w);
+    low.into_iter().map(text).collect()
+}
+
+/// The cells of `texts` behind a row, a dot between two.
+fn cells(texts: &[(String, Window)]) -> usize {
+    texts.iter().map(|(t, _)| t.width()).sum::<usize>() + 3 * texts.len().saturating_sub(1)
+}
+
+/// The time to the reset of `w` alone, 5 cells at most.
+fn resets(w: Window) -> String {
+    fmt_dur(w.left)
 }
 
 pub struct View {
@@ -174,14 +186,17 @@ impl View {
             })
             .collect();
         let opts = pick::Opts {
-            title: "Start claude as".into(),
+            title: "Accounts".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
         };
         let mut pick = Pick::new(rows, &opts, None);
         pick.filter = false;
-        pick.help_len = help(&g).len();
+        // the rows have numbers
+        pick.count = Some(String::new());
+        pick.keys = help(&g);
         let mut v = Self {
             pick,
             accounts,
@@ -196,6 +211,35 @@ impl View {
 
     fn name_w(&self) -> usize {
         self.accounts.iter().map(|a| a.name.width()).max().unwrap_or(0).min(NAME_MAX)
+    }
+
+    /// The names' cells and what else a row of `w` cells has room for. Where the words of what comes next have no
+    /// room behind a row, each low window has its time behind its share. Bars get shorter for that but stay, and
+    /// with no room for both the time stands in place of the bar. Without bars, names that leave no room are cut.
+    fn layout(&self, w: usize) -> (usize, Fit) {
+        let nw = self.name_w();
+        let f = fit(w, nw, self.email_w());
+        let (mut times, mut short) = ([0; 2], false);
+        for a in &self.accounts {
+            if let Said::Open(Some(open), _) = said(a.reading.clone(), a.limit, self.now, self.lines) {
+                short |= cells(&coming(&open)) > w.saturating_sub(f.cells(nw) + MARK_W);
+                for (room, w) in times.iter_mut().zip([open.five, open.week]) {
+                    let time = w.filter(Window::low).map_or(0, |w| 1 + resets(w).width());
+                    *room = time.max(*room);
+                }
+            }
+        }
+        if f.bar == 0 {
+            let f = Fit { times, ..f };
+            return (nw.min(w.saturating_sub(f.cells(0)).max(NAME_LEAST)), f);
+        }
+        if times[0] > 0 {
+            // two more, so that the time is not read with the week's window after it
+            times[0] += 2;
+        }
+        let timed = [f.bar, 5].map(|bar| Fit { bar, times, ..f });
+        let timed = timed.into_iter().find(|t| short && t.cells(nw) <= w);
+        (nw, timed.unwrap_or(f))
     }
 
     fn email_w(&self) -> usize {
@@ -276,6 +320,7 @@ impl View {
             }
             KeyCode::Char('a') if plain => return Step::Add,
             KeyCode::Char('q') if plain => return Step::Cancel,
+            KeyCode::Char('?') if plain => KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
             KeyCode::Char('j') if plain => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
             KeyCode::Char('k') if plain => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
             _ => k,
@@ -286,56 +331,36 @@ impl View {
         }
     }
 
-    /// A click selects; a click on the row already selected starts it, so a stray tap never does.
-    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
-        if pick::too_small(area) || self.pick.help.is_some() {
-            return Step::Continue;
-        }
-        self.pick.header = self.header(row_width(area, &self.pick));
-        let hit = self.pick.click_chooses(m, area);
-        match self.selected() {
-            Some(a) if hit => Self::start(a),
-            _ => Step::Continue,
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize) -> Step {
+        match self.pick.tap(row) {
+            true => self.selected().map_or(Step::Continue, Self::start),
+            false => Step::Continue,
         }
     }
 
-    /// The line under the prompt: each column's name over the columns a row of `w` cells has. When
-    /// the email has no column, the selected account's name and email. It starts
-    /// where a row's name does.
+    /// The line over the list: each column's name over the columns a row of `w` cells has. It starts
+    /// where a row does.
     pub fn header(&self, w: usize) -> String {
-        let (nw, ew) = (self.name_w(), self.email_w());
-        let f = fit(w, nw, ew);
-        if f.email == 0
-            && ew > 0
-            && let Some(a) = self.selected()
-        {
-            let name = self.g.trunc_middle(&a.name, NAME_MAX);
-            let room = w.saturating_sub(name.width() + 3);
-            let email = match &a.email {
-                Ok(Some(e)) => self.g.trunc_middle(e, room),
+        let (nw, f) = self.layout(w);
+        let mut line = " ".repeat(NUMBER_W + nw);
+        if f.email > 0 {
+            line += &format!("{GAP}{:<w$}", "email", w = f.email);
+        }
+        let mark = " ".repeat(MARK_W);
+        line + &format!("{mark}{:<w$}{mark}7d used", "5h used", w = f.window(0))
+    }
+
+    /// The title's fact in `w` cells of rows: the email of the account chosen, where it has no column.
+    pub fn fact(&self, w: usize) -> String {
+        match self.selected() {
+            Some(a) if self.email_w() > 0 && fit(w, self.name_w(), self.email_w()).email == 0 => match &a.email {
+                Ok(Some(e)) => e.clone(),
                 Ok(None) => "no email".into(),
                 Err(_) => EMAIL_UNKNOWN.into(),
-            };
-            return format!("{name} {} {email}", self.g.dot);
+            },
+            _ => WHAT.into(),
         }
-        let email = if f.email > 0 {
-            format!("{:<w$}{gap}", "email", w = f.email, gap = GAP)
-        } else {
-            String::new()
-        };
-        let title = |t: &str| {
-            if f.resets {
-                format!("{t:<w$}resets", w = f.window() - 5)
-            } else {
-                format!("{t:<w$}", w = f.window())
-            }
-        };
-        let lead = " ".repeat(nw);
-        // the first `resets` runs a cell past its window, into the blank between the two
-        let between = if f.resets { " " } else { GAP };
-        format!("{lead}{GAP}{email}{}{between}{}", title("5h left"), title("7d left"))
-            .trim_end()
-            .to_string()
     }
 
     /// Account `i`'s row in `w` cells, selected or not.
@@ -343,45 +368,56 @@ impl View {
         let Some(a) = self.accounts.get(i) else {
             return Line::default();
         };
-        let nw = self.name_w();
-        let f = fit(w, nw, self.email_w());
-        let value = Style::new().fg(th.value);
+        let (nw, f) = self.layout(w);
         // #1846: faint until its claude says whether the folder is logged in
-        let name = if a.login.is_some() { value } else { Style::new().fg(th.faint) };
+        let name = match a.login {
+            None if !sel => Style::new().fg(th.faint),
+            _ => chrome::name(th, sel),
+        };
+        // the digits start the first nine
+        let number = if i < 9 { (i + 1).to_string() } else { String::new() };
         let mut spans = vec![
-            Span::styled(
-                padded(self.g.trunc_middle(&a.name, nw), nw),
-                if sel { name.add_modifier(Modifier::BOLD) } else { name },
-            ),
-            Span::raw(GAP),
+            Span::styled(padded(number, NUMBER_W), Style::new().fg(th.meta)),
+            Span::styled(padded(self.g.trunc(&a.name, nw), nw), name),
         ];
         if f.email > 0 {
-            let (email, c) = match &a.email {
-                Ok(Some(e)) => (self.g.trunc_middle(e, f.email), th.value),
-                Ok(None) => (self.g.dash.to_string(), th.meta),
-                Err(_) => (self.g.trunc(EMAIL_UNKNOWN, f.email), th.meta),
-            };
-            spans.push(Span::styled(padded(email, f.email), Style::new().fg(c)));
             spans.push(Span::raw(GAP));
+            let email = match &a.email {
+                Ok(Some(e)) => self.g.trunc(e, f.email),
+                Ok(None) => self.g.dash.to_string(),
+                Err(_) => self.g.trunc(EMAIL_UNKNOWN, f.email),
+            };
+            spans.push(Span::styled(padded(email, f.email), Style::new().fg(th.meta)));
         }
         let login = match &a.login {
             Some(Ok(false)) => Some(("not logged in", th.needs)),
             Some(Err(_)) => Some(("login unknown", th.meta)),
             Some(Ok(true)) | None => None,
         };
+        // the words stand where the bars do
+        let mark = " ".repeat(MARK_W);
+        let instead = |words: &str, c: Color| {
+            let room = w.saturating_sub(f.lead(nw) + MARK_W);
+            [Span::raw(mark.clone()), Span::styled(self.g.trunc(words, room), Style::new().fg(c))]
+        };
         if let Some((words, c)) = login {
-            let room = w.saturating_sub(f.lead(nw));
-            spans.push(Span::styled(self.g.trunc(words, room), Style::new().fg(c)));
+            spans.extend(instead(words, c));
             return Line::from(spans);
         }
         match said(a.reading.clone(), a.limit, self.now, self.lines) {
-            Said::Open(Some(open), closed) => {
-                let (closed, dim) = (closed.is_some(), open.age >= AGED);
-                spans.extend(self.window("5h", open.five, closed, dim, f, th));
-                spans.push(Span::raw(GAP));
-                spans.extend(self.window("7d", open.week, closed, dim, f, th));
-                if open.ahead && w >= f.cells(nw) + AHEAD.len() {
-                    spans.push(Span::styled(AHEAD, Style::new().fg(th.meta)));
+            Said::Open(Some(open), _) => {
+                let dim = open.age >= AGED;
+                let windows = [open.five, open.week];
+                let room = w.saturating_sub(f.cells(nw) + MARK_W);
+                let whole = Some(coming(&open)).filter(|t| cells(t) <= room);
+                let timed = whole.is_none();
+                for (i, w) in windows.into_iter().enumerate() {
+                    spans.extend(self.window(i, w, dim, timed, f, th));
+                }
+                for (i, (text, w)) in whole.into_iter().flatten().enumerate() {
+                    let gap = if i == 0 { mark.clone() } else { format!(" {} ", self.g.dot) };
+                    spans.push(Span::styled(gap, Style::new().fg(th.meta)));
+                    spans.push(Span::styled(text, faded(Style::new().fg(th.limit(w.used, true)), dim)));
                 }
             }
             s => {
@@ -390,50 +426,44 @@ impl View {
                 } else {
                     th.meta
                 };
-                let words = pick::clean(&s.words().unwrap_or_default());
-                let room = w.saturating_sub(f.lead(nw));
-                spans.push(Span::styled(self.g.trunc(&words, room), Style::new().fg(c)));
+                spans.extend(instead(&pick::clean(&s.words().unwrap_or_default()), c));
             }
         }
         Line::from(spans)
     }
 
-    /// One window's cells: its label, the bar of what is left, the share left and the time to its
-    /// reset. A window the reading lacks is a track and a dash. `closed`: the account is closed,
-    /// so its full window takes the needs colour. `dim`: the reading is [`AGED`] old.
-    fn window(&self, label: &str, w: Option<Window>, closed: bool, dim: bool, f: Fit, th: &Theme) -> Vec<Span<'static>> {
-        let faded = |s: Style| if dim { s.add_modifier(Modifier::DIM) } else { s };
-        let (meta, faint) = (Style::new().fg(th.meta), Style::new().fg(th.faint));
-        let mut out = vec![Span::styled(format!("{label} "), meta)];
-        let Some(w) = w else {
-            if f.bar > 0 {
-                out.push(Span::styled(self.g.bar_track.repeat(f.bar), faint));
-                out.push(Span::raw(" "));
-            }
-            out.push(Span::styled(format!("{:>4}", self.g.dash), meta));
-            if f.resets {
-                out.push(Span::raw(" ".repeat(6)));
-            }
-            return out;
-        };
-        let left = 100 - w.used;
-        let c = faded(Style::new().fg(colour(w, closed, th)));
-        if f.bar > 0 {
-            let (full, half) = bar_cells(left, f.bar);
-            let fill = self.g.bar_fill.repeat(full) + if half { self.g.bar_half } else { "" };
-            out.push(Span::styled(fill, c));
-            out.push(Span::styled(
-                self.g.bar_track.repeat(f.bar - full - usize::from(half)),
-                faded(faint),
-            ));
-            out.push(Span::raw(" "));
+    /// The cells of window `i`: the mark of a low one, its label, the bar of what is used and the share. A window the
+    /// reading lacks is a track and a dash. `dim`: the reading is [`AGED`] old. `timed`: a low one says the time to
+    /// its reset, behind its share where the layout has room for it, and else in place of the bar.
+    fn window(&self, i: usize, w: Option<Window>, dim: bool, timed: bool, f: Fit, th: &Theme) -> Vec<Span<'static>> {
+        let label = LABELS[i];
+        let meta = Style::new().fg(th.meta);
+        let (used, low) = w.map_or((0, false), |w| (w.used, w.low()));
+        let c = faded(Style::new().fg(th.limit(used, low)), dim);
+        let words = if low { c } else { faded(meta, dim) };
+        let mark = if low { format!(" {} ", self.g.warn) } else { " ".repeat(MARK_W) };
+        let time = w.filter(|_| timed && low).map(resets);
+        if let (Some(w), Some(time), true) = (w, &time, f.bar == 0 || f.times[i] == 0) {
+            let text = padded(format!("{label} {}% {time}", w.used), f.window(i));
+            return vec![Span::styled(mark, c), Span::styled(text, c)];
         }
-        out.push(Span::styled(format!("{:>4}", format!("{left}%")), c));
-        if f.resets {
-            out.push(Span::styled(format!(" {:<5}", fmt_dur(w.left)), faded(meta)));
-        }
-        out
+        let (full, free) = self.g.bar(used, f.bar);
+        let share = w.map_or(self.g.dash.to_string(), |w| format!("{}%", w.used));
+        let time = padded(time.map_or(String::new(), |t| format!(" {t}")), f.times[i]);
+        let number = if low { c } else { faded(Style::new().fg(th.value), dim) };
+        vec![
+            Span::styled(mark, c),
+            Span::styled(format!("{label} "), words),
+            Span::styled(full, c),
+            Span::styled(free, faded(Style::new().fg(th.faint), dim)),
+            Span::styled(format!("{}{share:>4}{time}", if f.bar > 0 { " " } else { "" }), number),
+        ]
     }
+}
+
+/// `s`, dimmed for a reading that is [`AGED`] old.
+fn faded(s: Style, dim: bool) -> Style {
+    if dim { s.add_modifier(Modifier::DIM) } else { s }
 }
 
 fn padded(s: String, w: usize) -> String {
@@ -446,49 +476,48 @@ fn row_width(area: Rect, p: &Pick) -> usize {
     p.frame(area).cols()
 }
 
-fn hints(g: &Glyphs) -> Vec<(String, String)> {
-    let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-    vec![
-        h("Enter", "start"),
-        h("1-9", "start"),
-        h("a", "add"),
-        h(g.key_updown, "move"),
-        h("F1", "keys"),
-        h("esc", "close"),
-    ]
+/// The key line in `w` columns. Where it is short, the digits go first: the rows have their numbers.
+fn hints(w: usize) -> Vec<(String, String)> {
+    let mut all = vec![("Enter", "start"), ("1-9", "start"), ("a", "add"), ("?", "keys"), ("esc", "close")];
+    if !chrome::hints_fit(&all, w) {
+        all.remove(1);
+    }
+    chrome::pairs(&all)
 }
 
-/// The `F1` help.
+/// The help under `?`.
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let r = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
         r("", "move"),
         r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "one page"),
-        r("Home End", "the first / the last account"),
-        r("click  wheel", "select a row, click it again to start it / scroll"),
+        r("Home End", "the first account, the last"),
+        r("click", "choose an account; a second click starts Claude as it"),
+        r("wheel", "scroll"),
         r("", "act"),
-        r("Enter", "start claude as the account, in a new window"),
-        r("1-9", "start claude as the account on that row"),
-        r("a", "add an account: log claude in under a new folder"),
+        r("Enter", "start Claude as this account, in a new window"),
+        r("1-9", "start Claude as the account with that number"),
+        r("a", "add an account: log in to Claude with it"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
-        r("F1", "this help"),
+        r("?  F1", "this help"),
     ]
 }
 
-/// Sets the header for the width drawn, then draws.
-pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
-    v.pick.header = v.header(row_width(area, &v.pick));
+/// Sets the header and the title for the width drawn, then draws.
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
+    let w = row_width(area, &v.pick);
+    (v.pick.header, v.pick.fact) = (v.header(w), v.fact(w));
     let v: &View = v;
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
-        hints: Some(hints(&v.g)),
-        help: Some(help(&v.g)),
+        hints: Some(hints(w)),
         row: Some(&row),
         empty: None,
+        ..Default::default()
     };
-    pick::render_with(f, area, &v.pick, th, &look);
+    pick::render_with(f, area, &v.pick, th, &look)
 }
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to
@@ -510,20 +539,23 @@ pub fn run(
     let th = Theme::load();
     let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let answers = ask();
+    let mut taps = Taps::default();
     let step = loop {
         v.take_answers(&answers);
         let area = pick::screen(&term);
         v.pick.clamp(area);
-        if term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
+        if taps.draw(&mut term, |f| draw(f, f.area(), &mut v, &th)).is_err() {
             break Step::Cancel;
         }
         // while a login is due, wake to draw its answer; else wait for a key as before
-        let ready = if v.checking() { event::poll(ANSWER_TICK) } else { Ok(true) };
-        let s = match ready.and_then(|r| if r { event::read().map(Some) } else { Ok(None) }) {
-            Ok(Some(Event::Key(k))) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Some(Event::Mouse(m))) => v.mouse(m, area),
+        let s = match taps.next(v.checking().then_some(ANSWER_TICK)) {
+            Ok(Some(Input::Key(k))) => v.key(k, area),
+            Ok(Some(Input::Row(i))) => v.tap(i),
+            Ok(Some(Input::Mouse(m))) => {
+                v.pick.wheel(m, area);
+                Step::Continue
+            }
             Ok(_) => Step::Continue,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
             Err(_) => Step::Cancel,
         };
         if s != Step::Continue {
