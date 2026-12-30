@@ -6,7 +6,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Row};
 
-use cockpit_tui::data::Pane;
+use cockpit_tui::data::{Pane, Part};
 
 use fake::Scratch;
 
@@ -219,12 +219,44 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
             nav.settle(&ps, all);
-            (0..30).for_each(|_| nav.wheel(true, &ps, room));
-            assert!(nav.top + rows >= nav.rows(&ps).len(), "{room:?}");
-            (0..30).for_each(|_| nav.wheel(false, &ps, room));
+            (0..60).for_each(|_| nav.wheel(true, &ps, room));
+            let all = nav.rows(&ps);
+            let r = nav.find(&all, &ps);
+            assert_eq!(nav.view(&all, r, rows).last, all.len(), "{room:?}");
+            (0..60).for_each(|_| nav.wheel(false, &ps, room));
             assert_eq!(nav.top, 0, "{room:?}");
+            // the lines at its edges scroll there and back, past no agent, and the selection stays
+            let mut nav = board::Nav::new(ps[0].id.clone());
+            nav.done = done;
+            nav.settle(&ps, room);
+            for (edge, want) in [(board::BELOW, all.len()), (board::ABOVE, 0)] {
+                let mut was = nav.view(&all, 1, rows);
+                for _ in 0..60 {
+                    nav.tap(edge, &ps, room);
+                    nav.settle(&ps, room);
+                    let at = nav.view(&all, 1, rows);
+                    let gap = if edge == board::BELOW { was.last..at.top } else { at.last..was.top };
+                    assert!(!gap.into_iter().any(|k| matches!(all[k], Row::Agent(_))), "{room:?} {was:?} {at:?}");
+                    was = at;
+                }
+                assert_eq!(if edge == board::BELOW { was.last } else { was.top }, want, "{room:?}");
+                assert_eq!(nav.sel, ps[0].id);
+            }
         }
     }
+    // `d` in a low window shows the first of the done ones and leaves the selection, and a key goes back to it
+    let room = board::Room { rows: 16, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    nav.toggle_done(&ps, room);
+    nav.settle(&ps, room);
+    let all = nav.rows(&ps);
+    let first = all.iter().position(|r| matches!(r, Row::Part(Part::Done))).unwrap() + 1;
+    let at = nav.view(&all, 1, room.rows);
+    assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
+    assert_eq!(nav.sel, ps[0].id);
+    nav.act(board::Act::Down, &ps, room);
+    assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
     // a tap on either line of an agent is a tap on the agent
     let room = board::Room { rows: 30, two: true };
     let mut nav = board::Nav::new(ps[0].id.clone());

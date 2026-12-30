@@ -184,6 +184,15 @@ digit while the board is open. One that comes in above the done line, and one un
 highest one given so far, or none after 9. The digit of an agent that is gone goes to nobody else until the board is sorted again. The right end of the
 key line says which agent is selected, `3 of 13`.
 
+**What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
+`↓ 2 more · ✓ 4 done (◆ 1 to review)`, and after a scroll its first row says what is above. Who waits comes first:
+`↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
+such a row scrolls a screenful that way, and the last agent you saw stays in sight.
+
+That click and `d` leave the selection where it is, so it can be out of sight. `Enter` and the other keys for an agent still
+mean it, and a key that moves goes on from it and shows it again. `d` shows the first of the done agents, with as many more
+as fit under the done line, and the selected agent too where there is room for both.
+
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
 name, title, the pane's name, its project, folder and worktree, state word (`needs`, `error`, `running`, `done`, `idle`, `no known state`) and its
@@ -735,7 +744,8 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 
 **Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
 what `Enter` does there: it goes to the agent. A click on a line of a
-subagent tree is one on its agent. A click on a hint of the key line presses its key. The wheel scrolls
+subagent tree is one on its agent. A click on a hint of the key line presses its key. A click that comes
+after the window changed its size, and before the screen is drawn again, does nothing. The wheel scrolls
 the list by three rows and the tiles by one, and the selection stays on screen.
 
 On the confirm a click on the row that is not lit lights it, and a second one answers. So the yes takes two

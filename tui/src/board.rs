@@ -1644,15 +1644,96 @@ fn near(rows: &[Row], r: usize) -> usize {
     (r..rows.len()).find(agent).or_else(|| (0..r).rev().find(agent)).unwrap_or(r)
 }
 
-/// The agent's row nearest `r` of those that `room` rows from `top` show whole, so a scroll moves the selection and
-/// the selection does not move the list back.
-fn on_screen(rows: &[Row], top: usize, room: usize, r: usize) -> usize {
-    let end = (top + room).min(rows.len());
-    (top..end)
-        .filter(|&k| matches!(rows[k], Row::Agent(_)) && foot(rows, k) < end)
-        .min_by_key(|k| k.abs_diff(r))
-        .unwrap_or_else(|| near(rows, r))
+/// The rows on screen: `top..last` of the list. One that goes on above or below has a line there that says so
+/// ([`beyond`]), in place of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub top: usize,
+    pub last: usize,
 }
+
+impl Shown {
+    /// The view of `room` rows from `top`, which no agent leaves half in sight at the foot. A window too low for one
+    /// agent of two lines between the two edge lines has none of them.
+    fn at(rows: &[Row], top: usize, room: usize) -> Shown {
+        let left = rows.len().saturating_sub(top);
+        if room < EDGES_MIN {
+            return Shown {
+                top,
+                last: top + left.min(room),
+            };
+        }
+        let h = room - usize::from(top > 0);
+        let mut last = top + left.min(h);
+        if left > h {
+            last -= 1;
+            last -= usize::from(matches!(rows.get(last), Some(Row::Text(_))));
+        }
+        Shown { top, last }
+    }
+
+    /// [`Shown::at`] the row of the list nearest `top`: never a line under an agent, so each stands under its own, and
+    /// never past the top that shows the last row.
+    fn from(rows: &[Row], top: usize, room: usize) -> Shown {
+        let edge = usize::from(room >= EDGES_MIN);
+        let end = if rows.len() <= room { 0 } else { rows.len() - (room - edge) };
+        let mut top = top.min(end);
+        while rows.get(top).is_some_and(Row::under) {
+            top += 1;
+        }
+        // the first row takes the room of the line that would say it is there, so it stays unless that shows more
+        let (at, whole) = (Shown::at(rows, top, room), Shown::at(rows, 0, room));
+        if top == 1 && whole.last >= at.last { whole } else { at }
+    }
+
+    /// The view nearest `top` with the agent on row `r`, whole.
+    pub fn with(rows: &[Row], top: usize, r: usize, room: usize) -> Shown {
+        let mut at = Shown::from(rows, top.min(r), room);
+        while !at.has(rows, r) && at.top < r {
+            let next = (at.top + 1..r).find(|&k| !rows[k].under()).unwrap_or(r);
+            at = Shown::at(rows, next, room);
+        }
+        at
+    }
+
+    /// Whether the agent on row `r` is in sight, both its lines.
+    fn has(&self, rows: &[Row], r: usize) -> bool {
+        self.top <= r && foot(rows, r) < self.last
+    }
+
+    /// A screenful on, with the last agent of this one still in sight.
+    fn page(&self, rows: &[Row], down: bool, room: usize) -> Shown {
+        if down {
+            let keep = Shown::from(rows, lift(rows, self.last.saturating_sub(1)), room);
+            return if keep.top > self.top {
+                keep
+            } else {
+                Shown::from(rows, self.last, room)
+            };
+        }
+        let keep = near(rows, self.top);
+        let up = (0..self.top)
+            .map(|t| Shown::from(rows, t, room))
+            .find(|at| at.top < self.top && at.has(rows, keep));
+        up.unwrap_or_else(|| Shown::from(rows, lift(rows, self.top.saturating_sub(1)), room))
+    }
+
+    /// The agent's row nearest `r` of those in sight, so a scroll moves the selection and the selection does not move
+    /// the list back.
+    fn nearest(&self, rows: &[Row], r: usize) -> usize {
+        (self.top..self.last)
+            .filter(|&k| matches!(rows[k], Row::Agent(_)) && self.has(rows, k))
+            .min_by_key(|k| k.abs_diff(r))
+            .unwrap_or_else(|| near(rows, self.top))
+    }
+}
+
+/// The least rows of a list that can say what is above and below: both lines, and an agent of two lines between.
+const EDGES_MIN: usize = 4;
+
+/// The row that a tap on the line at the top or at the foot of the list has: [`Nav::tap`] scrolls there.
+pub const ABOVE: usize = usize::MAX - 1;
+pub const BELOW: usize = usize::MAX;
 
 // ------------------------------------------------ find (D7, D21)
 
@@ -1893,6 +1974,8 @@ pub struct Nav {
     /// #313: the agents whose subagent tree is open, by pane id. Memory only,
     /// never `board.state`
     pub trees: BTreeSet<String>,
+    /// the list was scrolled and the selection stayed, so it may be out of sight until the next key
+    loose: bool,
     /// #313: the read's clock and what earlier reads saw of the subagents
     pub seen: Seen,
     /// the list's room at the last placement, net of the field
@@ -1931,20 +2014,6 @@ fn cycle(ks: &[usize], r: usize, fwd: bool) -> Option<usize> {
     }
 }
 
-/// The viewport's first row: in the list, with selection `r` and its second line on screen, and never a line
-/// under an agent, so each stands under its own. A top on one goes down to the next row.
-pub fn view_top(rows: &[Row], top: usize, r: usize, room: usize) -> usize {
-    let room = room.max(1);
-    let mut top = top.min(rows.len().saturating_sub(room));
-    let end = foot(rows, r);
-    if r < top {
-        top = r;
-    } else if end >= top + room {
-        top = (end + 1 - room).min(r);
-    }
-    (top..r).find(|&k| !rows[k].under()).unwrap_or(r)
-}
-
 impl Nav {
     /// The redraw gate's part for the open trees: their lines, printed ages and
     /// tokens, which the data's hash skips or keeps only by the thousand (#313).
@@ -1975,6 +2044,7 @@ impl Nav {
             done: false,
             now: false,
             trees: BTreeSet::new(),
+            loose: false,
             seen: Seen::default(),
             room: Room::default(),
         }
@@ -2083,6 +2153,7 @@ impl Nav {
     /// Selects agent `id`, where the person comes back to it. One under the closed done line opens the line on this
     /// board, or another agent would take its keys.
     pub fn reveal(&mut self, ps: &[Pane], id: String) {
+        self.loose = false;
         self.now |= ps.iter().any(|p| p.id == id && p.part == Part::Done);
         self.sel = id;
     }
@@ -2105,7 +2176,17 @@ impl Nav {
             FindKey::Cancel => return self.clear_find(ps, room),
             _ => return,
         }
+        self.loose = false;
         self.settle(ps, room);
+    }
+
+    /// The rows of the list in sight in `room` rows, with the selection on row `r`.
+    pub fn view(&self, rows: &[Row], r: usize, room: usize) -> Shown {
+        if self.loose {
+            Shown::from(rows, self.top, room)
+        } else {
+            Shown::with(rows, self.top, r, room)
+        }
     }
 
     /// The selection's row: by identity; one the filter hid, the first match, as the list narrows
@@ -2127,7 +2208,7 @@ impl Nav {
 
     /// Keep the viewport in the list and the selection in the viewport.
     fn clamp(&mut self, rows: &[Row], room: usize) {
-        self.top = view_top(rows, self.top, self.row, room);
+        self.top = self.view(rows, self.row, room).top;
     }
 
     /// Re-place the selection after the rows changed under it: by identity, on the screen row it had where that fits, so the
@@ -2146,7 +2227,7 @@ impl Nav {
             .retain(|id| ps.iter().any(|p| p.id == *id && (!p.subs.is_empty() || p.subs_unread.is_some())));
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
-        if self.placed {
+        if self.placed && !self.loose {
             let screen = self.row.saturating_sub(self.top);
             self.top = r.saturating_sub(screen);
         }
@@ -2155,7 +2236,8 @@ impl Nav {
         self.clamp(&rows, room.rows);
     }
 
-    /// `d`: shows or hides the agents under the done line. A selection that goes with them moves to the
+    /// `d`: shows or hides the agents under the done line. Shown, the first of them comes in sight, with as many more
+    /// as fit under the line. The selection stays, in sight only where it still fits. One that goes with them moves to the
     /// nearest agent above. A filter shows what it finds, so there it does nothing.
     pub fn toggle_done(&mut self, ps: &[Pane], room: Room) {
         if self.filtering() {
@@ -2167,7 +2249,23 @@ impl Nav {
         if !self.done && ps.iter().any(|p| p.id == self.sel && p.part == Part::Done) {
             self.put(&rows, ps, self.row);
         }
+        self.loose = false;
         self.settle(ps, room);
+        let (rows, room) = (self.rows(ps), self.room.rows.max(1));
+        let line = rows.iter().position(|r| matches!(r, Row::Part(Part::Done)));
+        let Some(line) = line.filter(|_| self.done) else { return };
+        if self.view(&rows, self.row, room).last == rows.len() {
+            return;
+        }
+        let all = Shown::from(&rows, line, room);
+        let both = Shown::from(&rows, self.row, room);
+        let at = if !all.has(&rows, self.row) && both.has(&rows, line + 1) {
+            both
+        } else {
+            all
+        };
+        self.top = at.top;
+        self.loose = !at.has(&rows, self.row);
     }
 
     /// The selected agent; `None` when the filter keeps none, or when all are done and hidden.
@@ -2179,12 +2277,20 @@ impl Nav {
         }
     }
 
-    /// A tap on row `i` of the list selects it, a tree line its agent. The done line shows or hides its agents, and
-    /// another part's line does nothing. True when
+    /// A tap on row `i` of the list selects it, a tree line its agent. The done line shows or hides its agents,
+    /// another part's line does nothing, and the line that says what is out of sight scrolls there and leaves the selection. True when
     /// it was selected already.
     pub fn tap(&mut self, i: usize, ps: &[Pane], room: Room) -> bool {
         self.room = self.fit(room);
         let rows = self.rows(ps);
+        if i >= ABOVE {
+            let room = self.room.rows.max(1);
+            let r = self.find(&rows, ps);
+            let at = self.view(&rows, r, room).page(&rows, i == BELOW, room);
+            self.top = at.top;
+            self.loose = !at.has(&rows, r);
+            return false;
+        }
         match rows.get(i) {
             Some(Row::Part(Part::Done)) => {
                 self.toggle_done(ps, room);
@@ -2194,8 +2300,12 @@ impl Nav {
             _ => {}
         }
         let (was, r) = (self.find(&rows, ps), lift(&rows, i.min(rows.len().saturating_sub(1))));
+        // the view stays where it was tapped
+        let top = self.view(&rows, was, self.room.rows.max(1)).top;
         self.put(&rows, ps, r);
-        self.clamp(&rows, self.room.rows);
+        self.top = top;
+        self.loose = false;
+        self.clamp(&rows, self.room.rows.max(1));
         r == was
     }
 
@@ -2204,14 +2314,19 @@ impl Nav {
         self.room = self.fit(room);
         let (rows, room) = (self.rows(ps), self.room.rows.max(1));
         let r = self.find(&rows, ps);
-        let top = view_top(&rows, self.top, r, room);
-        self.top = if down {
-            (top + WHEEL).min(rows.len().saturating_sub(room))
-        } else {
-            top.saturating_sub(WHEEL)
-        };
-        self.put(&rows, ps, on_screen(&rows, self.top, room, r));
-        self.clamp(&rows, room);
+        let at = self.view(&rows, r, room);
+        // no agent is scrolled past unseen
+        let n = WHEEL.min(at.last - at.top).max(1);
+        let top = if down { at.top + n } else { lift(&rows, at.top.saturating_sub(n)) };
+        self.show(Shown::from(&rows, top, room), &rows, ps, r, room);
+    }
+
+    /// Scrolls to `at`. The selection, on row `r`, only moves to stay in sight.
+    fn show(&mut self, at: Shown, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
+        self.top = at.top;
+        self.loose = false;
+        self.put(rows, ps, at.nearest(rows, r));
+        self.clamp(rows, room);
     }
 
     /// One key on the list, `room` rows on screen (D4, D6).
@@ -2225,6 +2340,11 @@ impl Nav {
         // the viewport render draws, which a resize may have moved
         let r = self.find(&rows, ps);
         self.row = r;
+        if matches!(a, Act::PageUp | Act::PageDown) {
+            let at = self.view(&rows, r, room).page(&rows, a == Act::PageDown, room);
+            return self.show(at, &rows, ps, r, room);
+        }
+        self.loose = false;
         self.clamp(&rows, room);
         let agents: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
         // `n` and `p` stop at the first agent of each run of one session
@@ -2251,18 +2371,6 @@ impl Nav {
                 cycle(&needs, r, true)
             }
             Act::Tile(n) => agents.iter().copied().find(|&k| matches!(rows[k], Row::Agent(i) if ps[i].num == n)),
-            Act::PageUp | Act::PageDown => {
-                // a screenful; the selection only clamps to stay on screen
-                self.top = if a == Act::PageUp {
-                    self.top.saturating_sub(room)
-                } else {
-                    (self.top + room).min(rows.len().saturating_sub(room))
-                };
-                self.put(&rows, ps, on_screen(&rows, self.top, room, r));
-                // a guard, as in view_top: a no-op while trees show only in a list that fits
-                self.clamp(&rows, room);
-                return;
-            }
             Act::Tree => return self.tree(&rows, ps, r, whole),
             _ => None,
         };
@@ -2271,12 +2379,15 @@ impl Nav {
         self.clamp(&rows, room);
         // a part's line has no key of its own, so it shows with the part's first agent
         // and the done line under the last agent shows with it
-        let end = rows.len().saturating_sub(room);
-        if agents.last() == Some(&self.row) && self.row >= end {
-            self.top = end;
-            self.clamp(&rows, room);
-        } else if self.row == self.top && self.top > 0 && room > 2 && matches!(rows[self.top - 1], Row::Part(_)) {
-            self.top -= 1;
+        let to = if agents.last() == Some(&self.row) {
+            Shown::from(&rows, rows.len(), room)
+        } else if self.row == self.top && self.top > 0 && matches!(rows[self.top - 1], Row::Part(_)) {
+            Shown::from(&rows, self.top - 1, room)
+        } else {
+            return;
+        };
+        if to.has(&rows, self.row) {
+            self.top = to.top;
         }
     }
 
@@ -2791,23 +2902,34 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
 
 /// The line over a part of the list (#3281): its name, and for those that rest what they are, `agents`.
 fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &Theme) -> Line<'static> {
-    let g = &th.g;
     let head = |t: &str| Line::styled(format!(" {t}"), Style::new().fg(th.value).add_modifier(Modifier::BOLD));
     match part {
         Part::Needs => return head("Needs you"),
         Part::Running => return head("Running"),
         Part::Done => {}
     }
+    // the word is what `d` and a tap on the line do; it ends where the ages do and is never cut
+    let word = show.map_or("", |shown| if shown { "Hide" } else { "Show" });
+    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    let mut spans = vec![Span::raw("   ")];
+    spans.extend(rest_words(agents, w.saturating_sub(word.len() + 2 + 3), th));
+    spans.push(Span::raw(
+        " ".repeat((w.saturating_sub(word.len() + 1)).saturating_sub(used(&spans))),
+    ));
+    spans.push(Span::styled(word, Style::new().fg(th.accent)));
+    Line::from(spans)
+}
+
+/// What those that rest are, in `w` cells: `✓ 4 done (◆ 1 to review) · 1 idle · 1 ended`.
+fn rest_words(agents: &[&Pane], w: usize, th: &Theme) -> Vec<Span<'static>> {
+    let g = &th.g;
     let dim = |t: String| Span::styled(t, Style::new().fg(th.meta));
     let count = |f: &dyn Fn(&Pane) -> bool| agents.iter().filter(|p| f(p)).count();
     let done = count(&|p| p.state == State::Done && !p.ended);
     let review = count(&|p| p.state == State::Done && !p.ended && p.review == "pending");
     let ended = count(&|p| p.ended);
     let idle = agents.len() - done - ended;
-    // the word is what `d` and a tap on the line do; it ends where the ages do and is never cut
-    let word = show.map_or("", |shown| if shown { "Hide" } else { "Show" });
-    let room = w.saturating_sub(word.len() + 2);
-    let mut spans = vec![Span::raw("   ")];
+    let mut spans = vec![];
     if done > 0 {
         spans.extend([Span::styled(g.done, Style::new().fg(th.done)), dim(format!(" {done} done"))]);
     }
@@ -2823,16 +2945,38 @@ fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &The
     let rest: Vec<String> = rest.map(|(n, word)| format!("{n} {word}")).collect();
     let sep = format!(" {} ", g.dot);
     let rest = format!("{}{}", if done > 0 && !rest.is_empty() { &sep } else { "" }, rest.join(&sep));
-    let used = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
-    let left = room.saturating_sub(used(&spans));
+    let left = w.saturating_sub(spans.iter().map(Span::width).sum());
     // a cut that leaves no number says nothing
     if rest.width() <= left || left > sep.width() + g.ellipsis.width() {
         spans.push(dim(g.trunc(&rest, left)));
     }
-    spans.push(Span::raw(
-        " ".repeat((w.saturating_sub(word.len() + 1)).saturating_sub(used(&spans))),
-    ));
-    spans.push(Span::styled(word, Style::new().fg(th.accent)));
+    spans
+}
+
+/// The line at an edge of the list, for the rows `gone` that lie beyond it: `↓ 1 waiting for you · 2 more · ✓ 4 done`. Who
+/// waits comes first, so no cut takes it. `rest` are the agents under the done line, which are named when that line is beyond too.
+fn beyond(arrow: &str, gone: &[Row], ps: &[Pane], rest: &[&Pane], w: usize, th: &Theme) -> Line<'static> {
+    let line = gone.iter().any(|r| matches!(r, Row::Part(Part::Done)));
+    let agents = gone.iter().filter_map(|r| if let Row::Agent(i) = r { Some(&ps[*i]) } else { None });
+    let (wait, more): (Vec<&Pane>, Vec<&Pane>) = agents.filter(|p| !line || p.part != Part::Done).partition(|p| needs(p));
+    let mut spans = vec![Span::styled(format!(" {arrow} "), Style::new().fg(th.meta))];
+    if !wait.is_empty() {
+        spans.push(Span::styled(format!("{} waiting for you", wait.len()), Style::new().fg(th.needs)));
+    }
+    let sep = |spans: &mut Vec<Span>| {
+        if spans.len() > 1 {
+            spans.push(Span::styled(format!(" {} ", th.g.dot), Style::new().fg(th.meta)));
+        }
+    };
+    if !more.is_empty() {
+        sep(&mut spans);
+        spans.push(Span::styled(format!("{} more", more.len()), Style::new().fg(th.meta)));
+    }
+    if line {
+        sep(&mut spans);
+        let used: usize = spans.iter().map(Span::width).sum();
+        spans.extend(rest_words(rest, w.saturating_sub(used), th));
+    }
     Line::from(spans)
 }
 
@@ -2843,8 +2987,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let rows = nav.rows_in(v.panes, space);
     let r = nav.find(&rows, v.panes);
     // the same clamp Nav applies; a resize can land between a key and a draw
-    let top = view_top(&rows, nav.top, r, room);
-    let last = rows.len().min(top + room);
+    let Shown { top, last } = nav.view(&rows, r, room);
     // which agent has the keys, of those the filter keeps
     let kept: Vec<usize> = (0..v.panes.len()).filter(|&i| find_match(&v.panes[i], &nav.filter)).collect();
     let listed: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
@@ -2920,9 +3063,27 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
                 }
             })
             .collect();
-        f.render_widget(Paragraph::new(lines), inner);
+        let (more_up, more_down) = (room >= EDGES_MIN && top > 0, room >= EDGES_MIN && last < rows.len());
+        let edge = |on| Constraint::Length(u16::from(on));
+        let [above, list, below] = Layout::vertical([edge(more_up), Constraint::Min(0), edge(more_down)]).areas(inner);
+        f.render_widget(Paragraph::new(lines), list);
+        let rest: Vec<&Pane> = kept.iter().map(|&i| &v.panes[i]).filter(|p| p.part == Part::Done).collect();
+        let (up, down) = if th.g.ascii { ("^", "v") } else { ("↑", "↓") };
+        for (on, at, arrow, gone, hit) in [
+            (more_up, above, up, &rows[..top], ABOVE),
+            (more_down, below, down, &rows[last..], BELOW),
+        ] {
+            if on {
+                f.render_widget(beyond(arrow, gone, v.panes, &rest, w, th), at);
+                if !v.lost {
+                    drawn.add(at, Hit::Row(hit));
+                }
+            }
+        }
+        // after a scroll other rows stand there, which the second half of a double tap is not for
+        drawn.list = Some(top as u64);
         // with tmux lost its words stand over the last rows, and no agent can be reached
-        for (at, k) in inner.rows().zip(top..last).filter(|_| !v.lost) {
+        for (at, k) in list.rows().zip(top..last).filter(|_| !v.lost) {
             drawn.add(at, Hit::Row(k));
         }
     }
