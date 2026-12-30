@@ -1622,10 +1622,10 @@ case "$1 $2" in
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
   'layout restore')
     case ${CT_MODE:-ok} in
-      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 0 already there or running, 1 failed\n'
+      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 1 failed, 0 already there or running\n'
            printf 'the save'"'"'s first session "g" is not there: the session to attach to is "s#1"\n'
            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 3 ;;
-      none) printf 'restored 0 of 1 panes, 0 already there or running, 1 failed\n'; exit 4 ;;
+      none) printf 'restored 0 of 1 panes, 1 failed, 0 already there or running\n'; exit 4 ;;
       unnamed) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'; exit 0 ;;
       refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
       name) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
@@ -1690,7 +1690,7 @@ SAVE
         COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMN" \
         XDG_STATE_HOME="$TMR/state" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
     is "a newline in an ssh word is no counts line: tm shows the restore's own" \
-       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1" \
+       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 failed, 1 already there or running ; set-option -gq @cockpit_line_up 1" \
        "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
     "$TMUX_REAL" -L "$TMN" kill-server >/dev/null 2>&1
 fi
@@ -1767,7 +1767,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
        "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
-SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 1 failed, 0 already there or running ; set-option -gq @cockpit_line_up 1
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
 else
