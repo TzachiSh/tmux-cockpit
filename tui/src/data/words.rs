@@ -2,9 +2,12 @@
 //! works on. The one place that names a call, for the board, `info` and Explain. The text is an agent's, so
 //! each goes through [`safe`].
 
+use crate::ask::model::Ask;
 use crate::panel::redact::{HIDDEN, redact_clean};
 use crate::pick::clean;
 use serde_json::Value;
+use std::cell::LazyCell;
+use std::rc::Rc;
 
 /// Who gets a message whose address names no agent the board knows.
 const ANOTHER: &str = "another agent";
@@ -21,16 +24,11 @@ pub(crate) fn safe(line: &str) -> String {
 /// The most characters of a text that is kept.
 const MOST: usize = 2000;
 
-/// All of `text` on one line. The secrets go before the lines are parted, as a private key or the value under
-/// `password:` has its sign on another line, and again once they stand on one, as only then `--token` has its value.
+/// All of `text` on one line. It is hidden as one line and in one go, as a private key, the value under `password:` and
+/// the one of `--token` may stand on another line than what tells them.
 fn flat(text: &str) -> String {
-    let hidden = redact_clean(text).0;
-    let lines: Vec<String> = hidden
-        .lines()
-        .map(|l| clean(l).trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
-    redact_clean(&lines.join(" ")).0
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    safe(&lines.join(" "))
 }
 
 /// `text`, its secrets hidden already, in [`MOST`] characters, with `…` where it goes on. A `[hidden]` stays whole.
@@ -45,6 +43,69 @@ fn cut(text: String) -> String {
 /// [`flat`], [`cut`].
 pub(crate) fn whole(text: &str) -> String {
     cut(flat(text))
+}
+
+/// What an agent wrote, as it is, until it is first shown: then it becomes the words `T`, once, and the raw text is
+/// gone. So of all that a transcript holds only the newest is hidden, which costs far more than to read it. The raw
+/// text has no other way out than [`Raw::shown`]: this type can't be drawn, printed or written.
+pub(super) struct Raw<T>(Rc<LazyCell<T, Box<dyn FnOnce() -> T>>>);
+
+impl<T: 'static> Raw<T> {
+    fn new(shown: impl FnOnce() -> T + 'static) -> Self {
+        Raw(Rc::new(LazyCell::new(Box::new(shown))))
+    }
+
+    pub(super) fn shown(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> Clone for Raw<T> {
+    fn clone(&self) -> Self {
+        Raw(self.0.clone())
+    }
+}
+
+impl Raw<String> {
+    pub(super) fn text(text: &str) -> Self {
+        let text = text.to_string();
+        Raw::new(move || whole(&text))
+    }
+}
+
+impl Raw<Call> {
+    pub(super) fn call(name: &str, input: &Value) -> Self {
+        let (name, input) = (name.to_string(), input.clone());
+        Raw::new(move || Call::read(&name, &input))
+    }
+}
+
+impl Raw<Option<Asked>> {
+    pub(super) fn asked(ask: &Ask) -> Self {
+        let ask = ask.clone();
+        Raw::new(move || Asked::of(&ask))
+    }
+}
+
+/// The first question of an ask, all of it, as the board's part at the bottom and the info screen show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub text: String,
+    /// the names of its choices
+    pub choices: Vec<String>,
+    /// how many questions the ask has
+    pub of: usize,
+}
+
+impl Asked {
+    pub(super) fn of(a: &Ask) -> Option<Asked> {
+        let q = a.questions.first()?;
+        Some(Asked {
+            text: whole(&q.text),
+            choices: q.options.iter().map(|o| whole(&o.label)).collect(),
+            of: a.questions.len(),
+        })
+    }
 }
 
 /// How a call ended, when that is worth a word: [`End::of`] reads it from the row of its result.
@@ -315,6 +376,8 @@ mod tests {
             }
         }
         std::fs::remove_file(&f).unwrap();
+        let split = whole(&format!("run it with --token\n{body}"));
+        assert!(!split.contains("a1B2"), "{split}");
         let page = Call::read("WebFetch", &json!({"url": "https://me:pw@x.dev/a"})).text(End::Plain);
         assert!(!page.contains("pw"), "{page}");
     }

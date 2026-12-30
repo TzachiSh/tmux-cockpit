@@ -19,6 +19,9 @@ use super::transcript::INTERRUPT;
 /// A value and the offset of the row that set it.
 type At<T> = Option<(u64, T)>;
 
+/// An ask read whole, and its first question as it may be shown.
+type Question = (Ask, words::Raw<Option<words::Asked>>);
+
 /// What the newest turn row said of the turn.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Over {
@@ -34,9 +37,9 @@ enum Over {
 #[derive(Clone, Default)]
 pub(super) struct Fold {
     /// the newest text of the agent: its first line, and all of it
-    text: At<(String, String)>,
+    text: At<(String, words::Raw<String>)>,
     /// what the API said when it ended the turn: the newest assistant row is that error
-    failed: At<String>,
+    failed: At<words::Raw<String>>,
     user: At<(String, Option<SystemTime>)>,
     /// the newest assistant row with a timestamp
     at: At<SystemTime>,
@@ -50,10 +53,10 @@ pub(super) struct Fold {
     saw: Option<u64>,
     /// The calls with no tool_result yet, by id. An AskUserQuestion is open until a user row carries
     /// its tool_result: answers, dismissals and denials write one, an interrupt does not.
-    open: Vec<(u64, String, words::Call)>,
+    open: Vec<(u64, String, words::Raw<words::Call>)>,
     /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
-    last_use: At<(String, words::Call, Option<Ask>)>,
+    last_use: At<(String, words::Raw<words::Call>, Option<Question>)>,
     /// the id of the newest tool_use that has its tool_result and how it ended, at that result's row
     over: At<(String, words::End)>,
     /// #1330 A2: the newest model call's (model, context), from its assistant row
@@ -144,12 +147,13 @@ impl Fold {
                             let name = b["name"].as_str().unwrap_or("");
                             let id = b["id"].as_str().unwrap_or_default().to_string();
                             let ask = name == "AskUserQuestion";
-                            let call = words::Call::read(name, &b["input"]);
+                            let call = words::Raw::call(name, &b["input"]);
                             if !id.is_empty() {
                                 self.open.retain(|(_, a, _)| *a != id);
                                 self.open.push((off, id.clone(), call.clone()));
                             }
                             let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
+                            let q = q.map(|a| (a.clone(), words::Raw::asked(&a)));
                             self.last_use = Some((off, (id, call, q)));
                             if let Some(t) = ts {
                                 self.saw_dir(off, name, &b["input"], v["cwd"].as_str().unwrap_or(""), t);
@@ -159,7 +163,7 @@ impl Fold {
                             let all = b["text"].as_str().unwrap_or("");
                             let t = first_line(all);
                             if !t.is_empty() {
-                                let all = words::whole(all);
+                                let all = words::Raw::text(all);
                                 if failed {
                                     self.failed = Some((off, all.clone()));
                                 }
@@ -190,9 +194,15 @@ impl Fold {
 
     /// The facts of the rows that start at or after `ws`.
     pub(super) fn view(&self, ws: u64) -> Facts {
-        let open: Vec<&(u64, String, words::Call)> = self.open.iter().filter(|(o, _, _)| *o >= ws).collect();
-        let asks: Vec<&str> = open.iter().filter(|(_, _, c)| c.asks()).map(|(_, id, _)| id.as_str()).collect();
-        let (text, said) = since(&self.text, ws).cloned().unwrap_or_default();
+        let open: Vec<&(u64, String, words::Raw<words::Call>)> = self.open.iter().filter(|(o, _, _)| *o >= ws).collect();
+        let asks: Vec<&str> = open
+            .iter()
+            .filter(|(_, _, c)| c.shown().asks())
+            .map(|(_, id, _)| id.as_str())
+            .collect();
+        let (text, said) = since(&self.text, ws)
+            .map(|(t, all)| (t.clone(), all.shown().clone()))
+            .unwrap_or_default();
         let (user, user_at) = since(&self.user, ws).cloned().unwrap_or_default();
         let saw = self.saw.is_some_and(|o| o >= ws);
         let over = since(&self.turn_over, ws).copied().unwrap_or_default();
@@ -201,12 +211,12 @@ impl Fold {
         let over_of = |u: &str| since(&self.over, ws).filter(|(o, _)| o == u).map(|(_, end)| *end);
         let call_end = last.and_then(|(u, _, _)| over_of(u)).unwrap_or_default();
         Facts {
-            call: last.map(|(_, c, _)| c.clone()),
+            call: last.map(|(_, c, _)| c.shown().clone()),
             call_end,
-            open: open.iter().map(|(_, _, c)| c.clone()).collect(),
+            open: open.iter().map(|(_, _, c)| c.shown().clone()).collect(),
             text,
             said,
-            failed: since(&self.failed, ws).cloned().unwrap_or_default(),
+            failed: since(&self.failed, ws).map(|t| t.shown().clone()).unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),
             user_at,
@@ -221,7 +231,8 @@ impl Fold {
                 _ => State::Running,
             },
             cwd: since(&self.cwd, ws).cloned().unwrap_or_default(),
-            ask: ask.and_then(|(_, _, q)| q.clone()),
+            ask: ask.and_then(|(_, _, q)| q.as_ref()).map(|(a, _)| a.clone()),
+            question: ask.and_then(|(_, _, q)| q.as_ref()).and_then(|(_, q)| q.shown().clone()),
             interrupted: over == Over::Interrupted,
             model: since(&self.usage, ws).map(|(m, _)| m.clone()).unwrap_or_default(),
             ctx: since(&self.usage, ws).map(|(_, n)| *n),

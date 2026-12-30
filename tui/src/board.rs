@@ -3325,14 +3325,13 @@ fn foot_part(f: &mut Frame, at: Rect, text: Rect, p: Option<&Pane>, th: &Theme) 
 /// The words of [`foot_part`]: what they are, such as `Failed`, the words, and the choices of a question.
 fn foot_words(p: &Pane, g: &Glyphs) -> (String, String, Option<String>) {
     if needs(p)
-        && let Some(a) = &p.ask
-        && let Some((q, choices)) = crate::data::transcript::question_whole(a)
+        && let Some(q) = &p.question
     {
-        let what = match a.questions.len() {
+        let what = match q.of {
             1 => "question".into(),
             n => format!("question 1 of {n}"),
         };
-        return (what, q, Some(choices.join(&format!(" {} ", g.dot))));
+        return (what, q.text.clone(), Some(q.choices.join(&format!(" {} ", g.dot))));
     }
     let (kind, words) = match p.state {
         _ if p.ended || p.state == State::Unknown => (pane_word(p), p.said_all.clone()),

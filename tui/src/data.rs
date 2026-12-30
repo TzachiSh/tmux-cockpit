@@ -1371,6 +1371,8 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// The first question of `ask`, as it may be shown
+    pub question: Option<words::Asked>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
@@ -1731,6 +1733,8 @@ impl Hash for Pane {
             bg,
             spent,
             ask,
+            // it goes with the id of `ask`
+            question: _,
             other,
         } = self;
         [
@@ -1948,6 +1952,7 @@ struct Facts {
     cwd: String,
     /// the newest open AskUserQuestion read whole (#1506), `None` when none is open
     ask: Option<crate::ask::model::Ask>,
+    question: Option<words::Asked>,
     /// #1330 A3: the newest turn row is the interrupt marker, nothing after it
     interrupted: bool,
     /// #1330 A2: the newest main-thread model call's model and context
@@ -2089,7 +2094,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
-    p.ask = fa.ask;
+    (p.ask, p.question) = (fa.ask, fa.question);
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
     }
