@@ -164,7 +164,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
     // the pane by its label, never its id (#1407)
     let at = chrome::room(area);
     let pane = label(s).map_or_else(String::new, |l| l.spelled(th.g.dot));
-    let of = format!("for {}", th.g.trunc(&pane, at.cols().saturating_sub("Info for ".len())));
+    let of = format!("for {}", th.g.trunc_middle(&pane, at.cols().saturating_sub("Info for ".len())));
     let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut hints = vec![kv("esc", "close")];
