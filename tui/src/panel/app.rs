@@ -1352,6 +1352,10 @@ impl App {
                 if self.help.is_none() && self.again.take().is_none() {
                     self.last.lit = None;
                     self.last.press(i);
+                    // the keys go back to the box, or stay on the button or the answer that was lit
+                    if matches!(self.view, View::Compose | View::Input { .. }) {
+                        self.lit = 0;
+                    }
                     self.wait.guard_taps(now);
                 }
                 return;
