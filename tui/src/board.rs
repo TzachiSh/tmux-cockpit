@@ -113,7 +113,7 @@ impl Reads {
         (self.fails > 0 || hung).then(|| now.saturating_duration_since(self.good.unwrap_or(self.start)).as_secs())
     }
 
-    /// D16: the card replaces the stale header after 30 s or three failed
+    /// D16: the card covers the list after 30 s or three failed
     /// reads in a row, and at once when no read has ever worked.
     pub fn lost(&self, now: Instant) -> bool {
         let stale = self.stale(now);
@@ -239,7 +239,7 @@ pub struct Grid {
 pub fn grid(area: Rect, n: usize) -> Grid {
     let cols = ((area.width / MIN_TILE_W) as usize).clamp(1, 3).min(n.max(1));
     let rows = n.div_ceil(cols).max(1);
-    let avail = chrome::areas(area, true).rows();
+    let avail = chrome::room(area).rows();
     let rows_shown = if avail / rows >= 5 { rows } else { (avail / 5).max(1).min(rows) };
     Grid {
         cols,
@@ -274,9 +274,10 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         };
         return chrome::help(f, area, v.th, &ks, top).2;
     }
+    let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
     if v.panes.is_empty() {
         let drawn = frame(f, area, v, vec![], String::new());
-        let at = chrome::areas(area, true);
+        let at = chrome::room(area);
         // a board that never read its agents can't say that there are none
         if v.lost {
             lost(f, at.body, v);
@@ -307,7 +308,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
             text,
             ..Default::default()
         }));
-        let body = c.body(area);
+        let body = chrome::room(area).body;
         let ask = chrome::Choice {
             say: &c.ask,
             lost: &c.lost,
@@ -322,7 +323,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         None => grid_board(f, area, v),
     };
     if v.lost {
-        lost(f, chrome::areas(area, true).body, v);
+        lost(f, chrome::room(area).body, v);
     }
     drawn
 }
@@ -339,21 +340,52 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
-    // the first row is the board's own, and says the counts in a popup too
     let verb = v.confirm.map(Confirm::verb);
     let kill = v.confirm.and_then(|c| c.kill.as_ref()).map(|k| (k.title(), k.fact.as_str()));
-    if kill.is_none() {
-        chrome::name_border(&v.th.g, area, verb.as_deref().unwrap_or("Board"), "");
-    }
+    let screen = Rect {
+        y: 0,
+        height: area.bottom(),
+        ..area
+    };
+    let title = chrome::room(screen).first;
+    let at = chrome::room(area);
+    let counts = match v.confirm {
+        Some(_) => String::new(),
+        None => counts(
+            v,
+            if title.height == 0 {
+                screen.width.saturating_sub(4)
+            } else {
+                title.width
+            },
+        ),
+    };
     let shell = Shell {
-        title: Some(kill.as_ref().map_or(("", ""), |(name, fact)| (name.as_str(), *fact))),
+        title: Some(match (&kill, &verb) {
+            (Some((name, fact)), _) => (name, fact),
+            (None, Some(verb)) => (verb, ""),
+            _ => (BOARD, &counts),
+        }),
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    let mut drawn = shell.draw(f, area, v.th);
-    let at = chrome::areas(area, true);
-    if kill.is_none() {
-        header(f, at.first, v);
+    let mut drawn = shell.draw_at(
+        f,
+        screen,
+        &chrome::Areas {
+            first: title,
+            ..chrome::room(area)
+        },
+        v.th,
+    );
+    // the row over the list: the empty one, or that of `under_line`
+    if v.confirm.is_none() && at.body.y > title.bottom() {
+        let row = Rect {
+            y: at.body.y - 1,
+            height: 1,
+            ..at.body
+        };
+        line_above(f, row, v);
     }
     if let Some(n) = note {
         let line = note_line(v.th, n, usize::from(at.keys.width));
@@ -387,51 +419,84 @@ fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     let all = Rect {
         x: area.x,
         width: area.width,
-        ..chrome::areas(area, true).body
+        ..chrome::room(area).body
     };
     tiles(f, all, v, &g, &mut drawn);
     drawn
 }
 
-/// The first row: "Board" where no border says it, then the counts.
-/// Parts that do not fit drop whole, never cut mid-word: the agent count
-/// first, then the filter that is kept, then the error and needs counts, then why the
-/// agent view cannot poll (#1738), its message cut to fit beside the
-/// stale age. The stale age goes last, as it is the one that says the rest
-/// may be wrong, and only it says that a read failed.
-fn header(f: &mut Frame, area: Rect, v: &View) {
+/// The board's name in its border, or in the first row of a window of its own.
+const BOARD: &str = "Board";
+
+/// Who waits, what failed and what runs, for the border, in the `w` cells it has with the name. What does not fit drops
+/// whole, those that run first and those that wait last.
+fn counts(v: &View, w: u16) -> String {
+    let many = |s: State| v.panes.iter().filter(|p| !p.ended && drawn(p) == s).count();
+    let all = [
+        (State::NeedsInput, WAITS_FOR_YOU),
+        (State::Error, "failed"),
+        (State::Running, "running"),
+    ];
+    let mut says: Vec<String> = all
+        .into_iter()
+        .map(|(s, word)| (many(s), word))
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, word)| format!("{n} {word}"))
+        .collect();
+    let sep = format!(" {} ", v.th.g.dot);
+    while says.len() > 1 && BOARD.len() + 2 + says.join(&sep).width() > usize::from(w) {
+        says.pop();
+    }
+    says.join(&sep)
+}
+
+impl View<'_> {
+    /// Whether [`line_above`] has something to say.
+    fn says(&self) -> bool {
+        line_says(self.stale.is_some() && !self.never, self.poll_err, self.list)
+    }
+}
+
+fn line_says(stale: bool, poll_err: &str, list: Option<&Nav>) -> bool {
+    stale || !poll_err.is_empty() || list.is_some_and(|n| n.filtering() && !n.field)
+}
+
+/// The board's part of the screen `area`: under the row of [`line_above`] when it `says` something and no empty row
+/// stands over the list. [`Rect::bottom`] stays the height of the screen.
+fn under_line(area: Rect, says: bool) -> Rect {
+    if !says || area.height <= LEAST.1 || chrome::roomy(area) {
+        return area;
+    }
+    Rect {
+        y: area.y + 1,
+        height: area.height - 1,
+        ..area
+    }
+}
+
+/// Says that reads fail, with the age of the rows behind it.
+const NOT_UPDATED: &str = "not updated";
+
+/// The line over the list, only when there is something to say: [`NOT_UPDATED`] while reads fail, why the agent view cannot
+/// poll (#1738), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
+/// fit drop whole, the filter first and the age last, as only it says that a read failed.
+fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
-    let n = v.panes.len();
-    let needs = v.panes.iter().filter(|p| self::needs(p)).count();
-    let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
-    let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let name = if chrome::popup().is_some() { "" } else { "Board  " };
     let sep = ", ";
-    let w = usize::from(area.width).saturating_sub(name.width());
+    let w = usize::from(area.width);
     // (drop rank, text, colour): the lowest rank goes first
     let mut parts = vec![];
-    if n > 0 {
-        parts.push((1, format!("{n} agent{}", plural(n)), th.meta));
-    }
-    if needs > 0 {
-        parts.push((5, format!("{needs} {WAITS_FOR_YOU}"), th.needs));
-    }
-    if errors > 0 {
-        parts.push((3, format!("{errors} error{}", plural(errors)), th.needs));
-    }
-    if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
-        parts.push((2, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
-    }
-    let stale = v.stale.filter(|_| !v.never).map(|s| format!("stale {}", fmt_dur(s)));
+    let stale = v.stale.filter(|_| !v.never).map(|s| format!("{NOT_UPDATED} for {}", fmt_dur(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((6, s, th.error));
+        parts.push((3, s, th.error));
     }
     if !v.poll_err.is_empty() {
-        let head = format!("{} agent view cannot poll: ", th.g.error);
-        let count_w = parts.iter().find(|p| p.0 == 5).map_or(0, |p| p.1.width() + sep.width());
-        let room = w.saturating_sub(count_w + stale_w);
-        parts.push((4, th.g.trunc(&format!("{head}{}", v.poll_err), room), th.needs));
+        let why = format!("{} agent view cannot poll: {}", th.g.error, v.poll_err);
+        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), th.needs));
+    }
+    if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
+        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
     }
     while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
@@ -439,7 +504,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
         };
         parts.remove(k);
     }
-    let mut spans = vec![Span::styled(name, Style::new().fg(th.value).add_modifier(Modifier::BOLD))];
+    let mut spans = vec![];
     for (i, (_, t, c)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep, Style::new().fg(th.meta)));
@@ -1015,15 +1080,14 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
     if let Some(card) = chrome::small(f, area, th, LEAST) {
         return card;
     }
-    let name = if chrome::popup().is_some() { "" } else { "Board" };
     let shell = Shell {
-        title: Some((name, "")),
+        title: Some((BOARD, "")),
         hints: vec![],
         count: String::new(),
     };
     let drawn = shell.draw(f, area, th);
     let say = format!("Reading the agents{}", th.g.ellipsis);
-    let body = chrome::areas(area, true).body;
+    let body = chrome::room(area).body;
     f.render_widget(Line::styled(say, Style::new().fg(th.meta)), body);
     drawn
 }
@@ -1087,6 +1151,7 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
         ]);
     }
     legend.extend([(g.active, "the selection"), (pane_mark(g), "tmux's active pane")]);
+    legend.push((NOT_UPDATED, "tmux does not answer, so what you see is old"));
     out.extend(legend.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
     out
 }
@@ -2158,7 +2223,7 @@ impl Nav {
     /// The room the list has on a screen of `area`.
     pub fn list_room(&self, area: Rect) -> Room {
         Room {
-            rows: chrome::areas(area, true).rows() - usize::from(self.foot(area)),
+            rows: chrome::room(area).rows() - usize::from(self.foot(area)),
             two: self.list_w(area.width).unwrap_or(area.width) < ONE_LINE_W,
         }
     }
@@ -2168,10 +2233,10 @@ impl Nav {
     /// it would leave the list no room for [`FOOT_AGENTS`]. The window's size alone says so, so it does not come and go.
     fn foot(&self, area: Rect) -> u16 {
         let border = if chrome::popup().is_some() { 2 } else { 0 };
-        if self.list_w(area.width).is_some() || area.height + border < FOOT_MIN {
+        if self.list_w(area.width).is_some() || area.bottom() + border < FOOT_MIN {
             return 0;
         }
-        let at = chrome::areas(area, true);
+        let at = chrome::room(area);
         let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
         let each = if area.width < ONE_LINE_W { 2 } else { 1 };
         // the lines over two parts and the one that says what is below
@@ -3170,7 +3235,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         keys_on(v, nav.pane(v.panes), list_w(area.width).is_some())
     };
     let mut drawn = frame(f, area, v, hints, count);
-    let mut body = chrome::with_margin(area, chrome::areas(area, true).body);
+    let mut body = chrome::with_margin(area, chrome::room(area).body);
     let foot = nav.foot(area);
     if foot > 0 {
         body.height -= foot;
@@ -3184,7 +3249,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             Some(Row::Agent(i)) => Some(&v.panes[*i]),
             _ => None,
         };
-        foot_part(f, text, chrome::areas(area, true).body, p, th);
+        foot_part(f, text, chrome::room(area).body, p, th);
     }
     // D1: the live side takes the right of the body
     let (mut inner, side) = match nav.list_w(area.width) {
@@ -3390,7 +3455,7 @@ const PANE_HEAD: u16 = 3;
 
 /// The rows and cells the live side has for the screen on a board of `area`, which the worker captures.
 pub fn pane_size(area: Rect) -> (usize, usize) {
-    let at = chrome::areas(area, true);
+    let at = chrome::room(area);
     let body = chrome::with_margin(area, at.body).width;
     // its line and the cell after it
     let w = body.saturating_sub(list_w(area.width).unwrap_or(body) + 2);
@@ -4648,11 +4713,6 @@ impl Confirm {
         exit_for(self.verb, &self.targets)
     }
 
-    /// The room of the question. A kill has a title, so its window has no first row beside a border that says it.
-    fn body(&self, area: Rect) -> Rect {
-        chrome::areas(area, self.kill.is_none() || chrome::popup().is_none()).body
-    }
-
     /// The rows to answer: the no, the yes, and the session's.
     fn len(&self) -> usize {
         2 + usize::from(self.all.is_some())
@@ -4662,7 +4722,7 @@ impl Confirm {
     /// none: while the question is read, as nobody has read it (#2880), under the floor, and where
     /// the whole question has no room (#2671).
     pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<usize> {
-        let body = self.body(area);
+        let body = chrome::room(area).body;
         let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, &self.lost, self.len(), body);
         there.then_some(self.lit)
     }
@@ -4927,7 +4987,7 @@ pub fn captures(ps: &[Pane], ok: bool, want: &Want) -> Vec<(String, usize)> {
 /// The tiles a board of `area` shows, and the rows of screen each draws.
 fn tiles_of(ps: &[Pane], area: Rect, sel: usize, top: usize) -> Vec<(String, usize)> {
     let (_, top, g) = fit(area, ps.len(), sel, top);
-    let tile_h = chrome::areas(area, true).rows() / g.rows_shown;
+    let tile_h = chrome::room(area).rows() / g.rows_shown;
     let rows = tile_h.saturating_sub(if g.full { 4 } else { 3 }).max(1);
     let shown = ps.iter().skip(top * g.cols).take(g.rows_shown * g.cols);
     shown.map(|p| (p.id.clone(), rows)).collect()
@@ -5078,7 +5138,7 @@ pub struct Snapshot {
     /// good one either way
     pub fail: Option<ReadFail>,
     /// #1738: `@cockpit_poll_err` off the last good read, as `panes`: a failed read keeps it, and
-    /// the header's stale age says the read failed
+    /// the line above the list says that the read failed
     pub poll_err: String,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
@@ -5685,7 +5745,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
     };
     let (mut panes, mut pvs) = (Vec::<Pane>::new(), Vec::<Option<String>>::new());
-    // #1738: @cockpit_poll_err at the last good read, which the header shows
+    // #1738: @cockpit_poll_err at the last good read, which the line above the list shows
     let mut poll_err = String::new();
     // previews survive between snapshots, so a tile scrolled into view shows
     // its last capture instead of a false "capture failed"
@@ -5722,6 +5782,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #2978: the row `x` asked about, for its second read
     let mut asked_of: Option<Pane> = None;
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
+    // the board's part of the screen, as [`render`] draws it
+    macro_rules! here {
+        () => {{
+            let says = line_says(stale_shown.is_some() && reads.good.is_some(), &poll_err, list.then_some(&nav));
+            under_line(area(term.size().unwrap_or_default()), confirm.is_none() && says)
+        }};
+    }
 
     let (want_tx, want_rx) = mpsc::channel::<Ask>();
     let (snap_tx, snap_rx) = mpsc::channel::<Snapshot>();
@@ -5778,7 +5845,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // #2876: subagent reads that landed fill their panes
         let (landed, unread) = subs.poll(Instant::now());
         if landed && subs.fill(&mut panes) {
-            nav.settle(&panes, nav.list_room(area(term.size().unwrap_or_default())));
+            nav.settle(&panes, nav.list_room(here!()));
             dirty = true;
         }
         dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
@@ -5823,7 +5890,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
                 seen.extend(s.pvs);
                 pvs = pvs_of(&panes, &seen);
-                let here = area(term.size().unwrap_or_default());
+                let here = here!();
                 if ok
                     && !panes.is_empty()
                     && let Some(w) = want.take()
@@ -5888,7 +5955,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
-            let here = area(term.size().unwrap_or_default());
+            let here = here!();
             if repick(&mut pick, pick_of(list, here, &nav, &panes)) {
                 forget(&mut seen, pick.as_deref());
                 ask(Kind::Look, here, &pick, &tiles);
@@ -5984,13 +6051,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // a push only pulls the next fetch forward, so a missed wake costs one
         // second and never a hang; a resize to a new size recaptures now
-        let size = || area(term.size().unwrap_or_default());
-        let resize = matches!(got, Some(Input::Nothing)).then(size);
+        let resize = matches!(got, Some(Input::Nothing)).then(|| here!());
         if let Some(here) = resize {
             nav.settle(&panes, nav.list_room(here));
         }
         let t = turn(push.pending(), resize, &mut sized);
-        let here = size();
+        let here = here!();
         for k in t.asks {
             ask(k, here, &pick, &tiles);
         }
@@ -6048,7 +6114,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Some(Input::Nothing) | None => continue,
         };
         dirty = true;
-        let here = area(term.size().unwrap_or_default());
+        let here = here!();
         if too_small(here) {
             help = None;
         }

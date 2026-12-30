@@ -358,7 +358,7 @@ pub fn border(args: &[String]) -> i32 {
 
 /// The frame of one screen (#3238): the first row, the text's room and the key line. It draws no border, as tmux
 /// or the terminal has one around it. `title` is the view's name and a short fact, which a popup's border says. None
-/// is no name and no first row, and an empty name leaves the first row to the screen.
+/// is no name and no first row.
 pub struct Shell<'a> {
     pub title: Option<(&'a str, &'a str)>,
     /// the keys, in the order Enter, other actions, move, help, esc
@@ -369,8 +369,13 @@ pub struct Shell<'a> {
 
 /// The parts of `area`, with a first row when `titled`.
 pub fn areas(area: Rect, titled: bool) -> Areas {
-    let roomy = area.height >= ROOMY.1;
+    let roomy = roomy(area);
     areas_with(area, titled, (roomy, roomy))
+}
+
+/// Whether a screen of `area` has an empty row over its text and one over the key line.
+pub fn roomy(area: Rect) -> bool {
+    area.height >= ROOMY.1
 }
 
 /// [`areas`] of a screen that says itself whether it has room for the empty rows, under the title and over the key line.
@@ -428,18 +433,16 @@ impl Shell<'_> {
 
     /// Clears `area`, and draws the first row and the key line.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
-        let own = self.title.is_some_and(|(name, _)| name.is_empty());
-        let titled = own || self.title.is_some() && popup().is_none();
+        let titled = self.title.is_some() && popup().is_none();
         self.draw_at(f, area, &areas(area, titled), th)
     }
 
     /// [`Shell::draw`] with the parts of `area` as `at` has them.
     pub fn draw_at(&self, f: &mut Frame, area: Rect, at: &Areas, th: &Theme) -> Drawn {
-        let named = self.title.filter(|(name, _)| !name.is_empty());
-        let row = named.filter(|_| popup().is_none());
+        let row = self.title.filter(|_| popup().is_none());
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
-        if let Some((name, fact)) = named {
+        if let Some((name, fact)) = self.title {
             name_border(&th.g, area, name, fact);
         }
         if let Some((name, fact)) = row {

@@ -428,8 +428,8 @@ the poller's state.
 `No agents yet. Start claude in any pane, and it shows up here.`
 
 **tmux not answering**, in two stages, never an instant blank screen. A read
-that fails, or none arriving for 3 s, keeps the last-known rows and the first row
-carries `stale 34s`, counted from the last good read. A tmux call that does
+that fails, or none arriving for 3 s, keeps the last-known rows and the line above them
+says `not updated for 34s`, counted from the last good read. A tmux call that does
 not answer in 2 s (`TMUX_WAIT`) is killed and fails its read, so a tmux
 that is hung when a read starts fails it at 2 s, and the reader is free for the
 next one. The tile previews, which the same worker reads right after the panes,

@@ -56,8 +56,7 @@ The list, shown here 100 columns
 wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-side) beside it at 96 columns and over.
 
 ```
-┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  13 agents, 2 waiting for you, 1 error                                                           │
+┌─ Board  2 waiting for you · 1 failed · 5 running ────────────────────────────────────────────────┐
 │ Waiting for you                                                                                  │
 │▎1 ▲ server · api       Ask      Do you want to run npm test?                                ◆ 4m │
 │ 2 ▲ docs · web         Ask      plan ready: approve?                                         38s │
@@ -81,25 +80,26 @@ wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-s
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The board is drawn in the frame that all of cockpit's screens share: one border, a first row, the
-rows, and the key line. In its popup the border says `board`, and in a window of its own the first row
-starts with `Board`. The first row is the agent count, how many are waiting for you and
-how many are in error, and `stale` while reads fail. When it does not fit,
-whole parts drop, never a cut word: the agent count first, then a kept filter,
-then the count of errors, then how many are waiting for you, and `stale` last.
+The board is drawn in the frame that all of cockpit's screens share: one border, the rows, and the key line. The border
+says `Board` and then how many are waiting for you, how many failed and how many run, all of the board's agents counted.
+In a window of its own no popup border stands around it, so its first row says the same. Where the counts do not fit,
+those that run drop first and then those that failed, never a cut word.
 
-While `@cockpit_poll_err` is set, the line ends with why the agent view cannot
+One line stands above the list, only when there is something to say: `not updated for 12s` while reads fail, why the agent view cannot
+poll, and a filter that is kept, as `Find: test`. In a window of 30 rows or more it stands in the empty row there, so
+nothing moves. In a lower one the list gives it a row. What does not fit drops whole, the filter first and `not updated` last.
+
+While `@cockpit_poll_err` is set, the line says why the agent view cannot
 poll, in red, as the agent states and jobs may be old
 ([what it holds and what clears it](reference/states.md#agent-view-and-background-jobs),
 #1738):
 
 ```
- 3 agents, 1 waiting for you, ✕ agent view cannot poll: no claude on PATH
+ ✕ agent view cannot poll: no claude on PATH
 ```
 
-It is cut to fit beside the count of those waiting for you and `stale`, and where it still
-does not fit, it drops before these two. A failed read keeps the message of the last good one, and
-only `stale` then says that it may be old.
+It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
+only `not updated` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph, the pane's name and its session, what the agent does as a
 kind and a text, what is special about it, the review mark and its age. The digit, the session, the kind and the age
@@ -175,7 +175,7 @@ is open again when it shows.
 The order is set when the board opens (`board::sorted`). While it is open no row changes its place
 (`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
 above the done line, and so does one under that line that starts to wait for you or to work again. The counts
-in the first row are always true, and the done line counts only what stands under it. The next time the
+in the border are always true, and the done line counts only what stands under it. The next time the
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
 digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
 closed done line.
@@ -219,8 +219,7 @@ with no match hides. The matches keep the digits they had, and the count at the 
 of the agents that match:
 
 ```
-┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  13 agents, 2 waiting for you, 1 error                                                           │
+┌─ Board  2 waiting for you · 1 failed · 5 running ────────────────────────────────────────────────┐
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
@@ -241,7 +240,7 @@ of the agents that match:
 The selection stays on its agent while it matches. When the filter drops it,
 it moves to the first match. `esc` clears the filter and closes the field, and
 the selection stays on the agent find took it to. `Enter` keeps the filter: the
-field closes, the list stays narrowed and the first row names it,
+field closes, the list stays narrowed and the line above it names it,
 `Find: test`. `/` edits a kept filter,
 and `esc` on the list clears it before it would close the board. The kept
 filter is written to `board.state`, so the next board opens narrowed.
@@ -386,8 +385,7 @@ The list then takes the left of the body, `clamp(w/3 + 8, 40, 64)` wide: 40 at 9
 which leaves the live side 116. At 100 columns:
 
 ```
-┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
-│  6 agents, 2 waiting for you, 1 error                                                            │
+┌─ Board  2 waiting for you · 1 failed · 2 running ────────────────────────────────────────────────┐
 │ Waiting for you                        │ ▲◆ server · api:0 · waiting for you                  4m │
 │▎1 ▲ server · api               ◆ 4m    │ Live                                               Hide │
 │     Ask  Do you want to run npm test?  │ ─────────────────────────────────────────────────────── │
@@ -474,7 +472,7 @@ Not built here: the panel docked in the live side at 164 columns and over
 area, not the terminal's.
 
 ```
- 5 agents, 1 waiting for you
+ Board  1 waiting for you · 2 running
 
 ┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
 │Ask  to run: sudo openvpn --config                   4m12s│┃Run  shellcheck cockpit.tmux tests/run.sh             32s┃
@@ -912,6 +910,7 @@ on a row
 ↵         review sent
 ▎         the selection
 ◂         tmux's active pane
+not updated  tmux does not answer, so what you see is old
 esc back
 ```
 
