@@ -1228,31 +1228,33 @@ impl App {
         self.exit();
     }
 
-    /// The kept file `--resume <file> --last hidden` names, back where it was, with the work folder that the
+    /// The kept file `--resume <file> --last kept` names, back where it was, with the work folder that the
     /// panel was for (#1344); or a note on why it was dropped. Its text then goes beside `action`, where
-    /// cockpit-panel keeps each unsent.* as the panel closes. `now` is unix seconds, for the state's age.
+    /// cockpit-panel keeps each unsent.* as the panel closes. A file with no text to read stays. `now` is unix seconds, for the state's age.
     pub fn unhide_file(&mut self, file: &Path, now: u64, action: &Path) {
         let (read, was, text) = super::action::read_kept(file, &self.pane, now);
         match read {
             Ok(mut h) => {
                 // what it holds has its own pane with it or is for none, so new words are for the pane of now
-                if was.is_empty() {
+                if was.is_none() {
                     h.cmd.clone_from(&self.cap.cmd);
                 }
-                self.unhide_in(h, Some(was.as_str()).filter(|w| !w.is_empty()));
+                self.unhide_in(h, was.as_deref());
                 self.unhid.push(file.into());
             }
             Err(e) => {
                 let f = file.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
-                let mut kept = "";
-                if !text.is_empty() {
-                    if let Err(no) = super::action::fresh(&action.with_file_name("unsent.0"), &text) {
-                        return self.say(Level::Warn, format!("the kept work can't be opened: {e}; it stays in {f}: {no}"));
-                    }
-                    kept = "; its text goes to a tmux buffer as this panel closes";
+                let out = if text.is_empty() {
+                    Err("no text in it can be read".to_string())
+                } else {
+                    super::action::fresh(&action.with_file_name("unsent.0"), &text).map_err(|e| e.to_string())
+                };
+                if let Err(no) = out {
+                    return self.say(Level::Warn, format!("the kept work can't be opened: {e}; it stays in {f}: {no}"));
                 }
-                self.say(Level::Warn, format!("the kept work was dropped: {e}{kept}"));
+                let to = "its text goes to a tmux buffer as this panel closes";
+                self.say(Level::Warn, format!("the kept work was dropped: {e}; {to}"));
                 drop_state(file);
             }
         }

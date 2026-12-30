@@ -604,7 +604,7 @@ pub struct Keep {
     /// It as text, which the wrapper puts in a tmux buffer when the slot refuses.
     pub text: String,
     /// `<action>.words`, for cockpit-panel's status line: what is kept. A call that is out ends with the panel, and the line says so.
-    /// A second line, `pane`, tells it to keep the pane's folder and claude beside the state ([`Hidden::for_pane`]).
+    /// A second line, `pane`, tells it to keep the pane's folder and claude too ([`Hidden::for_pane`]).
     pub words: String,
 }
 
@@ -1120,22 +1120,23 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
 }
 
 /// A pane's kept file (#3332), as `put_kept` in cockpit-panel writes it: the state as [`read_hidden`] takes it, a line with
-/// the claude, the folder up to a NUL, and the text of what it holds. Gives the state, the folder, empty for
-/// none, and the text, which is there also when the state is refused.
-pub fn read_kept(path: &Path, pane: &str, now: u64) -> (Result<Hidden, String>, String, String) {
-    let no = |e: String| (Err(e), String::new(), String::new());
+/// "pane:" and the claude, the folder up to a NUL, and the text of what it holds. Gives the state, the folder, none
+/// when that line is empty, and the text, which is there also when the state is refused.
+pub fn read_kept(path: &Path, pane: &str, now: u64) -> (Result<Hidden, String>, Option<String>, String) {
+    let no = |e: String| (Err(e), None, String::new());
     let all = match read_small(path, HIDE_MAX) {
         Ok(all) => all,
         Err(e) => return no(e),
     };
     let parts: Vec<_> = all.splitn(4, '\n').collect();
-    let [head, state, _, rest] = parts[..] else {
+    let [head, state, own, rest] = parts[..] else {
         return no("cut short".into());
     };
     let Some((folder, text)) = rest.split_once('\0') else {
         return no("cut short".into());
     };
-    (read_body(&format!("{head}\n{state}\n"), pane, now), folder.into(), text.into())
+    let read = read_body(&format!("{head}\n{state}\n"), pane, now);
+    (read, (!own.is_empty()).then(|| folder.into()), text.into())
 }
 
 fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {

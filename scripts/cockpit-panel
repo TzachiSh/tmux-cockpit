@@ -173,7 +173,7 @@ d=''
 # "cockpit: not sent, text in tmux buffer <name>: <why>". unsent_why holds each text's why, the
 # default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
-# the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
+# the binary writes the text of a kept file it cannot bring back to unsent.0 (#2922)
 unsent_k=0 unsent_why=("the work kept for this pane could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its send anyway and Copy; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_menu='' kept_basket='' kept_head='' kept_body='' reopen=''
@@ -184,11 +184,12 @@ sent_ok='' copied_why='' kept_buf='' draft_k=''
 # then says so first, so that nobody pastes it twice
 pasted=''
 # The kept work of a pane is one file (#3332), so no other panel ever sees a part of it: the state, a line with
-# the claude and the folder ended by a NUL that the panel was opened on (#1344, #2875), both empty when the
-# state names the pane of each text it has, and what it holds as text (#2922). It is written under a name
+# "pane:" and the claude, the folder ended by a NUL, and what it holds as text (#2922). The claude and the folder
+# are those that the panel was opened on (#1344, #2875), and either may be empty. The line is empty when the
+# state names the pane of each text it has. It is written under a name
 # that nothing reads and renamed once, never over another. mv may report a failure after its rename, so
 # the first name being gone is what counts. 1 when it was not kept. The size is the binary's HIDE_MAX.
-put_kept() {                  # <state> <text> <claude> <folder> <to>
+put_kept() {                  # <state> <text> <"pane:<claude>" or nothing> <folder> <to>
     local new
     mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && new=$(mktemp "$HDIR/new.XXXXXX") || return 1
     { cat -- "$1" && printf '%s\n%s\0' "$3" "$4" && cat -- "$2"; } > "$new" 2>/dev/null &&
@@ -197,9 +198,11 @@ put_kept() {                  # <state> <text> <claude> <folder> <to>
     rm -f -- "$new"
     return 1
 }
-# The claude and the folder of a kept file into cid and wd, and its text to the file named. 1 when it is no such file.
+# The line of a kept file into own, its claude and folder into cid and wd, and its text to the file named. 1
+# when it is no such file.
 read_kept() {                 # <file> [<text to>]
-    { IFS= read -r _ && IFS= read -r _ && IFS= read -r cid && IFS= read -r -d '' wd && cat > "${2:-/dev/null}"; } < "$1"
+    { IFS= read -r _ && IFS= read -r _ && IFS= read -r own && IFS= read -r -d '' wd && cat > "${2:-/dev/null}"; } < "$1" &&
+        cid=${own#pane:}
 }
 # true when tmux lists its panes and the pane given is not among them, false when tmux gives no
 # answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
@@ -217,7 +220,7 @@ keep_work() {
     if [ -n "${f:-}" ] && [ -s "$f.keep" ] && ! pane_gone "$PANE"; then
         # the binary's own words, written before the .keep, and whether the state goes with this pane
         { read -r what; read -r own; } < "$f.words"
-        if put_kept "$f.keep" "$f.draft" "${own:+$cid}" "${own:+$wd}" "$saved"; then
+        if put_kept "$f.keep" "$f.draft" "${own:+pane:$cid}" "${own:+$wd}" "$saved"; then
             rm -f -- "$f.draft"
             # the way back, on the pane by its label
             hk=${pkey:+prefix $pkey}
@@ -637,13 +640,13 @@ if [ -d "$HDIR" ]; then
     find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' \) -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     for s in "$HDIR/$spid-"*.state "$HDIR/$spid-"*.text; do
-        o=${s%.*} t=${s%.*}.text cid='' wd=''
+        o=${s%.*} t=${s%.*}.text own='' cid='' wd=''
         [ -f "$s" ] || continue
         [ -f "$t" ] || t=/dev/null
         [ ! -f "$o.claude" ] || IFS= read -r cid < "$o.claude"
-        [ ! -f "$o.wd" ] || IFS= read -r -d '' wd < "$o.wd"
+        [ ! -f "$o.wd" ] || { own=pane:$cid; IFS= read -r -d '' wd < "$o.wd"; }
         [ -f "$o.state" ] && LC_ALL=C sed '1s/^\(cockpit-panel-state\) 11$/\1 12/' "$o.state" > "$d/old" &&
-            put_kept "$d/old" "$t" "$cid" "$wd" "$o.kept"
+            put_kept "$d/old" "$t" "$own" "$wd" "$o.kept"
         if ! { [ -f "$o.kept" ] && read_kept "$o.kept" "$d/old" && cmp -s "$d/old" "$t"; }; then
             [ -s "$t" ] || continue
             n=%${o##*-}
@@ -664,12 +667,13 @@ kept=''; { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
 # failed (4, 5) is told, as a gone pane is (#2640). A folder alone is of a pane whose
 # claude its hooks did not name, so its send takes the checks of the command and the folder.
-cid='' wd=''
+own='' cid='' wd=''
 if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ]; then
-    resume=(--resume "$saved" --last hidden)
-    read_kept "$saved" || wd=''
+    # a word that a board from before does not know, as that one would delete the file
+    resume=(--resume "$saved" --last kept)
+    read_kept "$saved" || own=''
 fi
-if [ -n "$wd" ]; then
+if [ -n "$own" ]; then
     [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
 else
     wd=$(pane_workdir "$PANE"); rc=$?

@@ -1507,15 +1507,17 @@ the name because pane ids start again at `%0` with a new server and every `-L`
 server shares the directory. The next run on the pane reads the file where it is:
 
 ```
-cockpit-tui panel %N --resume <file> --last hidden
+cockpit-tui panel %N --resume <file> --last kept
 ```
 
-The binary deletes the file once it holds what the file brought back, for its own way out, and a file
-it refuses once the text is on its way to a tmux buffer. When the panel ends before that, the file is still there for
-the next run. A panel that ends while another file is there never writes over it, and its text goes to a tmux buffer.
+The binary deletes the file once it holds what the file brought back, for its own way out, and a file it refuses once
+the text is on its way to a tmux buffer. A file with no text that can be read stays, and the note names it. When the
+panel ends before that, the file is still there for the next run. A panel that ends while another file is there never
+writes over it, and its text goes to a tmux buffer.
 
-After the state the file has a line with the claude and the folder that the panel was opened on, ended by a NUL, and then
-the text of what it holds. The claude and the folder are empty when the state names the pane of each text it has.
+After the state the file has a line with `pane:` and the claude, then the folder ended by a NUL, and then the text of what
+it holds. The claude and the folder are those that the panel was opened on, and either may be empty. The line is empty when
+the state names the pane of each text it has.
 The 1 MiB counts all of it. Up to version 11 these were four files, `.state`, `.claude`, `.wd` and
 `.text`. The next panel on that server makes one file of them, and a text that can't go into one goes to a tmux buffer.
 A cockpit from before does not know the new file. After a step back to one, the draft stays on disk for up to
