@@ -53,13 +53,21 @@ const BROKE: i32 = 11;
 /// The cells of a popup's border, both sides.
 const BORDER: u16 = 2;
 
-/// The columns and rows of the popup that shows all of `say` and its two rows on a client of `size`.
-/// `None` when it has no room for them.
-fn room(say: &str, (w, h): (u16, u16)) -> Option<(u16, u16)> {
+/// The columns and rows of the popup that shows all of `say` and its two rows, by [`fit::fit`]. `None` when `c` has
+/// no room for them.
+fn room(say: &str, c: &Client) -> Result<Option<(u16, u16)>, String> {
     let g = crate::theme::Theme::load().g;
-    let w = fit::width(w.into()) as u16;
-    let inner = |h: u16| Rect::new(0, 0, w.saturating_sub(BORDER), h.saturating_sub(BORDER));
-    (1..=h).find(|h| choose::fits(&g, say, 2, inner(*h))).map(|h| (w, h))
+    let sized = |rows: u16| {
+        let (w, h) = fit::fit("kill", (c.w.into(), c.free.into()), (&c.most.0, &c.most.1), rows.into())?;
+        Ok::<_, String>((w as u16, h as u16))
+    };
+    let shows = |(w, h): (u16, u16)| choose::fits(&g, say, 2, Rect::new(0, 0, w.saturating_sub(BORDER), h.saturating_sub(BORDER)));
+    let (w, _) = sized(0)?;
+    let Some(rows) = (1..=c.free).find(|h| shows((w, *h))) else {
+        return Ok(None);
+    };
+    let at = sized(rows - BORDER)?;
+    Ok(shows(at).then_some(at))
 }
 
 /// Whether the person says yes in a popup of `size` on `client`.
@@ -172,15 +180,41 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     Ok(Some(a))
 }
 
-/// The columns and rows of `client`, from its own row: a format read for a client can answer for another one.
-fn size(client: &str) -> Result<(u16, u16), String> {
-    let l = data::tmux_said(&["list-clients", "-F", "#{client_width} #{client_height} #{client_name}"]).map_err(|e| e.to_string())?;
+/// A client's columns, its rows less the status bar's, and the user's `@cockpit_popup_width` and `_height`.
+struct Client {
+    w: u16,
+    free: u16,
+    most: (String, String),
+}
+
+/// `client`, from its own row: a format read for a client can answer for another one.
+fn size(client: &str) -> Result<Client, String> {
+    let f = [
+        "client_width",
+        "client_height",
+        "status",
+        "@cockpit_popup_width",
+        "@cockpit_popup_height",
+        "client_name",
+    ];
+    let f = f.map(|f| format!("#{{{f}}}")).join("\u{1f}");
+    let l = data::tmux_said(&["list-clients", "-F", &f]).map_err(|e| e.to_string())?;
     let own = l
         .lines()
-        .map(|l| l.splitn(3, ' ').collect::<Vec<_>>())
-        .find(|f| f.get(2) == Some(&client));
-    own.and_then(|f| Some((f[0].parse().ok()?, f[1].parse().ok()?)))
-        .ok_or(format!("tmux gives no size of the client {client}"))
+        .map(|l| l.splitn(6, '\u{1f}').collect::<Vec<_>>())
+        .find(|f| f.get(5) == Some(&client));
+    own.and_then(|f| {
+        let bar = match f[2] {
+            "off" => 0,
+            n => n.parse().unwrap_or(1),
+        };
+        Some(Client {
+            w: f[0].parse().ok()?,
+            free: f[1].parse::<u16>().ok()?.saturating_sub(bar),
+            most: (f[3].into(), f[4].into()),
+        })
+    })
+    .ok_or(format!("tmux gives no size of the client {client}"))
 }
 
 /// Exit 0 when it asked, killed, or said why not on the client; 2 for a bad argument.
@@ -228,10 +262,10 @@ pub fn main(args: &[String]) -> i32 {
         }
         let again = seen.is_some();
         let words = format!("{}{}{}", ask.head(again), ask.name, ask.tail);
-        let yes = size(client).and_then(|size| match room(&words, size) {
+        let yes = size(client).and_then(|c| match room(&words, &c)? {
             Some(fits) => asked(&ask, &words, id, client, fits),
             None => {
-                let prompt = literal(&fitted(&ask, again, size.0.into()));
+                let prompt = literal(&fitted(&ask, again, c.w.into()));
                 // confirm-before expands its command once as it asks and parses the result, so ## keeps the
                 // binary's path and the client's name for run-shell's own read at the y, which gives them to
                 // sh as they are quoted

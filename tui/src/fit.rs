@@ -1,7 +1,7 @@
 //! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN W H WIDTH HEIGHT [ROWS]` prints
 //! the columns and the rows of SCREEN's popup, its border counted, on a client with W by H free, the
 //! status bar left out. WIDTH and HEIGHT are `@cockpit_popup_width` and `_height` as they are, empty when
-//! unset, and ROWS the sessions that the sessions screen lists. A popup keeps its size from the opening, so
+//! unset, and ROWS the sessions that the sessions screen lists, or the rows a kill's question takes. A popup keeps its size from the opening, so
 //! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
 
 use crate::{board, info, out, pick};
@@ -36,11 +36,6 @@ pub fn cells(v: &str, whole: u32) -> Option<u32> {
     Some(u32::try_from(cells).unwrap_or(u32::MAX))
 }
 
-/// The width of a popup as wide as a list's, on a client of `w` columns.
-pub fn width(w: u32) -> u32 {
-    if w < WIDE_FROM { w } else { WIDTH }
-}
-
 /// The width from [`WIDE_FROM`] on, the height, and the least that the screen works in, with no border: under it
 /// the screen draws its "too small" card. 1 by 1 for a program that has no card. `most` is the width the user allows.
 fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {
@@ -57,6 +52,8 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
         "sessions" => (WIDTH, rows.saturating_add(AROUND), list),
         "accounts" => (WIDTH, 0, list),
+        // a question cut would hide what a yes loses
+        "kill" => (WIDTH, 0, (list.0, list.1.max(rows.try_into().unwrap_or(u16::MAX - BORDER as u16)))),
         _ => return None,
     })
 }
