@@ -3,8 +3,9 @@
 //! undo and quantity, and draw bars when the quantities compare.
 //!
 //! The parse is strict and guesses nothing. Each tag has the one form the doc's table gives:
-//! the lower-case name, a colon, exactly one space and the value, as in `[risk: low]`. So
-//! `[Risk: low]`, `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an unknown name are not
+//! the name, a colon, exactly one space and the value, as in `[risk: low]`. `rec`, `risk` and `undo`
+//! and the values of the last two may have capitals, so that `[risk: High]` is not lost. So
+//! `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an unknown name are not
 //! tags. Only `rec`'s reason is trimmed, and it must not be empty after that. No tag value
 //! holds `[` or `]`, since a group runs from its last `[` to the closing `]`. A group follows
 //! spaces or line breaks (not a tab), or starts the description, and the spaces and line breaks
@@ -99,10 +100,12 @@ fn take(t: &mut Tags, inner: &str) -> bool {
     let Some((name, value)) = inner.split_once(": ") else {
         return false;
     };
-    match name {
+    // a risk is not lost over a capital letter
+    let low = value.to_ascii_lowercase();
+    match name.to_ascii_lowercase().as_str() {
         "rec" => set(&mut t.rec, rec(value)),
-        "risk" => set(&mut t.risk, risk(value)),
-        "undo" => set(&mut t.undo, undo(value)),
+        "risk" => set(&mut t.risk, risk(&low)),
+        "undo" => set(&mut t.undo, undo(&low)),
         _ => false,
     }
 }

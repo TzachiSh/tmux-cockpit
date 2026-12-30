@@ -7,16 +7,17 @@
 //! `$COCKPIT_ACTION.expect` the session name the person was shown, for the caller
 //! to check against the live name before it kills or renames. Only `switch`
 //! needs no side file, so only `switch` works with `COCKPIT_ACTION` unset.
-use crate::chrome::{self, Input, Taps};
+use crate::board::{self, Answer};
+use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
 use crate::data::{State, fmt_dur, plural};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -82,17 +83,19 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
     Normal,
-    /// ^X was pressed once on this session; the header names what dies.
+    /// ^X was pressed on this session: a question in the list's place names what dies.
     Armed {
         id: String,
         /// as drawn
         name: String,
         /// as tmux has it: what `.expect` carries
         raw: String,
-        /// The agents that end with it, once read: a second ^X before that does nothing (#2978).
+        /// The agents that end with it, once read: no key says yes before that (#2978).
         ends: Option<Ends>,
-        /// The second ^X came, and they are read again: more or other ones ask once more.
+        /// The yes came, and they are read again: more or other ones ask once more.
         sure: bool,
+        /// The row of the yes is lit, not "No, go back".
+        lit: bool,
     },
     Rename {
         id: String,
@@ -136,6 +139,7 @@ impl View {
             rows(&v),
             &pick::Opts {
                 title: "Sessions".into(),
+                fact: String::new(),
                 header: String::new(),
                 preview: None,
                 copy: false,
@@ -233,16 +237,20 @@ impl View {
             raw,
             ends: None,
             sure: false,
+            lit: false,
         };
         Step::Look(self.look, id)
     }
 
-    /// The answer to read number `n`: the question, or the kill when the second ^X came and the
+    /// The answer to read number `n`: the question, or the kill when the yes came and the
     /// same agents and windows end with the session, and as many windows stay, as the question said.
-    /// When neither read got a list, the question said that cockpit cannot tell, and the second ^X
-    /// is the yes to that. One for a kill called off is dropped.
+    /// When neither read got a list, the question said that cockpit cannot tell, and the yes is to that.
+    /// One for a kill called off is dropped.
     pub fn looked(&mut self, n: u64, new: Ends) -> Step {
-        let Mode::Armed { id, raw, ends, sure, .. } = &mut self.mode else {
+        let Mode::Armed {
+            id, raw, ends, sure, lit, ..
+        } = &mut self.mode
+        else {
             return Step::Continue;
         };
         if n != self.look {
@@ -255,7 +263,7 @@ impl View {
                 expect: Some(raw.clone()),
             });
         }
-        (*ends, *sure) = (Some(new), false);
+        (*ends, *sure, *lit) = (Some(new), false, false);
         Step::Continue
     }
 
@@ -308,7 +316,8 @@ impl View {
         Step::Continue
     }
 
-    pub fn key(&mut self, k: KeyEvent, area: Rect) -> Step {
+    /// `tapped`: it came from a tap on its hint.
+    pub fn key(&mut self, k: KeyEvent, tapped: bool, area: Rect) -> Step {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         if ctrl && k.code == KeyCode::Char('c') {
@@ -322,22 +331,7 @@ impl View {
         }
         self.note = None;
         match self.mode.clone() {
-            // any key but the second ^X puts the session back; the key is spent
-            Mode::Armed { id, ends, sure, .. } => {
-                if !(ctrl && k.code == KeyCode::Char('x')) {
-                    self.mode = Mode::Normal;
-                    return Step::Continue;
-                }
-                // nobody has read the question yet, or its yes is being checked
-                if ends.is_none() || sure || !self.fits(area) {
-                    return Step::Continue;
-                }
-                if let Mode::Armed { sure, .. } = &mut self.mode {
-                    *sure = true;
-                }
-                self.look += 1;
-                return Step::Look(self.look, id);
-            }
+            Mode::Armed { .. } => return self.answer(k, tapped, area),
             Mode::Rename { .. } => return self.rename_key(k),
             Mode::Normal => {}
         }
@@ -353,10 +347,9 @@ impl View {
             KeyCode::Char('x') if ctrl => return self.arm(),
             KeyCode::F(2) => return self.rename(),
             KeyCode::Char(c @ '1'..='9') if self.pick.query.is_empty() && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
-                // the digit shown is the frozen position, and the list is whole while the search is empty
-                return match self.sess.get(c as usize - '1' as usize) {
+                return match self.sess.iter().find(|s| s.num == Some(c)) {
                     Some(s) => Self::switch(s),
-                    None => Step::Continue,
+                    None => self.refuse(&format!("no session here has the number {c}")),
                 };
             }
             _ => {}
@@ -367,89 +360,103 @@ impl View {
         }
     }
 
-    /// A tap on a row ([`Pick::tap`]). While the kill's question stands, one beside its hints is a no.
-    pub fn tap(&mut self, row: usize) -> Step {
-        match self.mode {
-            Mode::Armed { .. } => self.mode = Mode::Normal,
-            Mode::Rename { .. } => {}
-            Mode::Normal => {
-                if self.pick.tap(row)
-                    && let Some(s) = self.selected()
-                {
-                    return Self::switch(s);
-                }
+    /// A key while the kill's question stands. It has the board's keys, and none goes to the search.
+    fn answer(&mut self, k: KeyEvent, tapped: bool, area: Rect) -> Step {
+        let rows = self.rows(area);
+        let Mode::Armed { id, lit, sure, .. } = &mut self.mode else {
+            return Step::Continue;
+        };
+        match board::confirm_key(k, rows.map(usize::from)) {
+            // a tap on the yes of the key line lights the row first, as one on the row does
+            Some(Answer::Yes) if tapped && !*lit => *lit = true,
+            Some(Answer::Yes) => {
+                *sure = true;
+                self.look += 1;
+                return Step::Look(self.look, id.clone());
             }
+            Some(Answer::Move(yes)) => *lit = yes,
+            Some(Answer::Back) => self.mode = Mode::Normal,
+            Some(Answer::Help) => self.pick.help = Some(0),
+            Some(Answer::Close) => return Step::Cancel,
+            None => {}
+        }
+        Step::Continue
+    }
+
+    /// A tap on row `i` of the question: the first one lights it, as a kill can't be undone.
+    fn answered(&mut self, i: usize, area: Rect) -> Step {
+        let (Some(was), Mode::Armed { lit, .. }) = (self.rows(area), &mut self.mode) else {
+            return Step::Continue;
+        };
+        *lit = i == 1;
+        if was != *lit {
+            return Step::Continue;
+        }
+        self.answer(KeyCode::Enter.into(), true, area)
+    }
+
+    /// A tap on a row ([`Pick::tap`]).
+    pub fn tap(&mut self, row: usize) -> Step {
+        if self.mode == Mode::Normal
+            && self.pick.tap(row)
+            && let Some(s) = self.selected()
+        {
+            return Self::switch(s);
         }
         Step::Continue
     }
 
     pub fn mouse(&mut self, m: MouseEvent, area: Rect) {
-        match self.mode {
-            Mode::Armed { .. } if matches!(m.kind, MouseEventKind::Down(_)) => self.mode = Mode::Normal,
-            Mode::Normal => self.pick.wheel(m, area),
-            _ => {}
+        if self.mode == Mode::Normal {
+            self.pick.wheel(m, area);
         }
     }
 
-    fn glyph_counts(&self) -> String {
-        let mut out = String::new();
-        for (s, glyph) in [
-            (State::NeedsInput, self.g.needs),
-            (State::Error, self.g.error),
-            (State::Running, self.g.running),
-        ] {
-            let n = self.sess.iter().filter(|x| x.state() == Some(s)).count();
-            if n > 0 {
-                out.push_str(&format!(" {glyph}{n}"));
-            }
-        }
-        out
+    /// The agents that need you, failed or run. None beside a note.
+    fn counts(&self) -> Vec<(State, usize)> {
+        let many = |s| self.sess.iter().filter(|x| x.state() == Some(s)).count();
+        let all = [State::NeedsInput, State::Error, State::Running].map(|s| (s, many(s)));
+        all.into_iter().filter(|(_, n)| *n > 0 && self.note.is_none()).collect()
     }
 
-    /// The line under the search: a note, else the armed kill, else the tally.
+    /// The line under the search: a note, else what the list has. [`Self::counts`] stand after it.
     pub fn header(&self) -> String {
         if let Some(n) = &self.note {
             return n.clone();
         }
-        if let Mode::Armed { id, name, ends, sure, .. } = &self.mode {
-            let Some(ends) = ends.as_ref().filter(|_| !sure) else {
-                return format!("checking what runs in {name} ...");
-            };
-            let what = self
-                .sess
-                .iter()
-                .find(|s| s.id == *id)
-                .map(|s| self.doomed(s, ends))
-                .unwrap_or_default();
-            return format!("kill {name}? {what}");
-        }
         let n = plural(self.sess.len(), "session");
         let dot = self.g.dot;
-        let tally = self.glyph_counts();
-        match (self.needs, self.only) {
-            (true, true) => format!("needs you {dot}{tally}"),
-            (true, false) => format!(
-                "nothing needs you {dot} {n}{}",
-                if tally.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {dot}{tally}")
-                }
-            ),
-            _ if tally.is_empty() => n,
-            _ => format!("{n} {dot}{tally}"),
-        }
+        let says = match (self.needs, self.only) {
+            (true, true) => "needs you".to_string(),
+            (true, false) => format!("nothing needs you {dot} {n}"),
+            _ => n,
+        };
+        if self.counts().is_empty() { says } else { format!("{says} {dot}") }
     }
 
-    /// The header over as many rows as `area`'s width needs, for the armed kill.
-    fn wrapped(&self, area: Rect) -> Vec<String> {
-        wrap(&self.header(), self.pick.frame(area).cols())
+    /// What an armed kill asks or waits for, and the row of its yes.
+    fn question(&self) -> Option<(String, String)> {
+        let Mode::Armed { id, name, ends, sure, .. } = &self.mode else {
+            return None;
+        };
+        let say = match ends.as_ref().filter(|_| !sure) {
+            None => format!("Checking what runs in {name} ..."),
+            Some(ends) => {
+                let s = self.sess.iter().find(|s| s.id == *id);
+                format!("Kill {name}? {}", s.map(|s| self.doomed(s, ends)).unwrap_or_default())
+            }
+        };
+        Some((say, format!("Kill {name}")))
     }
 
-    /// Whether the kill's whole question shows, with the search over it and a row of the list under it. Where it does
-    /// not, a second ^X does nothing.
-    fn fits(&self, area: Rect) -> bool {
-        self.wrapped(area).len() + 2 <= self.pick.frame(area).rows()
+    /// Whether the yes is lit, where `area` shows the rows to answer. `None` while the question is read, and
+    /// where all of it has no room: nothing says yes then.
+    fn rows(&self, area: Rect) -> Option<bool> {
+        let (Mode::Armed { lit, .. }, Some((say, _))) = (&self.mode, self.question()) else {
+            return None;
+        };
+        let there = !self.reading() && chrome::choice_fits(&self.g, &say, "", 2, self.pick.frame(area).body);
+        there.then_some(*lit)
     }
 
     /// Whether an armed kill waits on a read.
@@ -506,8 +513,7 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = "Enter";
         match &self.mode {
-            Mode::Armed { .. } if self.reading() || !self.fits(area) => vec![h("esc", "keep it")],
-            Mode::Armed { .. } => vec![h("^X", "kill it"), h("esc", "keep it")],
+            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area).map(usize::from)),
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]
@@ -525,6 +531,9 @@ impl View {
     }
 
     pub fn help(&self) -> Vec<(String, String)> {
+        if matches!(self.mode, Mode::Armed { .. }) {
+            return board::confirm_help_rows(false);
+        }
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
         vec![
@@ -533,12 +542,12 @@ impl View {
             r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
-            r("1-9", "switch to that row while the search is empty"),
+            r("1-9", "switch to the session with that number, while the search is empty"),
             r("click", "select a row; click it again to switch"),
             r("", "act"),
             r("Enter", "switch to the row; with no match, create the typed name"),
             r("alt-Enter", "create the typed name even when a row matches"),
-            r("^X", "kill the row; ^X again confirms, any other key keeps it"),
+            r("^X", "kill the row; it asks first"),
             r("F2", "rename the row; Enter confirms, esc goes back"),
             r("", "leave"),
             r("esc  ^C", "close, print nothing"),
@@ -549,12 +558,12 @@ impl View {
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.sess[i];
         let here = self.mine(s);
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let (glyph, gc) = match s.state() {
             Some(st) => th.glyph(st),
             None => (" ", th.meta),
         };
-        let digit = if i < 9 { (i + 1).to_string() } else { " ".into() };
+        let digit = s.num.unwrap_or(' ');
         let others = s.attached.saturating_sub(usize::from(here));
         let att = if others > 0 { if th.g.ascii { "@" } else { "◉" } } else { " " };
         // #225: a waiting session's age is how long it has waited, not since it was used
@@ -592,12 +601,11 @@ impl View {
         let name = th.g.trunc_middle(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
         let used = LEAD + name.width() + tag.len();
         let pad = w.saturating_sub(used + right.width());
-        let name_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(format!("{digit} "), meta),
             Span::styled(glyph, Style::new().fg(gc)),
             Span::raw(" "),
-            Span::styled(name, name_style),
+            Span::styled(name, chrome::name(th, sel)),
             Span::styled(tag, meta),
             Span::raw(" ".repeat(pad)),
             Span::styled(right, meta),
@@ -637,13 +645,29 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
-    v.pick.header = match v.mode {
-        Mode::Armed { .. } if v.fits(area) => v.wrapped(area).join("\n"),
-        Mode::Armed { .. } => "make the window larger to read it; ^X is off".into(),
-        _ => v.header(),
-    };
-    // the question's keys come before the count in a narrow window
-    v.pick.count = matches!(v.mode, Mode::Armed { .. }).then(String::new);
+    v.pick.help_len = v.help().len();
+    if let Some((say, yes)) = v.question().filter(|_| v.pick.help.is_none()) {
+        let shell = Shell {
+            title: v.pick.titled(),
+            hints: v.hints(area),
+            count: String::new(),
+        };
+        let mut drawn = shell.draw(f, area, th);
+        let yes = chrome::Answer {
+            text: &yes,
+            ..Default::default()
+        };
+        let lit = v.rows(area).map(usize::from);
+        let ask = chrome::Choice {
+            say: &say,
+            lost: "",
+            rows: &[chrome::NO, yes],
+            lit,
+        };
+        chrome::choice(f, area, v.pick.frame(area).body, th, &ask, &mut drawn);
+        return drawn;
+    }
+    v.pick.header = v.header();
     // after the header, whose rows the list gives up: a tap counts from the rows drawn here
     v.pick.clamp(area);
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
@@ -653,6 +677,8 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         hints: Some(v.hints(area)),
         help: Some(v.help()),
         row: Some(&row),
+        note: v.note.is_some(),
+        counts: v.counts(),
         empty: Some(if v.pick.query.is_empty() {
             "No sessions yet. Type a name, and Enter creates it.".into()
         } else if v.carry {
@@ -760,13 +786,14 @@ pub fn main(args: &[String]) -> i32 {
         };
         dirty = true;
         let s = match came {
-            Input::Key(k) => v.key(k, area),
+            Input::Key(k) => v.key(k, taps.tapped(), area),
             Input::Row(i) => v.tap(i),
             Input::Mouse(m) => {
                 v.mouse(m, area);
                 Step::Continue
             }
-            Input::Nothing | Input::Answer(_) => Step::Continue,
+            Input::Answer(i) => v.answered(i, area),
+            Input::Nothing => Step::Continue,
         };
         match s {
             Step::Continue => {}
@@ -799,15 +826,23 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    /// A second ^X kills only when nothing came in between, a window too small to show the
-    /// question included (#2977).
+    /// The kill's question stands in the list's place: only its own yes kills, and a window too small to show it
+    /// calls it off (#2977).
     #[test]
-    fn a_window_too_small_calls_off_an_armed_kill() {
+    fn only_the_yes_of_a_kill_question_kills() {
         let th = Theme::load();
-        let view = |names: &[&str]| {
-            let one = |(i, name): (usize, &&str)| Sess {
+        let key = |c| KeyEvent::from(c);
+        let ch = |c| key(KeyCode::Char(c));
+        let ends = || Ends {
+            windows: 1,
+            ..Ends::default()
+        };
+        // ^X on s1, the question read and drawn, then `ks`: whether they ask for the kill, and its row is lit
+        let run = |sizes: &[(u16, u16)], ks: &[KeyEvent]| {
+            let one = |i| Sess {
                 id: format!("${i}"),
-                name: name.to_string(),
+                name: format!("s{i}"),
+                num: None,
                 attached: 1,
                 last: 0,
                 wins: vec![],
@@ -817,54 +852,43 @@ mod tests {
                 needs: false,
                 current: None,
             };
-            View::new(names.iter().enumerate().map(one).collect(), &a, true, 0, th.g)
-        };
-        // a session tmux listed has a window
-        let ends = || Ends {
-            windows: 1,
-            ..Ends::default()
-        };
-        let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
-        let run = |sizes: &[(u16, u16)]| {
-            let mut v = view(&["victim"]);
+            let mut v = View::new((1..4).map(one).collect(), &a, true, 0, th.g);
             let big = Rect::new(0, 0, 100, 25);
-            assert!(matches!(v.key(x, big), Step::Look(..)));
+            let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            assert!(matches!(v.key(x, false, big), Step::Look(..)));
+            assert!(v.key(ch('y'), false, big) == Step::Continue && v.reading());
             v.looked(1, ends());
             for (w, h) in sizes {
                 let mut t = Terminal::new(TestBackend::new(*w, *h)).unwrap();
                 t.draw(|f| _ = draw(f, f.area(), &mut v, &th)).unwrap();
             }
-            matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, ends()), Step::Act(_))
+            let steps: Vec<Step> = ks.iter().map(|k| v.key(*k, false, big)).collect();
+            assert_eq!(v.pick.query, "");
+            let last = steps.last().unwrap();
+            assert!(steps.iter().all(|s| matches!(s, Step::Continue | Step::Look(..))), "{steps:?}");
+            // the agents changed since: asked again, with the no lit
+            let mut other = ends();
+            other.agents = 1;
+            if matches!(last, Step::Look(..)) {
+                assert!(v.looked(2, other) == Step::Continue && v.rows(big) == Some(false));
+            }
+            matches!(last, Step::Look(..))
         };
-        assert_eq!([run(&[(100, 25)]), run(&[(20, 6), (100, 25)])], [true, false]);
-
-        // a question of two rows takes one from the list: a tap after esc is still the row drawn
-        let mut v = view(&["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8-a-name-of-some-length"]);
-        let area = Rect::new(0, 0, 50, 12);
-        let mut t = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-        let mut drawn = chrome::Drawn::default();
-        let mut rows = |v: &mut View| -> Vec<String> {
-            t.draw(|f| drawn = draw(f, area, v, &th)).unwrap();
-            let line = |y| (0..area.width).map(|c| t.backend().buffer()[(c, y)].symbol()).collect();
-            (0..area.height).map(line).collect()
-        };
-        v.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), area);
-        rows(&mut v);
-        v.key(x, area);
-        v.looked(1, ends());
-        assert!(v.wrapped(area).len() == 2 && rows(&mut v).iter().skip(3).any(|r| r.contains("s8-a")));
-        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), area);
-        let at = rows(&mut v).iter().position(|r| r.contains(" s4 ")).unwrap();
-        let tap = MouseEvent {
-            kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            column: 5,
-            row: at as u16,
-            modifiers: KeyModifiers::NONE,
-        };
-        let Some(chrome::Hit::Row(at)) = drawn.at(&tap) else {
-            panic!("no row there")
-        };
-        v.tap(at);
-        assert_eq!(v.selected().unwrap().name, "s4");
+        let (big, small) = ((100, 25), (20, 6));
+        let down = key(KeyCode::Down);
+        let enter = key(KeyCode::Enter);
+        let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+        assert_eq!(
+            [
+                run(&[big], &[ch('y')]),
+                run(&[big], &[down, enter]),
+                run(&[big], &[enter]),
+                run(&[big], &[x]),
+                run(&[big], &[ch('2')]),
+                run(&[big], &[ch('a')]),
+                run(&[small, big], &[x]),
+            ],
+            [true, true, false, false, false, false, true]
+        );
     }
 }

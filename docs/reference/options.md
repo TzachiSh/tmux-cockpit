@@ -27,6 +27,7 @@ hand:
 - Each load of the plugin reads it before any option, so a change in the file counts after `prefix R`. A line
   below `run-shell` in `tmux.conf` still wins.
 - A colour set by tmux alone, as with `tmux set -g @thm_bg`, reaches the bar and the borders at the next `prefix R`.
+  Only the current tab takes its `@thm_surface` at once.
 - A `set` or `reset` also gives every other saved value its place again, as a load does. A second tmux server
   gets the change at its next load.
 - Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
@@ -76,6 +77,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_board_key` | `w` | **Board.** Opens the board. | a tmux key name, or off | after a reload |
 | `@cockpit_panel_key` | `f` | **Panel.** Opens the panel on the pane. | a tmux key name, or off | after a reload |
 | `@cockpit_sessions_key` | `s` | **Sessions.** Opens the list of sessions. | a tmux key name, or off | after a reload |
+| `@cockpit_go_key` | `0` | **Go to a session.** Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0. | a tmux key name, or off | after a reload |
 | `@cockpit_jump_key` | `u` | **Jump.** Goes to the next pane that waits for you, or that has a review to send or to read. | a tmux key name, or off | after a reload |
 | `@cockpit_review_key` | `r` | **Board, second key.** Opens the board too. There r reviews an agent's changes. | a tmux key name, or off | after a reload |
 | `@cockpit_info_key` | `i` | **Info.** Opens the info screen of the pane. | a tmux key name, or off | after a reload |
@@ -100,6 +102,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_popup_width` | unset | **Popup width.** The most columns a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_popup_height` | unset | **Popup height.** The most rows a popup takes. Each fits its screen, and none is made too small to use. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_corners` | `round` | **Corners.** The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay. | round or square | after a reload |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
@@ -169,11 +172,12 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, menus, popups and the panel. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_window` | unset | **Windows.** Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error` | `#ff9e3d` | **Error.** An agent that failed. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you, or that failed, and any error. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, a line that warns, and what tmux's search finds. What failed has the colour of Needs you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
@@ -182,10 +186,11 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_window_light` | unset | **Windows, light.** The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
-| `@thm_error_light` | `#9a4c00` | **Error, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error_light` | `#9a4c00` | **Warning, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
@@ -203,7 +208,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone, and takes the board's rows `w` and `t` out of the menu |
 | `@cockpit_board_window` | `off` | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
-| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/accounts.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
+| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the warning colour (docs/accounts.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_bg_poll` | `10` | the seconds between two looks at background agents, or `off`. After `off`, a number set on the settings screen or with `cockpit-tui settings set` counts at once. One set with a plain `tmux set -g` counts once a window opens or a pane closes. A reload starts the check too, but it brings back an `off` that was saved on the screen |
@@ -314,11 +319,12 @@ Use `COCKPIT_READONLY=1` for screenshots and benchmarks.
 | `prefix + b` | the same popup, without the mouse. `@cockpit_branch_key` rebinds, `off` disables. The tap and the menu's Switch branch row work either way |
 | `prefix + a` | the menu: every cockpit and window action, one letter each, no Shift; `≡` on the border opens it too. `@cockpit_menu_key` rebinds, `off` disables |
 | `prefix + u` | jump to the pane that needs you (again: next one). It reads the panes through `cockpit-tui panes`, so a board older than the plugin, a board the plugin refuses, an empty agent list, `@cockpit_pstate` not set or a pane listing tmux cut at each read moves nothing, and the client is told why (#2718). `@cockpit_jump_key` rebinds, `off` disables. Like every key option it is global (`set -g`) and read at load, so a change needs a reload |
+| `prefix + 0` | go by number: the session's, which switches at once, then the window's, which may be left out ([Session numbers](../status-bar.md#session-numbers)). It replaces stock window 0, so with `@cockpit_go_key` unset it is bound only where `base-index` is not 0 and the key is still tmux's own. `@cockpit_go_key` rebinds, `off` restores stock |
 | `prefix + s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), replacing stock `choose-tree`. `@cockpit_sessions_key` rebinds, `off` keeps stock |
 | `prefix + r` | the board, the same one `prefix + w` opens; `r` on a row reviews that agent's uncommitted diff (replaces stock `refresh-client`). `@cockpit_review_key` rebinds, `off` restores stock; `@cockpit_review_window on` opens a window instead of the popup |
 | `prefix + i` | one screen for the pane you are on: cwd, the git root the review diffs, state, review mark, review base, session id and review dir. It replaces stock window info, `@cockpit_info_key` rebinds, `off` restores stock. The board's `i` draws the same screen |
 | `prefix + f` | the panel: ask a text-only `claude -p` about this pane and paste the answer back into it ([docs/panel.md](../panel.md)). It needs the `cockpit-tui` binary and replaces stock `find-window`. `@cockpit_panel_key` rebinds, `off` restores stock |
-| `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
+| `prefix + w` | the board: a list of every agent pane, who needs you first, and `v` shows them as live tiles. It needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup. After `r`, `f`, `x`, `m`, `R`, a refused `o` or a cancelled `L` (the layout saves) the board comes back on the same pane, with a note when the action left one; `r` leaves none. `i` never leaves the board. `@cockpit_board_return off` makes them one-way, but a `✕` note still brings the board back once |
 | `prefix + R` | reload the tmux config, the file tmux actually loaded, XDG included. `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu. The client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`). `@cockpit_move_key` rebinds, `off` restores stock. Also `prefix + a M` |
 | `prefix + y` | the accounts picker: a row per account with its login's email and what is left of its 5-hour and weekly allowance, a closed one too; `1` to `9` or ↵ opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in. The menu's `Accounts…` row opens it too. `@cockpit_start_key` rebinds, `off` disables. See [Accounts](../accounts.md#accounts), and tmux-yank and prefix + y below when you use tmux-yank |
@@ -356,11 +362,13 @@ set -g @cockpit_review_key     r       # the board; off restores stock refresh-c
 set -g @cockpit_review_window  off     # on: the board in a window instead of the popup
 set -g @cockpit_info_key       i       # off restores stock window info
 set -g @cockpit_jump_key       u
+set -g @cockpit_go_key         0       # unset, only where base-index is not 0; off keeps stock window 0
 set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
 set -g @cockpit_branch_key     b       # the branch popup; off disables
 set -g @cockpit_start_key      y       # the accounts picker; off disables
+set -g @cockpit_popup_corners  square  # round unless set
 set -g @cockpit_popup_width    80%     # the most a popup takes; unset, each fits its screen
 set -g @cockpit_popup_height   80%
 ```
