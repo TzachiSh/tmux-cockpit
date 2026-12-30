@@ -205,19 +205,19 @@ too. Only a closing tag such as
 written, since it cannot end a section.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
-goes to that tile's pane and opens it there. It is a floating pane of its own (#3062), so tmux's
+opens that tile's pane with the panel over it. It is a floating pane of its own (#3062), so tmux's
 keys and clicks work while it is open:
 
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
 - It is on the screen only while it is the active pane. Go to another pane of the window, with a
-  key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
+  key, a click beside the panel or `prefix u` to an agent that needs you, and the panel moves out of
   view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
   draws it for one moment before it is out of view again.
 - The pane's border says that its panel is open, and what its call does, and so does the pane's row on
   the board, which has the marks alone: `▣ panel` is open, `▣ panel ●` waits for Claude,
   `▣ panel ✓` has the answer, `▣ panel ?` has questions for you, and `▣ panel ✕` had a call that
   failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
-- Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
+- Each pane has one panel. `prefix + f` on a pane whose panel is open brings that panel back.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. Your words are kept.
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the

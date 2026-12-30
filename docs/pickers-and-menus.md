@@ -348,14 +348,14 @@ too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#
 Type to filter. `↵` switches; `alt-↵` creates a branch named by what you typed;
 a remote-only branch becomes a local tracking branch. The list is most recent
 first and marks the branch you are on with `●`. A branch held by a linked
-worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` goes to that worktree
+worktree carries `⑂`, and the worktree's name where the row has room: git would refuse it, so `↵` opens that worktree
 instead. It selects the pane already working there (the tree its board row
 shows is inside it), an agent's pane before a shell, and opens a new window in
 the tree when no pane is there. An agent pane with no session id counts by its
 `@cockpit_dir`, else its launch dir, as in [review.md](review.md). The board's
 row may show its transcript's tree. It never `cd`s a pane. The header says
 `detached HEAD` when no branch is checked out. When git refuses a switch (a dirty
-tree, say), or the worktree to go to is gone, or needs a new window and can't be
+tree, say), or the worktree to open is gone, or needs a new window and can't be
 entered (#1796), the popup stays open: the first line is the `✕` note above the
 list, and the whole message takes the preview's place until the next key. With
 `submodule.recurse` set, the popup's switch leaves each submodule where it was: run
@@ -385,7 +385,7 @@ these when it loads. With `@cockpit_statusbar off` the border keeps its colour t
 
 ### prefix + M: move a window between sessions
 
-One row per other session, plus `new session…` which asks for a name. Stock
+One row per other session, plus `New session…` which asks for a name. Stock
 `prefix + .` moves the window but leaves you behind in the old session, and if
 that window was the session's last, tmux destroys the session and detaches
 you: you are out of tmux. This binding switches the client first, then moves,
