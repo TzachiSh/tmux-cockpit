@@ -407,7 +407,9 @@ What this deliberately does **not** do, and why:
   (claude-code issue #63190).
 - **No review daemon, server, or port.** What *does* outlive the popup is
   one directory per review under
-  `$XDG_STATE_HOME/tmux-cockpit/review/<pane>-<root>/` (`~/.local/state` if not absolute),
+  `$XDG_STATE_HOME/tmux-cockpit/review/<server>-<pane>-<root>/` (`~/.local/state` if not absolute),
+  where `<server>` is the path of the tmux server's socket, as two servers can have a pane of one
+  number,
   created `0700`, holding `comments.md`, the base `b` chose
   (`comments.md.base`), revdiff's history, the batches already delivered
   (`delivered.md`). It exists so a dropped SSH client,

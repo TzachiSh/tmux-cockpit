@@ -2308,7 +2308,7 @@ ra_shell() { local p       # waited for on its process: the name reads bash earl
     pane_runs "$RA" "$p" bash bash; printf '%s' "$p"
 }
 RACTL=$(ra_shell)
-RASESS="$RASTATE/tmux-cockpit/review/${RAAP#%}-$(printf '%s' "$RADIR" | cksum | cut -d' ' -f1)"
+RASESS=$(TMUX="$SOCKDIR/$RA,0,0" XDG_STATE_HOME="$RASTATE" "$COCKPIT_TUI_BIN" review-name "$RAAP" "$RADIR")
 "$TMUX_REAL" -L "$RA" send-keys -t "$RACTL" \
     "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL"
@@ -2922,7 +2922,7 @@ done > "$RDD/bstore"
 env -u TMUX_PANE TMUX="$SOCKDIR/$RDS,0,0" XDG_RUNTIME_DIR="$RDD/rt" "$DIR/scripts/tmux-review" \
     --deliver rd-client "$AP" "$RDD/bstore" </dev/null >/dev/null 2>&1
 rdf=""
-for f in "$RDD/rt/tmux-cockpit-review-${AP#%}"-*; do [ -f "$f" ] && rdf=$f; done
+for f in "$RDD/rt/tmux-cockpit-review-"*"-${AP#%}-"*; do [ -f "$f" ] && rdf=$f; done
 rdp="no pointer"
 [ -z "$rdf" ] || ! until_cap "$RDS" "$AP" "*Read and address every comment in $rdf*" || rdp=pointer
 is "tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it" \
@@ -2931,6 +2931,37 @@ is "tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file,
         echo whole)|$rdp"
 "$TMUX_REAL" -L "$RDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
+fi
+
+# group: deliver
+echo "== tmux-review: two servers with a pane of one number keep their reviews apart (#3357) =="
+if need_tmux "reviews of two servers"; then :; else
+TSA="cockpit-tsa-$$" TSB="cockpit-tsb-$$"; SOCKS="$SOCKS $TSA $TSB"; TSD=$(mktmpd)
+mkdir -m 700 "$TSD/rt" "$TSD/repo"; git init -q "$TSD/repo"; TSR=$(cd -P "$TSD/repo" && pwd)
+ts() { local s=$1; shift; env -u TMUX_PANE TMUX="$SOCKDIR/$s,0,0" XDG_STATE_HOME="$TSD/s" XDG_RUNTIME_DIR="$TSD/rt" "$@" </dev/null; }
+ts_pinned() { ts "$1" "$COCKPIT_TUI_BIN" info --text "$TSP" 2>&1 | grep -o '[0-9]* pinned' || echo none; }
+for s in "$TSA" "$TSB"; do
+    TSP=$("$TMUX_REAL" -L "$s" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$TSR" -P -F '#{pane_id}' 'exec -a claude cat')
+    "$TMUX_REAL" -L "$s" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+    until_out claude "$TMUX_REAL" -L "$s" display -p '#{pane_current_command}' >/dev/null 2>&1
+done
+# A folder of the old name goes to the first server that opens the review, whole, also when two
+# open it at once. One that turns up later never replaces what is there.
+tsold="$TSD/s/tmux-cockpit/review/${TSP#%}-$(printf '%s' "$TSR" | cksum | cut -d' ' -f1)"
+mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nfirst\n\n' > "$tsold/comments.md"
+for i in 1 2 3 4; do ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" > "$TSD/name.$i" 2>&1 & done; wait
+mkdir "$tsold"; printf '## b:1 (+)\n> y\nsecond\n\n## b:2 (+)\n> z\nsecond\n\n' > "$tsold/comments.md"
+ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" >/dev/null 2>&1
+is "a comment pinned on one server shows there alone, and a folder of the old name never replaces it" \
+    "1 pinned|none|1|first|second" "$(ts_pinned "$TSA")|$(ts_pinned "$TSB")|$(sort -u "$TSD"/name.* | wc -l)|$(
+        grep first "$(cat "$TSD/name.1")/comments.md")|$(grep -m1 second "$tsold/comments.md")"
+{ printf '## a:1 (+)\n> x\n'; printf '%2100s\n\n' long; } > "$TSD/store"
+ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" >/dev/null 2>&1; }
+ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
+is "long reviews on one server delete none of the other's review files, and only the oldest of their own" \
+    "there|4" "$([ -n "$tsf" ] && [ -f "$TSD/rt/$tsf" ] && echo there)|$(ls "$TSD/rt" | wc -l | tr -d ' ')"
+unset -f ts ts_pinned ts_send
+"$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi
 
 
@@ -6101,7 +6132,8 @@ RF="cockpit-rf-$$"; SOCKS="$SOCKS $RF"; GD=$(mktmpd); RFS=$(mktmpd)
 "$TMUX_REAL" -L "$RF" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$GD/r" \
     'exec -a claude bash' >/dev/null 2>&1
 RFP=$("$TMUX_REAL" -L "$RF" list-panes -t t: -F '#{pane_id}')
-RFSESS="$RFS/tmux-cockpit/review/${RFP#%}-$(git -C "$GD/r" rev-parse --show-toplevel | cksum | cut -d' ' -f1)"
+RFSESS=$(TMUX="$SOCKDIR/$RF,0,0" XDG_STATE_HOME="$RFS" "$COCKPIT_TUI_BIN" \
+    review-name "$RFP" "$(git -C "$GD/r" rev-parse --show-toplevel)")
 mkdir -p "$GD/bin"
 printf '#!/bin/sh\ntouch "%s/revdiff-ran"\n' "$GD" > "$GD/bin/revdiff"
 cat > "$GD/bin/tmux" <<SHIMEOF

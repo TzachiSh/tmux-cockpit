@@ -36,7 +36,8 @@ review may already be in the pane: look there before sending it again$(keep_hint
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
-    sess=$(session_dir "$pane" "$dir"); store="$sess/comments.md"
+    review_name --open "$pane" "$dir" || { say_to "$REVIEW_CLIENT" "cockpit: $REPLY"; return 1; }
+    sess=$REPLY store="$REPLY/comments.md"
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
@@ -90,7 +91,8 @@ request() {                   # <pane>
                "$(label_ask "$pane")" >&2
            exit 1 ;;
     esac
-    sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
+    review_name --open "$pane" "$root" || { printf 'tmux-review: %s\n' "$REPLY" >&2; exit 1; }
+    sess=$REPLY store="$REPLY/comments.md"
     # A folder already there may be a review still open in a popup whose launcher died, which the
     # agent asks for again, with or without a store (after `Unpin` it has none): a call that
     # opens no popup removes only what it made (#2768).
