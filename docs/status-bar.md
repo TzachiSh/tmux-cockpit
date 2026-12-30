@@ -120,11 +120,12 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
 | `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
 | `@thm_code_number` | `#f5a97f` | `#fe640b` | a number |
-| `@thm_code_comment` | `#6e738d` | `#9ca0b0` | a comment |
+| `@thm_code_comment` | `#6e738d` | `#6c6f85` | a comment |
 
 The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
 takes its colours from the same sets, but may give a word another one of them. Some stand out less from
-the background than cockpit's other text does.
+the background than cockpit's other text does. A comment on a light terminal is darker here than in the
+review, where it is too weak to read well. A comment in the lines you mark has the colour of the text.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
