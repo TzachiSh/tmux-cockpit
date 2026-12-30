@@ -1855,9 +1855,11 @@ fn first_line(s: &str) -> String {
 /// second, these do not, so only these are worth caching.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Facts {
-    /// the newest tool call, and whether it has its result
+    /// the newest tool call, and how it stands
     call: Option<words::Call>,
-    call_over: bool,
+    call_end: words::End,
+    /// the calls that have no result yet
+    open: Vec<words::Call>,
     text: String,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
@@ -2003,14 +2005,13 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     {
         p.msg = q;
     } else if p.state == State::NeedsInput
-        && !fa.call_over
-        && let Some(q) = fa.call.as_ref().and_then(|c| c.asked(asks))
+        && let Some(q) = words::asked(&fa.open, asks)
     {
         p.msg = q;
     }
     p.ask = fa.ask;
     if let Some(c) = &fa.call {
-        (p.doing, p.doing_to) = (c.words(fa.call_over), c.to().into());
+        (p.doing, p.doing_to) = (c.words(fa.call_end), c.to().into());
     }
     p.model = fa.model;
     p.ctx = fa.ctx;
