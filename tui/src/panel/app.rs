@@ -1343,7 +1343,6 @@ impl App {
         let i = match t {
             Tap::Key(k) => return self.key(k),
             Tap::Button(i) => {
-                self.last.lit = None;
                 if self.help.is_some() || self.lights(i, self.lit, &self.buttons(&self.view), Some(now)) {
                     return;
                 }
@@ -1366,7 +1365,6 @@ impl App {
         if self.again.take().is_some() {
             return;
         }
-        self.last.lit = None;
         // what is tapped stays where it is, for a second tap on it, unless some of it is cut off
         if !whole {
             self.follow();
@@ -1375,6 +1373,7 @@ impl App {
         }
         // the lit row of any other list opens something
         let reads = self.rows().is_some_and(|(sel, all)| self.lights(i, sel, &all, Some(now)));
+        self.last.lit = None;
         match &mut self.view {
             View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
@@ -1440,6 +1439,8 @@ impl App {
     /// that takes two is only lit by it, and the line then says what it does. A digit does what it says at once where the
     /// line on the screen has the same cost. The second half of a double tap does not press it.
     fn lights(&mut self, i: usize, lit: usize, all: &[Button<Do>], tap: Option<u64>) -> bool {
+        // with a word of the pane's last lines lit no button is, and the line is the word's
+        let lit = self.last.lit.take().map_or(lit, |_| usize::MAX);
         if i == lit {
             return false;
         }
@@ -1787,6 +1788,8 @@ impl App {
             (Some(i), KeyCode::BackTab | KeyCode::Left) => self.last.lit = Some(i - 1),
             (Some(i), KeyCode::Enter) if k.modifiers.is_empty() => self.last.press(i),
             (Some(_), KeyCode::PageUp | KeyCode::PageDown) => self.last.scroll(k.code == KeyCode::PageUp, self.last.page()),
+            // [`App::lights`] asks whether a word was lit
+            (Some(_), KeyCode::Char('1'..='9')) if matches!(self.view, View::Question { .. }) => return false,
             _ => {
                 self.last.lit = None;
                 return false;

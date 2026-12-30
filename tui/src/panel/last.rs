@@ -1,7 +1,7 @@
 //! The pane's last lines in the panel (#3238): one row over the text, which opens them, makes them
 //! larger and hides them. Each panel opens with them hidden.
 use super::redact::redact_clean;
-use super::view::many;
+use super::view::wrap;
 use crate::theme::Theme;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -38,6 +38,8 @@ pub struct Last {
     shown: Cell<usize>,
     /// The rows to start from gave their room to the open lines, so they are no buttons now.
     pub hides: Cell<bool>,
+    /// The last frame had no room for the open lines, so it drew them hidden.
+    tight: Cell<bool>,
 }
 
 impl Last {
@@ -116,19 +118,29 @@ impl Last {
         self.up = if up { (self.up + by).min(most) } else { self.up.saturating_sub(by) };
     }
 
+    /// Hides the lines that the last frame had no room for, so the row stays and can be pressed. True: it did.
+    pub fn shut(&mut self) -> bool {
+        let tight = self.tight.take() && self.size != Size::Closed;
+        if tight {
+            (self.size, self.lit) = (Size::Closed, None);
+        }
+        tight
+    }
+
     /// Its rows for the pane `of`, `room` of them at most, and the columns of what a click presses in the first:
-    /// all of it while the lines are hidden, else each word. None where it does not fit, when open with one line
-    /// of the pane.
+    /// all of it while the lines are hidden, else each word. With no room for a line of the pane they are hidden.
     pub fn draw(&self, th: &Theme, of: &str, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(u16, u16)>) {
         self.shown.set(0);
-        if self.total() == 0 || room < self.least() {
+        if self.total() == 0 || room == 0 {
             return (vec![], vec![]);
         }
+        self.tight.set(room < self.least());
+        let size = if self.tight.get() { Size::Closed } else { self.size };
         let rows = &self.rows.borrow().2;
-        let (row, at) = self.row(th, of, w);
+        let (row, at) = self.row(th, of, w, size);
         let gap = usize::from(room > self.least());
         let mut lines = vec![row];
-        if self.size != Size::Closed {
+        if size != Size::Closed {
             let n = (self.wants() - 2).min(room - 1 - gap);
             let end = rows.len() - self.up.min(rows.len() - n);
             let dim = Style::new().fg(th.meta);
@@ -141,14 +153,14 @@ impl Last {
         (lines, at)
     }
 
-    fn row(&self, th: &Theme, of: &str, w: usize) -> (Line<'static>, Vec<(u16, u16)>) {
+    fn row(&self, th: &Theme, of: &str, w: usize, size: Size) -> (Line<'static>, Vec<(u16, u16)>) {
         let value = Style::new().fg(th.value);
         let name = |mark: &str, room: usize| {
             let lead = format!("{mark} Last lines of ");
             let of = th.g.trunc(of, room.saturating_sub(lead.width()));
             format!("{lead}{of}")
         };
-        if self.size == Size::Closed {
+        if size == Size::Closed {
             return (Line::styled(name(th.g.lit, w), value), vec![(0, w as u16)]);
         }
         // with no colour a word that is not lit has brackets
@@ -189,20 +201,12 @@ fn rows(screen: &str, claude: bool, w: usize) -> Vec<String> {
 
 /// One line in rows, the later ones as far in as its text.
 fn wrapped(line: &str, w: usize) -> Vec<String> {
-    let text = |rows: Vec<Line>| -> Vec<String> { rows.iter().map(ToString::to_string).collect() };
-    let mut all = text(many(line, w, "", Style::new()));
-    if all.len() > 1 {
-        let deep = line.len() - line.trim_start().len() + if line.starts_with(['●', '⏺']) { 2 } else { 0 };
-        let deep = " ".repeat(deep.min(w / 3));
-        let first = all.swap_remove(0);
-        let rest = line.replace('\t', "    ");
-        let rest = rest.strip_prefix(first.as_str()).unwrap_or("").trim_start().to_string();
-        if !rest.is_empty() {
-            all = text(many(&rest, w, &deep, Style::new()));
-            all.insert(0, first);
-        }
-    }
-    all
+    let line = line.replace('\t', "    ");
+    let text = line.trim_start();
+    let deep = |more: usize| (line.width() - text.width() + more).min(w / 3);
+    let (first, rest) = (deep(0), deep(if text.starts_with(['●', '⏺']) { 2 } else { 0 }));
+    let rows = wrap(text, w - rest).into_iter().enumerate();
+    rows.map(|(i, row)| " ".repeat(if i == 0 { first } else { rest }) + &row).collect()
 }
 
 /// The lines over Claude Code's box: a line drawn across, the prompt after `❯` or `>`, a line across, and the

@@ -2466,7 +2466,7 @@ pub fn run(app: &mut App) -> bool {
         if !tiny {
             app.fit(page.0, page.1);
         }
-        if unkept {
+        if app.last.shut() || unkept {
             continue;
         }
         // Ticking only while a call is out or Explain's list is being collected
