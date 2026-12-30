@@ -741,7 +741,7 @@ pub struct Answer<'a> {
 /// The row of [`choice`] that changes nothing. It is the first one, and lit at the start.
 pub const NO: Answer = Answer {
     key: None,
-    text: "No, go back",
+    text: crate::buttons::NO,
     note: "",
 };
 

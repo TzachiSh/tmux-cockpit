@@ -5866,7 +5866,7 @@ is "the row found shows its value, and the lines below where it comes from, its 
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
-until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
+until_cap "$SSO" o '*▸ Save *Go back*'; sleep 1
 is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
 sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35% used*'
 ss_start
