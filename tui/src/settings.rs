@@ -226,8 +226,8 @@ pub static ALL: [Setting; 76] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab.", "#2a2f3a", When::Now),
-    colour("@thm_window", "Windows", "Behind menus, popups and the panel.", "#16181d", When::Now),
+    colour("@thm_surface", "Raised", "The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
@@ -240,7 +240,7 @@ pub static ALL: [Setting; 76] = [
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
-    colour("@thm_window_light", "Windows, light", "The same on a light terminal.", "#f7f7f5", When::Now),
+    colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
     colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
@@ -1168,6 +1168,8 @@ mod tests {
             let written = match s.group {
                 KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
+                // unset, the bar has a rule of its own for it, which `about` says
+                COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),
                 COLOURS => bar
                     .lines()
                     .any(|l| l.split_whitespace().eq(["set", "-goq", o, &format!("\"{d}\"")])),
@@ -1236,7 +1238,7 @@ mod tests {
         );
         assert_eq!(
             bar.matches("set -goq @thm_").count(),
-            ALL.iter().filter(|s| s.group == COLOURS).count()
+            ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
         assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
