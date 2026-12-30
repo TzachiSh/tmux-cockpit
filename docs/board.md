@@ -598,7 +598,7 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `?` and `esc` always stay. On an agent: `Enter open`, then the key that fits it, `a answer` on a `▲` and
+shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On an agent: `Enter open`, then the key that fits it, `a answer` on a `▲` and
 `r review` on a `◆`. On any other agent that place is empty, so no key after it moves. `a` and `r` still work there, and
 stand under `?`. Then `w show live` or `w hide live` in a window of 96 columns or more,
 `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,

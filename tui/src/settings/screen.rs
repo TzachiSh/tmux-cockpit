@@ -1676,7 +1676,12 @@ impl Screen {
 
     fn render(&self, f: &mut Frame, th: &Theme) -> chrome::Drawn {
         let area = f.area();
-        let lit = self.buttons().get(self.lit()).map(|b| b.name.to_lowercase());
+        // a long name has a short word here, so that a phone's line keeps esc: the lit button says the rest
+        let lit = self.buttons().get(self.lit()).map(|b| match b.name {
+            "Use the default" | "Use the right name" => "use it".into(),
+            "Show the change" => "show it".into(),
+            name => name.to_lowercase(),
+        });
         let mut hints = vec![];
         if let Some(does) = &lit {
             hints.push(("Enter", does.as_str()));
