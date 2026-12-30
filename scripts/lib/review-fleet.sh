@@ -67,7 +67,7 @@ review_pane() {
 # not the store: the popup's /bin/sh writes it to <sess>/rc, read below. display-popup hands
 # back the command's own status as well (a #1248 row shows it), which nothing here
 # reads. A timed-out launcher leaves the popup running; running it again resumes
-# the pinned comments.
+# the kept comments.
 request() {                   # <pane>
     local pane=$1 dir root sess store w h rc t client why='' had=''
     is_pane "$pane" || { usage; exit 2; }
@@ -122,7 +122,7 @@ is already open where it would show. Ask the human to close it, or to finish it 
 review, and run this again only when they say so"
     [ -z "$why" ] || {
         printf 'tmux-review: %s\n' "$why" >&2
-        # the store made above, when nothing is pinned in it, and then its folder; a folder
+        # the store made above, when no comment is in it, and then its folder; a folder
         # that was already there stays, with what it holds
         [ -n "$had" ] || { [ -s "$store" ] || rm -f -- "$store"; rmdir -- "$sess" 2>/dev/null; }
         exit 1; }

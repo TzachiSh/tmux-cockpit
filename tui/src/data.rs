@@ -1845,6 +1845,7 @@ impl Pane {
         Label {
             wher: crate::pick::clean(&self.wher),
             role: self.role.clone(),
+            job: self.job.clone(),
             title: crate::pick::clean(self.label()),
         }
     }
@@ -1862,6 +1863,8 @@ pub const LABEL_MAX: usize = 60;
 pub struct Label {
     pub wher: String,
     pub role: String,
+    /// the background job it is bound to, `""` with none ([`Pane::job`])
+    pub job: String,
     pub title: String,
 }
 
@@ -1872,10 +1875,19 @@ impl Label {
         format!("{} {dot} {}", self.wher, role_title(&self.role, &self.title, dot))
     }
 
-    /// `name · session:window`, for a window that shows the rest itself. A pane with no name has its title there.
-    pub fn short(&self, dot: &str) -> String {
-        let name = if self.role.is_empty() { &self.title } else { &self.role };
-        format!("{name} {dot} {}", self.wher)
+    /// `name · session:window`, for a window that shows the rest itself.
+    pub fn short(&self, g: &crate::theme::Glyphs) -> String {
+        format!("{} {} {}", self.name(g), g.dot, self.wher)
+    }
+
+    /// The pane's name, its title when it has none, and the background job it is bound to.
+    pub fn name(&self, g: &crate::theme::Glyphs) -> String {
+        match (self.role.is_empty(), self.job.is_empty()) {
+            (true, true) => self.title.clone(),
+            (false, true) => self.role.clone(),
+            (true, false) => format!("{} {}", g.arrow, self.job),
+            (false, false) => format!("{} {} {} {}", self.role, g.dot, g.arrow, self.job),
+        }
     }
 }
 
