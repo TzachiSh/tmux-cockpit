@@ -282,6 +282,7 @@ esc_close() {                 # [text]
     [ "$cols" -ge 50 ] || side=1
     printf -v pad '%*s' "$side" ''
     cols=$((cols - 2 * side))
+    [ "$cols" -gt 0 ] || cols=1
     if [ -n "${1:-}" ]; then
         [ "${rows:-0}" -lt 30 ] || printf '\n'
         while IFS= read -r line; do
