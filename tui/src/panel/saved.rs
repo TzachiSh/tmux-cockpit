@@ -255,6 +255,10 @@ impl List {
         self.rows.iter_mut().for_each(|r| r.unfinished = on(&r.item));
     }
 
+    pub fn any(&self, is: impl Fn(&Item) -> bool) -> bool {
+        self.rows.iter().any(|r| is(&r.item))
+    }
+
     fn at(&self, key: &Key) -> Option<usize> {
         self.shown.iter().position(|&i| self.rows[i].item.key() == *key)
     }

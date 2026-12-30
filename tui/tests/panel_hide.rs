@@ -649,6 +649,54 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         assert_eq!(b.gone, [first, second]);
         std::fs::write(d.join("other.json"), template("other", "3")).unwrap();
     }
+    // a place made by hand is opened again by both buttons of its text, and Claude can still be asked there,
+    // which keeps it. When the text is deleted the changes go with it, and none of it to a tmux buffer
+    let mut a = app("bash");
+    let history = d.join("history");
+    std::fs::create_dir(&history).unwrap();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o700)).unwrap();
+    (a.history, a.templates) = (Some(Ok(history)), Some(d.to_path_buf()));
+    wrote(&mut a, "<prompt>Run make check on api now</prompt>");
+    a.cap.history_keep = Some("9".into());
+    assert!(!a.keep_written(), "{:?}", note(&a));
+    let text = a.view.clone();
+    let made = |a: &App| a.reuse.as_ref().unwrap().plan().unwrap().marked(["<", ">"]);
+    for (end, name) in [(KeyCode::Home, "first"), (KeyCode::End, "last")] {
+        act(&mut a, Do::Place);
+        key(&mut a, end);
+        key(&mut a, KeyCode::Enter);
+        ctrl(&mut a, 'u');
+        typ(&mut a, name);
+        key(&mut a, KeyCode::Enter);
+        key(&mut a, KeyCode::Esc);
+        assert_eq!(a.view, text);
+    }
+    act(&mut a, Do::Reuse);
+    assert_eq!(
+        (made(&a).as_str(), a.view == View::Busy),
+        ("<first> make check on api <last>", false)
+    );
+    let all = a.buttons(&a.view);
+    let ask = all.iter().find(|b| b.act == Do::Again).unwrap();
+    assert!(ask.twice && ask.line.contains("paid call"), "{}", ask.line);
+    act(&mut a, Do::Again);
+    assert_eq!(a.view, View::Busy);
+    let place = "<edit kind=\"place\"><old>api</old><new>part</new><question>Which?</question><why>w</why></edit>";
+    a.reply(Ok(format!("<edits>{place}</edits>")));
+    assert_eq!(made(&a), "<first> make check on <part> <last>");
+    key(&mut a, KeyCode::Esc);
+    key(&mut a, KeyCode::Esc);
+    act(&mut a, Do::Saved);
+    assert_eq!(marked(&a).len(), 1);
+    typ(&mut a, "make check");
+    act(&mut a, Do::Delete);
+    act(&mut a, Do::Gone);
+    assert!(a.unfinished.is_none() && a.gone.is_empty(), "{:?}", note(&a));
+    assert!(
+        note(&a).unwrap().starts_with("deleted; your unfinished changes went"),
+        "{:?}",
+        note(&a)
+    );
 }
 
 /// A saved template's file: `rel` is a place in `v<<rel>>beta`.
@@ -834,6 +882,17 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     ask(&mut a, "First.<prompt>do one</prompt>");
     key(&mut a, KeyCode::Esc);
     let mut b = next(&next(&a, "bash", "8:8 new"), "bash", "8:8 new");
+    // the note of a panel that was closed on the answer says that the pane moved on
+    let mut c = app("claude");
+    c.beside = a.beside.clone();
+    ask(&mut c, "First.<prompt>do one</prompt>");
+    let d = dir("moved");
+    let p = put(&d, &Keep::of(&c, "x".into()).unwrap().body(NOW).unwrap());
+    c = app("vim");
+    c.cap.work.dir = "/elsewhere".into();
+    c.unhide_file(&p, NOW);
+    assert!(note(&c).unwrap().contains("the pane now runs vim, not claude"), "{:?}", note(&c));
+    assert!(note(&c).unwrap().contains(", not /home/u/proj"), "{:?}", note(&c));
     wrote(&mut b, "<prompt>new words</prompt>");
     assert_eq!(sends(&mut b), ("bash\n".into(), None));
     let mut b = next(&a, "bash", "8:8 new");

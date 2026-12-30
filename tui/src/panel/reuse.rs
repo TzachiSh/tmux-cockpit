@@ -621,7 +621,7 @@ pub struct Open {
 pub struct Reuse {
     /// As [`shown`] gives it.
     pub text: String,
-    here: Here,
+    pub here: Here,
     /// The view its button was on.
     pub back: View,
     /// The history holds the text.
@@ -831,6 +831,11 @@ impl Reuse {
     pub fn typed(&self, of: impl Fn(&Edit) -> bool) -> Vec<String> {
         let all = self.plan().into_iter().flat_map(|p| &p.edits).filter(|e| of(e));
         all.filter_map(|e| Some(e.typed.as_ref()?.plain())).collect()
+    }
+
+    /// How many secrets its text hides.
+    pub fn secrets(&self) -> usize {
+        self.plan().map_or(0, |p| p.edits.iter().filter(|e| e.kind == Kind::Hidden).count())
     }
 
     /// There are changes in it, or the panel's place for a secret.
