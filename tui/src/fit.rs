@@ -9,12 +9,17 @@ use crate::{board, info, out, pick};
 /// Under it a popup has the whole width: a strip of a few columns beside it shows only cut letters.
 const WIDE_FROM: u32 = 100;
 const WIDTH: u32 = 92;
+/// From this width on the settings show the list and a setting side by side.
+const TWO_PARTS_FROM: u32 = 160;
+const TWO_PARTS: (u32, u32) = (152, 24);
 /// From this height the window's own rows show over and under a popup.
 const ROOM_FROM: u32 = 30;
 const ROOM: u32 = 4;
 /// tmux opens no popup under this, either way, and says nothing (tmux 3.8 popup.c:585-586).
 const LEAST: u32 = 3;
 const BORDER: u32 = 2;
+/// The columns inside that popup of two parts. The settings stand side by side from there on.
+pub const TWO_PARTS_INSIDE: u16 = (TWO_PARTS.0 - BORDER) as u16;
 /// The rows of the sessions screen beside its list: the prompt, the header, the key line and the border.
 const AROUND: u32 = 5;
 
@@ -32,8 +37,8 @@ pub fn cells(v: &str, whole: u32) -> Option<u32> {
 }
 
 /// The width from [`WIDE_FROM`] on, the height, and the least that the screen works in, with no border: under it
-/// the screen draws its "too small" card. 1 by 1 for a program that has no card.
-fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {
+/// the screen draws its "too small" card. 1 by 1 for a program that has no card. `most` is the width the user allows.
+fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32, (u16, u16))> {
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
     let list = pick::LEAST;
     Some(match screen {
@@ -41,6 +46,7 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
         // a diff, and the viewer that opens in the files' popup, are wider than a list
         "review" => (part_w.max(WIDTH), part_h, (1, 1)),
         "files" => (part_w.max(WIDTH), 26, list),
+        "settings" if w >= TWO_PARTS_FROM && most >= TWO_PARTS.0 => (TWO_PARTS.0, TWO_PARTS.1, list),
         "settings" => (WIDTH, 34, list),
         "branch" | "layouts" | "paths" | "used" => (WIDTH, 26, list),
         "info" => (WIDTH, 20, (info::MIN_W, info::MIN_H)),
@@ -53,7 +59,7 @@ fn asked(screen: &str, w: u32, h: u32, rows: u32) -> Option<(u32, u32, (u16, u16
 /// The popup's columns and rows where `w` by `h` are free. The user's options are its most, but never less than the screen
 /// works in, so none of them leaves a phone with the "too small" card alone.
 pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> Result<(u32, u32), String> {
-    let Some((wide, high, least)) = asked(screen, w, h, rows) else {
+    let Some((wide, high, least)) = asked(screen, w, h, cells(most.0, w).unwrap_or(w), rows) else {
         return Err(format!("fit knows no screen {screen}"));
     };
     if w < LEAST || h < LEAST {
@@ -117,7 +123,7 @@ mod tests {
             ("board", (201, 34), (98, 35)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
-            ("settings", (92, 34), (92, 34)),
+            ("settings", (152, 24), (92, 34)),
             ("branch", (92, 26), (92, 26)),
             ("info", (92, 20), (92, 20)),
             ("sessions", (92, 14), (92, 14)),
