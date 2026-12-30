@@ -84,7 +84,8 @@ light value. Set any of them before the `run-shell` line to override it.
 |---|---|---|---|
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
-| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, menus, popups |
+| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab. The windows take this colour too, until you give them one of their own |
+| `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5` |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
@@ -93,7 +94,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
 | `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
-| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, 3.0 / 3.1 on surface |
+| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
@@ -103,6 +104,12 @@ tmux 3.8 has ten theme colour slots, and the plugin points each one at a role
 own light or dark set:
 
 - An unknown terminal background counts as dark.
+- The current tab's fill, `@thm_surface`, has no slot, as the ten are taken. Its format picks the light or the dark
+  value as tmux picks the set for that client. Where the slots hold no role, on 16 colours, with `theme terminal` and
+  with `NO_COLOR`, the tab has the fill of the menus.
+- tmux draws the track of a pane's scrollbar and the frame of its tree's preview on `@thm_window` too.
+- tmux reads a slot again when cockpit's settings screen changes a colour, and at a reload. After a plain
+  `tmux set -g` the tab's fill changes at once, and the other colours at the next reload.
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
 - When the environment sets `NO_COLOR`, every slot is set to `default`.
@@ -116,8 +123,8 @@ own light or dark set:
   light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
   A popup that a hook or a script opens while you type on another client
   follows that other client. A terminal that only answers a background query
-  (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
-  that background. A popup whose read of the theme options tmux does not
+  (OSC 11) recolours the bar, the tab and the popups' background, but the
+  text in the popups stays the dark set's. A popup whose read of the theme options tmux does not
   answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
 - A light terminal that tmux cannot detect needs `set -g theme light`, or
   `Light or dark` on the settings screen under `tmux` (#3183), and
