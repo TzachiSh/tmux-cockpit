@@ -80,7 +80,7 @@ const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,}
 const NS: &str = "#{n:#{S:#{W:#{P:#{?%O%,#{R:x,#{@cockpit_subs}},}}}}}";
 /// The bar's fleet marks, which read the counts the sums write just before it. `%NR%` and `%NS%`
 /// are [`NR`] and [`NS`]. Touch mode is a client's, so its test is stored escaped.
-const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themecyan]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
+const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]▲#{@cockpit_fleet_nb}#[default] ,}#{?#{e|>:#{@cockpit_fleet_ne},0},#[fg=themered]✕#{@cockpit_fleet_ne}#[default] ,}#{?#{e|>:%NR%,0},#[fg=thememagenta]◆%NR%#[default] ,}#{?#{e|>:%NS%,0},##{?##{E:@cockpit_is_touch#}#,#,#[fg=themeyellow]✦%NS%#[default] #},}";
 /// The gauge cells the bar's tab budget takes off.
 pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{E:@cockpit_ctx_pct}x,}}}";
 

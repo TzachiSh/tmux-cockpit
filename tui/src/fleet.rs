@@ -83,7 +83,7 @@ pub fn rows_text(ps: &[Pane], th: &Theme) -> String {
                 p.id,
                 p.wher,
                 p.label(),
-                if p.state == State::NeedsInput { &p.msg } else { &p.doing },
+                if p.state == State::NeedsInput { p.msg.clone() } else { p.does() },
                 p.since.map(fmt_dur).unwrap_or_default(),
                 p.loc,
                 p.pm
@@ -99,7 +99,7 @@ pub fn rows_json(ps: &[Pane]) -> String {
         .map(|p| {
             serde_json::json!({
                 "id": p.id, "where": p.wher, "state": p.state.as_str(), "title": p.label(),
-                "doing": p.doing, "said": p.said, "asked": p.asked, "msg": p.msg,
+                "doing": p.does(), "said": p.said, "asked": p.asked, "msg": p.msg,
                 "since": p.since, "loc": p.loc, "diff": p.pm, "review": p.review,
                 "session": p.sess, "path": p.path, "dir": p.dir, "job": p.job,
             })
