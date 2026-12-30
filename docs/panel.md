@@ -1209,7 +1209,7 @@ The panel has the frame of cockpit's other screens (`chrome::Shell`) and draws n
 pane's. The title is in that border, the view's name in bold and then the pane or a short fact. The panel writes both to
 its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
 so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
-The pane has the background and the text colour of tmux's popups: `@thm_surface` and `@thm_fg`, or your own theme's with
+The pane has the background and the text colour of tmux's popups: `@thm_window` and `@thm_fg`, or your own theme's with
 `@cockpit_statusbar off`.
 
 **The panel is as high as its text** and stands in the middle of the window. From 100 columns it is 92 wide, else as wide

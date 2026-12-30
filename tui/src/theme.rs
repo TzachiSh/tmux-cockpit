@@ -45,19 +45,8 @@ const ROLES: [&str; 12] = [
     "@thm_sel",     // sel
 ];
 
-/// `theme light` and `theme dark` force a set. Under `detect` (or no line) the
-/// client's own report decides: tmux 3.8's undocumented `#{client_theme}`, set
-/// by a terminal's mode 2031 or DSR 996 report and empty until one comes. Empty
-/// is dark, as tmux treats an unknown theme; tmux's other guess, the client's
-/// OSC 11 background, has no format. `terminal` keeps the dark set it always had.
-fn light_set(opts: &str) -> bool {
-    let line = |key: &str| opts.lines().find_map(|l| l.strip_prefix(key));
-    match line("theme ") {
-        Some("light") => true,
-        Some("dark" | "terminal") => false,
-        _ => line("client_theme=") == Some("light"),
-    }
-}
+/// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
+const LIGHT: &str = "light=#{E:@cockpit_light}";
 
 fn no_colour() -> bool {
     std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
@@ -122,8 +111,8 @@ impl Theme {
         // without it, so only the light set is lost (dark), never the roles.
         // When that read fails too, every role takes its shipped colour, and
         // the log says so once (#1854).
-        let roles = ["show-options", "-g", ";", "show-options", "-s", "theme"];
-        let client = [";", "display-message", "-p", "client_theme=#{client_theme}"];
+        let roles = ["show-options", "-g"];
+        let client = [";", "display-message", "-p", LIGHT];
         let opts = tmux_said(&[&roles[..], &client[..]].concat())
             .or_else(|_| tmux_said(&roles))
             .unwrap_or_else(|said| {
@@ -138,11 +127,11 @@ impl Theme {
     pub fn ask(opts: &[&str]) -> String {
         let role = |o: &&str| format!("\n{o} {}\n{o}_light {}", clean_option_of(o), clean_option_of(&format!("{o}_light")));
         let roles: String = opts.iter().map(role).collect();
-        format!("theme #{{theme}}\nclient_theme=#{{client_theme}}{roles}")
+        format!("{LIGHT}{roles}")
     }
 
-    /// The theme of `opts`, lines as show-options prints them, `theme` and `client_theme=` among
-    /// them. A role without a line takes its shipped colour. The light set follows `light_set`.
+    /// The theme of `opts`, lines as show-options prints them, and [`LIGHT`]'s among them, without
+    /// which the set is the dark one. A role without a line takes its shipped colour.
     pub fn from_said(opts: &str) -> Self {
         if no_colour() {
             return Self {
@@ -150,7 +139,7 @@ impl Theme {
                 ..Self::no_color()
             };
         }
-        let light = light_set(opts);
+        let light = opts.lines().any(|l| l == "light=1");
         let mut c = [Color::Reset; 12];
         for (i, opt) in ROLES.iter().enumerate() {
             let name = if light { format!("{opt}_light") } else { opt.to_string() };
@@ -218,7 +207,7 @@ impl Theme {
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
             State::NeedsInput => (self.g.needs, self.needs),
-            State::Error => (self.g.error, self.error),
+            State::Error => (self.g.error, self.needs),
             State::Running => (self.g.running, self.running),
             State::Done => (self.g.done, self.done),
             State::Unknown => (self.g.idle, self.meta),

@@ -1335,8 +1335,9 @@ impl App {
     }
 
     fn tapped(&mut self, t: Tap, now: u64) {
-        // under the floor too: the card shows nothing a tap could be meant for
-        if !self.wait.takes_tap() || self.tiny {
+        // a tap that acts starts the wait itself, as a row or a word takes two. Under the floor none is taken: the
+        // card shows nothing one could be meant for
+        if !self.wait.press(now, false) || self.tiny {
             return;
         }
         let i = match t {
@@ -1990,7 +1991,7 @@ impl App {
             self.drag = Some(Drag {
                 screen: self.shown(),
                 on,
-                tap: tap.filter(|_| self.wait.takes_tap()),
+                tap: tap.filter(|_| self.wait.press(now, false)),
                 from: at,
                 to: None,
                 text: String::new(),

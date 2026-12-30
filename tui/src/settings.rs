@@ -164,7 +164,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 74] = [
+pub static ALL: [Setting; 76] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -226,11 +226,12 @@ pub static ALL: [Setting; 74] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, menus, popups and the panel.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
-    colour("@thm_needs", "Needs you", "An agent that waits for you.", "#ff5f6d", When::Drawn),
-    colour("@thm_error", "Error", "An agent that failed.", "#ff9e3d", When::Drawn),
+    colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
+    colour("@thm_error", "Warning", "A limit or a context that runs low, and what tmux's search finds. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
@@ -239,10 +240,11 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
+    colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
     colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
-    colour("@thm_error_light", "Error, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
+    colour("@thm_error_light", "Warning, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
@@ -1166,6 +1168,8 @@ mod tests {
             let written = match s.group {
                 KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
+                // unset, the bar has a rule of its own for it, which `about` says
+                COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),
                 COLOURS => bar
                     .lines()
                     .any(|l| l.split_whitespace().eq(["set", "-goq", o, &format!("\"{d}\"")])),
@@ -1234,7 +1238,7 @@ mod tests {
         );
         assert_eq!(
             bar.matches("set -goq @thm_").count(),
-            ALL.iter().filter(|s| s.group == COLOURS).count()
+            ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
         assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
