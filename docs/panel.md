@@ -1488,7 +1488,7 @@ pane brings it back, for a day.
 - **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
   on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
   cockpit-unsent-…: the work kept for a pane that is gone`. The files go once tmux has the text. When
-  tmux does not take it, they stay for the next open, up to the 24 h (#3082).
+  tmux does not take it, or a state has no text beside it, they stay for the next open, up to the 24 h (#3082).
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
 

@@ -4266,6 +4266,8 @@ is "#3062: two presses open one panel, floating over its pane, keys act on that 
     "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
         -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
 PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
+# it has the draft, so the state is there again only once this panel put it back
+until_cap "$PH" "$PHB" '*keep this draft*'
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
     "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
