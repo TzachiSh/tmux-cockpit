@@ -194,7 +194,9 @@ fn take_old(review: &std::path::Path, id: &str, root: &str, new: &std::path::Pat
         Ok(()) => super::log(&format!("review of {id}: {from} is now {to}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => {
-            super::log(&format!("review of {id}: {to} holds a review, so {from} stays until that one has ended"));
+            super::log(&format!(
+                "review of {id}: {to} holds a review, so {from} stays until that one has ended"
+            ));
         }
         Err(e) => return Err(format!("cannot rename {from} to {to}: {e}")),
     }
@@ -219,7 +221,9 @@ pub fn review_name_main(args: &[String]) -> i32 {
                 if open {
                     take_old(&review, id, root, &dir)?;
                 }
-                dir.into_os_string().into_string().map_err(|_| "the state folder's name is not UTF-8".into())
+                dir.into_os_string()
+                    .into_string()
+                    .map_err(|_| "the state folder's name is not UTF-8".into())
             }),
         _ => {
             crate::out::err_line("usage: cockpit-tui review-name [--open] %N [<root>]");
