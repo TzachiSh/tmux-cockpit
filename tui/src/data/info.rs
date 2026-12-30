@@ -452,7 +452,10 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             }
         }
     };
-    x.root = clean(&root);
+    // a folder in no repo has no `repo` row
+    if !no_repo {
+        x.root = clean(&root);
+    }
     x.branch = super::fleet::branch_at(&x.work).map(|b| clean(&b));
     let sess = session_dir(&x.id, &root);
     if !root.is_empty() && !no_repo {

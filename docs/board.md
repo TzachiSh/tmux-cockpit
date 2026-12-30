@@ -7,7 +7,7 @@ the tiles, the info screen and the board as the review queue.
 done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
 been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
 `Enter` opens the agent you are on and closes the board. The popup's border
-names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
+names the open view: `Board`, `Keys` for the help, `Info`, or a kill's question, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `Enter` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
@@ -570,7 +570,7 @@ In the tiles (`v`):
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
-| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Any unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | sort again, off a new read |
@@ -622,7 +622,7 @@ to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, o
 with a session id and no job (`board::restartable`), and has the claude that ran there at the
 key press, its pane's process, session id and own process (`data::claude_id`), as `.expect`, which `cockpit-board` passes
 as `resume restart --seen`. It always asks (`board::ask_before_resume`): `Restart <name> in session
-<session>?` and in the warning color `Unsent text is lost.`, then for a claude `Pane::busy`
+<session>?` and in the warning color `Any unsent text is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
 once after the key press through the restart's own `layout::resume_flags`. Three things are
@@ -688,8 +688,7 @@ three ignored, so no pane is left respawned with its `remain-on-exit` still set.
 other, logs the ones not tried, and the board does not come back.
 
 **The confirm.** An entry whose `confirm` gives a question asks it in place of the list or the tiles:
-the question (`kill pane api:2 · server?`, the pane by its label) and two
-rows, `No, go back` and `Kill server`. The no is lit, so an Enter that comes by itself
+the question and two rows, `No, go back` and, for a kill, `Kill server`. The no is lit, so an Enter that comes by itself
 changes nothing. `↑` and `↓` move and `Enter` takes the lit row. An Enter that comes less than
 750 ms after the screen changed, or after the Enter before it, does nothing, so one that is still held
 answers no question and opens no pane, also when the board opens again after an action
@@ -710,12 +709,16 @@ the pane run at a time: after `esc` on a read that has not ended, `m` and `R` le
 `<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
 themselves after `y`.
 
-**What a kill ends.** A pane can hold more agents than the one in front: `^Z` stops one behind
-the shell, where a second can start. `x` reads the pane's process tree and names each such agent
-(#2978): `kill pane a:1 · api, and codex, stopped behind it?`, `and codex, in the background?`,
-`and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
-codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
-which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
+**What a kill ends.** The window's title asks, `Kill server?  api:2`, with the name that the agent's row has, a job's too. Under it stands what the agent does now,
+after its mark, then what is lost, in the warning colour: `This step stops. Any unsent text is lost.`, or the second
+sentence alone when nothing runs. The board, the sessions and the menu ask with the same words (`kill.rs`, #3238).
+They don't promise that the agent can be resumed.
+A pane can hold more agents than the one in front: `^Z` stops one behind
+the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
+(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+`claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
+too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
+which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
 and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
 the pane ...` at once, so a slow read shows that the `y` was taken. There is no row then, and
 `esc` still takes the kill back. If the answer is another one it
@@ -958,23 +961,23 @@ no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 screen) and `data::info` (the facts). Both are in the module table, in
 [docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
-It shows, in this order: `pane`, `cwd`,
-`dir` (`@cockpit_dir`, and `missing` when the directory is gone), a second
-`dir` row `<dir>  (<source>)`, the work dir (#452) and its source as
-`workdir --source` names them (#1355), `root`, `branch` when HEAD is on one,
+It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
+`set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
+as `<dir>  (<source>)`, the work dir (#452) and its source as
+`workdir --source` names them (#1355), `repo` (the git root), `branch` when HEAD is on one,
 `state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`base`, `session`, `title`, `tui` and the review dir with its pinned and
+`base` with 10 letters of its commit, `session`, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
 `review_base` splits its ref rows on the US byte and the Rust one on a tab
 (`%09`), so on each side an empty upstream field keeps its place and
 `origin/HEAD` serves as the base when the branch has no upstream, ahead of a
-local `main` or `master`. The root reads as `tmux-review`'s does: a
+local `main` or `master`. The root reads as `tmux-review`'s does. A
 folder in no repo, where git exits 128 and no `.git` sits on the walk up to
-`GIT_CEILING_DIRECTORIES`, shows the folder itself. Any other failure, a repo git
+`GIT_CEILING_DIRECTORIES`, has no `repo` row. Any other failure, a repo git
 refuses or cannot read, a folder that is gone, a crash or a git that never started, reads
 `git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
 commit yet have no `base` row (#2660). When git fails to read HEAD (any answer but a sha
@@ -1008,7 +1011,7 @@ still ask `claude agents` for the transcript, by the board's own call and its 2.
 `doing  not known: claude agents failed` (#2323), and so does one when it cannot tell
 which of several agents in the pane is in front (#2969).
 For another agent in front of such a claude, or after it, the screen has no `doing`, `said`, `asked` or `/btw` row, and
-`state`, `session`, `title` and the work dir follow the board's row (#2976). `dir (@cockpit_dir)` still
+`state`, `session`, `title` and the work dir follow the board's row (#2976). `set to` still
 shows the option as it is.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
@@ -1086,8 +1089,8 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
 line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
-other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the board's kill confirm and the panel's header
-read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
+other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the panel's header
+reads it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
 the exit says nothing about the pane. Exit 2 for a missing or malformed pane id, or a second
