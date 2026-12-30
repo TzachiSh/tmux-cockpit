@@ -172,7 +172,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
     let at = chrome::room(area);
     let pane = label(s).map_or_else(String::new, |l| l.short(th.g.dot));
     let of = format!("for {pane}");
-    let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
+    let title = Some(("Info", chrome::Fact::Name(if pane.is_empty() { "" } else { &of })));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut hints = vec![kv("esc", "close")];
     let (mut count, mut lines) = (String::new(), vec![]);

@@ -67,7 +67,7 @@ pub struct Pick {
     pub sel: usize,
     pub top: usize,
     pub help: Option<usize>,
-    /// The view's name, and a short fact after it.
+    /// The view's name, and after it a folder or another short fact, cut in its middle.
     title: String,
     pub fact: String,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
@@ -363,9 +363,9 @@ impl Pick {
 
     /// The frame's title. In a list with a search the fact is for a popup's border alone, as the line under the
     /// search says it too.
-    pub fn titled(&self) -> Option<(&str, &str)> {
+    pub fn titled(&self) -> Option<(&str, chrome::Fact<'_>)> {
         let said = !self.filter || chrome::popup().is_some();
-        Some((&self.title, if said { self.fact.as_str() } else { "" }))
+        Some((&self.title, chrome::Fact::Place(if said { &self.fact } else { "" })))
     }
 
     /// The row lit of those shown, as "3 of 12".

@@ -253,7 +253,7 @@ Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)
 you, `✕` failed, `●` running, `✓` done, `○` idle, blank for no agent), the name,
 agent and window counts, `◉` when another client is attached, and the time since
 the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). Each column after the name is as wide as its longest text, and the names have the rest.
-Both counts stand where that leaves a name 14 cells, the agents alone where it leaves 10. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
+The windows stand only where they cut no name, and the agents where a name has 10 cells. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
 (`./claude` is `claude`, #840), the test `agent-state` uses, so a stale `@panestate` on a
 shell is not believed. A pane whose claude waits for an answer behind a shell or a pager counts as an
 agent too (#3036).

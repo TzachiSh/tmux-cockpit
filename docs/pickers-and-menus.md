@@ -377,7 +377,8 @@ its own, so it never takes over the click that selects a window.
 ## The frame of popups and menus
 
 Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
-in the text's colour, and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+in the text's colour, and after it a dim fact, such as the folder. A fact that is too long is cut at its end, and a window's number
+stays, as in `public-api-with-a-limit…:0`. A folder or a branch is cut in the middle. `@cockpit_popup_corners square` makes the corners square. On tmux
 next-3.9 a popup is a pane, whose corners tmux draws square.
 
 What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`

@@ -600,9 +600,8 @@ impl View {
         }
     }
 
-    /// The columns after the names, each as wide as its longest text, so the names have the rest of `w`. A name needs
-    /// 14 cells to afford both counts, and 10 for the agents alone. The label "waiting " stands only where it cuts
-    /// no name.
+    /// The columns after the names, each as wide as its longest text, so the names have the rest of `w`. The
+    /// windows and the label "waiting " stand only where they cut no name, and the agents where a name has 10 cells.
     fn cols(&self, w: usize, th: &Theme) -> Cols {
         let all: Vec<Cells> = self.sess.iter().map(|s| self.cells(s, th)).collect();
         let widest = |of: fn(&Cells) -> &String| all.iter().map(|c| of(c).width()).max().unwrap_or(0);
@@ -619,10 +618,10 @@ impl View {
         let name = self.sess.iter().map(name).max().unwrap_or(0);
         let last = |age: usize| LEAD + 1 + 2 * usize::from(c.others) + age;
         let (one, both) = (c.agents + 2, c.agents + c.windows + 4);
-        c.label = waits.is_some() && w >= last(labelled) + both + name.max(14);
+        c.label = waits.is_some() && w >= last(labelled) + both + name;
         c.age = if c.label { labelled } else { age };
         c.counts = match () {
-            () if w >= last(c.age) + both + 14 => 2,
+            () if w >= last(c.age) + both + name => 2,
             () if w >= last(c.age) + one + 10 => 1,
             () => 0,
         };
@@ -684,7 +683,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if let Some(a) = v.question().filter(|_| v.pick.help.is_none()) {
         let title = a.title();
         let shell = Shell {
-            title: Some((&title, &a.fact)),
+            title: Some((&title, chrome::Fact::Name(&a.fact))),
             hints: v.hints(area),
             count: String::new(),
         };
