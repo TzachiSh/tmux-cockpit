@@ -143,7 +143,8 @@ fn part_of(p: &Pane) -> Part {
 }
 
 /// #3281: the agents as the board opens on them: who needs you, those that wait before those that failed,
-/// then who runs, then the rest, each part by session and window. The first nine get a digit.
+/// then who runs, then the rest, each part by session and window. The first nine get a digit, and those
+/// under the done line only once they show ([`number_done`]).
 pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
     for p in &mut ps {
         p.part = part_of(p);
@@ -153,21 +154,39 @@ pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
         let window = window(p).parse().unwrap_or(u64::MAX);
         (p.part, failed, session(p).to_string(), window, pane_num(&p.id))
     });
-    for (i, p) in ps.iter_mut().enumerate() {
-        p.num = if i < 9 { i as u8 + 1 } else { 0 };
+    for (p, n) in ps.iter_mut().filter(|p| p.part != Part::Done).zip(1..=9) {
+        p.num = n;
     }
     ps
 }
 
+/// The agents under the done line get their digits when they first show: the ones after `last`, as a new
+/// agent does ([`arrange`]). They keep them while they are hidden.
+pub fn number_done(ps: &mut [Pane], last: &mut Option<u8>) {
+    for p in ps.iter_mut().filter(|p| p.part == Part::Done && p.num == 0) {
+        p.num = next_digit(last);
+    }
+}
+
+/// The digit after `last`, the highest one given, or 0 for none after 9.
+fn next_digit(last: &mut Option<u8>) -> u8 {
+    let n = last.unwrap_or(0) + 1;
+    if n > 9 {
+        return 0;
+    }
+    *last = Some(n);
+    n
+}
+
 /// #3281: the panes of a later read. Each keeps the place and the digit it has in `was`, the panes on
 /// screen, whatever its state is now, so no row moves under a finger. A new one, and one under the done
-/// line that has work again, comes in as the last row above that line. A row under the line keeps its digit. A new one
-/// gets the digit after `last`, the highest given since the order was set, which is now where `last` is 0: the digit of one that is gone goes
-/// to nobody else, as a finger may remember it.
-pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut u8) -> Vec<Pane> {
-    if *last == 0 {
+/// line that has work again, comes in as the last row above that line. A row keeps the digit it has. One with none gets
+/// the digit after `last`, the highest given since the order was set, which is now where `last` is `None`. The
+/// digit of an agent that is gone goes to nobody else, as a finger may remember it.
+pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut Option<u8>) -> Vec<Pane> {
+    if last.is_none() {
         let ps = sorted(ps);
-        *last = ps.iter().map(|p| p.num).max().unwrap_or(0);
+        *last = (!ps.is_empty()).then(|| ps.iter().map(|p| p.num).max().unwrap_or(0));
         return ps;
     }
     ps.sort_by_key(|p| pane_num(&p.id));
@@ -187,10 +206,7 @@ pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut u8) -> Vec<Pane> {
     for p in ps {
         let at = out.iter().position(|o| o.part == Part::Done).unwrap_or(out.len());
         let num = match was.iter().find(|o| o.id == p.id).map_or(0, |o| o.num) {
-            0 if *last < 9 => {
-                *last += 1;
-                *last
-            }
+            0 => next_digit(last),
             own => own,
         };
         out.insert(
@@ -423,6 +439,10 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
 fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
     let live = Pane::default();
     let mut ks = hints_on(&v.th.g, v.list.is_some(), p.unwrap_or(&live));
+    if v.list.is_some() && p.is_none() {
+        // all are done and hidden, so no key has an agent to act on
+        ks.retain(|(k, _)| ["/", "?", "esc"].contains(&k.as_str()));
+    }
     // #313: `s` where the agent's tree gets a line, its verb the tree's state, after `a`
     if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
@@ -430,6 +450,13 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
         let verb = if nav.trees.contains(&p.id) { "hide" } else { "tree" };
         let at = ks.iter().position(|(k, _)| k == "a").map_or(0, |k| k + 1);
         ks.insert(at, ("s".into(), verb.into()));
+    }
+    if let Some(nav) = v.list.filter(|n| !n.filtering())
+        && v.panes.iter().any(|p| p.part == Part::Done)
+    {
+        let at = ks.iter().position(|(k, _)| k == "f" || k == "/").unwrap_or(0);
+        let verb = if nav.done { "hide done" } else { "show done" };
+        ks.insert(at, ("d".into(), verb.into()));
     }
     // a kept filter: esc clears it before it closes anything (7.1)
     if v.list.is_some_and(|n| n.filtering()) {
@@ -1003,6 +1030,8 @@ pub enum Act {
     Extra(char),
     /// `s`: open or close the selected agent's subagent tree (#313)
     Tree,
+    /// `d`: show or hide the agents that are done (#3281)
+    Done,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1164,6 +1193,14 @@ pub const KEYS: &[Key] = &[
         on: On::List,
     },
     Key {
+        keys: "d",
+        desc: "show / hide the agents that are done",
+        grp: Grp::View,
+        acts: &[Act::Done],
+        hint: "",
+        on: On::List,
+    },
+    Key {
         keys: "n p",
         desc: "next / previous session",
         grp: Grp::Move,
@@ -1236,6 +1273,7 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
         C::Char('p') if list => Act::PrevSess,
         C::Char('/') if list => Act::Find,
         C::Char('s') if list => Act::Tree,
+        C::Char('d') if list => Act::Done,
         C::Char('h') | C::Left if !list => Act::Left,
         C::Char('l') | C::Right if !list => Act::Right,
         C::Char('k') | C::Up => Act::Up,
@@ -1657,15 +1695,18 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
 const FILTER_MAX: usize = 200;
 
 /// The rows on the list (#3281): the line of each part, then its agents in the order of `ps`, of those
-/// that `filter` keeps. A part with none has no line.
-pub fn rows(ps: &[Pane], filter: &str) -> Vec<Row> {
+/// that `filter` keeps. A part with none has no line. Those that are done show below their line with `done`, or
+/// where a filter finds them.
+pub fn rows(ps: &[Pane], filter: &str, done: bool) -> Vec<Row> {
     let mut out = vec![];
     for part in [Part::Needs, Part::Running, Part::Done] {
         let its = |&i: &usize| ps[i].part == part && find_match(&ps[i], filter);
         let mut agents = (0..ps.len()).filter(its).map(Row::Agent).peekable();
         if agents.peek().is_some() {
             out.push(Row::Part(part));
-            out.extend(agents);
+            if part != Part::Done || done || !filter.trim().is_empty() {
+                out.extend(agents);
+            }
         }
     }
     out
@@ -1813,6 +1854,8 @@ pub struct Nav {
     pub filter: String,
     /// the find field is open and has the keys
     pub field: bool,
+    /// the agents under the done line show (`d`, #3281)
+    pub done: bool,
     /// #313: the agents whose subagent tree is open, by pane id. Memory only,
     /// never `board.state`
     pub trees: BTreeSet<String>,
@@ -1890,6 +1933,7 @@ impl Nav {
             placed: false,
             filter: String::new(),
             field: false,
+            done: false,
             trees: BTreeSet::new(),
             seen: Seen::default(),
             room: 0,
@@ -1923,7 +1967,7 @@ impl Nav {
 
     /// [`Nav::rows_in`] with `trees` open.
     fn rows_for(&self, ps: &[Pane], room: usize, trees: &BTreeSet<String>) -> Vec<Row> {
-        let base = self::rows(ps, &self.filter);
+        let base = self::rows(ps, &self.filter, self.done);
         let budget = room.saturating_sub(base.len()).min(room / 2);
         if budget == 0 || trees.is_empty() {
             return base;
@@ -2048,7 +2092,21 @@ impl Nav {
         self.clamp(&rows, room);
     }
 
-    /// The selected agent; `None` when the filter keeps none.
+    /// `d`: shows or hides the agents under the done line. A selection that goes with them moves to the
+    /// nearest agent above. A filter shows what it finds, so there it does nothing.
+    pub fn toggle_done(&mut self, ps: &[Pane], room: usize) {
+        if self.filtering() {
+            return;
+        }
+        self.done = !self.done;
+        let rows = self.rows(ps);
+        if !self.done && ps.iter().any(|p| p.id == self.sel && p.part == Part::Done) {
+            self.put(&rows, ps, self.row);
+        }
+        self.settle(ps, room);
+    }
+
+    /// The selected agent; `None` when the filter keeps none, or when all are done and hidden.
     pub fn pane<'p>(&self, ps: &'p [Pane]) -> Option<&'p Pane> {
         let rows = self.rows(ps);
         match rows.get(self.find(&rows, ps)) {
@@ -2658,7 +2716,7 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
 }
 
 /// The line over a part of the list (#3281): its name, and for those that rest what they are, `agents`.
-fn part_row(part: Part, agents: &[&Pane], th: &Theme) -> Line<'static> {
+fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let head = |t: &str| Line::styled(format!(" {t}"), Style::new().fg(th.value).add_modifier(Modifier::BOLD));
     match part {
@@ -2690,6 +2748,14 @@ fn part_row(part: Part, agents: &[&Pane], th: &Theme) -> Line<'static> {
             spans.push(dim(format!("{sep}{n} {word}")));
         }
     }
+    if let Some(shown) = show {
+        // the word is what `d` and a tap on the line do; it ends where the ages do
+        let word = if shown { "Hide" } else { "Show" };
+        let used: usize = spans.iter().map(Span::width).sum();
+        let gap = w.saturating_sub(used + word.len() + 1);
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(word, Style::new().fg(th.accent)));
+    }
     Line::from(spans)
 }
 
@@ -2703,12 +2769,9 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let last = rows.len().min(top + room);
     // which agent has the keys, of those the filter keeps
     let kept: Vec<usize> = (0..v.panes.len()).filter(|&i| find_match(&v.panes[i], &nav.filter)).collect();
-    let at = rows.get(r).and_then(|row| match row {
-        Row::Agent(i) => kept.iter().position(|k| k == i),
-        _ => None,
-    });
-    let count = match at {
-        Some(k) => format!("{} of {}", k + 1, kept.len()),
+    let listed: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
+    let count = match listed.iter().position(|&k| k == r) {
+        Some(k) => format!("{} of {}", k + 1, listed.len()),
         None if kept.is_empty() => format!("0 of {}", v.panes.len()),
         None => String::new(),
     };
@@ -2749,9 +2812,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
                 let sel = top + k == r;
                 match row {
                     Row::Part(part) => {
-                        let its = |r: &Row| if let Row::Agent(i) = r { Some(&v.panes[*i]) } else { None };
-                        let agents: Vec<&Pane> = rows.iter().filter_map(its).filter(|p| p.part == *part).collect();
-                        part_row(*part, &agents, th)
+                        let agents: Vec<&Pane> = kept.iter().map(|&i| &v.panes[i]).filter(|p| p.part == *part).collect();
+                        part_row(*part, &agents, (!nav.filtering()).then_some(nav.done), w, th)
                     }
                     Row::Agent(i) => {
                         let p = &v.panes[*i];
@@ -2777,7 +2839,9 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         f.render_widget(Paragraph::new(lines), inner);
         // with tmux lost its words stand over the last rows, and no agent can be reached
         for (at, k) in inner.rows().zip(top..last).filter(|_| !v.lost) {
-            drawn.add(at, Hit::Row(k));
+            // the done line is a button for `d`
+            let button = rows[k] == Row::Part(Part::Done) && !nav.filtering();
+            drawn.add(at, if button { Hit::Key(KeyCode::Char('d').into()) } else { Hit::Row(k) });
         }
     }
     if let Some(side) = side {
@@ -3266,13 +3330,16 @@ pub const STATE_MAX: u64 = 64 * 1024;
 /// One line of the wrapper's; far over any message it writes.
 pub const NOTE_MAX: u64 = 4 * 1024;
 
-/// What `board.state` version 1 keeps, each line optional: the selection, then the kept find filter (D7).
+/// What `board.state` version 1 keeps, each line optional: the selection, whether the done agents show, then
+/// the kept find filter (D7).
 /// A board before #3281 also wrote `fold <session>` lines, which are read and dropped: the owner's saved
 /// state still loads.
 /// A change to this layout bumps `STATE_HEAD`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     pub sel: Option<String>,
+    /// `done show`: the agents under the done line show
+    pub done: bool,
     pub filter: Option<String>,
 }
 
@@ -3287,6 +3354,9 @@ pub fn state_text(s: &Saved) -> String {
     let mut b = format!("{STATE_HEAD}\n");
     if let Some(p) = &s.sel {
         b.push_str(&format!("sel {p}\n"));
+    }
+    if s.done {
+        b.push_str("done show\n");
     }
     if let Some(t) = &s.filter {
         b.push_str(&format!("filter {t}\n"));
@@ -3315,8 +3385,9 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
     let mut s = Saved::default();
     for l in lines {
         match l.split_once(' ') {
-            Some(("sel", p)) if s.sel.is_none() && s.filter.is_none() && is_pane_id(p) => s.sel = Some(p.to_string()),
+            Some(("sel", p)) if s.sel.is_none() && !s.done && s.filter.is_none() && is_pane_id(p) => s.sel = Some(p.to_string()),
             Some(("fold", n)) if s.filter.is_none() && fold_name(n) => {}
+            Some(("done", "show")) if !s.done && s.filter.is_none() => s.done = true,
             Some(("filter", t)) if s.filter.is_none() && filter_text(t) => s.filter = Some(t.to_string()),
             _ => return Err(format!("a bad line [{}]", l.chars().take(40).collect::<String>())),
         }
@@ -5185,6 +5256,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut list, mut nav) = (true, Nav::new(String::new()));
     // a kept filter comes back kept: the list narrowed, the field closed
     nav.filter = saved.filter.unwrap_or_default();
+    nav.done = saved.done;
     let push = Push::start();
     // no text box to paste into
     let mut term = match crate::backend::init(false, true) {
@@ -5203,8 +5275,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
-    // the highest digit given since the order was set, 0 to have the next read sort ([`arrange`])
-    let mut last_num = 0u8;
+    // the highest digit given since the order was set, `None` to have the next read sort ([`arrange`])
+    let mut last_num = None;
     let mut help: Option<usize> = None;
     // what is open over the board (#252), while it is open
     let mut overlay: Option<Overlay> = None;
@@ -5322,6 +5394,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         panes = arrange(&was, s.panes, &mut last_num);
                         dirty = true;
                     }
+                }
+                if !list || nav.done {
+                    number_done(&mut panes, &mut last_num);
                 }
                 // #1506: the popup closes when its pane's ask goes or another takes its place
                 if ok
@@ -5680,7 +5755,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
                 Some(FindKey::Refresh) => {
-                    last_num = 0;
+                    last_num = None;
                     ask(Kind::Now, here, &pick, &tiles);
                 }
                 Some(fk) => nav.find_act(fk, &panes, list_room(here)),
@@ -5709,10 +5784,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
             (Act::Help, _) => help = Some(0),
             // #3281: the next read sorts, as when the board opens. The selection stays on its agent
             (Act::Refresh, _) => {
-                last_num = 0;
+                last_num = None;
                 ask(Kind::Now, here, &pick, &tiles);
             }
             (Act::Find, _) => nav.open_find(&panes, room),
+            (Act::Done, _) => {
+                nav.toggle_done(&panes, room);
+                if nav.done {
+                    number_done(&mut panes, &mut last_num);
+                }
+            }
             (Act::Layout, _) => {
                 // the selection crosses over by identity
                 if list {
@@ -5723,6 +5804,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     nav.settle(&panes, room);
                 }
                 list = !list;
+                if !list {
+                    number_done(&mut panes, &mut last_num);
+                }
             }
             (Act::Jump | Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
             // #313: a tree that would get no line
@@ -5853,7 +5937,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
             panes[sel.min(panes.len() - 1)].id.clone()
         };
         let filter = nav.filtering().then(|| nav.filter.clone());
-        if let Err(e) = write_state(p, &Saved { sel: Some(id), filter }) {
+        if let Err(e) = write_state(
+            p,
+            &Saved {
+                sel: Some(id),
+                done: nav.done,
+                filter,
+            },
+        ) {
             crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
