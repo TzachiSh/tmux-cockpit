@@ -1,7 +1,8 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
 //! default, over the text they make (#3182). The places named folder, project and branch start with
 //! this pane's own. No model is called, and nothing here writes a file.
-use super::action::{Obj, sanitize, text, tuple};
+use super::action::{Obj, of_in, of_out, sanitize, text, tuple};
+use super::app::Of;
 use super::boxes::{Boxes, Line};
 use super::template::{FILE_MAX, Form, Id, Row};
 use crate::board::read_small;
@@ -21,6 +22,8 @@ pub struct Fill {
     named: Vec<bool>,
     /// The text the history has from these answers: using the same ones again adds no second entry.
     pub kept: Option<String>,
+    /// The pane that the answers are for, once Esc or a closed panel left them. Before that they are for the panel's.
+    pub of: Option<Of>,
 }
 
 /// What the window has for a place named `folder`, `project` or `branch`. Empty when not known.
@@ -42,6 +45,15 @@ impl Here {
     }
 }
 
+/// What became of the file of the template `id` since it held `file`, none when it still does.
+pub fn became(id: &Id, file: &str, templates: Option<&Path>) -> Option<&'static str> {
+    match read_small(&id.file(templates?), FILE_MAX) {
+        Ok(now) if now == file => None,
+        Ok(_) => Some("changed"),
+        Err(_) => Some("was deleted or cannot be read"),
+    }
+}
+
 impl Fill {
     /// The template `id`, whose file holds `file`, in the window `here`. What it does not know
     /// leaves its box empty: the template's own is another project's.
@@ -60,6 +72,7 @@ impl Fill {
             here: here.clone(),
             form,
             kept: None,
+            of: None,
         })
     }
 
@@ -113,11 +126,7 @@ impl Fill {
 
     /// What became of the template's file since it was opened: this goes on with the text it had.
     pub fn stale(&self, templates: Option<&Path>) -> Option<String> {
-        let what = match read_small(&self.id().file(templates?), FILE_MAX) {
-            Ok(now) if now == self.from.1 => return None,
-            Ok(_) => "changed",
-            Err(_) => "was deleted or cannot be read",
-        };
+        let what = became(self.id(), &self.from.1, templates)?;
         Some(format!(
             "the template {} {what} meanwhile: this is the text it had",
             self.id().title()
@@ -159,11 +168,13 @@ impl Fill {
 
     /// For a hidden panel's state, which [`Fill::restore`] reads.
     pub fn state(&self) -> Value {
-        json!({
+        let mut j = json!({
             "template": [self.from.0.state(), self.from.1],
             "here": [self.here.folder, self.here.project, self.here.branch],
             "boxes": self.boxes.state(),
-        })
+        });
+        of_out(&mut j, self.of.as_ref());
+        j
     }
 
     /// A [`Fill::state`] read back, on the template's text it holds: the file may be another by now.
@@ -178,6 +189,7 @@ impl Fill {
         };
         let mut f = Self::new(&Id::restore(id)?, text(file)?, &here)?;
         f.boxes.restore(o.take("boxes")?)?;
+        f.of = of_in(&mut o)?;
         o.done()?;
         Ok(f)
     }

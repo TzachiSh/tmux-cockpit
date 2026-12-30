@@ -25,6 +25,7 @@ pub mod saved;
 pub mod shelf;
 pub mod stream;
 pub mod template;
+pub mod unfinished;
 pub mod view;
 pub mod words;
 
