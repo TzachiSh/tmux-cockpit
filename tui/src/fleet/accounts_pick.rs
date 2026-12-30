@@ -483,6 +483,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         help: Some(help(&v.g)),
         row: Some(&row),
         empty: None,
+        ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)
 }

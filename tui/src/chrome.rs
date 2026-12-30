@@ -3,7 +3,6 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
-use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
@@ -415,9 +414,8 @@ impl Shell<'_> {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
             let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
-            let bold = Style::new().fg(th.value).add_modifier(Modifier::BOLD);
             f.render_widget(
-                Line::from(vec![Span::styled(name, bold), Span::raw(" "), Span::styled(fact, dim)]),
+                Line::from(vec![Span::styled(name, heading(th)), Span::raw(" "), Span::styled(fact, dim)]),
                 at.first,
             );
         }
@@ -460,19 +458,6 @@ pub fn said(th: &Theme, text: &str, rest: Color) -> Style {
         _ => rest,
     };
     Style::new().fg(colour)
-}
-
-/// [`said`] for a line that may count agents too: a mark with its count behind it, as in "✕1", has the mark's colour.
-pub fn counted(th: &Theme, text: &str, rest: Color) -> Line<'static> {
-    let states = [State::NeedsInput, State::Error, State::Running].map(|s| th.glyph(s));
-    let count = |w: &str, mark: &str| w.trim_end().strip_prefix(mark).is_some_and(|n| n.parse::<usize>().is_ok());
-    let spans = text
-        .split_inclusive(' ')
-        .map(|w| match states.iter().find(|(mark, _)| count(w, mark)) {
-            Some((_, colour)) => Span::styled(w.to_string(), Style::new().fg(*colour)),
-            None => Span::raw(w.to_string()),
-        });
-    Line::from(spans.collect::<Vec<_>>()).style(said(th, text, rest))
 }
 
 /// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.

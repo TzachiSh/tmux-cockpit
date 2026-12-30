@@ -516,6 +516,7 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::D
         } else {
             format!("No branch has \"{}\". alt-Enter creates it.", u.pick.query)
         }),
+        ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)
 }
