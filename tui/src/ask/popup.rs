@@ -44,13 +44,23 @@ struct Laid {
     tabs: Vec<Line<'static>>,
     /// the question's head and its options, or its risks. The first column of each is the margin.
     lines: Vec<Line<'static>>,
-    /// each option's lines among them
-    options: Vec<Range<usize>>,
-    /// the rows they get under the tabs
+    options: Vec<Opt>,
+    /// what the last row says of the options below it, where one of them has a warning
+    below: Option<Line<'static>>,
+    /// the rows the lines get under the tabs
     rows: usize,
     /// the first line on screen: the stored top within the lines, moved only when none of the
     /// cursor's lines is in view (see [`Popup::lay`]), as after a resize
     top: usize,
+}
+
+/// An option of the question on screen.
+struct Opt {
+    /// its lines among the question's
+    at: Range<usize>,
+    /// how many of them are its name and its warning
+    head: usize,
+    tags: Tags,
 }
 
 /// The first line on screen that brings option `r` into view from `top`: its start when it
@@ -83,20 +93,24 @@ fn without(text: &str, group: &str) -> String {
     }
 }
 
-/// Whether an option gets "Recommended" (#1505): not one the agent tagged `risk: high` or `undo: no`, and not one
-/// whose `text` holds a `[risk:` or `[undo:`, in any case, that the parse left there.
-fn recommended(t: &Tags, text: &str) -> bool {
+/// Whether `text`, what the parse left of a description, holds a risk or undo tag that it could not read.
+fn unread(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
-    let unread = low.contains("[risk:") || low.contains("[undo:");
-    t.rec.is_some() && !unread && t.risk != Some(Risk::High) && t.undo != Some(false)
+    low.contains("[risk:") || low.contains("[undo:")
 }
 
-const NO_UNDO: &str = "can't be undone";
+/// Whether an option gets "Recommended" (#1505): not one the agent tagged `risk: high` or `undo: no`, and not one
+/// with such a tag [`unread`].
+fn recommended(t: &Tags, text: &str) -> bool {
+    t.rec.is_some() && !unread(text) && t.risk != Some(Risk::High) && t.undo != Some(false)
+}
 
-/// What always shows under an option: a high risk, and that it can't be undone.
-fn warning(th: &Theme, t: &Tags) -> Option<Span<'static>> {
-    let high = (t.risk == Some(Risk::High)).then_some("high risk");
-    let words: Vec<&str> = high.into_iter().chain((t.undo == Some(false)).then_some(NO_UNDO)).collect();
+/// What always shows of an option, and of those below the last row on screen: a high risk, and that it can't be
+/// undone. None where no one of `tags` says either.
+fn warning(th: &Theme, tags: &[&Tags]) -> Option<Span<'static>> {
+    let high = tags.iter().any(|t| t.risk == Some(Risk::High)).then_some("high risk");
+    let undo = tags.iter().any(|t| t.undo == Some(false)).then_some("can't be undone");
+    let words: Vec<&str> = high.into_iter().chain(undo).collect();
     let says = words.join(&format!(" {} ", th.g.dot));
     (!words.is_empty()).then(|| Span::styled(format!("{} {says}", th.g.warn), Style::new().fg(th.error)))
 }
@@ -129,8 +143,6 @@ fn action_words(a: &Action) -> String {
     };
     format!("The agent says this is: {what}")
 }
-
-const BADGE: &str = "Recommended";
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
@@ -249,7 +261,7 @@ impl Popup {
         let t = {
             let c = self.cur[s];
             // with no options the head is all there is to read
-            let at = b.options.get(c).cloned().unwrap_or(0..b.lines.len());
+            let at = b.options.get(c).map(|o| o.at.clone()).unwrap_or(0..b.lines.len());
             if up && at.start < t {
                 t - 1
             } else if !up && at.end > t + b.rows {
@@ -265,7 +277,7 @@ impl Popup {
                     // show, and the one left behind folds, which can leave t past the last top
                     // the lines allow, so the move starts from the top that lay draws (#2665)
                     let moved = self.lay(th, area);
-                    shown(moved.top, &moved.options[next], moved.rows)
+                    shown(moved.top, &moved.options[next].at, moved.rows)
                 } else {
                     t
                 }
@@ -306,7 +318,7 @@ impl Popup {
     /// The question on screen, through the one question view, and the lines each option takes,
     /// the cursor's with its preview under it, capped for `room` rows on screen (#2665). The mark of the lit
     /// option stands in the margin, the first of `w` columns.
-    fn question(&self, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
+    fn question(&self, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<Opt>) {
         let s = self.step;
         let q = &self.ask.questions[s];
         let parsed: Vec<(String, Tags)> = q.options.iter().map(|o| tags::option_tags(&o.description)).collect();
@@ -331,14 +343,15 @@ impl Popup {
                     note: clean_lines(&note),
                     mark: String::new(),
                     badge: None,
-                    meta: warning(th, t).into_iter().map(|says| vec![says]).collect(),
+                    fact: recommended(t, text).then_some("Recommended"),
+                    warning: warning(th, &[t]),
                     bar: bar(th, t, drawn),
                     bar_full: if drawn.is_some() { full } else { 0 },
                 }
             })
             .collect();
         let (text, _) = tags::question_action(&q.text);
-        let (mut lines, options) = chrome::question(th, &clean_lines(&text), &rows, self.cur[s], w - 1, 0);
+        let (mut lines, options) = chrome::question(th, &clean_lines(&text), &rows, self.cur[s], w - 1, w);
         let dim = Style::new().fg(th.meta);
         if q.multi {
             // before the blank line that ends the head
@@ -350,26 +363,21 @@ impl Popup {
         }
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
-            let pad = chrome::lead(th, true, i + 1, "").width();
-            let (text, t) = &parsed[i];
-            if recommended(t, text) {
-                let gap = w.saturating_sub(o[0].width() + BADGE.width());
-                if gap >= 2 {
-                    o[0].spans.push(Span::styled(format!("{}{BADGE}", " ".repeat(gap)), dim));
-                } else {
-                    o.insert(1, Line::styled(format!("{}{BADGE}", " ".repeat(pad)), dim));
-                }
-            }
             if i == self.cur[s]
                 && let Some(p) = &q.options[i].preview
             {
-                o.extend(preview(th, p, pad, w, cap(room)));
+                let pad = chrome::lead(th, true, i + 1, "").width();
+                o.lines.extend(preview(th, p, pad, w, cap(room)));
             }
             if i > 0 {
                 lines.push(Line::default());
             }
-            at.push(lines.len()..lines.len() + o.len());
-            lines.extend(o);
+            at.push(Opt {
+                at: lines.len()..lines.len() + o.lines.len(),
+                head: o.head,
+                tags: parsed[i].1.clone(),
+            });
+            lines.extend(o.lines);
         }
         (lines, at)
     }
@@ -383,22 +391,26 @@ impl Popup {
             out.extend(many(&action_words(&a), w - 1, " ", value));
         }
         for (i, o) in q.options.iter().enumerate() {
-            let (_, t) = tags::option_tags(&o.description);
+            let (text, t) = tags::option_tags(&o.description);
             out.push(Line::default());
             out.extend(many(&format!("{} {}", i + 1, clean(&o.label)), w - 1, " ", chrome::heading(th)));
-            if let Some(says) = warning(th, &t) {
+            if let Some(says) = warning(th, &[&t]) {
                 out.extend(many(&says.content, w - 1, "   ", says.style));
             }
             let risk = match t.risk {
                 Some(Risk::Low) => Some("low risk"),
                 Some(Risk::Medium) => Some("medium risk"),
                 Some(Risk::High) => None,
+                None if unread(&text) => None,
                 None => Some("risk not given"),
             };
             let undo = (t.undo == Some(true)).then_some("can be undone");
             let says: Vec<&str> = risk.into_iter().chain(undo).collect();
             if !says.is_empty() {
                 out.extend(many(&says.join(&format!(" {} ", th.g.dot)), w - 1, "   ", dim));
+            }
+            if unread(&text) {
+                out.extend(many("A tag in its text could not be read.", w - 1, "   ", dim));
             }
             if let Some(why) = &t.rec {
                 let why = clean(&why.replace('\n', " "));
@@ -419,27 +431,43 @@ impl Popup {
             Some(top) => (top, (self.risk_lines(th, w + 1), vec![])),
             None => (self.top[self.step], self.question(th, w + 1, rows)),
         };
-        let top = stored.min(lines.len().saturating_sub(rows));
         // The top stays while the cursor's lines have one in view, else it moves the least way
         // to bring its option in. The cursor's lines are its option's, and the first option's
         // start at the head, since the head is read on the way to it. So a tall option read
         // mid-way stays put, and a head taller than the view is read from its first line.
-        let top = match self.cur.get(self.step).map(|&c| (c, options.get(c))) {
-            Some((c, Some(r))) => {
-                let from = if c == 0 { 0 } else { r.start };
-                if r.end <= top || from >= top + rows {
-                    shown(top, r, rows)
-                } else {
-                    top
-                }
+        let view = |rows: usize| {
+            let top = stored.min(lines.len().saturating_sub(rows));
+            let c = self.cur.get(self.step).copied().unwrap_or(0);
+            match options.get(c).map(|o| &o.at) {
+                Some(r) if r.end <= top || c > 0 && r.start >= top + rows => shown(top, r, rows),
+                _ => top,
             }
-            _ => top,
         };
+        let warned = |last: usize| -> Vec<&Tags> { options.iter().filter(|o| o.at.start + o.head > last).map(|o| &o.tags).collect() };
+        let (mut top, mut rows) = (view(rows), rows);
+        let mut below = None;
+        if warning(th, &warned(top + rows)).is_some() {
+            // its row is taken from the lines'
+            rows -= 1;
+            top = view(rows);
+            below = warning(th, &warned(top + rows)).map(|says| {
+                let n = Span::styled(
+                    format!("{} {} more: ", th.g.ellipsis, lines.len() - top - rows),
+                    Style::new().fg(th.meta),
+                );
+                let fits = 1 + n.width() + says.width() <= w + 1;
+                let mut l = Line::from(vec![Span::raw(" ")]);
+                l.spans.extend(fits.then_some(n));
+                l.spans.push(says);
+                l
+            });
+        }
         Laid {
             inner,
             tabs,
             lines,
             options,
+            below,
             rows,
             top,
         }
@@ -460,16 +488,23 @@ impl Popup {
             "Question".into()
         };
         let from = format!("from {}", self.who);
-        let mut hints = vec![("Enter", "open pane"), (th.g.key_updown, "move")];
-        // narrower, the key line has no room for it beside `?`
-        if n > 1 && area.width >= 50 {
-            hints.push((if th.g.ascii { "left/right" } else { "←→" }, "question"));
-        }
-        hints.extend([
-            ("i", if self.risks.is_some() { "answers" } else { "risks" }),
+        let (updown, sides) = (th.g.key_updown, if th.g.ascii { "left/right" } else { "←→" });
+        let i = if self.risks.is_some() { "answers" } else { "risks" };
+        let mut hints = vec![
+            ("Enter", "open pane"),
+            (updown, "move"),
+            (sides, "question"),
+            ("i", i),
             ("?", "keys"),
             ("esc", "back"),
-        ]);
+        ];
+        hints.retain(|h| n > 1 || h.0 != sides);
+        // the arrows go before `i`, which only this line and the help name
+        for arrow in [updown, sides] {
+            if !chrome::hints_fit(&hints, b.inner.width.into()) {
+                hints.retain(|h| h.0 != arrow);
+            }
+        }
         let last = (b.top + b.rows).min(b.lines.len());
         let shell = chrome::Shell {
             title: Some((&of, &from)),
@@ -489,7 +524,19 @@ impl Popup {
             width: rest.width + 1,
             ..rest
         };
-        f.render_widget(Paragraph::new(b.lines.into_iter().skip(b.top).collect::<Vec<_>>()), rest);
+        // the name and the warning of the answer you are on stay in sight while you scroll through it
+        let held = self
+            .cur
+            .get(self.step)
+            .and_then(|&c| b.options.get(c))
+            .filter(|o| (o.at.start + 1..o.at.end).contains(&b.top) && o.head < b.rows);
+        let held = held.map_or(0..0, |o| o.at.start..o.at.start + o.head);
+        let from = b.top + held.len();
+        let mut lines = b.lines[held].to_vec();
+        lines.extend(b.lines.iter().take(b.top + b.rows).skip(from).cloned());
+        lines.resize(b.rows, Line::default());
+        lines.extend(b.below);
+        f.render_widget(Paragraph::new(lines), rest);
         drawn
     }
 }

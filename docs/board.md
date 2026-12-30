@@ -926,7 +926,9 @@ line cut to the width by `…`, then `… N more lines` for the rest. A tab in i
 An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. `Recommended` stands at
 the right of an answer with a `rec` tag, but not of one tagged `risk: high` or `undo: no`, nor of
 one whose text keeps a `[risk:` or `[undo:` that is not well formed. A high risk, and that an
-answer can't be undone, always show in the warning colour, as `⚠ high risk · can't be undone`.
+answer can't be undone, always show in the warning colour under its name, as
+`⚠ high risk · can't be undone`. The name and that line stay in sight while you scroll through a long
+answer, and where such an answer is below the last row, that row says so, as `… 14 more: ⚠ high risk`.
 `i` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
 it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
 end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
