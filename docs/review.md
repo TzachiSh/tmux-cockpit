@@ -144,13 +144,23 @@ file (`A`), `q` quits and keeps what you wrote, `Q` quits without it, and
 the comments you had stay unless you delete them at the question below. Comments
 kept from an earlier round are loaded into it, so it shows what you
 have. When revdiff exits 10 (comments are left), what it wrote replaces the
-comments you had, so those you deleted there are gone. revdiff exits 0 both when
-you delete every kept comment and press `q` and on `Q`, and it cannot say
-which, so when there were comments the popup asks whether to keep them.
-`Keep` is lit, `y` deletes them all, and both go on to the question below. With
-no comments before, exit 0 asks nothing. `x` at the question below discards them all too. Any other exit ends the
+comments it showed, so those you deleted there are gone. revdiff exits 0 both when
+you delete every comment it showed and press `q` and on `Q`, and it cannot say
+which, so when it showed any the popup asks whether to keep them.
+`Keep` is lit, `y` deletes them, and both go on to the question below. When it
+showed none, exit 0 asks nothing. `x` at the question below discards every comment. Any other exit ends the
 review with `cockpit: revdiff exited N: <its first stderr line>`, and the
 comments you had stay.
+
+Only your own answer or a delivery removes a comment (#3363). revdiff leaves out a
+kept comment whose file or line has no changes any more, for example since the
+agent committed it, and names it on stderr. Such a comment stays, with its quote,
+and the question below says how many there are:
+`1 of them wasn't shown: its place has no changes now.` A stderr line
+that the review does not know, as from another version of revdiff, keeps every
+comment that did not come back, deleted ones too, and the question says so. When
+the review cannot read what revdiff wrote, or cannot save it, that file stays as
+`comments.md.unsaved.<n>` in the review's folder, and a message names its path.
 
 Each comment is stored with the line it points at quoted: the quote it already
 had for that anchor, else the line as the tree has it now (for a `-` line, as the
@@ -167,8 +177,8 @@ more takes it:
 |-----|------|--------------|
 | `l`, `q`, `Esc` | always | leave, and the comments stay |
 | `d` | there are comments | deliver the batch to the agent's pane, which the row names |
-| `a` | there are no comments | approve what you just read (below) |
-| `r` | always | open revdiff again, on the tree as it is now |
+| `a` | there are no comments, and none that could not be read or saved just now | approve what you just read (below) |
+| `r` | always | open revdiff again, on the tree as it is now; with comments and no changes, ask again |
 | `b` | another base holds | switch to the next base and open revdiff again against it |
 | `x` | there are comments | discard them, after one more question, where `No, go back` is lit |
 
@@ -177,9 +187,9 @@ one that was typed or pasted before the question could be read. `?` or `F1`
 lists the keys. Leaving keeps the comments on disk:
 `prefix + r` and `r` on that pane pick the review up where you left it and say
 `cockpit: 2 comments from your last review, not sent yet`. A review opened on a tree that does not
-differ from its base never starts revdiff: it ends with
-`cockpit: no uncommitted changes in <dir>`, and drops any comments kept for
-that tree. A diff that cannot be read at all (no private temp dir, or a blob git
+differ from its base never starts revdiff. With no comments it ends with
+`cockpit: no uncommitted changes in <dir>`. With comments it asks the question
+above at once, with the line `There are no changes now.` A diff that cannot be read at all (no private temp dir, or a blob git
 cannot read) is not a clean tree: the review ends with
 `cockpit: could not read the diff in <dir>`, keeps the comments, and an
 agent's `tmux-review --request` gets `no review opened` and that reason, status
@@ -418,7 +428,9 @@ What this deliberately does **not** do, and why:
   It lives until `a` approves the review or you discard it with `x`. `x` drops
   the comments, and the directory goes with them unless an earlier batch's
   `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
-  refused delivery keeps the store and names it in the message. `prefix + i` prints the
+  refused delivery keeps the store and names it in the message. cockpit never removes a
+  `comments.md.unsaved.<n>`, also not on `a` or `x`, and the directory stays while one is
+  in it: delete the file when you have what you need from it. `prefix + i` prints the
   directory for the pane you are on, with how many comments are not sent yet and
   how many are delivered.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
