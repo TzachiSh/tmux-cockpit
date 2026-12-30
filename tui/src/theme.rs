@@ -22,7 +22,7 @@ pub struct Theme {
     /// frames, rules, separators, the fill of small buttons, and of text the file names git ignores and
     /// the account names not checked yet (@thm_faint, 3:1)
     pub faint: Color,
-    /// the selected list row's band (@thm_sel); its text stays `value`
+    /// behind the text marked in the panel and the lines selected in the viewer (@thm_sel)
     pub sel: Color,
     pub g: Glyphs,
 }
