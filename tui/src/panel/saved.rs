@@ -7,7 +7,7 @@ use super::template::Id;
 use crate::pick::{self, clean};
 use crate::theme::Theme;
 use crossterm::event::KeyCode;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::cmp::Reverse;
 use unicode_width::UnicodeWidthStr;
@@ -365,12 +365,11 @@ fn columns(all: &[(usize, &Row)], mut w: usize) -> Vec<usize> {
 
 impl Row {
     fn line(&self, sel: bool, cols: &[usize], w: usize, th: &Theme) -> Line<'static> {
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
-        let bold = |st: Style| if sel { st.add_modifier(Modifier::BOLD) } else { st };
+        let meta = Style::new().fg(th.meta);
         // what a person looks for: a template's name, and the text of an earlier prompt
         let (name, rest) = match self.item {
-            Item::Template(_) => (bold(value), meta),
-            Item::Entry(_) => (meta, bold(value)),
+            Item::Template(_) => (crate::chrome::name(th, sel), meta),
+            Item::Entry(_) => (meta, crate::chrome::name(th, sel)),
         };
         let mark = if sel { th.g.active } else { " " };
         let mut l = Line::from(vec![Span::styled(format!("{mark} "), Style::new().fg(th.accent))]);

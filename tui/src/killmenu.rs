@@ -12,7 +12,7 @@
 use crate::board::SHOWN_AFTER;
 use crate::data::{self, sessions};
 use crate::panel::prompts::fnv;
-use crate::{choose, fit, pick};
+use crate::{choose, chrome, fit, pick};
 use ratatui::layout::Rect;
 use std::sync::mpsc;
 
@@ -71,16 +71,19 @@ fn room(say: &str, c: &Client) -> Result<Option<(u16, u16)>, String> {
 }
 
 /// Whether the person says yes in a popup of `size` on `client`.
-fn asked(a: &Ask, say: &str, id: &str, client: &str, size: (u16, u16)) -> Result<bool, String> {
+fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16), frame: &str) -> Result<bool, String> {
     let bin = std::env::current_exe().map_err(|e| e.to_string())?;
     let env = [
+        format!("COCKPIT_POPUP_CLIENT={client}"),
         format!("ASK_BIN={}", bin.display()),
         format!("ASK_TITLE={}", a.verb),
         format!("ASK_SAY={say}"),
         format!("ASK_YES={} {}", a.verb, a.what),
     ];
-    let (w, h) = (size.0.to_string(), size.1.to_string());
-    let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h];
+    let title = chrome::title(&crate::theme::Theme::load().g, usize::from(w).saturating_sub(6), a.verb, "");
+    let (w, h) = (w.to_string(), h.to_string());
+    let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h, "-T", &title];
+    args.extend(frame.split_whitespace());
     args.extend(env.iter().flat_map(|e| ["-e", e.as_str()]));
     args.extend(["-E", POPUP]);
     match data::tmux_waits(&args)? {
@@ -180,11 +183,13 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     Ok(Some(a))
 }
 
-/// A client's columns, its rows less the status bar's, and the user's `@cockpit_popup_width` and `_height`.
+/// A client's columns, its rows less the status bar's, and the user's `@cockpit_popup_width` and `_height`, and
+/// `@cockpit_popup_frame`.
 struct Client {
     w: u16,
     free: u16,
     most: (String, String),
+    frame: String,
 }
 
 /// `client`, from its own row: a format read for a client can answer for another one.
@@ -195,14 +200,15 @@ fn size(client: &str) -> Result<Client, String> {
         "status",
         "@cockpit_popup_width",
         "@cockpit_popup_height",
+        "@cockpit_popup_frame",
         "client_name",
     ];
     let f = f.map(|f| format!("#{{{f}}}")).join("\u{1f}");
     let l = data::tmux_said(&["list-clients", "-F", &f]).map_err(|e| e.to_string())?;
     let own = l
         .lines()
-        .map(|l| l.splitn(6, '\u{1f}').collect::<Vec<_>>())
-        .find(|f| f.get(5) == Some(&client));
+        .map(|l| l.splitn(7, '\u{1f}').collect::<Vec<_>>())
+        .find(|f| f.get(6) == Some(&client));
     own.and_then(|f| {
         let bar = match f[2] {
             "off" => 0,
@@ -212,6 +218,7 @@ fn size(client: &str) -> Result<Client, String> {
             w: f[0].parse().ok()?,
             free: f[1].parse::<u16>().ok()?.saturating_sub(bar),
             most: (f[3].into(), f[4].into()),
+            frame: f[5].into(),
         })
     })
     .ok_or(format!("tmux gives no size of the client {client}"))
@@ -263,7 +270,7 @@ pub fn main(args: &[String]) -> i32 {
         let again = seen.is_some();
         let words = format!("{}{}{}", ask.head(again), ask.name, ask.tail);
         let yes = size(client).and_then(|c| match room(&words, &c)? {
-            Some(fits) => asked(&ask, &words, id, client, fits),
+            Some(fits) => asked(&ask, &words, id, client, fits, &c.frame),
             None => {
                 let prompt = literal(&fitted(&ask, again, c.w.into()));
                 // confirm-before expands its command once as it asks and parses the result, so ## keeps the

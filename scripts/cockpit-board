@@ -294,7 +294,7 @@ while :; do
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || exit 0                 # nothing chosen: the ordinary q
     bad=
-    # #2671: restart alone takes more targets, each a pane id, as R on a header names several
+    # #2671: restart alone takes more targets, each a pane id, as R for a session names several
     more=()
     [ -z "$rest" ] || { [ "$verb" = restart ] && read -ra more <<< "$rest"; } || bad=1
     for t in ${more[@]+"${more[@]}"}; do is_pane "$t" || bad=1; done
@@ -334,10 +334,9 @@ while :; do
         # restore has switched this client to the save's session, which ends the board. A
         # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until esc.
         # With no client tm's refusals would reach no one, so need_client's note instead.
-        # The popup's border names the board, so the picker names itself (COCKPIT_NAMED=0).
         layouts)
             need_client "saves picker" &&
-                COCKPIT_NAMED=0 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
+                TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet"

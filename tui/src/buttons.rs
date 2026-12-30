@@ -64,6 +64,8 @@ pub struct Wait<S> {
     typed_in: Option<S>,
     /// When the tap guard ends. `None` once it is over.
     taps_at: Option<u64>,
+    /// Which rows the last list had.
+    rows: Option<u64>,
 }
 
 impl<S> Default for Wait<S> {
@@ -73,6 +75,7 @@ impl<S> Default for Wait<S> {
             since: None,
             typed_in: None,
             taps_at: None,
+            rows: None,
         }
     }
 }
@@ -87,6 +90,15 @@ impl<S: PartialEq> Wait<S> {
             (self.seen, self.taps_at) = (shown, Some(now + guard));
         }
         self.typed_in = None;
+    }
+
+    /// A frame drawn at `now` whose list has the rows `list`. When they are others than before, the second half of a
+    /// double tap is not meant for them. An Enter is, as after a word that was typed to find one.
+    pub fn list(&mut self, list: Option<u64>, now: u64) {
+        let Some(rows) = list else { return };
+        if self.rows.replace(rows).is_some_and(|was| was != rows) {
+            self.guard_taps(now);
+        }
     }
 
     /// Whether an Enter at `now` is a new press. One held down keeps coming, so each that is not
