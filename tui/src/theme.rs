@@ -221,7 +221,7 @@ impl Theme {
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
             State::NeedsInput => (self.g.needs, self.needs),
-            State::Error => (self.g.error, self.error),
+            State::Error => (self.g.error, self.needs),
             State::Running => (self.g.running, self.running),
             State::Done => (self.g.done, self.done),
             State::Unknown => (self.g.idle, self.meta),
