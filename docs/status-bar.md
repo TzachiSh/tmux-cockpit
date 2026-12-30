@@ -120,7 +120,7 @@ light value. Set any of them before the `run-shell` line to override it.
 tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
 cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
 `@thm_surface`, marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
-`@thm_accent`. The options are
+`@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
 `message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
 `copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
 it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after

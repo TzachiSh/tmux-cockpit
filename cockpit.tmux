@@ -295,7 +295,7 @@ if [ "$bar" != off ]; then
     look message-command-style "bg=themeblack,fg=themeyellow,${fill}themeblack}" "$message,$fill#{E:@cockpit_look_message}}"
     look mode-style noattr,bg=themeyellow,fg=themeblack "noattr,$marked"
     look copy-mode-match-style bg=themecyan,fg=themeblack "$marked"
-    look copy-mode-current-match-style bg=thememagenta,fg=themeblack "$lit"
+    look copy-mode-current-match-style bg=thememagenta,fg=themeblack "#{?#{E:@cockpit_look_plain},underscore#,,}$lit"
     look copy-mode-mark-style bg=themeyellow,fg=themeblack "$lit"
     look copy-mode-current-line-number-style fg=themeyellow fg=themeblue
 fi
