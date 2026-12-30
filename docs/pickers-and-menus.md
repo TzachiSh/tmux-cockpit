@@ -310,11 +310,11 @@ written the exit is 2. At the narrowest popup the key line keeps `Enter choose` 
 Mouse capture is on for the picker: a list you click is the
 point of it. In each list, the board, the settings, the viewer and the info popup a click on a hint of the key line,
 such as `esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that
-just changed take no click for 300 ms, nor do the rows of a list that has just become another one, nor any hint or
-answer after a click on one. For hints and answers each further click in that time starts it again, so a burst of
-clicks counts as one there. A double click never answers the question that its first half brought up, and opens
-nothing in a folder that it opened. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a
-click is looked up only there.
+just changed take no click for 300 ms, nor do the rows of a list that has just become another one. In the lists, the
+board, the viewer and the info popup a click on a hint or an answer starts that wait too, and each further click on
+one starts it again, so a burst of clicks counts as one there. A double click never answers the question that its
+first half brought up, and opens nothing in a folder that it opened. The code that draws a hint or a row says where
+it is (`chrome::Drawn`), and a click is looked up only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
@@ -390,16 +390,18 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 ### prefix + a: the menu
 
-One menu for the cockpit and the window: `prefix + a` opens it centred, and
-tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
-opens it where you tapped. Every row has its letter on screen: the board `w`
-and `t`, the panel `f`, browse folder `o` (the pane's folder
-in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
-`M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, the skills and MCP servers its session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload
-`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
-does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
-and kill session ask first.
+One menu for the cockpit and the window: `prefix + a` opens it centred, and tapping `≡` at the
+top left of the border opens it where you tapped. A tap or a click on a row of the tapped menu
+does what the row says. The menu of `prefix + a` has its first row lit instead, for `↵` and the
+arrows, and takes no mouse: tmux gives a menu one or the other. The move menu does as the menu
+it was opened from. Every row has its letter on screen: the board `w` and `t`, the panel `f`,
+browse folder `o` (the pane's folder in the editor), switch branch `b`, new window `c`, split
+right `\` and down `-`, move window `M`, rename window `,`, name this pane `n`, kill pane (close
+window on a single pane) `x`, full screen `e`, pane info `i`, the skills and MCP servers its
+session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload `R`, kill session
+`Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r` does at a terminal
+(see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window and kill session ask
+first.
 
 The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.

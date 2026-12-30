@@ -3639,9 +3639,19 @@ kb_click 3; until_cap "$KBO" o '*Find: *'; kbs="$? $(wc -c < "$KBD/clicks" | tr 
 "$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'; kb_click 12
 kb_got() { tr -cd 'Mm' < "$KBD/clicks"; }
 until_out Mm kb_got; kbs="$kbs $(kb_got)"
+for p in '≡' 'Skills and MCP'; do
+    until_cap "$KBO" o "*$p*"
+    kbl=$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -n "$p" | head -1)
+    kby=${kbl%%:*}; kbl=${kbl#*:}; kbl=${kbl%%"$p"*}; kb_click $((${#kbl} + 1))
+done
+until_cap "$KBO" o '*Find: *'; kbs="$kbs $?"
+# the menu of a key has a lit row instead: Down and Enter take its second one, the panel
+"$TMUX_REAL" -L "$KBO" send-keys -t o Escape; until_cap "$KBO" o '*skills 3 plain*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o C-b a; until_cap "$KBO" o '*Panel for this pane*'
+"$TMUX_REAL" -L "$KBO" send-keys -t o Down Enter; until_cap "$KBO" o '*Write it*'; kbs="$kbs $?"
 "$TMUX_REAL" -L "$KB" bind-key -n MouseDown1Pane display-message mine \; run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-is "a click on a link of the toolbar opens its list, and any other is the program's or the user's" \
-    "0 0 Mm display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
+is "a click on a link of the toolbar, or on a row of the menu that a tap opened, opens its list, and any other is the program's or the user's" \
+    "0 0 Mm 0 0 display-message mine off" "$kbs $("$TMUX_REAL" -L "$KB" list-keys -T root -F '#{key_command}' MouseDown1Pane) \
 $("$TMUX_REAL" -L "$KB" show -gv @cockpit_links)"
 unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
