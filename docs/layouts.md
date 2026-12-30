@@ -244,7 +244,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 ▎1 ▲ api                1 agent       45s │ api · 2 windows
  2 ✕ ops                1 agent        5s │  0 ▲ claude (current) waiting for you
  3 ● web                1 agent   ◉ 1m05s │       Run rm -rf build/ before the
- 4   docs               -           4m12s │       tests?
+ 4   docs               —           4m12s │       tests?
  5 ✓ cockpit (here)     1 agent           │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
