@@ -161,12 +161,13 @@ bar_was=$(bar_opts)
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's), and the current
+# tab's fill is a slot. tmux expands
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
-    set --
+    set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
@@ -544,7 +545,7 @@ fi
 # The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
 tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+' Branches · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 [ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -567,7 +568,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' ' info ' \
+'#{client_width}' '#{client_height}' ' Info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -581,10 +582,10 @@ case "$pmode" in
 esac
 # The menu's Skills and MCP servers… row (#3238).
 tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
+'#{client_height}' ' Skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -622,7 +623,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".

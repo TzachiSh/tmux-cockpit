@@ -1,3 +1,0 @@
-USER: fix the widget
-AGENT: Looking at the widget now.
-TOOL Bash: make test
