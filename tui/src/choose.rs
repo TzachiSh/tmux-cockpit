@@ -195,8 +195,7 @@ pub fn main(args: &[String]) -> i32 {
             Ok(Some((at, Event::Key(k)))) if k.kind != KeyEventKind::Release => (at, k),
             Ok(Some((at, Event::Mouse(m)))) => {
                 let down = m.kind == MouseEventKind::Down(MouseButton::Left);
-                if down && wait.takes_tap() {
-                    wait.guard_taps(at); // the second half of a double tap chooses nothing
+                if down && wait.press(at, true) {
                     let chosen = match drawn.at(&m) {
                         Some(Hit::Answer(i)) => s.tap(i),
                         Some(Hit::Key(k)) => s.key(&th.g, k, area),
