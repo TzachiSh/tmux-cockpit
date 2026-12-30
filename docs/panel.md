@@ -57,7 +57,7 @@ file and the answer to a private temp file for the paste.
     before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
   - "Back to the answer" comes first, once you left an answer. It opens that conversation again, with the
-    words you left in its box, and says what you asked. The panel keeps one, until you leave a newer answer.
+    words you left in its box, and says what you asked. The panel keeps the newest one, also after "Put in pane".
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `Tab` reaches both words after the last button, and
@@ -1459,6 +1459,9 @@ pane brings it back, for a day.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
+  An answer keeps the program, the folder and the claude that it was for. Only a text that goes out from the
+  answer is checked against them. A panel that kept nothing but the last answer is for the pane as it is now,
+  so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
   `cockpit: panel`, read from the binding. `@cockpit_panel_bound` only picks between two noted
@@ -1509,6 +1512,7 @@ when the view is its screen or the text of one with no places, and beside `reuse
 `past`, the last answer's conversation and the words left in its boxes; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old
