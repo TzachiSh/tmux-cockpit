@@ -179,7 +179,7 @@ program in its pane ends.
 
 On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after an
 attach, or after a reload with a client attached. It stays 10 seconds or until a key. It is not
-shown while a window needs you, nor after an attach that shows a line of its own, such as the save
+shown while a window waits for you, nor after an attach that shows a line of its own, such as the save
 to restore: the next session change or reload tries again. The doctor's `tmux` row grades the
 server that runs, and says when only the restart is missing. It warns when that server gives no
 answer in 2 seconds.

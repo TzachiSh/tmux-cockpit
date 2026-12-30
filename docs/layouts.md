@@ -14,7 +14,7 @@ The `tm` picker is `cockpit-tui sessions` (#245, #228), not fzf. See
 ```sh
 tm <name>     attach to <name>, creating it if missing
 tm            pick a session; a name nothing matches + Enter creates it
-tm --needs    the picker, only the sessions waiting on you or in error
+tm --needs    the picker, only the sessions waiting for you or in error
 tm -k [name]  kill sessions (no name = pick one: ^X, then y)
 tm -l         list sessions
 tm -r         pick a layout save to restore: Enter restores it, s saves now
@@ -25,9 +25,9 @@ tm --saves    the saves, newest first
 ```
 
 Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: the session's number, the
-worst agent state in the session (`▲` needs you, `✕` error, `●` running, `✓`
+worst agent state in the session (`▲` waiting for you, `✕` error, `●` running, `✓`
 done, `○` idle, blank for no agent), the name, counts, `◉` when another client
-is on it, and when you last used it. Sessions that need you come first, the
+is on it, and when you last used it. Sessions waiting for you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s Enter`
 opens the session you just left. The order holds still while the
 picker is open. The glyphs refresh every 2 s.
@@ -242,14 +242,14 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  Find: ▏
  5 sessions · ▲1 ✕1 ●1
 ▎1 ▲ api                  1a 2w       45s │ api · 2 windows
- 2 ✕ ops                  1a 1w        5s │  0 ▲ claude (current) needs you
+ 2 ✕ ops                  1a 1w        5s │  0 ▲ claude (current) waiting for you
  3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
  4   docs                 - 2w      4m12s │       tests?
  5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
-Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` needs
+Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
 you, `✕` error, `●` running, `✓` done, `○` idle, blank for no agent), the name,
 agent and window counts (`1 agent  2 wins` at 47 columns of list or more, `1a 2w`
 down to 32, none below), `◉` when another client is attached, and the time since
@@ -264,7 +264,7 @@ agent too (#3036).
 frozen: a refresh updates states and ages, keeps every session where it was, drops
 the ones that went and appends new ones, so the cursor keeps its
 session. `--needs` shows only the waiting and the failed, falling back to every
-session (`nothing needs you`) when there are none. It takes no new sessions on
+session (`nothing is waiting for you`) when there are none. It takes no new sessions on
 refresh. `--current` must be `^[$][0-9]+$`.
 
 The preview (when the screen is 60 columns or wider) lists the windows with their
@@ -277,7 +277,7 @@ preview.
 | `1`-`9` | open the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
 | `Enter` | open the selected session. With nothing matching, create the typed name |
 | `alt-Enter` | create the typed name even when a row matches |
-| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ▲ 1 needs you, ● 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
+| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ▲ 1 waiting for you, ● 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the search line becomes `New name: ` with the old name; `Enter` confirms, `esc` goes back |
 | click | select. Click the selected row again to open it (two taps, so a stray one never does) |
 | `F1`, `esc` `^C` | the keys, close |

@@ -1231,6 +1231,9 @@ pub enum State {
     Unknown,
 }
 
+/// What each screen, tile and notice says of an agent whose state is [`State::NeedsInput`], after a count or a name.
+pub const WAITS_FOR_YOU: &str = "waiting for you";
+
 impl State {
     /// The `--json` spelling; `Unknown` is `""`, never a word.
     pub fn as_str(self) -> &'static str {

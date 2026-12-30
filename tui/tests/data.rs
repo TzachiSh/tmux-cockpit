@@ -294,7 +294,7 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
 /// claude keeps its own with the shell in front, and under a wrapper that the agent list names. So
 /// does one in a sandbox, whose process this /proc does not have (#3009).
 #[test]
-fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
+fn a_claude_behind_codex_lends_it_no_state_and_its_question_stays() {
     use cockpit_tui::data::State;
     let r = Rig::new("behindcodex");
     r.transcript("s1", &usage_row("claude-opus-4-5", [10, 0, 0, 0]));
