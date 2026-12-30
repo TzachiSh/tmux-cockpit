@@ -339,11 +339,13 @@ fn command(th: &Theme, cmd: &str, lang: &str, w: usize, indent: &str, st: Style)
 
 pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
     match r {
-        Role::Plain => st,
-        Role::Keyword => st.fg(th.accent),
-        Role::Str => st.fg(th.done),
-        Role::Comment | Role::Fence => st.fg(th.meta),
-        Role::Number => st.fg(th.running),
+        Role::Prose => st,
+        Role::Fence => st.fg(th.meta),
+        Role::Plain => st.fg(th.code.text),
+        Role::Keyword => st.fg(th.code.keyword),
+        Role::Str => st.fg(th.code.string),
+        Role::Number => st.fg(th.code.number),
+        Role::Comment => st.fg(th.code.comment),
     }
 }
 
