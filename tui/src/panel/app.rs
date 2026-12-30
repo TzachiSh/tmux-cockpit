@@ -2813,7 +2813,8 @@ impl App {
         };
         let unlisted = project.err().filter(|_| !waits);
         let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
-        let whole = !waits && templates.is_ok() && kept.is_ok();
+        // each earlier prompt is read, so one that is not there was deleted or fell out
+        let all_read = matches!(self.history, Some(Ok(_))) && kept.as_ref().is_ok_and(|all| all.iter().all(|k| k.entry.is_ok()));
         let mut l = List::new(templates, kept, self.pane_project(), unlisted, crate::data::sessions::now());
         l.waits = waits;
         if let Some(was) = &self.saved {
@@ -2826,18 +2827,23 @@ impl App {
         if let Some(f) = self.unfinished.take_if(|f| f.over(dir)) {
             self.let_out(vec![f.plain()]);
         }
-        // the person may have deleted that text for what is in it, so none of it goes to a tmux buffer
-        let lost = |f: &mut Unfinished| f.of_no_file() && whole && !l.any(|item| f.on(item));
-        if self.unfinished.take_if(lost).is_some() {
-            self.say(
-                Level::Info,
-                "your unfinished changes went with their text, which is not in the list any more",
-            );
-        }
         if let Some(f) = &self.unfinished {
             l.mark(|item| f.on(item));
         }
         (self.saved, self.view, self.entry) = (Some(l), View::Saved, None);
+        if all_read && self.unfinished.as_ref().is_some_and(Unfinished::of_prompt) {
+            self.drop_lost();
+        }
+    }
+
+    /// The text of the unfinished changes was deleted or fell out: they go, unless another row has it. The
+    /// person may have deleted it for what is in it, so none of it goes to a tmux buffer.
+    fn drop_lost(&mut self) {
+        let Some(l) = &self.saved else { return };
+        if self.unfinished.take_if(|f| !l.any(|item| f.on(item))).is_some() {
+            let why = "your unfinished changes went with their text, which is not in the list any more";
+            self.say(Level::Info, why);
+        }
     }
 
     fn saved_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -2983,8 +2989,16 @@ impl App {
             (Key::Entry(name), _, Some(Ok(dir))) => history::delete(dir, name),
             _ => return,
         };
+        let text = match &d.key {
+            Key::Template(id) => Form::read(id, &d.seen).map(|f| f.marked()),
+            Key::Entry(_) => Ok(d.text.clone()),
+        };
+        let its = text.is_ok_and(|text| self.goes_on(&text));
         (self.fill, self.note) = (None, None);
         self.open_saved(None);
+        if its && done.is_ok() {
+            self.drop_lost();
+        }
         let lost = self.note.take();
         match done {
             Ok(()) => self.say(Level::Info, "deleted"),
@@ -3010,7 +3024,11 @@ impl App {
 
     /// "Reuse it" on `text`, which is on screen.
     fn new_reuse(&self, text: &str) -> Reuse {
-        let r = Reuse::new(text, self.written_in(), self.view.clone(), self.kept || self.run.is_none());
+        let mut r = Reuse::new(text, self.written_in(), self.view.clone(), self.kept || self.run.is_none());
+        r.prompt = match self.run {
+            Some(_) => self.kept,
+            None => self.entry.is_some(),
+        };
         match self.fixed() {
             Some(f) => r.of(f),
             None => r,

@@ -609,6 +609,9 @@ pub struct Reuse {
     pub back: View,
     /// The history holds the text.
     pub kept: bool,
+    /// The text is an earlier prompt, so it is gone once the whole history has none with it. A template's
+    /// text is not: the list has no other project's templates.
+    pub prompt: bool,
     /// The saved template it edits, and its file as it was read (#3164).
     pub from: Option<(Id, String)>,
     /// The call is out.
@@ -634,6 +637,7 @@ impl Reuse {
             },
             back,
             kept,
+            prompt: false,
             from: None,
             asking: true,
             done: None,
@@ -837,11 +841,15 @@ impl Reuse {
         let one = self.one.as_ref().map(|o| json!([o.at, o.boxes.state(), o.fresh]));
         let mine: Vec<_> = plan.edits.iter().filter(|e| e.mine).map(ends).collect();
         let Here { folder, project, branch } = &self.here;
-        Some(json!({
+        let mut state = json!({
             "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "kept": self.kept, "reply": reply,
             "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
             "mine": mine, "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
-        }))
+        });
+        if self.prompt {
+            state["prompt"] = true.into();
+        }
+        Some(state)
     }
 
     /// The reply is checked again as when it came, so no odd state gets an edit past the checks.
@@ -863,6 +871,7 @@ impl Reuse {
             }
         };
         r.asking = false;
+        r.prompt = matches!(o.may("prompt"), Some(Value::Bool(true)));
         let mine = o.list("mine")?;
         let reply = match o.take("reply")? {
             Value::Null => None,

@@ -31,9 +31,9 @@ impl Unfinished {
         self.template().is_some_and(is)
     }
 
-    /// The changes to a text, which only a row of the saved prompts still has.
-    pub fn of_no_file(&self) -> bool {
-        self.template().is_none()
+    /// The changes to an earlier prompt.
+    pub fn of_prompt(&self) -> bool {
+        matches!(self, Self::Changes(r) if r.prompt)
     }
 
     /// The answers to the template `id`.
@@ -56,7 +56,7 @@ impl Unfinished {
         match item {
             Item::Template(s) => {
                 let whole = s.form.as_ref().ok().filter(|f| f.rows().is_empty());
-                self.answers(&s.id) || self.changes(&s.id) || whole.is_some_and(|f| self.of_text(&f.whole_text()))
+                self.answers(&s.id) || self.changes(&s.id) || whole.is_some_and(|f| self.of_text(&f.marked()))
             }
             Item::Entry(k) => matches!(&k.entry, Ok(Entry { text, .. }) if self.of_text(text)),
         }
