@@ -240,7 +240,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     }
     if let Some(top) = v.help {
         let ks = match v.confirm {
-            Some(_) => confirm_help_rows(),
+            Some(c) => confirm_help_rows(c.all.is_some()),
             None => help_rows(&v.th.g, v.list.is_some()),
         };
         return chrome::help(f, area, v.th, &ks, top).2;
@@ -4344,13 +4344,13 @@ pub fn confirm_hints(g: &Glyphs, yes: &'static str, rows: Option<usize>) -> Vec<
     chrome::pairs(&ks)
 }
 
-/// `?` on the confirm: its keys, and nothing it would ignore.
-pub fn confirm_help_rows() -> Vec<(String, String)> {
+/// `?` on the confirm: its keys, and nothing it would ignore. `both`: it has a row for the session too.
+pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
     [
         ("", "on the confirm"),
         ("Enter", "take the lit row"),
         ("↑ ↓ j k", "move"),
-        ("y", "yes, do it"),
+        ("y", if both { "this agent, whichever row is lit" } else { "yes, do it" }),
         ("n esc", "back, nothing done"),
         ("?", "this help"),
         ("q ^C", "close this screen, nothing done"),
@@ -5543,8 +5543,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // a help screen you have to learn a key to leave is a joke: any
             // key but a scroll key closes it
             let rows = here.height.saturating_sub(2) as usize;
-            let n = if confirm.is_some() {
-                confirm_help_rows().len()
+            let n = if let Some(c) = &confirm {
+                confirm_help_rows(c.all.is_some()).len()
             } else {
                 help_rows(&th.g, list).len()
             };

@@ -496,7 +496,7 @@ Inside the board, the list (the default layout):
 | `↵` | jump to the selected pane, close the board |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles |
 | `L` | as in the tiles |
-| `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each (see Extra actions, #2671, #3281) |
+| `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -606,7 +606,7 @@ tree, the account folders and tmux (#2880): see the confirm below.
 
 `R`'s question has a third row, `Restart every idle agent in api`, when the agent's session holds another
 claude `R` can restart (#3281), and then it asks `Restart Docs, or every idle agent in session api?`. `y` is for
-this agent, and the key line says so. On an agent `R` can't restart itself, a busy one, the key goes straight to the
+this agent, also when the session's row is lit, and the key line says so where it has room. On an agent `R` can't restart itself, a busy one, the key goes straight to the
 session's question. That question (`board::session_restart_ask`, #2671) reads each claude of the
 session in list order by the row's own check, on the same thread as a row's `R` (#2880), and
 asks one question: `Restart 6 idle agents in

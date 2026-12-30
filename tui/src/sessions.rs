@@ -548,7 +548,7 @@ impl View {
 
     pub fn help(&self) -> Vec<(String, String)> {
         if matches!(self.mode, Mode::Armed { .. }) {
-            return board::confirm_help_rows();
+            return board::confirm_help_rows(false);
         }
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
