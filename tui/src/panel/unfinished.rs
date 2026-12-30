@@ -31,6 +31,11 @@ impl Unfinished {
         self.template().is_some_and(is)
     }
 
+    /// The changes to a text, which only a row of the saved prompts still has.
+    pub fn of_no_file(&self) -> bool {
+        self.template().is_none()
+    }
+
     /// The answers to the template `id`.
     pub fn answers(&self, id: &Id) -> bool {
         matches!(self, Self::Answers(f) if f.id() == id)

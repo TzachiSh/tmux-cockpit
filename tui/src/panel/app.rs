@@ -1312,9 +1312,12 @@ impl App {
         if let Some(why) = &stale {
             back.push_str(&format!("; {why}"));
         }
-        let moved = now != self.cap.cmd;
+        // a text that has a pane of its own is refused by that one
+        let of = self.of_text().cloned();
+        let ran = of.as_ref().map_or(&self.cap.cmd, |of| &of.cmd);
+        let moved = now != *ran;
         if moved {
-            let was = &self.cap.cmd;
+            let was = ran;
             back.push_str(&format!("; the pane now runs {now}, not {was}, so a paste is refused"));
         }
         let dropped = h.explore && !self.explore;
@@ -1322,6 +1325,7 @@ impl App {
             back.push_str("; explore is off, as this pane's folder cannot be read");
         }
         // the old turns were about that folder: the user is told it moved (#1354)
+        let was = of.as_ref().map(|of| of.beside[0].as_str()).or(was);
         let left = was.filter(|w| !w.is_empty() && *w != self.work_dir());
         if let Some(w) = left {
             let (now, w) = (shown_dir(self.work_dir()), shown_dir(w));
@@ -1342,7 +1346,7 @@ impl App {
     /// The pane that the text on screen is for, when it is an answer's or of a template's answers that
     /// were left. Any other is for the panel's.
     pub fn of_text(&self) -> Option<&Of> {
-        match under(&self.view) {
+        match under(under_box(&self.view)) {
             View::Answer { .. } => self.run.as_ref()?.of.as_ref(),
             View::Fill => self.fill.as_ref()?.of.as_ref(),
             _ => None,
@@ -2802,6 +2806,7 @@ impl App {
         };
         let unlisted = project.err().filter(|_| !waits);
         let unlisted = unlisted.map(|why| format!("only the ones for every project are here: {why}"));
+        let whole = !waits && templates.is_ok() && kept.is_ok();
         let mut l = List::new(templates, kept, self.pane_project(), unlisted, crate::data::sessions::now());
         l.waits = waits;
         if let Some(was) = &self.saved {
@@ -2813,6 +2818,14 @@ impl App {
         let dir = self.templates.as_deref();
         if let Some(f) = self.unfinished.take_if(|f| f.over(dir)) {
             self.let_out(vec![f.plain()]);
+        }
+        // the person may have deleted that text for what is in it, so none of it goes to a tmux buffer
+        let lost = |f: &mut Unfinished| f.of_no_file() && whole && !l.any(|item| f.on(item));
+        if self.unfinished.take_if(lost).is_some() {
+            self.say(
+                Level::Info,
+                "your unfinished changes went with their text, which is not in the list any more",
+            );
         }
         if let Some(f) = &self.unfinished {
             l.mark(|item| f.on(item));
@@ -2963,17 +2976,29 @@ impl App {
             (Key::Entry(name), _, Some(Ok(dir))) => history::delete(dir, name),
             _ => return,
         };
-        self.fill = None;
+        (self.fill, self.note) = (None, None);
         self.open_saved(None);
+        let lost = self.note.take();
         match done {
             Ok(()) => self.say(Level::Info, "deleted"),
             Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
         }
+        if let Some(n) = lost {
+            self.say_too(n.level, n.text);
+        }
     }
 
-    /// "Reuse it" on `text` opens the changes that Esc left, and calls nobody.
+    /// "Reuse it" and "Add a place" on `text` open the changes that Esc left, and call nobody.
     fn goes_on(&self, text: &str) -> bool {
         self.unfinished.as_ref().is_some_and(|f| f.of_text(text))
+    }
+
+    /// The changes to the text on screen that Esc left ([`App::goes_on`]).
+    fn go_on_with(&mut self) {
+        if let Some(Unfinished::Changes(mut r)) = self.unfinished.take() {
+            r.back = std::mem::replace(&mut self.view, View::Reuse { sel: 0, scroll: Some(0) });
+            self.reuse = Some(r);
+        }
     }
 
     /// "Reuse it" on `text`, which is on screen.
@@ -2988,6 +3013,18 @@ impl App {
     /// The call that is out is "Reuse it", which has no run.
     pub fn asks_reuse(&self) -> bool {
         self.view == View::Busy && self.reuse.as_ref().is_some_and(|r| r.asking)
+    }
+
+    /// What the call of "Reuse it" sends, for a text that was written in `here`.
+    fn reuse_sends(&self, here: &Here, secrets: usize) -> String {
+        let own: Vec<_> = here.all().iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
+        let what = match own.as_slice() {
+            [] => "this text".to_string(),
+            [one] => format!("this text and its {one}"),
+            [all @ .., last] => format!("this text, its {} and {last}", all.join(", ")),
+        };
+        let hidden = saved::count(secrets, "secret");
+        format!("Sends {what} to {}, {hidden} hidden.", self.reuse_model())
     }
 
     pub fn reuse_model(&self) -> String {
@@ -3019,6 +3056,11 @@ impl App {
 
     fn ask_reuse(&mut self) {
         let Some(r) = &mut self.reuse else { return };
+        if r.text.len() > reuse::SENT_MAX {
+            let kb = reuse::SENT_MAX / 1024;
+            self.reuse_over();
+            return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
+        }
         r.asking = true;
         self.busy_back = Some(std::mem::replace(&mut self.view, View::Busy));
         (self.pending, self.building, self.list_wait, self.note) = (true, None, false, None);
@@ -3813,6 +3855,16 @@ impl App {
             Do::Copy if matches!(view, View::Ask { .. }) => ("Copy", "Copies the text into a tmux buffer and comes back here.".into()),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
             Do::Prompt => ("Write it as a prompt", paid(self.costs("your words", &self.write_route().model))),
+            Do::Again if matches!(view, View::Reuse { .. }) && self.reuse.as_ref().is_some_and(|r| !r.asked()) => {
+                let sends = self.reuse.as_ref().map(|r| self.reuse_sends(&r.here, r.secrets()));
+                (
+                    "Ask Claude",
+                    format!(
+                        "Finds more words that change, and yours stay. {} One paid call.",
+                        sends.unwrap_or_default()
+                    ),
+                )
+            }
             Do::Again if matches!(view, View::Reuse { .. }) => (
                 "Try again",
                 format!(
@@ -3838,21 +3890,8 @@ impl App {
                 (name, "Opens your changes again, which are not finished. Nothing is sent.".into())
             }
             Do::Reuse => {
-                let hidden = match self.secrets_in(acted(view)) {
-                    1 => "1 secret".into(),
-                    n => format!("{n} secrets"),
-                };
-                let here = self.written_in();
-                let own: Vec<_> = here.all().iter().filter(|(_, v)| !v.is_empty()).map(|(k, _)| *k).collect();
-                let what = match own.as_slice() {
-                    [] => "this text".to_string(),
-                    [one] => format!("this text and its {one}"),
-                    [all @ .., last] => format!("this text, its {} and {last}", all.join(", ")),
-                };
-                let line = format!(
-                    "Sends {what} to {}, {hidden} hidden. You check each change. One paid call.",
-                    self.reuse_model()
-                );
+                let sends = self.reuse_sends(&self.written_in(), self.secrets_in(acted(view)));
+                let line = format!("{sends} You check each change. One paid call.");
                 if self.fixed().is_some() {
                     ("Make reusable", format!("{line} The saved one stays as it is."))
                 } else {
@@ -4165,8 +4204,8 @@ impl App {
         let one = matches!(view, View::Result { .. });
         let row: &[Do] = match view {
             View::Reuse { .. } if self.edits().is_some() && !self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Place, Do::Name],
-            // nobody asked Claude, so there is no second try
-            View::Reuse { .. } if self.reuse.as_ref().is_some_and(|r| !r.asked()) => &[Do::Name, Do::Correct, Do::Place],
+            // Claude has nothing to do with the changes to a saved template
+            View::Reuse { .. } if self.edits().is_some() => &[Do::Name, Do::Correct, Do::Place],
             View::Reuse { .. } if self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Name, Do::Correct, Do::Place, Do::Again],
             View::Change
                 if self
@@ -4383,17 +4422,8 @@ impl App {
                 self.look_ahead();
                 self.view = View::ExplainAsk { sel: 0 };
             }
-            Do::Reuse if self.goes_on(&text) => {
-                if let Some(Unfinished::Changes(mut r)) = self.unfinished.take() {
-                    r.back = std::mem::replace(&mut self.view, View::Reuse { sel: 0, scroll: Some(0) });
-                    self.reuse = Some(r);
-                }
-            }
+            Do::Reuse if self.goes_on(&text) => self.go_on_with(),
             Do::Reuse => {
-                if text.len() > reuse::SENT_MAX {
-                    let kb = reuse::SENT_MAX / 1024;
-                    return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
-                }
                 self.reuse = Some(self.new_reuse(&text));
                 self.ask_reuse();
             }
@@ -4446,7 +4476,9 @@ impl App {
                 self.delete_saved(&what.clone());
             }
             Do::Place => {
-                if !matches!(self.view, View::Reuse { .. }) {
+                if self.goes_on(&text) {
+                    self.go_on_with();
+                } else if !matches!(self.view, View::Reuse { .. }) {
                     match self.new_reuse(&text).by_hand() {
                         Ok(r) => self.reuse = Some(r),
                         Err(why) => return self.say(Level::Warn, why),
