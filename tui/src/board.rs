@@ -47,6 +47,8 @@ pub struct View<'a> {
     pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
+    /// [`by_number`]
+    pub go: Option<&'a (String, String)>,
     /// seconds since the last good read, while reads fail or hang
     pub stale: Option<u64>,
     /// tmux has not answered for long enough to say so over the tiles (D16)
@@ -126,8 +128,8 @@ impl Reads {
 /// `@` in ascii: every other ascii glyph, `<` (review sent, enter) included, is taken.
 const PANE_MARK: (&str, &str) = ("◂", "@");
 
-fn pane_mark(g: &Glyphs) -> &'static str {
-    if g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }
+fn pane_mark(th: &Theme) -> Span<'static> {
+    Span::styled(if th.g.ascii { PANE_MARK.1 } else { PANE_MARK.0 }, Style::new().fg(th.accent))
 }
 
 fn pane_num(id: &str) -> u64 {
@@ -280,11 +282,15 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         return card;
     }
     if let Some(top) = v.help {
-        let ks = match v.confirm {
-            Some(c) => confirm_help_rows(c.all.is_some()),
-            None => help_rows(&v.th.g, v.list.is_some()),
+        let list = v.list.is_some();
+        let (ks, marks) = match v.confirm {
+            Some(c) => (confirm_help_rows(c.all.is_some()), vec![]),
+            None => (
+                help_rows(v.th, list, v.go),
+                legend(v.th, list).into_iter().map(|(mark, _)| mark.style).collect(),
+            ),
         };
-        return chrome::help(f, area, v.th, &ks, top).2;
+        return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
     let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
     if v.panes.is_empty() {
@@ -486,6 +492,10 @@ fn under_line(area: Rect, says: bool) -> Rect {
 /// Says that reads fail, with the age of the rows behind it.
 const NOT_UPDATED: &str = "not updated";
 
+fn not_updated(th: &Theme) -> Span<'static> {
+    Span::styled(NOT_UPDATED, Style::new().fg(th.error))
+}
+
 /// The line over the list, only when there is something to say: [`NOT_UPDATED`] while reads fail, why the agent view cannot
 /// poll (#1738), and a filter that is kept. The reason is cut to fit beside that age. Parts that still do not
 /// fit drop whole, the filter first and the age last, as only it says that a read failed.
@@ -493,19 +503,22 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let th = v.th;
     let sep = ", ";
     let w = usize::from(area.width);
-    // (drop rank, text, colour): the lowest rank goes first
+    // (drop rank, text, style): the lowest rank goes first
     let mut parts = vec![];
-    let stale = v.stale.filter(|_| !v.never).map(|s| format!("{NOT_UPDATED} for {}", fmt_dur(s)));
+    let stale = v
+        .stale
+        .filter(|_| !v.never)
+        .map(|s| format!("{} for {}", not_updated(th).content, fmt_dur(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
-        parts.push((3, s, th.error));
+        parts.push((3, s, not_updated(th).style));
     }
     if !v.poll_err.is_empty() {
         let why = format!("{} agent view cannot poll: {}", th.g.error, v.poll_err);
-        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), th.needs));
+        parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
-        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
+        parts.push((1, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), Style::new().fg(th.value)));
     }
     while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
@@ -514,11 +527,11 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         parts.remove(k);
     }
     let mut spans = vec![];
-    for (i, (_, t, c)) in parts.into_iter().enumerate() {
+    for (i, (_, t, style)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep, Style::new().fg(th.meta)));
         }
-        spans.push(Span::styled(t, Style::new().fg(c)));
+        spans.push(Span::styled(t, style));
     }
     f.render_widget(Line::from(spans), area);
 }
@@ -536,7 +549,7 @@ fn keys_on(v: &View, p: Option<&Pane>, wide: bool) -> Vec<(String, String)> {
     if let (Some(nav), Some(p)) = (v.list, p)
         && nav.shows(v.panes, &p.id)
     {
-        let verb = if nav.trees.contains(&p.id) { "hide" } else { "tree" };
+        let verb = if nav.trees.contains(&p.id) { "hide" } else { "subagents" };
         ks.insert(2.min(ks.len()), ("s".into(), verb.into()));
     }
     if let Some(nav) = v.list.filter(|n| !n.filtering())
@@ -770,7 +783,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         .border_style(Style::new().fg(border_c))
         .title(Line::from(top));
     if active {
-        block = block.title(Line::from(Span::styled(format!(" {} ", pane_mark(g)), Style::new().fg(th.accent))).right_aligned());
+        block = block.title(Line::from(vec![Span::raw(" "), pane_mark(th), Span::raw(" ")]).right_aligned());
     }
     // #1330 A2, #1600: the bottom border holds nothing else, so nothing above moves for it
     if let Some(foot) = tile_foot(p, th, (cell.width as usize).saturating_sub(4)) {
@@ -1103,7 +1116,8 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
 
 /// The `?` rows for the layout on screen (D2): the key table by group, then
 /// what each glyph means.
-pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
+pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(String, String)> {
+    let g = &th.g;
     let head = |t: &str| (String::new(), t.to_string());
     let mut out = vec![];
     for (grp, title) in [(Grp::Move, "move"), (Grp::Act, "act on the selected agent"), (Grp::View, "view")] {
@@ -1139,30 +1153,76 @@ pub fn help_rows(g: &Glyphs, list: bool) -> Vec<(String, String)> {
             .map(|(k, v)| (names(g, k).replace('⌫', g.key_bksp), v.to_string())),
         );
     }
+    if let Some((prefix, key)) = go {
+        out.push((String::new(), String::new()));
+        out.push(head(&format!("from any pane, after {prefix}")));
+        out.push((format!("{key} 2 5"), "open window 5 of session 2".into()));
+        out.push((format!("{key} 2"), "open session 2".into()));
+    }
     out.push((String::new(), String::new()));
     out.push(head(if list { "on a row" } else { "on a tile" }));
-    let mut legend = vec![
-        (g.needs, WAITS_FOR_YOU),
-        (g.error, "error"),
-        (g.running, "running"),
-        (g.done, "done"),
-        (g.idle, "idle"),
-        (g.ended, "ended, or a subagent with no recorded end (may still run)"),
-        (g.review_pending, "review pending"),
-        (g.review_sent, "review sent"),
-        (g.panel, "an open panel, with what its call does; ? is a question for you there"),
+    out.extend(
+        legend(th, list)
+            .into_iter()
+            .map(|(k, v)| (k.content.trim().to_string(), v.to_string())),
+    );
+    out
+}
+
+/// What each mark of a row or a tile means, the last rows of [`help_rows`]. Each mark comes from what draws it there, with
+/// its color.
+fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
+    let mark = |(mark, color): (&'static str, _)| Span::styled(mark, Style::new().fg(color));
+    let live = Pane::default();
+    let mut all = vec![
+        (mark(th.glyph(State::NeedsInput)), WAITS_FOR_YOU),
+        (mark(th.glyph(State::Error)), "failed"),
+        (mark(th.glyph(State::Running)), "running"),
+        (mark(th.glyph(State::Done)), "done"),
+        (mark(th.glyph(State::Unknown)), "idle"),
+        (
+            mark(sub_glyph(th, &live, SubState::EndUnknown)),
+            if list { "ended. For a subagent: it may still run" } else { "ended" },
+        ),
+        (mark(th.review_mark("pending")), "changes for you to review"),
+        (
+            mark(th.review_mark("sent")),
+            "it has your review. If it's still in its box, press Enter",
+        ),
     ];
+    let open = Pane {
+        panel: "open".into(),
+        ..Default::default()
+    };
+    all.extend(panel_mark(&open, th).map(|m| (m, "a panel is open. ? means that it asks you something")));
     if list {
-        legend.extend([
-            (g.sub, "subagents running, failed; s opens the tree"),
-            (if g.ascii { SUB_STOP.1 } else { SUB_STOP.0 }, "stopped by you"),
-            (if g.ascii { SUB_IDLE.1 } else { SUB_IDLE.0 }, "an idle teammate (between turns)"),
+        let one = Pane {
+            subs_n: 1,
+            ..Default::default()
+        };
+        let badge = badge(&one, th, usize::MAX, &Seen::default());
+        all.extend(badge.map(|b| (b, "its subagents: how many run and failed. s shows them")));
+        all.extend([
+            (mark(sub_glyph(th, &live, SubState::Stopped)), "stopped by you"),
+            (
+                mark(sub_glyph(th, &live, SubState::Idle)),
+                "a teammate that waits for its next task",
+            ),
         ]);
     }
-    legend.extend([(g.active, "the selection"), (pane_mark(g), "tmux's active pane")]);
-    legend.push((NOT_UPDATED, "tmux does not answer, so what you see is old"));
-    out.extend(legend.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
-    out
+    all.push((age(300, th), "for how long, such as waiting or running"));
+    if list {
+        all.push((dirty_word(th), "done, with uncommitted changes"));
+    }
+    all.extend([
+        (
+            chrome::lit(th, true),
+            if list { "the row you are on" } else { "the tile you are on" },
+        ),
+        (pane_mark(th), "the pane you came from"),
+        (not_updated(th), "tmux does not answer, so what you see is old"),
+    ]);
+    all
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1292,7 +1352,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "u",
-        desc: "next blocked",
+        desc: "next one that waits for you",
         grp: Grp::Move,
         acts: &[Act::NextNeeds],
         hint: "",
@@ -1356,7 +1416,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "s",
-        desc: "open / close its subagent tree",
+        desc: "show or hide its subagents",
         grp: Grp::Act,
         acts: &[Act::Tree],
         hint: "",
@@ -2700,13 +2760,22 @@ fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec
         }
     }
     if dirty {
-        add(Span::styled(DIRTY, Style::new().fg(th.meta)));
+        add(dirty_word(th));
     }
     out
 }
 
 /// A done agent's changes that are not committed.
 const DIRTY: &str = " dirty";
+
+fn dirty_word(th: &Theme) -> Span<'static> {
+    Span::styled(DIRTY, Style::new().fg(th.meta))
+}
+
+/// How long the agent has been so, at the end of its row.
+fn age(secs: u64, th: &Theme) -> Span<'static> {
+    Span::styled(fmt_age(secs), Style::new().fg(th.meta))
+}
 /// The least a row's branch keeps.
 const BRANCH_MIN: usize = 6;
 
@@ -2882,9 +2951,10 @@ fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, 
     }
     // idle has no age worth reading: the word says it (6.1)
     if let Some(s) = p.since.filter(|_| p.state != State::Unknown) {
-        end.push(Span::styled(format!(" {}", fmt_age(s)), Style::new().fg(th.meta)));
+        end.push(Span::raw(" "));
+        end.push(age(s, th));
     }
-    end.push(Span::styled(if active { pane_mark(g) } else { " " }, Style::new().fg(th.accent)));
+    end.push(if active { pane_mark(th) } else { Span::raw(" ") });
     let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     let flex = w.saturating_sub(LEAD_W + width(&end));
     // the name comes before what is special, and that before the session
@@ -4037,7 +4107,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'x',
         label: "kill",
-        help: "kill its pane, after a confirm; on an ended agent, close the pane",
+        help: "kill it, asks first; close its pane if it has ended",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
         confirm: kill_ask,
@@ -4061,7 +4131,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'o',
         label: "resume",
-        help: "on an ended agent: claude --resume its session in a new pane",
+        help: "resume an ended one in a new pane",
         verb: "resume",
         confirm: resume_ask,
         // the session the row showed; the wrapper resumes only if the pane holds it still
@@ -4075,7 +4145,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'm',
         label: "switch",
-        help: "move its claude to the next open account, through the account mod or a restart",
+        help: "switch it to the next open account",
         verb: "switch",
         confirm: switch_ask,
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
@@ -4094,7 +4164,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'R',
         label: "restart",
-        help: "restart and resume its claude, or every idle claude in its session, after a confirm",
+        help: "restart it, or all idle ones in its session; asks first",
         verb: "restart",
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
@@ -4955,7 +5025,7 @@ pub fn confirm_hints(g: &Glyphs, yes: &str, no: &str, rows: Option<usize>) -> Ve
 /// `?` on the confirm: its keys, and nothing it would ignore. `both`: it has a row for the session too.
 pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
     [
-        ("", "on the confirm"),
+        ("", "on a question"),
         ("Enter", "take the lit row"),
         ("↑ ↓ j k", "move"),
         ("y", if both { "this agent" } else { "yes, do it" }),
@@ -5724,6 +5794,34 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
     }
 }
 
+/// tmux's prefix in words and the key that opens a window by its numbers after it. scripts/cockpit-board gives the key,
+/// as `cockpit_noted_key` finds it, and none where no key has it.
+fn by_number() -> Option<(String, String)> {
+    let key = std::env::var("COCKPIT_GO_KEY").ok().filter(|k| !k.is_empty())?;
+    let prefix = crate::data::tmux(&["display-message", "-p", "#{prefix}"])?;
+    let prefix = prefix.trim_end_matches('\n');
+    (!prefix.is_empty() && prefix != "None").then(|| (key_words(prefix), key_words(&key)))
+}
+
+/// tmux's name of a key, as `C-b`, in words: `Ctrl+B`.
+fn key_words(key: &str) -> String {
+    let (mut out, mut rest, mut ctrl) = (String::new(), key, false);
+    while let Some((m, word)) = [("C-", "Ctrl+"), ("M-", "Alt+"), ("S-", "Shift+")]
+        .into_iter()
+        .find(|(m, _)| rest.len() > m.len() && rest.starts_with(m))
+    {
+        ctrl |= m == "C-";
+        out.push_str(word);
+        rest = &rest[m.len()..];
+    }
+    // with Alt alone a capital is another key
+    if ctrl && rest.len() == 1 {
+        out + &rest.to_uppercase()
+    } else {
+        out + rest
+    }
+}
+
 pub fn run(o: &Opts) -> Option<Exit> {
     // #2876: the board's start, until its first rows are drawn
     let mut unpainted = Some(Instant::now());
@@ -5743,6 +5841,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         .unwrap_or_default()
         .trim()
         .to_string();
+    let go = by_number();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
     let mut note = o.note.as_ref().and_then(|h| {
@@ -6036,6 +6135,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 active: &active,
                 note: note.as_ref(),
                 help,
+                go: go.as_ref(),
                 stale,
                 lost: reads.lost(now),
                 never: reads.good.is_none(),
@@ -6171,7 +6271,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // key but a scroll key closes it
             let ks = match &confirm {
                 Some(c) => confirm_help_rows(c.all.is_some()),
-                None => help_rows(&th.g, list),
+                None => help_rows(&th, list, go.as_ref()),
             };
             help = chrome::help_scroll(k.code, t, &ks, screen(here));
             continue;
@@ -6353,7 +6453,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             (Act::Jump | Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
             // #313: a tree that would get no line
             (Act::Tree, Some(p)) if !p.subs.is_empty() && !nav.shows(&panes, &p.id) => {
-                let msg = format!("{} {} no room for its subagent tree", p.wher, th.g.dot);
+                let msg = format!("{} {} no room for its subagents", p.wher, th.g.dot);
                 note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
             }
             (Act::Extra(c), Some(p)) => {

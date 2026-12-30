@@ -411,6 +411,7 @@ fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::Te
         active: "",
         note: None,
         help: None,
+        go: None,
         stale: None,
         lost: false,
         never: false,
