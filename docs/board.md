@@ -186,8 +186,9 @@ where the rows end. A question has the names of its choices in the row under it,
 and of more questions in one call the first shows. For a permission no choices show, as the board does not read them off
 the agent's screen. The whole text stands in [the info screen](#the-info-screen), `i`, up to 2000 characters of it.
 
-The part always has the same height, so the list does not move. It is gone while the [live side](#the-live-side) shows, and
-in a window under 20 rows, its border counted, so that the list has room.
+The part always has the same height, so the list does not move. It is gone while the [live side](#the-live-side) shows, in
+a window under 20 rows, its border counted, and where the list would have no room for five agents above it. That goes by
+the window's size alone, not by how many agents there are.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its

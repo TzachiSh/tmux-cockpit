@@ -2164,14 +2164,22 @@ impl Nav {
     }
 
     /// The rows that the part at the bottom takes from the list on a board of `area`: its text between two rules, the
-    /// lower one in the empty row over the key line where there is one. None beside the live side or in a low window.
+    /// lower one in the empty row over the key line where there is one. None beside the live side, in a low window, or where
+    /// it would leave the list no room for [`FOOT_AGENTS`]. The window's size alone says so, so it does not come and go.
     fn foot(&self, area: Rect) -> u16 {
         let border = if chrome::popup().is_some() { 2 } else { 0 };
         if self.list_w(area.width).is_some() || area.height + border < FOOT_MIN {
             return 0;
         }
         let at = chrome::areas(area, true);
-        FOOT + 1 + u16::from(at.keys.y == at.body.bottom())
+        let takes = FOOT + 1 + u16::from(at.keys.y == at.body.bottom());
+        let each = if area.width < ONE_LINE_W { 2 } else { 1 };
+        // the lines over two parts and the one that says what is below
+        if at.body.height < takes + FOOT_AGENTS * each + 3 {
+            0
+        } else {
+            takes
+        }
     }
 
     /// The rows on screen: those the filter keeps, and the open trees in the room of the last
@@ -3281,6 +3289,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
 const FOOT: u16 = 4;
 /// The least rows a window has for it, its border counted.
 const FOOT_MIN: u16 = 20;
+/// The agents that the list keeps room for above it.
+const FOOT_AGENTS: u16 = 5;
 
 /// What the selected agent asks, failed with, does or said, in more rows than its row has: a rule, [`FOOT`] rows and
 /// a rule in `at`, the text in the columns of `text`. A question has its choices in the row under it.
