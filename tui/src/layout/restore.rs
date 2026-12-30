@@ -1435,14 +1435,13 @@ fn lines(p: &Plan, done: bool) -> String {
     let (r, f) = (word("restore", "restored"), word("fail", "failed"));
     // what went wrong comes first: tm's attach line shows this line alone, and a phone cuts its end
     let part = |n: usize, what: &str| if n == 0 { String::new() } else { format!(", {n} {what}") };
-    let (bad, none) = (part(fail, f), if fail == 0 { format!(", 0 {f}") } else { String::new() });
-    let gone = part(gone, "missing");
+    let (bad, gone, there) = (part(fail, f), part(gone, "missing"), part(there, "already there or running"));
     // #2689: tm's attach line shows this line alone, so it names the panes in your home folder
     let homes = match homes {
         0 => String::new(),
         n => format!(", {n} in your home folder"),
     };
-    format!("{out}{notes}{r} {restore} of {total} panes{bad}{gone}, {there} already there or running{none}{homes}\n")
+    format!("{out}{notes}{r} {restore} of {total} panes{bad}{gone}{there}{homes}\n")
 }
 
 #[derive(Debug, PartialEq)]
