@@ -3136,10 +3136,12 @@ rkstore=""
 # against a second session dir.
 rksf=$(ls -d "$RKTMPDIR"/tmux-cockpit/review/*/comments.md 2>/dev/null | head -1)
 [ -n "$rksf" ] && rkstore="$rksf"
-for i in $(seq 1 20); do
-    [ -n "$rkstore" ] && grep -q "keep me" "$rkstore" 2>/dev/null && break
-    sleep 0.1
-done
+# With no store there is nothing that a delivery could archive, or paste.
+if ! until_file "$rkstore" '*keep me*'; then
+    bad "a queued delivery still archives the comment store" "a store with the comment before the d" \
+        "[$rkstore]; the review's pane:
+$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RKCTL" | grep .)"
+else
 
 # d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
@@ -3149,10 +3151,14 @@ review_key "$RK" "$RKCTL" d
 # still reports success (rc=0), so start_deliver's job still archives the
 # store -- its removal runs in the background of the same job as the
 # delivery itself.
-for i in $(seq 1 40); do [ -n "$rkstore" ] && [ -e "$rkstore" ] || break; sleep 0.1; done
-if [ -n "$rkstore" ] && [ -e "$rkstore" ]; then
-    bad "a queued delivery still archives the comment store" \
-        "$rkstore gone" "$rkstore still exists"
+rk_gone() { [ -e "$rkstore" ] || echo gone; }
+if ! until_out gone rk_gone; then
+    # A refusal's words go to the client, and this block has none. tmux's own log, newest first,
+    # says how far it came: the d, the run-shell, and what --deliver asked after it.
+    bad "a queued delivery still archives the comment store" "$rkstore gone" \
+        "$rkstore still exists; the review's pane, then tmux's log:
+$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RKCTL" | grep .)
+$("$TMUX_REAL" -L "$RK" show-messages | head -n 40 | cut -c1-300)"
 else
     ok "a queued delivery still archives the comment store"
 fi
@@ -3163,6 +3169,8 @@ case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *) ok "and nothing was pasted into the needs-input pane" ;;
 esac
 
+fi
+unset -f rk_gone
 end_block "$RKTMPDIR" -L "$RK"
 rm -rf "$RK_DIRTY"
 fi
