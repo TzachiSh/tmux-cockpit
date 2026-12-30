@@ -84,8 +84,8 @@ light value. Set any of them before the `run-shell` line to override it.
 |---|---|---|---|
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
-| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab |
-| `@thm_window` | `#16181d` | `#f7f7f5` | menus, popups, the panel. When you set only `@thm_surface`, they take that colour too. The light ones go the same way |
+| `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab. The windows take this colour too, until you give them one of their own |
+| `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5` |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
@@ -108,6 +108,8 @@ own light or dark set:
   value as tmux picks the set for that client. Where the slots hold no role, on 16 colours, with `theme terminal` and
   with `NO_COLOR`, the tab has the fill of the menus.
 - tmux draws the track of a pane's scrollbar and the frame of its tree's preview on `@thm_window` too.
+- tmux reads a slot again when cockpit's settings screen changes a colour, and at a reload. After a plain
+  `tmux set -g` the tab's fill changes at once, and the other colours at the next reload.
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
 - When the environment sets `NO_COLOR`, every slot is set to `default`.

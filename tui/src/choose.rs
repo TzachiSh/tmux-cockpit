@@ -17,6 +17,11 @@ const USAGE: &str = "usage: cockpit-tui choose <title> <fact> <question> <word f
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
 
+/// Whether `area` shows the whole question and its `n` rows.
+pub fn fits(g: &Glyphs, question: &str, n: usize, area: Rect) -> bool {
+    !chrome::too_small(area, LEAST) && chrome::choice_fits(g, question, n, chrome::areas(area, true).body)
+}
+
 struct Row {
     key: char,
     text: String,
@@ -80,8 +85,7 @@ impl Screen {
 
     /// Whether the window has no room for the question with its rows.
     fn too_small(&self, g: &Glyphs, area: Rect) -> bool {
-        let body = chrome::areas(area, true).body;
-        chrome::too_small(area, LEAST) || !chrome::choice_fits(g, &self.question, self.rows.len(), body)
+        !fits(g, &self.question, self.rows.len(), area)
     }
 
     fn shown(&self, g: &Glyphs, area: Rect) -> Shown {
