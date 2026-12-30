@@ -416,7 +416,8 @@ session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload `
 (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window and kill session ask
 first.
 
-The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
+The lit row of this menu and of the move menu has the accent colour, and with `NO_COLOR` and the
+bar on it is white on grey. It comes with the menu, so
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
 
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or

@@ -6,7 +6,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Row};
 
-use cockpit_tui::data::Pane;
+use cockpit_tui::data::{Pane, Part};
 
 use fake::Scratch;
 
@@ -175,7 +175,7 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     board::number_done(&mut ps, Some(&nav), &mut last);
     assert_eq!(shown(&ps, true)[11], "0 %6");
     nav.reveal(&ps, "%9".into());
-    nav.settle(&ps, 30);
+    nav.settle(&ps, board::Room { rows: 30, two: false });
     assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
     // no digit while a sort is due
     board::number_done(&mut ps, Some(&nav), &mut None);
@@ -210,18 +210,61 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     ];
     assert_eq!(shown(&ps, true), later);
     assert_eq!(shown(&ps, false), later[..13]);
-    // a wheel shows the last row and then the first one again, however little of the list fits
-    for done in [true, false] {
-        let n = board::rows(&ps, "", done).len();
-        for room in 3..=n {
+    // a wheel shows the last row and then the first one again, however little of the list fits, with the agents on
+    // one line or on two
+    for (done, two) in [(true, false), (false, false), (true, true), (false, true)] {
+        let all = board::Room { rows: 99, two };
+        for rows in 4..=30 {
+            let room = board::Room { rows, two };
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
-            (0..n).for_each(|_| nav.wheel(true, &ps, room));
-            assert_eq!(nav.top + room, n, "{room} rows");
-            (0..n).for_each(|_| nav.wheel(false, &ps, room));
-            assert_eq!(nav.top, 0, "{room} rows");
+            nav.settle(&ps, all);
+            (0..60).for_each(|_| nav.wheel(true, &ps, room));
+            let all = nav.rows(&ps);
+            let r = nav.find(&all, &ps);
+            assert_eq!(nav.view(&all, r, rows).last, all.len(), "{room:?}");
+            (0..60).for_each(|_| nav.wheel(false, &ps, room));
+            assert_eq!(nav.top, 0, "{room:?}");
+            // the lines at its edges scroll there and back, past no agent, and the selection stays
+            let mut nav = board::Nav::new(ps[0].id.clone());
+            nav.done = done;
+            nav.settle(&ps, room);
+            for (edge, want) in [(board::BELOW, all.len()), (board::ABOVE, 0)] {
+                let mut was = nav.view(&all, 1, rows);
+                for _ in 0..60 {
+                    nav.tap(edge, &ps, room);
+                    nav.settle(&ps, room);
+                    let at = nav.view(&all, 1, rows);
+                    let gap = if edge == board::BELOW { was.last..at.top } else { at.last..was.top };
+                    assert!(!gap.into_iter().any(|k| matches!(all[k], Row::Agent(_))), "{room:?} {was:?} {at:?}");
+                    was = at;
+                }
+                assert_eq!(if edge == board::BELOW { was.last } else { was.top }, want, "{room:?}");
+                assert_eq!(nav.sel, ps[0].id);
+            }
         }
     }
+    // `d` in a low window shows the first of the done ones and leaves the selection, and a key goes back to it
+    let room = board::Room { rows: 16, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    nav.toggle_done(&ps, room);
+    nav.settle(&ps, room);
+    let all = nav.rows(&ps);
+    let first = all.iter().position(|r| matches!(r, Row::Part(Part::Done))).unwrap() + 1;
+    let at = nav.view(&all, 1, room.rows);
+    assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
+    assert_eq!(nav.sel, ps[0].id);
+    nav.act(board::Act::Down, &ps, room);
+    assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
+    // a tap on either line of an agent is a tap on the agent
+    let room = board::Room { rows: 30, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    assert_eq!(nav.rows(&ps)[3..5], [Row::Agent(1), Row::Text(1)]);
+    assert!(!nav.tap(4, &ps, room));
+    assert!(nav.tap(3, &ps, room));
+    assert_eq!(nav.sel, ps[1].id);
     // ^L sorts again, and only then a digit goes to another agent
     last = None;
     let ps = board::arrange(&ps, read, &mut last);

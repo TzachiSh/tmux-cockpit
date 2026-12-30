@@ -159,6 +159,12 @@ pub fn write_yes(path: &Path, words: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.yes", path.display())), &format!("{words}\n"))
 }
 
+/// #3281: `<path>.next`, the pane id of the agent `cockpit-board` opens the board on after the action. Written
+/// before the action line and under `.expect`'s rules.
+pub fn write_next(path: &Path, pane: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.next", path.display())), &format!("{pane}\n"))
+}
+
 fn fresh(p: &Path, body: &str) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
