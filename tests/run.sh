@@ -5665,7 +5665,7 @@ PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --
     </dev/null >/dev/null 2>&1
 ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
 is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
-   " Review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   " #[bold]Review#[nobold]  #[fg=themelightgrey]requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
