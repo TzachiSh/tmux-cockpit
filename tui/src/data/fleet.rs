@@ -270,39 +270,6 @@ fn located(p: &str, end: Instant) -> Result<Located, NotRun> {
     })
 }
 
-/// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
-/// [`UNRESOLVED`], [`GIT_SLOW`], [`GIT_TIMED_OUT`], [`GIT_UNWAITED`], blank for [`GIT_PENDING`],
-/// or `?N new` when untracked files are all there is. `pm` is `Pane.pm`.
-pub fn stat_text(loc: &str, pm: &str) -> String {
-    if pm == UNRESOLVED {
-        return UNRESOLVED.into();
-    }
-    if pm == GIT_TIMED_OUT {
-        return GIT_TIMED_OUT.into();
-    }
-    if pm == GIT_SLOW {
-        return GIT_SLOW.into();
-    }
-    if pm == GIT_UNWAITED {
-        return GIT_UNWAITED.into();
-    }
-    if pm == GIT_PENDING {
-        return String::new();
-    }
-    if loc.is_empty() {
-        return "no repo".into();
-    }
-    if pm.is_empty() || pm == "clean" {
-        return if pm.is_empty() { "?".into() } else { pm.into() };
-    }
-    let (counts, new) = pm.split_once("  ").unwrap_or((pm, ""));
-    let new = new.trim();
-    if counts == "+0 -0" && !new.is_empty() {
-        return new.into();
-    }
-    if new.is_empty() { counts.into() } else { format!("{counts} {new}") }
-}
-
 /// What a linked worktree's `loc` carries after the branch.
 const WT: &str = " · wt ";
 
@@ -475,6 +442,11 @@ fn head_of(loc: &str) -> (&str, &str) {
         Some((h, w)) if h.contains('⑂') => (h, w),
         _ => (loc, ""),
     }
+}
+
+/// Whether `pm`, a `Pane.pm`, is a diff stat: git answered, and something is not committed.
+pub fn dirty(pm: &str) -> bool {
+    pm.starts_with('+')
 }
 
 /// The branch half of `repo⑂branch`, split at the last mark before any
