@@ -249,16 +249,12 @@ impl Taps {
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
-                let first = self.wait.takes_tap();
-                let pressed = matches!(m.kind, MouseEventKind::Down(_));
-                if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
-                    self.wait.guard_taps(self.ms());
-                }
-                if pressed && !self.asked.takes_tap() {
-                    self.asked.guard_taps(self.ms());
-                }
+                let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));
+                let press = matches!(m.kind, MouseEventKind::Down(_));
+                let first = press && self.wait.press(self.ms(), acts);
+                let on_row = press && self.asked.press(self.ms(), false);
                 match hit {
-                    Some(Hit::Row(i)) if self.asked.takes_tap() => Input::Row(i),
+                    Some(Hit::Row(i)) if on_row => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
                         Input::Key(k)
