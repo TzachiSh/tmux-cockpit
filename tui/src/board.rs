@@ -353,7 +353,6 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
     let verb = v.confirm.map(Confirm::verb);
-    let kill = v.confirm.and_then(|c| c.kill.as_ref()).map(|k| (k.title(), k.fact.as_str()));
     let screen = screen(area);
     let title = chrome::room(screen).first;
     let at = chrome::room(area);
@@ -369,9 +368,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         ),
     };
     let shell = Shell {
-        title: Some(match (&kill, &verb) {
-            (Some((name, fact)), _) => (name, fact),
-            (None, Some(verb)) => (verb, ""),
+        title: Some(match (v.confirm.map(|c| &c.title), &verb) {
+            (Some((name, fact)), _) if !name.is_empty() => (name, fact),
+            (_, Some(verb)) => (verb, ""),
             _ => (BOARD, &counts),
         }),
         hints: if note.is_some() { vec![] } else { hints },
@@ -4113,6 +4112,7 @@ pub static EXTRAS: &[Extra] = &[
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let (a, _) = crate::kill::pane(&p.id)?.ok_or("its pane is gone, kill not sent")?;
     Ok(Some(ConfirmAsk {
+        title: (a.title(), a.fact.clone()),
         text: a.say(),
         lost: a.lost.clone(),
         kill: Some(a),
@@ -4135,6 +4135,7 @@ fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let trace = read.map_err(|why| format!("not resumed: {}: {why}", p.wher))?;
     let why = trace.as_deref().and_then(crate::data::ran_apart);
     Ok(why.map(|why| ConfirmAsk {
+        title: Default::default(),
         text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
         lost: String::new(),
         kill: None,
@@ -4219,6 +4220,7 @@ pub(crate) fn ask_before_restart(
     text.push("Restart anyway?".into());
     let text = text.join(" ");
     Some(ConfirmAsk {
+        title: Default::default(),
         text,
         lost: String::new(),
         kill: None,
@@ -4239,12 +4241,15 @@ pub fn restartable(p: &Pane) -> bool {
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
 /// that cannot be read, one in a sandbox, one with a bill a restart could not make again and flags a save cannot pass again
 /// are refused there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
-/// never of the board's, whose may not be read yet (#2876).
+/// never of the board's, whose may not be read yet (#2876). Only the line on what the agent does is the board's.
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
-    Ok(Some(ask))
+    Ok(Some(ConfirmAsk {
+        text: crate::kill::doing(&Theme::load(), p),
+        ..ask
+    }))
 }
 
 /// #2671: `R`'s read of `p` at the key press, for one pane and a whole session alike: its question
@@ -4276,18 +4281,27 @@ impl Refusal {
     }
 }
 
-/// #2671: the kinds `R` for a session skips, in the order its question counts them (the
-/// orchestrator's words, 2026-12-25). [`session_restart_ask`] counts by index.
-const SKIPS: [&str; 9] = [
-    "busy",
-    "without a session cockpit knows",
-    "with typed text",
-    "that may run a background command",
-    "would lose part of its session",
-    "with a bill a restart can't make again",
-    "with flags cockpit can't pass on",
-    "in a sandbox",
-    "unreadable",
+/// #2671: the agents that `R` for a session leaves alone, one and many of a kind, in the order its question counts them.
+/// [`session_restart_ask`] counts by index.
+const SKIPS: [(&str, &str); 9] = [
+    ("busy agent", "busy agents"),
+    ("agent without a session cockpit knows", "agents without a session cockpit knows"),
+    ("agent with typed text", "agents with typed text"),
+    (
+        "agent that may run a background command",
+        "agents that may run a background command",
+    ),
+    (
+        "agent that would lose part of its session",
+        "agents that would lose part of their sessions",
+    ),
+    (
+        "agent with a bill a restart can't make again",
+        "agents with a bill a restart can't make again",
+    ),
+    ("agent with flags cockpit can't pass on", "agents with flags cockpit can't pass on"),
+    ("agent in a sandbox", "agents in a sandbox"),
+    ("agent that cockpit can't read", "agents that cockpit can't read"),
 ];
 
 /// #2671: `R` for the whole `session`: one question that restarts every idle claude of
@@ -4371,13 +4385,16 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         }
     }
     targets.extend(last);
-    let mut skip = SKIPS
+    let kinds: Vec<String> = SKIPS
         .iter()
         .zip(skipped)
         .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{n} {k}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|((one, many), n)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+    let mut skip = match kinds.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => kinds.concat(),
+    };
     // the row's R says why a pane cannot be read: so does the session's, for the first
     match unread.as_slice() {
         [] => {}
@@ -4389,26 +4406,26 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
         return Err(format!("nothing to restart in {session}: {why}"));
     }
-    let mut text = if n == 1 {
-        format!("Restart 1 idle agent in session {session}?")
-    } else {
-        format!("Restart {n} idle agents in session {session}?")
-    };
     let lost = match unmarked.as_slice() {
-        [] => String::new(),
+        [] => crate::kill::UNSENT.to_string(),
         [a] => format!("Can't tell if {a} has unsent text: it would be lost."),
         [a, b] => format!("Can't tell if {a} and {b} have unsent text: it would be lost."),
         [a, b, rest @ ..] => format!("Can't tell if {a}, {b} and {} more have unsent text: it would be lost.", rest.len()),
     };
-    if !skip.is_empty() {
-        text.push_str(&format!("\nSkipped: {skip}."));
-    }
+    let text = if skip.is_empty() {
+        String::new()
+    } else {
+        let are = if skipped.iter().sum::<usize>() == 1 { "is" } else { "are" };
+        format!("{skip} {are} left alone.")
+    };
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
     if over(&exit.expect) || over(&exit.yes) {
         return Err(format!("too many to restart at once in {session}: {n}"));
     }
     Ok(Some(ConfirmAsk {
+        // [`land`] knows if a filter is on
+        title: Default::default(),
         text,
         lost,
         kill: None,
@@ -4467,7 +4484,8 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
     }
     .words();
     ConfirmAsk {
-        text: format!("Restart {} in session {}?", p.called(), session(p)),
+        title: (format!("Restart {}?", p.called()), p.wher.clone()),
+        text: String::new(),
         lost,
         kill: None,
         yes,
@@ -4479,10 +4497,13 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
 /// (#2673), `None` for a question whose yes carries nothing past the action line.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConfirmAsk {
+    /// the question and where it is, for the border; both empty for one that `text` asks
+    pub title: (String, String),
+    /// what stands under the title
     pub text: String,
     /// what a yes loses, which stands under the question in the warning color
     pub lost: String,
-    /// `x`'s: the window has its title, and the yes is to its [`crate::kill::Ask::seen`]
+    /// `x`'s: the yes is to its [`crate::kill::Ask::seen`]
     pub kill: Option<crate::kill::Ask>,
     pub yes: Option<String>,
     /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
@@ -4589,6 +4610,10 @@ pub struct Confirm {
     /// a row for the whole session, which asks a question of its own ([`Confirm::session_reading`]). With the
     /// agents that row names ([`idle`]), once they are read
     pub all: Option<(String, String)>,
+    /// A filter is on, so a session's question takes only the agents that it keeps, and says so ([`idle`])
+    pub filtered: bool,
+    /// [`ConfirmAsk::title`]
+    pub title: (String, String),
     pub ask: String,
     /// [`ConfirmAsk::lost`]
     pub lost: String,
@@ -4610,7 +4635,16 @@ pub struct Reading {
 }
 
 /// The `n` idle agents that `R` restarts in a session. `other`: the one it was pressed on is not among them.
-fn idle(n: usize, other: bool) -> String {
+/// `filtered`: there may be more that a filter hides, so it is not all of them.
+fn idle(n: usize, other: bool, filtered: bool) -> String {
+    if filtered {
+        let other = if other { "other " } else { "" };
+        return match n {
+            1 if other.is_empty() => "the one idle agent you see".into(),
+            1 => "the other idle agent you see".into(),
+            _ => format!("the {n} {other}idle agents you see"),
+        };
+    }
     match (n, other) {
         (1, false) => "the one idle agent".into(),
         (1, true) => "the other idle agent".into(),
@@ -4650,10 +4684,7 @@ impl Confirm {
     pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
         let ask = ConfirmAsk {
             text: checking(e),
-            lost: String::new(),
-            kill: None,
-            yes: None,
-            targets: None,
+            ..Default::default()
         };
         Self::frame(e, p, None, ask, Some(Reading { seq, since }))
     }
@@ -4680,6 +4711,8 @@ impl Confirm {
             target: p.called(),
             lit: 0,
             all: None,
+            filtered: false,
+            title: ask.title,
             ask: ask.text,
             lost: ask.lost,
             kill: ask.kill,
@@ -4699,6 +4732,8 @@ impl Confirm {
             target: session.to_string(),
             lit: 0,
             all: None,
+            filtered: false,
+            title: Default::default(),
             ask: checking(e),
             lost: String::new(),
             kill: None,
@@ -4839,7 +4874,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         let other = !all.contains(&own);
         o.all = o.all.take().filter(|_| all.iter().any(|id| *id != own));
         if let Some((_, who)) = &mut o.all {
-            *who = idle(all.len(), other);
+            *who = idle(all.len(), other, o.filtered);
         }
         if expect.is_some() {
             o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
@@ -4850,16 +4885,13 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         Ok(Some(ask)) if o.sure.is_some() && o.sure == ask.kill.as_ref().map(|k| k.seen.clone()) => Landed::Exit(o.exit()),
         Ok(Some(ask)) => {
             let new = if o.sure.take().is_some() { crate::kill::CHANGED } else { "" };
-            // #3281: with a row for the session the question asks about both
-            let text = match &o.all {
-                Some((s, who)) => format!("{} {}, or {who} in session {s}?", o.verb(), o.target),
-                None => ask.text,
-            };
-            (o.ask, o.lost, o.kill, o.reading, o.lit) = (format!("{new}{text}"), ask.lost, ask.kill, None, 0);
+            (o.title, o.ask) = (ask.title, format!("{new}{}", ask.text));
+            (o.lost, o.kill, o.reading, o.lit) = (ask.lost, ask.kill, None, 0);
             // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => {
-                    o.target = format!("{} in {}", idle(targets.len(), false), o.target);
+                    o.target = format!("{} in {}", idle(targets.len(), false, o.filtered), o.target);
+                    o.title.0 = format!("{} {}?", o.verb(), o.target);
                     o.targets = targets;
                 }
                 None => o.targets.iter_mut().for_each(|t| t.yes.clone_from(&ask.yes)),
@@ -6158,7 +6190,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         read_seq += 1;
                         checking_drawn = false;
                         read_runs.push((read_seq, e.reads));
-                        confirm = Some(read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx));
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
                     }
                 }
                 Some(Answer::Yes) => {
@@ -6344,11 +6379,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     // an agent that is busy itself leaves only its session to ask about
                     if !(e.offered)(p) {
                         let s = session(p).to_string();
-                        confirm = Some(read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx));
+                        confirm = Some(Confirm {
+                            filtered: nav.filtering(),
+                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                        });
                         continue;
                     }
                     confirm = Some(Confirm {
                         all: whole.then(|| (session(p).to_string(), String::new())),
+                        filtered: nav.filtering(),
                         ..Confirm::reading(e, p, read_seq, Instant::now())
                     });
                     let (p, opener) = (p.clone(), active.clone());
