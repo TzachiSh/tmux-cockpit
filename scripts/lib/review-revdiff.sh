@@ -50,8 +50,7 @@ drop_store() {
 # default ones on a dark terminal, and on a light one those of its light theme, catppuccin-latte, as
 # revdiff 1.13.0 prints them with --dump-theme.
 revdiff_colours() {
-    local light='#{||:#{==:#{theme},light},#{&&:#{==:#{theme},detect},#{==:#{client_theme},light}}}'
-    local pair name fmt="#{?$light,1,0} " got
+    local pair name fmt="#{?$THM_LIGHT,1,0} " got
     local -a names=() values
     COLOURS=()
     for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
@@ -59,7 +58,7 @@ revdiff_colours() {
         name=REVDIFF_COLOR_${pair%%:*}
         [ -z "${!name:-}" ] || continue
         names+=("$name")
-        fmt+="#{?$light,#{@thm_${pair#*:}_light},#{@thm_${pair#*:}}} "
+        fmt+="#{?$THM_LIGHT,#{@thm_${pair#*:}_light},#{@thm_${pair#*:}}} "
     done
     got=$(tmux display-message -p ${REVIEW_CLIENT:+-c "$REVIEW_CLIENT"} "$fmt") || return 0
     read -ra values <<< "$got"
