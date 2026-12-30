@@ -84,8 +84,10 @@ pub struct Pick {
     /// Whether printable keys type a filter. A picker whose letters are commands sets it off: it
     /// then has no search line, and letters, ⌫ and ^U reach no query.
     pub filter: bool,
-    /// Rows between the list and the key line that the caller draws in, [`Geo::below`].
+    /// Rows between the list and the key line that the caller draws in, [`Geo::part`].
     pub below: u16,
+    /// Whether that part stands right of the list, behind a line, in place of under it.
+    pub beside: bool,
     /// Whether the keys go to the search line. A caller with a box of its own below sets it off meanwhile.
     pub cursor: bool,
     /// The rows shown at the last [`Self::clamp`], as a hash of their keys, and when they last became others.
@@ -247,15 +249,19 @@ pub struct Geo {
     /// the rows, with the column left of them for the lit row's mark
     pub list: Rect,
     pub preview: Option<Rect>,
-    pub below: Rect,
+    /// Where the caller draws, under the list or beside it.
+    pub part: Rect,
+    line: Option<Rect>,
+    /// The row under a list with a part beside it that has more rows than fit, for the caller to say so.
+    pub under: Option<Rect>,
 }
 
 pub fn geo(area: Rect, p: &Pick) -> Geo {
-    let [find, header, body, below] = Layout::vertical([
+    let [find, header, body, part] = Layout::vertical([
         Constraint::Length(u16::from(p.filter)),
         Constraint::Length(p.header.lines().count() as u16),
         Constraint::Min(0),
-        Constraint::Length(p.below),
+        Constraint::Length(if p.beside { 0 } else { p.below }),
     ])
     .areas(p.frame(area).body);
     let (list, preview) = if p.preview.is_some() && area.width >= PREVIEW_MIN_W {
@@ -269,6 +275,25 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
     } else {
         (body, None)
     };
+    let (list, line, part) = if p.beside {
+        let [list, _, line, _, part] = Layout::horizontal([
+            Constraint::Percentage(45),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+        ])
+        .areas(list);
+        (list, Some(line), part)
+    } else {
+        (list, None, part)
+    };
+    let (list, under) = if p.beside && p.shown.len() > usize::from(list.height) {
+        let [list, under] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(list);
+        (list, Some(under))
+    } else {
+        (list, None)
+    };
     let list = Rect {
         x: list.x.saturating_sub(1),
         width: list.width + 1,
@@ -279,7 +304,9 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
         header,
         list,
         preview,
-        below,
+        part,
+        line,
+        under,
     }
 }
 
@@ -304,6 +331,7 @@ impl Pick {
             list_pct: 40,
             filter: true,
             below: 0,
+            beside: false,
             cursor: true,
             seen: None,
             changed: None,
@@ -560,11 +588,14 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
     let header = p.header.lines().map(|l| Line::styled(th.g.trunc(l, w), value));
     f.render_widget(Paragraph::new(header.collect::<Vec<_>>()), g.header);
     list(f, g.list, p, th, look, &mut drawn);
+    let b = Block::new()
+        .borders(Borders::LEFT)
+        .border_set(th.g.round)
+        .border_style(Style::new().fg(th.faint));
+    if let Some(line) = g.line {
+        f.render_widget(&b, line);
+    }
     if let Some(pv) = g.preview {
-        let b = Block::new()
-            .borders(Borders::LEFT)
-            .border_set(th.g.round)
-            .border_style(Style::new().fg(th.faint));
         let inner = b.inner(pv);
         f.render_widget(b, pv);
         let inner = Rect {
