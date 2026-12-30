@@ -3726,7 +3726,7 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" d 3 R
 until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
     bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
