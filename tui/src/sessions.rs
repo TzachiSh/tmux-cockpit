@@ -11,6 +11,7 @@ use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
 use crate::data::{State, fmt_dur, plural};
+use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::theme::{Glyphs, Theme};
@@ -96,6 +97,8 @@ enum Mode {
         sure: bool,
         /// The row of the yes is lit, not "No, go back".
         lit: bool,
+        /// The question is not the one the yes was to.
+        changed: bool,
     },
     Rename {
         id: String,
@@ -238,6 +241,7 @@ impl View {
             ends: None,
             sure: false,
             lit: false,
+            changed: false,
         };
         Step::Look(self.look, id)
     }
@@ -248,7 +252,13 @@ impl View {
     /// One for a kill called off is dropped.
     pub fn looked(&mut self, n: u64, new: Ends) -> Step {
         let Mode::Armed {
-            id, raw, ends, sure, lit, ..
+            id,
+            raw,
+            ends,
+            sure,
+            lit,
+            changed,
+            ..
         } = &mut self.mode
         else {
             return Step::Continue;
@@ -263,7 +273,7 @@ impl View {
                 expect: Some(raw.clone()),
             });
         }
-        (*ends, *sure, *lit) = (Some(new), false, false);
+        (*ends, *sure, *lit, *changed) = (Some(new), false, false, *sure);
         Step::Continue
     }
 
@@ -434,52 +444,40 @@ impl View {
         if self.counts().is_empty() { says } else { format!("{says} {dot}") }
     }
 
-    /// What an armed kill asks or waits for, and the row of its yes.
-    fn question(&self) -> Option<(String, String)> {
-        let Mode::Armed { id, name, ends, sure, .. } = &self.mode else {
+    /// What an armed kill asks, or what it waits for.
+    fn question(&self) -> Option<Ask> {
+        let Mode::Armed { id, name, ends, .. } = &self.mode else {
             return None;
         };
-        let say = match ends.as_ref().filter(|_| !sure) {
-            None => format!("Checking what runs in {name} ..."),
-            Some(ends) => {
-                let s = self.sess.iter().find(|s| s.id == *id);
-                format!("Kill {name}? {}", s.map(|s| self.doomed(s, ends)).unwrap_or_default())
-            }
-        };
-        Some((say, format!("Kill {name}")))
+        let s = self.sess.iter().find(|s| s.id == *id);
+        Some(match (s, ends) {
+            (Some(s), Some(ends)) if !self.reading() => kill::session(s, ends, s.attached > 0),
+            _ => kill::session_named(name),
+        })
+    }
+
+    /// The question's text, or what stands there while it is read.
+    fn says(&self, a: &Ask) -> String {
+        match &self.mode {
+            _ if self.reading() => "Checking what runs in it ...".into(),
+            Mode::Armed { changed: true, .. } => format!("{}{}", kill::CHANGED, a.say()),
+            _ => a.say(),
+        }
     }
 
     /// Whether the yes is lit, where `area` shows the rows to answer. `None` while the question is read, and
     /// where all of it has no room: nothing says yes then.
     fn rows(&self, area: Rect) -> Option<bool> {
-        let (Mode::Armed { lit, .. }, Some((say, _))) = (&self.mode, self.question()) else {
+        let (Mode::Armed { lit, .. }, Some(a)) = (&self.mode, self.question()) else {
             return None;
         };
-        let there = !self.reading() && chrome::choice_fits(&self.g, &say, "", 2, self.pick.frame(area).body);
+        let there = !self.reading() && chrome::choice_fits(&self.g, &self.says(&a), &a.lost, 2, self.pick.frame(area).body);
         there.then_some(*lit)
     }
 
     /// Whether an armed kill waits on a read.
     fn reading(&self) -> bool {
         matches!(self.mode, Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. })
-    }
-
-    /// What a kill takes with it, the most surprising first.
-    fn doomed(&self, s: &Sess, e: &Ends) -> String {
-        let mut v = vec![];
-        if s.attached > 0 {
-            v.push("attached elsewhere".to_string());
-        }
-        if e.unlisted() {
-            v.push(crate::board::CANNOT_TELL.to_string());
-        } else {
-            v.push(agent_words(s.waiting_ends(), e));
-            if e.windows > 0 {
-                v.push(plural(e.windows, "window"));
-            }
-            v.extend(kept_words(e));
-        }
-        v.join(&format!(" {} ", self.g.dot))
     }
 
     /// The windows with their state, and the question a waiting one asks.
@@ -513,7 +511,7 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = "Enter";
         match &self.mode {
-            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", self.rows(area).map(usize::from)),
+            Mode::Armed { .. } => board::confirm_hints(&self.g, "kill", "back", self.rows(area).map(usize::from)),
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "back")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
                 vec![h(e, "create"), h("F1", "keys"), h("esc", "close")]
@@ -613,32 +611,6 @@ impl View {
     }
 }
 
-/// The windows a kill of a session leaves open, as another session has them too (#3050).
-pub fn kept_words(e: &Ends) -> Option<String> {
-    let stay = if e.kept == 1 { "stays" } else { "stay" };
-    (e.kept > 0).then(|| format!("{} {stay} open in another session", plural(e.kept, "window")))
-}
-
-/// The agents that end with a session, `waiting` of them waiting on you.
-pub fn agent_words(waiting: usize, e: &Ends) -> String {
-    let mut agents = match (e.agents, waiting) {
-        (0, _) if e.unsure => "no agents seen".to_string(),
-        (0, _) if e.kept > 0 => "no agent ends".to_string(),
-        (0, _) => "no agents".to_string(),
-        (n, 0) => plural(n, "agent"),
-        (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),
-    };
-    for (n, how) in [(e.stopped, "stopped"), (e.background, "in the background")] {
-        if n > 0 {
-            agents.push_str(&format!(", {n} {how}"));
-        }
-    }
-    if e.unsure {
-        agents.push_str(", maybe others, cockpit cannot tell");
-    }
-    agents
-}
-
 /// Syncs what depends on the selection and the mode, then draws. Under the floor the card hides
 /// what an armed kill asks, so the kill is called off there, whatever comes next (#2977).
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
@@ -646,21 +618,22 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         v.mode = Mode::Normal;
     }
     v.pick.help_len = v.help().len();
-    if let Some((say, yes)) = v.question().filter(|_| v.pick.help.is_none()) {
+    if let Some(a) = v.question().filter(|_| v.pick.help.is_none()) {
+        let title = a.title();
         let shell = Shell {
-            title: v.pick.titled(),
+            title: Some((&title, &a.fact)),
             hints: v.hints(area),
             count: String::new(),
         };
         let mut drawn = shell.draw(f, area, th);
         let yes = chrome::Answer {
-            text: &yes,
+            text: &a.yes,
             ..Default::default()
         };
         let lit = v.rows(area).map(usize::from);
         let ask = chrome::Choice {
-            say: &say,
-            lost: "",
+            say: &v.says(&a),
+            lost: &a.lost,
             rows: &[chrome::NO, yes],
             lit,
         };

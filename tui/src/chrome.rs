@@ -3,12 +3,13 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
+use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::backend::Backend;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -133,7 +134,6 @@ pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
         "Enter" => KeyCode::Enter,
         "esc" => KeyCode::Esc,
         "space" => KeyCode::Char(' '),
-        k if k == g.key_enter => KeyCode::Enter,
         k if k == g.key_tab => KeyCode::Tab,
         k if k == g.key_bksp => KeyCode::Backspace,
         k if k == g.key_left => KeyCode::Left,
@@ -160,7 +160,8 @@ pub enum Input {
     Nothing,
 }
 
-/// A screen's draw and its input. A tap is judged by the last frame that was drawn. Taps in a burst count as one on
+/// A screen's draw and its input. A tap is judged by the last frame that was drawn, and does nothing when the window
+/// has another size by then. Taps in a burst count as one on
 /// a hint or an answer, as these may end something: a tap on one starts [`TAP_GUARD_MS`] in which no hint and no
 /// answer takes another, and so do hints that just changed. Each press that falls into that time starts it again,
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
@@ -169,6 +170,8 @@ pub enum Input {
 /// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
+    /// the window's size as it was drawn last
+    size: Size,
     tapped: bool,
     wait: Wait<Vec<(Rect, KeyEvent)>>,
     /// a question's rows were drawn last
@@ -181,6 +184,7 @@ impl Default for Taps {
     fn default() -> Self {
         Self {
             drawn: Drawn::default(),
+            size: Size::default(),
             tapped: false,
             wait: Wait::default(),
             asks: false,
@@ -196,7 +200,10 @@ impl Taps {
     }
 
     pub fn draw<B: Backend>(&mut self, t: &mut Terminal<B>, one: impl FnOnce(&mut Frame) -> Drawn) -> Result<(), B::Error> {
-        t.draw(|f| self.drawn = one(f))?;
+        t.draw(|f| {
+            self.size = f.area().as_size();
+            self.drawn = one(f);
+        })?;
         let hints = self.drawn.keys().collect();
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
@@ -252,7 +259,10 @@ impl Taps {
                 let press = matches!(m.kind, MouseEventKind::Down(_));
                 let first = press && self.wait.press(self.ms(), acts);
                 let on_row = press && self.asked.press(self.ms(), false);
+                // the window has another size since, as when a phone's keyboard opens: its rows stand elsewhere by now
+                let moved = crossterm::terminal::size().is_ok_and(|now| self.size != now.into());
                 match hit {
+                    Some(_) if moved => Input::Nothing,
                     Some(Hit::Row(i)) if on_row => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
@@ -406,7 +416,12 @@ impl Shell<'_> {
     /// The hints that `w` has room for, and the count where they leave enough: a key that acts comes before it.
     fn line(&self, w: usize) -> (Vec<(String, String)>, &str) {
         // `fit` counts a space at each end, which this line has not
-        let ps = fit(self.hints.clone(), w + 2, GAP);
+        let mut ps = fit(self.hints.clone(), w + 2, GAP);
+        // a phone's line has four at most, and the others stand in the help
+        while w < usize::from(ROOMY.0) - 2 && ps.len() > 4 {
+            let Some(i) = ps.iter().rposition(|(k, _)| !kept(k)) else { break };
+            ps.remove(i);
+        }
         let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
         (ps, if room { &self.count } else { "" })
     }
@@ -730,6 +745,18 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
+/// `text` in lines of whole sentences, as many in one as `w` has room for.
+fn sentences(text: &str, w: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in text.split_inclusive(". ").map(str::trim_end) {
+        match out.last_mut().filter(|l| l.width() + 1 + s.width() <= w) {
+            Some(l) => *l += &format!(" {s}"),
+            None => out.push(s.into()),
+        }
+    }
+    out
+}
+
 /// The question's lines in `body`, no wider than text that reads well, each with its part: 0 the question, 1 what a
 /// yes to it loses, 2 what `say` has after its first new line.
 fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> {
@@ -738,8 +765,38 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
     for (part, text) in [first, lost, rest].into_iter().enumerate() {
         let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
         for l in text.split('\n').filter(|l| !l.is_empty()) {
-            out.extend(wrap(l, usize::from(body.width.min(86))).into_iter().map(|l| (part, l)));
+            let w = usize::from(body.width.min(86));
+            // what one agent does stands after its mark, and is cut to one row
+            if part == 0 && marks(g).iter().any(|m| l.split(' ').next() == Some(m)) {
+                out.push((part, g.trunc(l, w)));
+            } else if part == 1 {
+                out.extend(sentences(l, w).iter().flat_map(|l| wrap(l, w)).map(|l| (part, l)));
+            } else {
+                out.extend(wrap(l, w).into_iter().map(|l| (part, l)));
+            }
         }
+    }
+    out
+}
+
+/// The marks of an agent's state.
+fn marks(g: &Glyphs) -> [&'static str; 5] {
+    [g.needs, g.error, g.running, g.done, g.idle]
+}
+
+/// `l` in `style`, a state's mark in it in the state's own colour.
+fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    for (i, word) in l.split(' ').enumerate() {
+        if i > 0 {
+            out.push(Span::styled(" ", style));
+        }
+        let state = marks(&th.g).iter().position(|m| *m == word);
+        let c = state.map(|i| {
+            th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i])
+                .1
+        });
+        out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }
     out
 }
@@ -779,7 +836,11 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|(part, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), [text, Style::new().fg(th.error), dim][part]))
+        .map(|(part, l)| {
+            let mut row = vec![Span::raw(" ".repeat(margin))];
+            row.extend(marked(th, &l, [text, Style::new().fg(th.error), dim][part]));
+            Line::from(row)
+        })
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {

@@ -1,6 +1,6 @@
 //! `cockpit-tui layouts`: the layout saves picker (#1691 task 5). Rows are saves, newest first;
 //! the screen is pick.rs's, with no filter, since its letters are commands. The preview is what
-//! ↵ would do: the restore's plan on the live server, and the last restore's report when it was
+//! Enter would do: the restore's plan on the live server, and the last restore's report when it was
 //! of that save. Like the sessions picker it prints one action line and the caller
 //! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
 use crate::chrome::{self, Input, Taps};
@@ -258,7 +258,7 @@ impl View {
             .unwrap_or_else(|| plural(self.saves.len(), "save"))
     }
 
-    /// What ↵ would do: the save, what it holds and how it differs from the one before, its
+    /// What Enter would do: the save, what it holds and how it differs from the one before, its
     /// restore's plan, and the last restore's report when it was of this save. Each line is
     /// wrapped to `width`, so a failed pane's reason is never cut.
     /// With it, the rows that say why the plan failed.
@@ -316,7 +316,7 @@ impl View {
         if !self.saves.is_empty() {
             v.push(h("Enter", "restore"));
         }
-        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("F1", "keys"), h("esc", "close")]);
+        v.extend([h("s", "save now"), h(self.g.key_updown, "move"), h("?", "keys"), h("esc", "close")]);
         v
     }
 
@@ -334,7 +334,7 @@ impl View {
             r("s", "save the layout now"),
             r("", "leave"),
             r("esc  q  ^C", "close, print nothing"),
-            r("F1", "this help"),
+            r("?  F1", "this help"),
         ]
     }
 

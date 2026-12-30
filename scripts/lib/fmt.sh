@@ -270,32 +270,46 @@ thm_sgr() {                   # <role>...
 # Says TEXT, if any, in the colour of what failed and wrapped at its words, and keeps a popup's lines on screen until esc, q
 # or a tap: the popup closes when its script exits, and takes the lines with it. The shell draws it,
 # as the text may say that cockpit-tui broke (#3238). A name in TEXT goes through plain_name, line by
-# line, so it moves and colours nothing. No fold: it counts bytes, and cuts a Hebrew letter in two.
+# line, so it moves and colours nothing. It has the margin and the last row of
+# cockpit-tui's screens, and what to do about it, after the first " · ", is a paragraph in the text's
+# colour. No fold: it counts bytes, and cuts a Hebrew letter in two.
 # What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
 esc_close() {                 # [text]
-    local k rest line word out cols='' col=0 down='' SGR
-    thm_sgr needs accent dim
+    local k rest line word out rows='' cols='' side=2 pad col=0 down='' e='é' SGR
+    thm_sgr needs accent dim fg
+    read -r rows cols < <(stty size 2>/dev/null)
+    [ "${cols:-0}" -gt 0 ] || cols=80
+    [ "$cols" -ge 50 ] || side=1
+    printf -v pad '%*s' "$side" ''
+    cols=$((cols - 2 * side))
+    [ "$cols" -gt 0 ] || cols=1
     if [ -n "${1:-}" ]; then
-        read -r _ cols < <(stty size 2>/dev/null)
-        [ "${cols:-0}" -gt 0 ] || cols=80
-        printf '%s' "${SGR[0]}"
+        [ "${rows:-0}" -lt 30 ] || printf '\n'
         while IFS= read -r line; do
+            case $line in 'cockpit: '*) line=${line#cockpit: } line=${line^} ;; esac
+            case $line in
+                $'\r'*) printf '\n%s' "${SGR[3]}"; line=${line#?} line=${line^} ;;
+                *) printf '%s' "${SGR[0]}" ;;
+            esac
             line="$(plain_name "$line") " out='' col=0
             while [ -n "$line" ]; do
                 word=${line%% *} line=${line#* }
                 if [ "$col" -gt 0 ] && [ $((col + 1 + ${#word})) -gt "$cols" ]; then
-                    out+=$'\n' col=0
+                    out+=$'\n'$pad col=0
                 elif [ "$col" -gt 0 ]; then
                     out+=' ' col=$((col + 1))
                 fi
-                # a word wider than the line is the terminal's to wrap, which cuts no letter
-                out+=$word col=$(((col + ${#word}) % cols))
+                # a word wider than the line goes on in rows of its own. Where bash counts bytes the
+                # terminal wraps it, from column 0, which cuts no letter
+                while [ "${#e}" = 1 ] && [ "${#word}" -gt "$cols" ]; do
+                    out+=${word:0:cols}$'\n'$pad word=${word:cols}
+                done
+                out+=$word col=$((col + ${#word}))
             done
-            printf '%s\n' "$out"
-        done <<< "$1"
-        printf '\033[0m'
+            printf '%s%s\033[0m\n' "$pad" "$out"
+        done <<< "${1/ · /$'\n\r'}"
     fi
-    printf '\n%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
+    printf '\n\n\033[999;%dH%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' $((side + 1)) "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break

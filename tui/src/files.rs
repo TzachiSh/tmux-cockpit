@@ -298,7 +298,7 @@ impl Files {
         }
     }
 
-    /// ↵ views a file (alt-e opens it in the editor) and enters a folder; ← and ⌫
+    /// Enter views a file (alt-e opens it in the editor) and enters a folder; ← and ⌫
     /// on an empty filter go up; `.` on an empty filter shows or hides dotfiles;
     /// everything else is the picker's.
     /// A note is cleared by the next key.

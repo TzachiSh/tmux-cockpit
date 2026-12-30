@@ -275,7 +275,7 @@ while :; do
     : > "$f" || exit 0
     # The binary creates its sidecars new and refuses a stale one: a kill's
     # .expect or a resume's, switch's or restart's .yes from the last trip must not stand in for the next action's.
-    rm -f -- "$f.expect" "$f.yes"
+    rm -f -- "$f.expect" "$f.yes" "$f.next"
     # The popup closes on exit, so log stderr. The binary starts with none of one Claude
     # session's variables (claude_unset_session, #2096). A subshell sets the variables and
     # execs the binary by its path: as env's command, a path holding = is a setting (#1808).
@@ -657,12 +657,12 @@ while :; do
             ;;
     esac
     [ -s "$failed_f" ] || back || { let_go; exit 0; }
-    # #3281: R for a session may have restarted others than the agent it was pressed on, a busy one. The
-    # board that ended wrote the agent it was on to its state file.
-    if [ "$verb" = restart ] && state_home; then
-        on=$(sed -n 's/^sel //p' "$REPLY/tmux-cockpit/board.state" 2>/dev/null)
-        ! is_pane "$on" || target=$on
-    fi
+    # #3281: the board that ended names the agent to come back to: the one it was on, as R for a session may
+    # restart only others, or the next one when a kill took it.
+    on=
+    [ ! -f "$f.next" ] || [ -L "$f.next" ] || on=$(head -c 64 -- "$f.next" 2>/dev/null | head -n 1)
+    [ "$verb" != kill ] || [ -s "$said_f" ] || on=
+    ! is_pane "$on" || target=$on
     args=(--select "$target")
     if [ -s "$failed_f" ]; then args+=(--failed "$failed_f")
     elif [ -s "$said_f" ]; then args+=(--said "$said_f"); fi

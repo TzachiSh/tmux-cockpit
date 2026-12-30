@@ -1817,9 +1817,11 @@ impl Pane {
             .map_or(NO_TITLE, |s| s.as_str())
     }
 
-    /// The shortest name for it in a sentence: the one its agent was given, else [`Pane::label`], cleaned.
+    /// The shortest name for it in a sentence: the one its agent was given, else the job it is bound to
+    /// (#460), else [`Pane::label`], cleaned.
     pub fn called(&self) -> String {
-        crate::pick::clean(if self.role.is_empty() { self.label() } else { &self.role })
+        let named = [self.role.as_str(), &self.job].into_iter().find(|s| !s.is_empty());
+        crate::pick::clean(named.unwrap_or_else(|| self.label()))
     }
 
     /// What it does on one line, the kind and the text.
@@ -4503,6 +4505,18 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
 /// FIELDS row, or gave one short of FIELDS (#2467), as `workdir` refuses it (exit 3).
 pub const ROW_UNREAD: &str = "tmux did not answer the read of the pane";
 
+/// The agent in `pane` with what it does now and whether it has ended, as the board's fetch reads both, for the
+/// question before its kill. The rest as for [`pane_row`].
+pub(crate) fn agent_doing(pane: &str) -> Result<Option<Pane>, &'static str> {
+    let _pass = ReadPass::begin();
+    let Some(f) = pane_fields(pane)? else { return Ok(None) };
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Ok(row_pane(&f, &mut None, true).map(|(mut p, _)| {
+        work_candidates(&mut p, &f, &transcript::roots(&accounts::listed()));
+        p
+    }))
+}
+
 /// [`one_row`]'s read, which tells a read tmux did not answer, or a row short of FIELDS (#1374),
 /// the `Err` [`ROW_UNREAD`], from a pane that is not there or is not an agent's, `Ok(None)`.
 fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
@@ -4510,19 +4524,25 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     // row, and once for each process of its tree, so an unanswered list would cost a call at
     // each (#2371)
     let _pass = ReadPass::begin();
+    // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
+    // and a pane it moves runs claude, so it has not ended
+    Ok(pane_fields(pane)?.and_then(|f| {
+        let row: Vec<&str> = f.iter().map(String::as_str).collect();
+        let (p, _) = row_pane(&row, &mut None, false)?;
+        Some((p, f))
+    }))
+}
+
+/// `pane`'s FIELDS row, `Ok(None)` for a pane that is not there and `Err` as [`pane_row`] has it.
+fn pane_fields(pane: &str) -> Result<Option<Vec<String>>, &'static str> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(ROW_UNREAD)?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
     // agent test can fork `ps` for a pid that is not there.
     if pane_answer(pane, &out).is_none() {
         return Ok(None);
     }
-    let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    if f.len() < FIELDS_N {
-        return Err(ROW_UNREAD);
-    }
-    // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
-    // and a pane it moves runs claude, so it has not ended
-    Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
+    let f: Vec<String> = out.trim_end_matches('\n').split(SEP).map(String::from).collect();
+    if f.len() < FIELDS_N { Err(ROW_UNREAD) } else { Ok(Some(f)) }
 }
 
 /// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike on
@@ -5339,6 +5359,16 @@ pub fn fmt_dur(s: u64) -> String {
         3600..36000 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
         36000..86400 => format!("{}h", s / 3600),
         // clamped: 10000d is six columns and the rail would eat its leading digit
+        _ => format!("{}d", (s / 86400).min(9999)),
+    }
+}
+
+/// An agent's age on its row, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
+pub fn fmt_age(s: u64) -> String {
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
         _ => format!("{}d", (s / 86400).min(9999)),
     }
 }

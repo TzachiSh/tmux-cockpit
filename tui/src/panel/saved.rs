@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 
 /// The most columns of a name, a project's or a template's, and the least for the text after it.
 pub const NAME_MAX: usize = 24;
-const REST_MIN: usize = 10;
+const REST_MIN: usize = 12;
 /// The most characters of an entry's first line that a row keeps, more than a screen is wide.
 const LINE_MAX: usize = 500;
 
@@ -46,6 +46,8 @@ struct Row {
     /// Its first columns, then what gets the rest of the line.
     cells: Vec<String>,
     rest: String,
+    /// Esc left a form of it.
+    unfinished: bool,
 }
 
 pub struct List {
@@ -148,7 +150,12 @@ impl Item {
                 }
             }
         };
-        Row { item: self, cells, rest }
+        Row {
+            item: self,
+            cells,
+            rest,
+            unfinished: false,
+        }
     }
 }
 
@@ -241,6 +248,15 @@ impl List {
         self.filter();
         let there = was.selected().and_then(|i| self.at(&i.key()));
         self.sel = there.unwrap_or(was.sel.min(self.shown.len().saturating_sub(1)));
+    }
+
+    /// The rows that `on` is true for say that they are not finished.
+    pub fn mark(&mut self, on: impl Fn(&Item) -> bool) {
+        self.rows.iter_mut().for_each(|r| r.unfinished = on(&r.item));
+    }
+
+    pub fn any(&self, is: impl Fn(&Item) -> bool) -> bool {
+        self.rows.iter().any(|r| is(&r.item))
     }
 
     fn at(&self, key: &Key) -> Option<usize> {
@@ -381,6 +397,10 @@ impl Row {
             };
             let pad = " ".repeat(n - cell.width() + 2);
             l.push_span(Span::styled(format!("{cell}{pad}"), if i == 0 { name } else { meta }));
+        }
+        if self.unfinished {
+            let gap = if self.rest.is_empty() { "" } else { "  " };
+            l.push_span(Span::styled(format!("not finished{gap}"), Style::new().fg(th.value)));
         }
         let room = w.saturating_sub(l.width());
         l.push_span(Span::styled(th.g.trunc(&self.rest, room), rest));

@@ -226,14 +226,14 @@ draws `→ <job>` (`-> <job>` in ASCII) right after the pane's own name on the r
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. Such a pane shows no title: the one the bind matched is the job's name, which
 `→ <job>` shows. A bound row's name column has room for the pane's name, the mark and 6 cells of
-the job, as far as the message keeps its 8. The kill confirm names the job too.
+the job, as far as the message keeps its 8.
 
 **`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
 `cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
 dropped; `""` for a pane with none. The row, the tile and the pane header draw it first,
 `name · project/folder · description`, by `shown_label` in `tui/src/board.rs` (#3064,
-[board.md](../board.md)). The confirm's title, the
-info screen, the panel and the kill question name a pane by its label, `session:window
+[board.md](../board.md)). The
+info screen and the panel name a pane by its label, `session:window
 · name · title`, place and title cleaned of control and bidi characters. A named
 row's name column keeps the whole name, as far as the message keeps its 8 cells. Find (`/`) reads it. FIELDS is a format, which reads a
 window's or the server's `@cockpit_role` for a pane with none of its own, and the
@@ -353,9 +353,10 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `mdview` | the `cockpit-tui view` viewer: loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `choose` | the `cockpit-tui choose` question of a script: a sentence and one row for each answer, the safe one first and lit, on /dev/tty. A key that came too soon answers nothing (`buttons::Wait`, `view::Pace`) (#3238) |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen. It draws on /dev/tty |
-| `files` | the `cockpit-tui files <dir>` browser on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add. It prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
+| `files` | the `cockpit-tui files <dir>` browser on `pick`'s list and screen: one folder, folders first, `Enter` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add. It prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `layouts` | the `cockpit-tui layouts` saves picker on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](../layouts.md#the-saves-picker)) |
+| `kill` | the question before a kill, the same on the board, in the sessions and in the menu: what closes, what runs there and what is lost, and `seen`, what the yes is about (#3238) |
 | `used_list` | the `cockpit-tui used %N` list on `pick`'s screen: the skills and MCP servers the pane's session used, from the used plugin's file (#3238). It only shows |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files; `panel::history` the kept copy of each text it writes (#2920), `panel::saved` the one list of them and of the templates (#3193), `panel::project` what counts as one project, for it and the templates (#3030), `panel::shelf` the templates' folder: list, count and delete (#2922), `panel::fill` a template filled in for a pane (#2923), `panel::again` the one question that a second press answers (#2962), `panel::reuse` the changes that make a template of a text or edit a saved one (#3124, #3164), `panel::template` a template and its file (#2922) |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
