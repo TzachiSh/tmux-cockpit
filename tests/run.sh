@@ -3463,8 +3463,11 @@ ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
 ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
 "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
 until_cap "$JI" "$JC" '*abc*'
-is "prefix 0, a session's number, a window's number go there, no digit reaches a pane, and a number stays its session's" \
-   "$JC|abc|one 1,two 2,four 4,new 3," \
+# a 1 after the wait has ended, with the terminal's focus lost in between
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; sleep 1.1; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 1.5
+"$TMUX_REAL" -L "$JO" send-keys -t =o: 1; until_cap "$JI" "$JC" '*abc1*'
+is "prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's" \
+   "$JC|abc1|one 1,two 2,four 4,new 3," \
    "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns

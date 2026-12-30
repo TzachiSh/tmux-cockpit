@@ -90,17 +90,17 @@ fn fleet() -> Vec<Pane> {
     };
     let mut ps = vec![
         a("%3", "api:0", "server", "needs-input", "Do you want to run npm test?", Some(252)),
-        a("%4", "api:1", "tests", "running", "Bash: cargo test --workspace", Some(63)),
-        a("%5", "api:3", "migrate", "running", "Edit src/db/migrate.rs", Some(22)),
+        a("%4", "api:1", "tests", "running", "Run  cargo test --workspace", Some(63)),
+        a("%5", "api:3", "migrate", "running", "Edit  migrate.rs", Some(22)),
         a("%6", "api:4", "auth", "done", "Pushed PR #231, waiting on review", Some(720)),
         a("%7", "web:2", "docs", "needs-input", "plan ready: approve?", Some(38)),
-        a("%8", "web:0", "ui", "running", "Bash: pnpm test Board", Some(220)),
+        a("%8", "web:0", "ui", "running", "Run  pnpm test Board", Some(220)),
         a("%9", "web:1", "checkout", "done", "Opened PR #88: card form a11y", Some(1500)),
         a("%10", "web:5", "a11y", "", "", None),
         a("%11", "infra:0", "terraform", "error", "terraform plan: state lock held", Some(362)),
-        a("%12", "infra:1", "dns", "running", "Bash: dig +short api.internal", Some(9)),
+        a("%12", "infra:1", "dns", "running", "Run  dig +short api.internal", Some(9)),
         a("%13", "infra:2", "k8s", "", "", None),
-        a("%14", "ml:0", "train", "running", "Bash: python train.py --epochs 40", Some(2460)),
+        a("%14", "ml:0", "train", "running", "Run  python train.py --epochs 40", Some(2460)),
         a("%15", "ml:1", "eval", "done", "Wrote eval/test_report.md", Some(7500)),
     ];
     ps[0].review = "pending".into();

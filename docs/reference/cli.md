@@ -272,7 +272,7 @@ session, path, dir, job
 
 `where` is `sess:idx`, and nothing else: the window name is not carried. `title` is the pane's
 label: the agent's name in the tab's own format, its session name else its folder's, else the window
-name, then `(no title)`. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
+name, then `(no title)`. `doing` is the kind and the text of its last step, as the board says it. `since` is seconds or `null`. `diff` is the board's stat cell (`+a -d`,
 `?N new`, `clean`, `no repo`), or `unresolved` with an empty `loc`, or `git slow`, whose `loc` is
 empty only while rev-parse has not answered, or `git timed out` or `git wait failed` ([The board as the review
 queue](../board.md#the-board-as-the-review-queue) says when each shows). `--json` waits for git, so

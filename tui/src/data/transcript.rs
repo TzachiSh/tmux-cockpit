@@ -1,7 +1,7 @@
-//! The transcript reader: `file`, `doing` and `tail`. Its output is byte-identical to the jq
-//! reader it replaced (#54). Every failure is `None`. `open_ask` reads the open
+//! The transcript reader: `file` and `doing`. Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
 use super::TreeClaude;
+use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use serde_json::Value;
@@ -462,7 +462,7 @@ fn last_lines(path: &Path) -> Option<String> {
 /// human-written and reach the info screen.
 fn clean(s: &str) -> String {
     let line = s.split('\n').find(|l| l.chars().any(|c| !c.is_whitespace())).unwrap_or("");
-    crate::pick::clean(line).trim_start().chars().take(160).collect()
+    safe(line).chars().take(160).collect()
 }
 
 /// C's isspace: unlike `is_ascii_whitespace` it takes the vertical tab.
@@ -674,75 +674,10 @@ pub(crate) fn typed_prompt(v: &Value) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
-/// Which input field says what a tool is doing, in preference order: the
-/// concrete argument first, the prose last. Shared with the board (data.rs).
-const DETAIL: [&str; 12] = [
-    "command",
-    "file_path",
-    "path",
-    "pattern",
-    "description",
-    "summary",
-    "subject",
-    "prompt",
-    "query",
-    "url",
-    "skill",
-    "task_id",
-];
-
-/// The raw detail of a tool_use as (prefix, text): the first DETAIL field holding
-/// a non-blank string; else SendMessage's `to` as `"to <to>"`; else an
-/// AskUserQuestion's first `header` (#453); else, for an `mcp__*` tool, the first
-/// string-valued input field by key order. Other nested objects and arrays never
-/// count. None gives the bare tool name.
-pub(crate) fn pick<'a>(name: &str, input: &'a Value) -> Option<(&'static str, &'a str)> {
-    let ok = |s: &&str| s.chars().any(|c| !c.is_whitespace());
-    DETAIL
-        .iter()
-        .find_map(|k| input[k].as_str().filter(ok).map(|s| ("", s)))
-        .or_else(|| input["to"].as_str().filter(ok).map(|s| ("to ", s)))
-        .or_else(|| {
-            let h = input["questions"][0]["header"].as_str();
-            h.filter(|_| name == "AskUserQuestion").filter(ok).map(|s| ("", s))
-        })
-        .or_else(|| {
-            if !name.starts_with("mcp__") {
-                return None;
-            }
-            let mut kv: Vec<_> = input.as_object()?.iter().filter_map(|(k, v)| Some((k, v.as_str()?))).collect();
-            kv.sort_by_key(|(k, _)| *k);
-            kv.into_iter().map(|(_, s)| s).find(ok).map(|s| ("", s))
-        })
-}
-
-/// An ask's row text (#453, #1504): "Q1 of N: " when it asks more than one question,
-/// then the first non-blank line of the first, made safe to draw. The place leads
-/// because the board cuts a long line's end. `None` when there is no such line.
+/// An ask's row text (#453, #1504, #3281): the first line that is not blank of its first question.
+/// `None` when there is no such line.
 pub(crate) fn question(a: &Ask) -> Option<String> {
-    let line = a
-        .questions
-        .first()?
-        .text
-        .lines()
-        .map(|l| crate::pick::clean(l).trim().to_string())
-        .find(|l| !l.is_empty())?;
-    Some(match a.questions.len() {
-        1 => line,
-        n => format!("Q1 of {n}: {line}"),
-    })
-}
-
-fn tlabel(it: &Value) -> String {
-    let n = it["name"].as_str().unwrap_or("");
-    let d = pick(n, &it["input"])
-        .map(|(p, s)| (p, clean(s)))
-        .filter(|(_, d)| !d.is_empty())
-        .map(|(p, d)| format!("{p}{d}"));
-    clean(&match d {
-        Some(d) => format!("{n}: {d}"),
-        None => n.to_string(),
-    })
+    a.questions.first()?.text.lines().map(safe).find(|l| !l.is_empty())
 }
 
 /// jq reads a lone low-surrogate escape as U+FFFD where serde_json refuses the
@@ -869,7 +804,8 @@ pub fn doing(path: &Path) -> Option<String> {
         .rfind(|(p, _)| !p.is_empty());
     let mut out = String::new();
     if let Some((i, r, true)) = newest_use(&t) {
-        out += &format!("doing\t{}\t{}\n", tlabel(i), secs(r, now));
+        let c = Call::read(i["name"].as_str().unwrap_or(""), &i["input"]);
+        out += &format!("doing\t{}\t{}\n", line(c.kind, &c.text(End::Plain)), secs(r, now));
     }
     if let Some(s) = said {
         out += &format!("said\t{s}\n");
@@ -881,46 +817,6 @@ pub fn doing(path: &Path) -> Option<String> {
         out += &format!("ask\t{q}\n");
     }
     (!out.is_empty()).then_some(out)
-}
-
-/// `USER: ` / `AGENT: ` / `TOOL <label>` lines, oldest first, dropped from the top
-/// while the bytes (newlines counted) pass `max`.
-pub fn tail(path: &Path, max: i64) -> Option<String> {
-    let mut lines: Vec<String> = vec![];
-    for r in turns(path)? {
-        if kind(&r) == "user" {
-            lines.extend(
-                typed_text(&r)
-                    .map(|c| clean(&c))
-                    .filter(|p| !p.is_empty())
-                    .map(|p| format!("USER: {p}")),
-            );
-            continue;
-        }
-        for i in items(&r) {
-            match kind(i) {
-                "text" => lines.extend(
-                    i["text"]
-                        .as_str()
-                        .map(clean)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| format!("AGENT: {s}")),
-                ),
-                "tool_use" => lines.push(format!("TOOL {}", tlabel(i))),
-                _ => {}
-            }
-        }
-    }
-    let mut used = 0;
-    let keep = lines
-        .iter()
-        .rev()
-        .take_while(|l| {
-            used += l.len() as i64 + 1;
-            used <= max
-        })
-        .count();
-    (keep > 0).then(|| lines[lines.len() - keep..].iter().map(|l| format!("{l}\n")).collect())
 }
 
 #[cfg(test)]
