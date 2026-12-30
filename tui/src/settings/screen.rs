@@ -1360,7 +1360,7 @@ impl Screen {
     fn mark(&self, th: &Theme, wrong: bool, changed: bool) -> Span<'static> {
         let (text, colour) = match (wrong, changed) {
             (true, _) => ("!", th.needs),
-            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.accent),
+            (_, true) => (if th.g.ascii { "*" } else { "●" }, th.value),
             _ => (" ", th.value),
         };
         Span::styled(text, Style::new().fg(colour))
@@ -1371,8 +1371,7 @@ impl Screen {
             Node::Gap => return Line::default(),
             Node::Found(of, name) => {
                 let name = if of.is_empty() { name.into() } else { format!("{of}: {name}") };
-                let st = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
-                return Line::styled(th.g.trunc(&name, w), st);
+                return Line::styled(th.g.trunc(&name, w), chrome::heading(th));
             }
             Node::Group(g, depth) => {
                 let holds = self.holds(g);
@@ -1395,9 +1394,9 @@ impl Screen {
                     (0, n) => (format!("{n} changed"), th.meta),
                     (n, _) => (format!("{n} to fix"), th.needs),
                 };
-                let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
-                if chosen {
-                    st = st.add_modifier(Modifier::BOLD);
+                let mut st = chrome::heading(th);
+                if g.name == PROBLEMS.name {
+                    st = st.fg(th.needs);
                 }
                 let count = format!(" {}", holds.len());
                 let name = format!(" {} {}", fold_mark(&th.g, open), g.name);
@@ -1574,7 +1573,7 @@ impl Screen {
                 {
                     main.extend(many(&format!("Now        {}, from this screen", e.now), w, "", value));
                     let not = "not used while this screen has a value";
-                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.needs)));
+                    main.extend(many(&format!("tmux.conf  {conf}, {not}"), w, "", Style::new().fg(th.error)));
                     main.extend(many(&format!("Default    {}", s.shown(s.default)), w, "", value));
                 }
             }
@@ -1898,9 +1897,6 @@ impl Screen {
     }
 
     fn list_mouse(&mut self, m: MouseEvent, area: Rect, on: Option<Hit>) {
-        if on.is_some() && !self.pick.takes_tap() {
-            return;
-        }
         let was = self.pick.sel;
         let tapped = on.is_some();
         let again = match on {
@@ -2102,6 +2098,7 @@ pub(super) fn main() -> i32 {
             break 1;
         }
         s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
+        s.wait.list(drawn.list, ms());
         if leaving && s.wait.over() {
             break 0;
         }

@@ -124,7 +124,7 @@ tm — tmux session launcher.
 With no tmux session running, tm offers the newest save, past exit saves that lost panes:
 ↵ or y restores it.
 In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
-^X kills, after a question · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
+^X kills, after a question · F2 renames · 1-9 go to that session while the filter is empty · F1 keys · esc close
 USAGE
 }
 

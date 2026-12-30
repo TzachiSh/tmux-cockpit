@@ -3,13 +3,14 @@
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
+use crate::data::State;
 pub(crate) use crate::panel::view::wrap;
 use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::{Frame, Terminal};
@@ -46,20 +47,6 @@ pub fn fit(mut ps: Vec<(String, String)>, w: usize, gap: usize) -> Vec<(String, 
     ps
 }
 
-/// One footer line. The verb is the only copy of what the key does, so it is
-/// never in `meta` (D17).
-pub fn footer(th: &Theme, ps: Vec<(String, String)>, w: usize, gap: usize) -> Line<'static> {
-    let mut spans = vec![Span::raw(" ")];
-    for (i, (k, v)) in fit(ps, w, gap).into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw(" ".repeat(gap - 1)));
-        }
-        spans.push(Span::styled(k, Style::new().fg(th.accent)));
-        spans.push(Span::styled(format!(" {v} "), Style::new().fg(th.value)));
-    }
-    Line::from(spans)
-}
-
 /// Hints and help rows, owned.
 pub fn pairs(ps: &[(&str, &str)]) -> Vec<(String, String)> {
     ps.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -85,16 +72,20 @@ pub enum Hit {
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
 /// says what is under a tap.
 #[derive(Default)]
-pub struct Drawn(Vec<(Rect, Hit)>);
+pub struct Drawn {
+    parts: Vec<(Rect, Hit)>,
+    /// which rows its list has, those out of sight too, as a hash of their keys. None for a frame with no list.
+    pub list: Option<u64>,
+}
 
 impl Drawn {
     pub fn add(&mut self, at: Rect, hit: Hit) {
-        self.0.push((at, hit));
+        self.parts.push((at, hit));
     }
 
     /// The hints, each with its key.
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
-        self.0.iter().filter_map(|(at, hit)| match hit {
+        self.parts.iter().filter_map(|(at, hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
             Hit::Row(_) | Hit::Answer(_) => None,
         })
@@ -104,18 +95,21 @@ impl Drawn {
     pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
         let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
         let on = |r: &Rect| press && r.contains((m.column, m.row).into());
-        self.0.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
+        self.parts.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
     }
 
     /// Draws a hint in `at`, as much as fits, and says how wide it is.
     fn hint(&mut self, f: &mut Frame, at: Rect, th: &Theme, k: &str, v: &str) -> u16 {
-        let text = format!("{k} {v}");
+        let text = Line::from(vec![
+            Span::styled(k.to_string(), Style::new().fg(th.accent)),
+            Span::styled(format!(" {v}"), Style::new().fg(th.meta)),
+        ]);
         let wide = text.width() as u16;
         let at = Rect {
             width: at.width.min(wide),
             ..at
         };
-        f.render_widget(Line::styled(text, Style::new().fg(th.meta)), at);
+        f.render_widget(text, at);
         if let Some(k) = pressed(&th.g, k) {
             self.add(at, Hit::Key(k));
         }
@@ -168,7 +162,7 @@ pub enum Input {
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
 ///
 /// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
-/// row of a list and no Enter is taken until it is over.
+/// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
@@ -203,7 +197,8 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
-        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        self.asked.list(self.drawn.list, self.ms());
+        let asks = self.drawn.parts.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
         if std::mem::replace(&mut self.asks, asks) != asks {
             let now = self.ms();
             self.asked.start(now);
@@ -436,7 +431,7 @@ impl Shell<'_> {
                 ..rest
             };
         }
-        f.render_widget(Line::styled(count, dim).right_aligned(), at.keys);
+        f.render_widget(Line::styled(count, dim).right_aligned(), rest);
         drawn
     }
 }
@@ -450,6 +445,36 @@ pub fn lit(th: &Theme, on: bool) -> Span<'static> {
     }
 }
 
+/// A heading inside a screen: bold, in the colour of the text.
+pub fn heading(th: &Theme) -> Style {
+    Style::new().fg(th.value).add_modifier(Modifier::BOLD)
+}
+
+/// A line that says what happened: after the error's mark in the colour of what failed, after the warning's in that
+/// of a warning, and any other in `rest`.
+pub fn said(th: &Theme, text: &str, rest: Color) -> Style {
+    let after = |mark: &str| text.strip_prefix(mark).is_some_and(|t| t.starts_with(' '));
+    let colour = match (after(th.g.error), after(th.g.warn)) {
+        (true, _) => th.needs,
+        (_, true) => th.error,
+        _ => rest,
+    };
+    Style::new().fg(colour)
+}
+
+/// [`said`] for a line that may count agents too: a mark with its count behind it, as in "✕1", has the mark's colour.
+pub fn counted(th: &Theme, text: &str, rest: Color) -> Line<'static> {
+    let states = [State::NeedsInput, State::Error, State::Running].map(|s| th.glyph(s));
+    let count = |w: &str, mark: &str| w.trim_end().strip_prefix(mark).is_some_and(|n| n.parse::<usize>().is_ok());
+    let spans = text
+        .split_inclusive(' ')
+        .map(|w| match states.iter().find(|(mark, _)| count(w, mark)) {
+            Some((_, colour)) => Span::styled(w.to_string(), Style::new().fg(*colour)),
+            None => Span::raw(w.to_string()),
+        });
+    Line::from(spans.collect::<Vec<_>>()).style(said(th, text, rest))
+}
+
 /// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.
 pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> Option<Drawn> {
     if !too_small(area, least) {
@@ -458,7 +483,7 @@ pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> Option
     f.render_widget(Clear, area);
     let [text, back] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let said = wrap("Make the window larger or rotate", usize::from(area.width).max(1));
-    let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs))).collect();
+    let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))).collect();
     f.render_widget(Paragraph::new(said), text);
     let mut drawn = Drawn::default();
     drawn.hint(f, back, th, "esc", "close");
@@ -519,7 +544,7 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         .skip(top)
         .map(|(k, v)| {
             if k.is_empty() {
-                return Line::from(Span::styled(th.g.trunc(v, inner.width as usize), Style::new().fg(th.label)));
+                return Line::styled(th.g.trunc(v, inner.width as usize), heading(th));
             }
             Line::from(vec![
                 Span::styled(format!("{k}{}  ", " ".repeat(kw - k.width())), Style::new().fg(th.accent)),

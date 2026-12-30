@@ -752,15 +752,14 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
 fn ink_style(th: &Theme, i: Ink) -> Style {
     let mut s = match i.kind {
         Kind::Text => Style::new().fg(th.value),
-        Kind::Heading(1) => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
-        Kind::Heading(2) => Style::new().fg(th.accent),
-        Kind::Heading(_) => Style::new().fg(th.value),
+        Kind::Heading(1) => chrome::heading(th).add_modifier(Modifier::UNDERLINED),
+        Kind::Heading(_) => chrome::heading(th),
         Kind::Quote => Style::new().fg(th.quote).add_modifier(Modifier::ITALIC),
         Kind::Code(r) => crate::panel::view::role_style(th, r, Style::new().fg(th.value)),
         Kind::Inline => Style::new().fg(th.sky),
         Kind::Link => Style::new().fg(th.accent).add_modifier(Modifier::UNDERLINED),
         Kind::Url | Kind::Meta => Style::new().fg(th.meta),
-        Kind::Bullet => Style::new().fg(th.accent),
+        Kind::Bullet => Style::new().fg(th.value),
         Kind::Frame => Style::new().fg(th.faint),
     };
     if i.bold {
@@ -866,7 +865,7 @@ fn field_line(th: &Theme, s: &Screen, text: &str, w: usize) -> Line<'static> {
     let room = w.saturating_sub(2 + render::cols(&count));
     let shown = th.g.trunc_left(text, room);
     Line::from(vec![
-        Span::styled("/", Style::new().fg(th.accent)),
+        Span::styled("/", Style::new().fg(th.meta)),
         Span::styled(shown, Style::new().fg(th.value)),
         Span::styled(th.g.cursor, Style::new().fg(th.accent)),
         Span::styled(count, Style::new().fg(th.meta)),
@@ -951,7 +950,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
     let w = usize::from(at.keys.width);
     let said = match (&s.field, &s.note) {
         (Some((text, _)), _) => field_line(th, s, text, w),
-        (None, Some(n)) => Line::styled(th.g.trunc(n, w), Style::new().fg(th.needs)),
+        (None, Some(n)) => Line::styled(th.g.trunc(n, w), chrome::said(th, n, th.value)),
         _ => return drawn,
     };
     f.render_widget(Paragraph::new(said), at.keys);
@@ -1003,7 +1002,7 @@ pub fn main(args: &[String]) -> i32 {
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));
     s.can_add = pane.is_some();
-    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref());
+    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref(), &th);
     if let Some(n) = line {
         s = s.at_line(n);
     }
@@ -1041,15 +1040,15 @@ pub fn main(args: &[String]) -> i32 {
 /// The run loop's half of a key: `a` adds to the basket of `pane` and `y`
 /// copies, each leaving a note, and the viewer stays (`None`); any
 /// other way out is handed back.
-pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>) -> Option<Out> {
+pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>, th: &Theme) -> Option<Out> {
     match o {
         Out::Stay => None,
         Out::Add(l) => {
-            s.note = Some(add_note(path, l, pane));
+            s.note = Some(said(th, add_note(path, l, pane)));
             None
         }
         Out::Copy(l) => {
-            s.note = Some(copy_note(path, l, pane));
+            s.note = Some(said(th, copy_note(path, l, pane)));
             None
         }
         o => Some(o),
@@ -1069,33 +1068,33 @@ fn ref_of(path: &Path, lines: Lines) -> Result<crate::refs::Ref, String> {
     crate::refs::Ref::new(path, lines, None).map_err(|e| e.to_string())
 }
 
+/// The note of an action that did what it said, or after the error's mark why it did not.
+fn said(th: &Theme, done: Result<String, String>) -> String {
+    done.unwrap_or_else(|why| format!("{} {why}", th.g.error))
+}
+
 /// `a`: add to the pane's basket, and the note that says how it went.
-fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let Some(pane) = pane else { return "no pane to add for".into() };
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
+fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let Some(pane) = pane else {
+        return Err("no pane to add for".into());
     };
+    let r = ref_of(path, lines)?;
     let shown = crate::basket::shown(Some(pane), &r);
-    match crate::basket::add(pane, r) {
-        Ok((n, true)) => format!("added {shown} ({n} in the basket)"),
-        Ok((n, false)) => format!("{shown} is in the basket already ({n})"),
-        Err(e) => e,
-    }
+    Ok(match crate::basket::add(pane, r)? {
+        (n, true) => format!("added {shown} ({n} in the basket)"),
+        (n, false) => format!("{shown} is in the basket already ({n})"),
+    })
 }
 
 /// `y`: the ref's text to the clipboard, and the note. A file that text cannot name is not
 /// copied, as the text would name another file or none.
-fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
-    let r = match ref_of(path, lines) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
+fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> Result<String, String> {
+    let r = ref_of(path, lines)?;
     if let Err(why) = r.text_ok() {
-        return format!("not copied: {why}");
+        return Err(format!("not copied: {why}"));
     }
     let text = crate::basket::shown(pane, &r);
-    crate::backend::copy(&text, &text).unwrap_or_else(|why| why)
+    crate::backend::copy(&text, &text)
 }
 
 fn usage(why: &str) -> i32 {

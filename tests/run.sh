@@ -3430,6 +3430,7 @@ if need_tmux "prefix u's turns"; then :; else
 JI="cockpit-jui-$$"; JO="cockpit-juo-$$"; SOCKS="$SOCKS $JI $JO"
 ji() { "$TMUX_REAL" -L "$JI" "$@" 2>/dev/null; }
 ji -f /dev/null new-session -d -s one -x 100 -y 30 'exec sleep 3600'
+ji set -g @cockpit_go_key 0
 ji run-shell "$DIR/cockpit.tmux"
 JP=()
 for i in 1 2; do JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =one: 'exec -a claude sleep 3600')"); done
@@ -3456,6 +3457,18 @@ JN=$(ju_turns one)
 ji new-session -d -t =one -s view
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
    "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+# #3287: the keys in one burst, with two letters after them, and then a session number that is not there
+JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
+ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
+ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
+until_cap "$JI" "$JC" '*abc*'
+# a 1 after the wait has ended, with the terminal's focus lost in between
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; sleep 1.1; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 1.5
+"$TMUX_REAL" -L "$JO" send-keys -t =o: 1; until_cap "$JI" "$JC" '*abc1*'
+is "prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's" \
+   "$JC|abc1|one 1,two 2,four 4,new 3," \
+   "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns
 fi
@@ -5840,10 +5853,10 @@ ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*● Warn at, 5 hours *▸ Accounts 4 *1 changed*'
-sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
-sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
-is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
-sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
+sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 13*'
+sso send-keys Right; until_cap "$SSO" o '*▾ Keys 13*Menu *'
+is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 13')"
+sso send-keys Left; until_cap "$SSO" o '*▸ Keys 13*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
 is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
