@@ -6,6 +6,7 @@ use crate::buttons::Wait;
 use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
+use crate::data::words;
 use crate::data::{
     Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
 };
@@ -529,13 +530,15 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     if p.ended { (th.g.ended, th.meta) } else { th.glyph(drawn(p)) }
 }
 
-/// What the agent does, for its row and its tile (#3281): the last thing it said once it is done, as that
-/// tells more than its last tool call.
-fn does(p: &Pane) -> &str {
-    if p.state == State::Done && !p.said.is_empty() {
-        &p.said
-    } else {
-        &p.doing
+/// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
+/// with, what failed, the last thing it said once it is done, else its newest tool call.
+fn does(p: &Pane) -> String {
+    match p.state {
+        State::NeedsInput if !p.msg.is_empty() => words::line("Ask", &p.msg),
+        State::Error if !p.msg.is_empty() => words::line("Failed", &p.msg),
+        State::Error => words::line("Failed", &p.does()),
+        State::Done if !p.said.is_empty() => words::line("Said", &p.said),
+        _ => p.does(),
     }
 }
 
@@ -747,7 +750,7 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
 
     let mut out = Vec::new();
     if needs {
-        let parts = fold(&p.msg, text_w, iw, rows, g);
+        let parts = fold(&does(p), text_w, iw, rows, g);
         out.push(Line::from(vec![
             Span::styled(pad(parts[0].clone(), text_w), Style::new().fg(th.needs)),
             rail,
@@ -764,13 +767,13 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
         } else if does(p).is_empty() {
             g.trunc(g.dash, text_w)
         } else {
-            g.trunc(does(p), text_w)
+            g.trunc(&does(p), text_w)
         };
         out.push(Line::from(vec![
             Span::styled(pad(doing, text_w), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
             rail,
         ]));
-        if rows > 1 && !p.said.is_empty() && does(p) != p.said {
+        if rows > 1 && !p.said.is_empty() && p.state != State::Done {
             out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
         }
     }
@@ -1751,6 +1754,7 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
         facts::worktree(&p.loc),
         word,
         &p.msg,
+        p.kind,
         &p.doing,
         &subs,
     ];
@@ -2691,9 +2695,8 @@ fn agent_row(
     let msg = match p.state {
         _ if p.ended => ENDED.to_string(),
         State::Unknown => g.trunc(pane_word(p), msg_w),
-        State::NeedsInput | State::Error if !p.msg.is_empty() => g.trunc(&p.msg, msg_w),
         _ if does(p).is_empty() => g.trunc(g.dash, msg_w),
-        _ => g.trunc(does(p), msg_w),
+        _ => g.trunc(&does(p), msg_w),
     };
     // idle has no age worth reading: the word says it (6.1)
     let age = match p.state {
@@ -3219,7 +3222,7 @@ fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
         State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
         State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
         _ if p.doing.is_empty() => ("doing", String::new(), th.value),
-        _ => ("doing", g.trunc(&p.doing, tw), th.value),
+        _ => ("doing", g.trunc(&p.does(), tw), th.value),
     };
     let row = |label: &str, text: String, c| {
         // never the word "unknown": nothing there reads as a dash

@@ -1,7 +1,7 @@
 //! The transcript reader: `file` and `doing`. Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
 use super::TreeClaude;
-use super::words::{Call, End, safe};
+use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use serde_json::Value;
@@ -674,11 +674,10 @@ pub(crate) fn typed_prompt(v: &Value) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
-/// An ask's row text (#453, #1504, #3281): "Asks: " and the first line that is not blank of its first question.
+/// An ask's row text (#453, #1504, #3281): the first line that is not blank of its first question.
 /// `None` when there is no such line.
 pub(crate) fn question(a: &Ask) -> Option<String> {
-    let line = a.questions.first()?.text.lines().map(safe).find(|l| !l.is_empty())?;
-    Some(format!("Asks: {line}"))
+    a.questions.first()?.text.lines().map(safe).find(|l| !l.is_empty())
 }
 
 /// jq reads a lone low-surrogate escape as U+FFFD where serde_json refuses the
@@ -805,11 +804,8 @@ pub fn doing(path: &Path) -> Option<String> {
         .rfind(|(p, _)| !p.is_empty());
     let mut out = String::new();
     if let Some((i, r, true)) = newest_use(&t) {
-        out += &format!(
-            "doing\t{}\t{}\n",
-            Call::read(i["name"].as_str().unwrap_or(""), &i["input"]).words(End::Open),
-            secs(r, now)
-        );
+        let c = Call::read(i["name"].as_str().unwrap_or(""), &i["input"]);
+        out += &format!("doing\t{}\t{}\n", line(c.kind, &c.text(End::Plain)), secs(r, now));
     }
     if let Some(s) = said {
         out += &format!("said\t{s}\n");
