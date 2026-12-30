@@ -359,7 +359,7 @@ gone by then gives `the pane %N is gone`, as does a pane whose command tmux read
 while it lists the panes without it. When tmux does not answer, the reason is
 `tmux did not say what the pane %N runs`.
 
-A text of an answer goes with the pane that the answer was for (#3238). `.cmd` is then that pane's command, and
+A text of an answer, or of a filled template that was left, goes with the pane that it was for (#3238). `.cmd` is then that pane's command, and
 `$COCKPIT_ACTION.from` has the claude's line, empty when there was none, and after it the folder.
 `scripts/cockpit-panel` compares with these in place of what it read at the open.
 
@@ -369,7 +369,7 @@ A pane that runs a claude its hooks named takes another test (#2875). When the p
 `/proc` shows the pane's claude is the one named, in front of its terminal, and it holds a session
 id. A panel opened over a shell or an editor in front of a stopped claude is for that program, and
 takes the old checks. The panel keeps that
-line, beside a hidden panel's state too, as it keeps the folder, unless that panel holds only the last answer. At the send,
+line, beside a hidden panel's state too, as it keeps the folder, unless that panel holds only answers or a form that `Esc` left. At the send,
 `cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same session while that
 claude is in front of its terminal (its process group is the terminal's foreground group, asked
 up to four times within half a second, as a hook may take the terminal for an instant), and
@@ -471,7 +471,7 @@ says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not
 Typed text is kept when the panel leaves with no action (#2900), on Esc in the box, ^C, a HUP
 or TERM, or a terminal that hangs up, and with it the screen the panel was on (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
-the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and a line `pane` when that is more than the last answer, and `$COCKPIT_ACTION.keep`, the hidden
+the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and a line `pane` when that is more than answers or a form that `Esc` left, and `$COCKPIT_ACTION.keep`, the hidden
 panel's body on that screen, unless an ask opened beside a hidden panel, the body tops the hidden panel's cap or it
 can't be read back. The body is stamped at the write. A hangup writes the text the loop last
 held in memory, so no key press writes anything. A write that fails removes what it made, and

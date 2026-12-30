@@ -184,7 +184,7 @@ sent_ok='' copied_why='' kept_buf='' draft_k=''
 pasted=''
 # The claude and the folder a hidden panel was opened on (#1344, #2875), and what it holds as
 # text (#2922), beside its state. A text that cannot go there stays $f.draft, which panel_rm keeps.
-hidden_beside() {             # <pane, or empty for a last answer alone, whose state names its own>
+hidden_beside() {             # <pane, or empty when the state names the pane of each text it has>
     rm -f "$cidf" "$wdf"
     [ -z "$1" ] || [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
         log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
@@ -394,7 +394,7 @@ act() {
         done
     fi
     n=$(strip | wc -m)
-    # a text of an answer is checked against the pane that the answer is for, any other against the panel's
+    # a text with a pane of its own is checked against that one, any other against the panel's
     if [ -f "$f.from" ]; then { IFS= read -r ocid; IFS= read -r -d '' owd; } < "$f.from"; fi
     # Every check runs, and each reason goes in the one box. A send anyway goes on when the pane
     # reads as the box said: the same status, program in front and folder (key).
@@ -649,8 +649,8 @@ textf=${saved%.state}.text
 [ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || move_whole "$textf" "$d/hidden.text" ||
     log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
-# beside its state. One that holds only a last answer has none, as that is in the state with the
-# answer, so new words are for the pane of now (#3238): its
+# beside its state. One that holds only an answer or a filled form has none, as the
+# state names their pane, so new words are for the pane of now (#3238): its
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
 # failed (4, 5) is told, as a gone pane is (#2640).
