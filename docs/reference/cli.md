@@ -369,7 +369,7 @@ A pane that runs a claude its hooks named takes another test (#2875). When the p
 `/proc` shows the pane's claude is the one named, in front of its terminal, and it holds a session
 id. A panel opened over a shell or an editor in front of a stopped claude is for that program, and
 takes the old checks. The panel keeps that
-line, beside a hidden panel's state too, as it keeps the folder, unless that panel holds only answers or a form that `Esc` left. At the send,
+line, in a closed panel's kept file too, as it keeps the folder, unless that panel holds only answers or a form that `Esc` left. At the send,
 `cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same session while that
 claude is in front of its terminal (its process group is the terminal's foreground group, asked
 up to four times within half a second, as a hook may take the terminal for an instant), and
@@ -475,10 +475,10 @@ the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and a 
 panel's body on that screen, unless an ask opened beside a hidden panel, the body tops the hidden panel's cap or it
 can't be read back. The body is stamped at the write. A hangup writes the text the loop last
 held in memory, so no key press writes anything. A write that fails removes what it made, and
-the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
-pane's hidden slot, `.draft` beside it as `.text` (#2922), and says the words with the way back,
+the binary exits 1, so the wrapper says the panel failed. The wrapper makes the pane's kept
+file from `.keep` and `.draft` ([panel.md](../panel.md#what-a-closed-panel-keeps)), and says the words with the way back,
 `cockpit: words kept · prefix f on api:0`, and the next panel key brings it
-back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does.
+back. When that file can't be written, `.draft` goes to a tmux buffer as an unsent text does.
 
 ## Exit codes
 

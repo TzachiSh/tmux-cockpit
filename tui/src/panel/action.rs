@@ -14,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const HIDE_HEAD: &str = "cockpit-panel-state 11";
+const HIDE_HEAD: &str = "cockpit-panel-state 12";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -112,7 +112,7 @@ pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
     });
     match done {
         // from here on a hangup writes none of it again
-        Ok(()) => keep_set(None),
+        Ok(()) => drop(keep_set(None)),
         Err(_) => made.iter().for_each(|x| {
             let _ = std::fs::remove_file(format!("{}{x}", f.display()));
         }),
@@ -165,7 +165,7 @@ pub fn write_next(path: &Path, pane: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.next", path.display())), &format!("{pane}\n"))
 }
 
-fn fresh(p: &Path, body: &str) -> std::io::Result<()> {
+pub(super) fn fresh(p: &Path, body: &str) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -604,7 +604,7 @@ pub struct Keep {
     /// It as text, which the wrapper puts in a tmux buffer when the slot refuses.
     pub text: String,
     /// `<action>.words`, for cockpit-panel's status line: what is kept. A call that is out ends with the panel, and the line says so.
-    /// A second line, `pane`, tells it to keep the pane's folder and claude beside the state ([`Hidden::for_pane`]).
+    /// A second line, `pane`, tells it to keep the pane's folder and claude too ([`Hidden::for_pane`]).
     pub words: String,
 }
 
@@ -660,10 +660,12 @@ static KEEPING: AtomicBool = AtomicBool::new(false);
 static KEPT: AtomicBool = AtomicBool::new(false);
 
 /// #2900: what a hangup or an exit with no action would keep now; `None` keeps nothing.
-pub fn keep_set(k: Option<Keep>) {
+/// False when a hangup has begun to write already, so `k` may never be written.
+pub fn keep_set(k: Option<Keep>) -> bool {
     if let Ok(mut g) = KEEP.lock() {
         *g = k;
     }
+    !KEEPING.load(Ordering::SeqCst)
 }
 
 /// `<path>.draft`: what the panel holds, as text, beside a state that brings it back.
@@ -1115,6 +1117,26 @@ fn run_in(v: Value) -> Result<Run, String> {
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     read_body(&read_small(path, HIDE_MAX)?, pane, now)
+}
+
+/// A pane's kept file (#3332), as `put_kept` in cockpit-panel writes it: the state as [`read_hidden`] takes it, a line with
+/// "pane:" and the claude, the folder up to a NUL, and the text of what it holds. Gives the state, the folder, none
+/// when that line is empty, and the text, which is there also when the state is refused.
+pub fn read_kept(path: &Path, pane: &str, now: u64) -> (Result<Hidden, String>, Option<String>, String) {
+    let no = |e: String| (Err(e), None, String::new());
+    let all = match read_small(path, HIDE_MAX) {
+        Ok(all) => all,
+        Err(e) => return no(e),
+    };
+    let parts: Vec<_> = all.splitn(4, '\n').collect();
+    let [head, state, own, rest] = parts[..] else {
+        return no("cut short".into());
+    };
+    let Some((folder, text)) = rest.split_once('\0') else {
+        return no("cut short".into());
+    };
+    let read = read_body(&format!("{head}\n{state}\n"), pane, now);
+    (read, (!own.is_empty()).then(|| folder.into()), text.into())
 }
 
 fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
