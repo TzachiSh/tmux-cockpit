@@ -1897,7 +1897,7 @@ impl App {
         self.wait.frame(self.shown(), now, self.first_guard);
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
-        // the floor card and the help overlay are drawn in the body's place (#1269)
+        // the "too small" card and the help overlay are drawn in the body's place (#1269)
         let body = top && !self.tiny && self.help.is_none();
         if body
             && self.changes_shown().is_some()
@@ -4388,8 +4388,8 @@ impl App {
         self.on_lit().map(|b| b.act)
     }
 
-    /// What Enter does now, for the key line: the lit button's name, or that it answers. The title says what is written, and
-    /// a phone has room for the help key then.
+    /// What Enter does now, for the key line: the lit button's name, or that it answers. A long name has a short word
+    /// here, as the lit row says the rest and a phone's line has room for 14 letters beside the help key and esc.
     pub fn enter_does(&self) -> String {
         if let Some(word) = self.last.lit_word() {
             return word.to_lowercase();
@@ -4397,7 +4397,17 @@ impl App {
         if matches!(self.view, View::Question { .. }) {
             return "answer".into();
         }
-        let name = self.on_lit().map_or("", |b| if b.act == Do::Write { "write" } else { b.name });
+        let Some(b) = self.on_lit() else { return String::new() };
+        let name = match b.act {
+            _ if matches!(self.view, View::More { .. }) => "pick",
+            Do::Write => "write",
+            Do::Ask => "ask",
+            Do::Reopen => "open it",
+            Do::Prompt => "write it",
+            Do::Name if self.edits().is_none() => "name it",
+            Do::Over => "replace it",
+            _ => b.name.strip_prefix("Yes, ").unwrap_or(b.name),
+        };
         let mut rest = name.chars();
         rest.next().map(|c| c.to_lowercase().chain(rest).collect()).unwrap_or_default()
     }

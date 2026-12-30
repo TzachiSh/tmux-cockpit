@@ -210,13 +210,12 @@ AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`
 board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
 "Modules"), so no module is added:
 
-- `chrome::Row { label: String, note: String, mark: String, badge: Option<String>, fact:
-  Option<&'static str>, warning: Option<Span<'static>>, bar: Vec<Span<'static>>, bar_full: usize }`,
-  one option as drawn. The mark goes before the label, and a wrapped label pads under it. The badge
-  follows the label, or goes under it when it does not fit. The fact stands at the right end of a
+- `chrome::Row { label: String, note: String, mark: String, fact: Option<&'static str>, warning:
+  Option<Span<'static>>, bar: Vec<Span<'static>>, bar_full: usize }`, one option as drawn. The mark
+  goes before the label, and a wrapped label pads under it. The fact stands at the right end of a
   label of one line, or else on a row under it. The warning comes next, then the note, and the bar
-  parts come last, joined by a space. The panel passes a blank mark, and `(Claude suggests this)`
-  as the badge of a recommended answer.
+  parts come last, joined by a space. The panel passes a blank mark, and `Recommended` as the
+  fact of an answer that Claude prefers.
 - `chrome::question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: usize) ->
   (Vec<Line<'static>>, Vec<Tile>)`: the head's lines (the text, a blank line) and each option's,
   drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at `w` and

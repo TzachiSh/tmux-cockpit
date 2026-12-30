@@ -1,5 +1,5 @@
 //! The chrome the board and the panel share (D14): the footer's hints, the
-//! full-popup `?` help, the floor card, and the question view with its option
+//! full-popup `?` help, the "too small" card, and the question view with its option
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
@@ -12,17 +12,29 @@ use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui::{Frame, Terminal};
 use std::io;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
-/// The way out, the way to the help, what clears a box, and what Enter and the arrows do on a row of buttons: never dropped while
-/// anything else can be.
-fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "^U" | "^Z" | "⌫" | "bksp" | "Enter" | "←→" | "left/right")
+/// What a hint gives way by when a key line is too long, the lowest first: Enter's own act stays longest, then the
+/// key of the help, where all the others stand, then the way out.
+fn rank(k: &str) -> u8 {
+    match k {
+        "Enter" => 3,
+        "?" | "F1" => 2,
+        _ if k == "q" || k.starts_with("esc") => 1,
+        _ => 0,
+    }
+}
+
+/// Takes out the last hint of the lowest [`rank`].
+fn drop_one(ps: &mut Vec<(String, String)>) {
+    if let Some(i) = (0..ps.len()).rev().min_by_key(|&i| rank(&ps[i].0)) {
+        ps.remove(i);
+    }
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
@@ -31,18 +43,10 @@ fn width(ps: &[(String, String)], gap: usize) -> usize {
     2 + ps.iter().map(|(k, v)| k.width() + 1 + v.width()).sum::<usize>() + gap * n.saturating_sub(1)
 }
 
-/// The hints that fit `w`, whole, lowest priority (rightmost) dropped first:
-/// half a hint is unreadable. The help key goes before those of a row of buttons.
+/// The hints that fit `w`, whole: half a hint is unreadable.
 pub fn fit(mut ps: Vec<(String, String)>, w: usize, gap: usize) -> Vec<(String, String)> {
-    while width(&ps, gap) > w {
-        let Some(i) = ps
-            .iter()
-            .rposition(|(k, _)| !kept(k))
-            .or_else(|| ps.iter().rposition(|(k, _)| !k.starts_with("esc") && k != "q"))
-        else {
-            break;
-        };
-        ps.remove(i);
+    while ps.len() > 1 && width(&ps, gap) > w {
+        drop_one(&mut ps);
     }
     ps
 }
@@ -419,8 +423,7 @@ impl Shell<'_> {
         let mut ps = fit(self.hints.clone(), w + 2, GAP);
         // a phone's line has four at most, and the others stand in the help
         while w < usize::from(ROOMY.0) - 2 && ps.len() > 4 {
-            let Some(i) = ps.iter().rposition(|(k, _)| !kept(k)) else { break };
-            ps.remove(i);
+            drop_one(&mut ps);
         }
         let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
         (ps, if room { &self.count } else { "" })
@@ -504,17 +507,19 @@ pub fn said(th: &Theme, text: &str, rest: Color) -> Style {
 
 /// The card of a screen under its own limit, `least`. Some when it was drawn, and nothing else is to be.
 pub fn small(f: &mut Frame, area: Rect, th: &Theme, least: (u16, u16)) -> Option<Drawn> {
-    if !too_small(area, least) {
-        return None;
-    }
+    too_small(area, least).then(|| small_card(f, area, th, "close"))
+}
+
+/// The card of [`small`]. `esc` is what esc does under it.
+pub fn small_card(f: &mut Frame, area: Rect, th: &Theme, esc: &str) -> Drawn {
     f.render_widget(Clear, area);
     let [text, back] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let said = wrap("Make the window larger or rotate", usize::from(area.width).max(1));
     let said: Vec<Line> = said.into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))).collect();
     f.render_widget(Paragraph::new(said), text);
     let mut drawn = Drawn::default();
-    drawn.hint(f, back, th, "esc", "close");
-    Some(drawn)
+    drawn.hint(f, back, th, "esc", esc);
+    drawn
 }
 
 pub fn too_small(area: Rect, least: (u16, u16)) -> bool {
@@ -627,30 +632,6 @@ pub fn help_room(area: Rect) -> usize {
     usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
 }
 
-/// The one card drawn under a screen's floor: what is wrong, then the way out.
-pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back: &str) {
-    let block = Block::new()
-        .borders(Borders::ALL)
-        .border_set(th.g.round)
-        .border_style(Style::new().fg(th.label))
-        .title(Line::from(Span::styled(format!(" {title} "), Style::new().fg(th.accent))));
-    let inner = block.inner(area);
-    let inner = Rect {
-        x: inner.x + 1,
-        width: inner.width.saturating_sub(2),
-        ..inner
-    };
-    f.render_widget(Clear, area);
-    f.render_widget(block, area);
-    let w = inner.width as usize;
-    let mut lines: Vec<Line> = wrap(msg, w)
-        .into_iter()
-        .map(|l| Line::styled(l, Style::new().fg(th.needs)))
-        .collect();
-    lines.extend(wrap(back, w).into_iter().map(|l| Line::styled(l, Style::new().fg(th.value))));
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
 /// The first `rows` lines of `text`, each cut to `w` columns by
 /// [`crate::theme::Glyphs::trunc`] and drawn in `st`, never wrapped: a preview's columns are its
 /// meaning, as in code or a drawn layout. The picker's preview and the question window's.
@@ -666,24 +647,23 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 }
 
 /// One option as [`question`] draws it: the label, the mark before it, and the note wrapped in full
-/// under it. The badge goes after the label. The fact stands at the right end of a label of one line,
-/// and else has a row under it. The warning is right under these, before the note, so that a long note
-/// never hides it. The bar parts (a name, the bar, a number) go on lines of their own at the end, joined
-/// by a space; the bar follows the name when `bar_full`, the width of the question's largest bar, fits
-/// after it, and starts the next line otherwise, so every option's bar starts at one column.
-/// The panel passes no note, fact, warning or bar.
+/// under it. The fact stands at the right end of a label of one line, and else has a row under it. The
+/// warning is right under these, before the note, so that a long note never hides it. The bar parts (a
+/// name, the bar, a number) go on lines of their own at the end, joined by a space; the bar follows the
+/// name when `bar_full`, the width of the question's largest bar, fits after it, and starts the next line
+/// otherwise, so every option's bar starts at one column.
+/// The panel passes no note, warning or bar.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
-    pub badge: Option<String>,
     pub fact: Option<&'static str>,
     pub warning: Option<Span<'static>>,
     pub bar: Vec<Span<'static>>,
     pub bar_full: usize,
 }
 
-/// A [`Row`] as drawn. The first `head` of its lines are its label, badge, fact and warning.
+/// A [`Row`] as drawn. The first `head` of its lines are its label, fact and warning.
 pub struct Tile {
     pub lines: Vec<Line<'static>>,
     pub head: usize,
@@ -912,15 +892,6 @@ pub fn question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: 
             let mark = if r.mark.is_empty() { String::new() } else { format!("{} ", r.mark) };
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
-            if let Some(badge) = &r.badge {
-                // after the label's last line while it fits, else wrapped under the label
-                let last = out.len() - 1;
-                if out[last].width() + 2 + badge.width() <= tw {
-                    out[last].spans.push(Span::styled(format!("  {badge}"), Style::new().fg(th.accent)));
-                } else {
-                    out.extend(many(badge, tw, &pad, Style::new().fg(th.accent)));
-                }
-            }
             if let Some(fact) = r.fact {
                 let gap = tw.saturating_sub(out[0].width() + fact.width());
                 if out.len() == 1 && gap >= 2 {

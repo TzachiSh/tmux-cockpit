@@ -390,11 +390,7 @@ impl Row {
         let mark = if sel { th.g.active } else { " " };
         let mut l = Line::from(vec![Span::styled(format!("{mark} "), Style::new().fg(th.accent))]);
         for (i, (cell, &n)) in self.cells.iter().zip(cols).enumerate() {
-            // a long project's name keeps both ends: the folder above that tells it from another, and its own
-            let cell = match self.item {
-                Item::Entry(_) => th.g.trunc_middle(cell, n),
-                Item::Template(_) => th.g.trunc(cell, n),
-            };
+            let cell = th.g.trunc(cell, n);
             let pad = " ".repeat(n - cell.width() + 2);
             l.push_span(Span::styled(format!("{cell}{pad}"), if i == 0 { name } else { meta }));
         }
