@@ -369,13 +369,13 @@ pub struct Shell<'a> {
 
 /// The parts of `area`, with a first row when `titled`.
 pub fn areas(area: Rect, titled: bool) -> Areas {
-    areas_with(area, titled, area.height >= ROOMY.1)
+    let roomy = area.height >= ROOMY.1;
+    areas_with(area, titled, (roomy, roomy))
 }
 
-/// [`areas`] of a screen that says itself whether it has room for the empty rows.
-pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
+/// [`areas`] of a screen that says itself whether it has room for the empty rows, under the title and over the key line.
+pub fn areas_with(area: Rect, titled: bool, (under, over): (bool, bool)) -> Areas {
     let side = if area.width < ROOMY.0 { 1 } else { 2 };
-    let gap = u16::from(roomy);
     let inner = Rect {
         x: area.x + side.min(area.width),
         width: area.width.saturating_sub(2 * side),
@@ -383,9 +383,9 @@ pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
     };
     let [first, _, body, _, keys] = Layout::vertical([
         Constraint::Length(u16::from(titled)),
-        Constraint::Length(gap),
+        Constraint::Length(under.into()),
         Constraint::Min(0),
-        Constraint::Length(gap),
+        Constraint::Length(over.into()),
         Constraint::Length(1),
     ])
     .areas(inner);
