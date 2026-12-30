@@ -203,19 +203,19 @@ too. Only a closing tag such as
 written, since it cannot end a section.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
-goes to that tile's pane and opens it there. It is a floating pane of its own (#3062), so tmux's
+opens that tile's pane with the panel over it. It is a floating pane of its own (#3062), so tmux's
 keys and clicks work while it is open:
 
 - Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
 - It is on the screen only while it is the active pane. Go to another pane of the window, with a
-  key, a click beside the panel or a jump to an agent that needs you, and the panel moves out of
+  key, a click beside the panel or `prefix u` to an agent that needs you, and the panel moves out of
   view and runs on. `prefix + f` on its pane brings it back. When the window's size changes, tmux
   draws it for one moment before it is out of view again.
 - The pane's border says that its panel is open, and what its call does, and so does the pane's row on
   the board, which has the marks alone: `▣ panel` is open, `▣ panel ●` waits for Claude,
   `▣ panel ✓` has the answer, `▣ panel ?` has questions for you, and `▣ panel ✕` had a call that
   failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
-- Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
+- Each pane has one panel. `prefix + f` on a pane whose panel is open brings that panel back.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. Your words are kept.
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
@@ -1469,7 +1469,7 @@ pane brings it back, for a day.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
   An answer keeps the program, the folder and the claude that it was for, and so do the answers to a template
-  that `Esc` left. Only a text that goes out from them is checked against that. A panel that kept nothing else
+  that `Esc` or a closed panel left. Only a text that goes out from them is checked against that. A panel that kept nothing else
   is for the pane as it is now, so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
@@ -1521,7 +1521,7 @@ when the view is its screen or the text of one with no places, and beside `reuse
 `past`, the last answer's conversation and the words left in its boxes; `unfinished`, the form that `Esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template that `Esc` left.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old

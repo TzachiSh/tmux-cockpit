@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tmux-move — the folder of the move menu's new session (prefix M, "new session…", #2247).
+# tmux-move — the folder of the move menu's new session (prefix M, "New session…", #2247).
 #   tmux-move <%id> <client>   the moved window's active pane, pinned by the key in
 #                              @cockpit_move_pane, and the client whose key it was
 # The key unsets @cockpit_move_cwd, and the prompt runs this before its new-session -c reads

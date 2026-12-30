@@ -615,7 +615,13 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         open(&mut a, "mine", by);
         let first = typed(&mut a);
         assert!(marked(&a).len() == 1 && marked(&a)[0].contains("mine"), "{:?}", marked(&a));
-        // the panel that has only that is for the pane of now, and typed answers are for the one of then
+        // the panel that has only that is for the pane of now, and typed answers are for the one of then,
+        // also when it was closed on them
+        if by == Do::Use {
+            open(&mut a, "mine", by);
+            assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
+            key(&mut a, KeyCode::Esc);
+        }
         key(&mut a, KeyCode::Esc);
         assert!(!Keep::of(&a, "x".into()).unwrap().words.contains("pane"));
         let (_s, p) = saved(&a, "unfinished");
@@ -753,7 +759,9 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     (_, "typed") => "typed line, words and conversation",
                     _ => "words and conversation",
                 };
-                assert_eq!(k.words, format!("{want} kept\npane\n"), "{at}");
+                // an answer has its own pane with it, and words in the box are for the panel's
+                let pane = if under == "answer" { "" } else { "pane\n" };
+                assert_eq!(k.words, format!("{want} kept\n{pane}"), "{at}");
                 let whole = if under == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {

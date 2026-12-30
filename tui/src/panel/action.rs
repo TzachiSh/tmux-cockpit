@@ -261,7 +261,11 @@ pub fn held(app: &App) -> Hidden {
             view: screen(&b.view),
             run: b.run,
         }),
-        fill: app.fill.clone().filter(|_| fills),
+        // these answers were typed for this pane, whichever one the next panel finds
+        fill: app.fill.clone().filter(|_| fills).map(|mut f| {
+            f.of.get_or_insert_with(|| app.of());
+            f
+        }),
         reuse: app.reuse.clone().filter(|_| changes),
         run,
         compose_back,
@@ -438,14 +442,23 @@ impl Hidden {
         sanitize(&strip_escapes(&all.join("\n\n")))
     }
 
-    /// It holds work for the pane that the panel is for. A last answer and the answers to a template
-    /// that Esc left have their own with them ([`Run::of`], [`Fill::of`]).
+    /// It holds work for the pane that the panel is for. An answer and the answers to a template have
+    /// their own with them ([`Run::of`], [`Fill::of`]), on the screen or left.
     fn for_pane(&self) -> bool {
-        let own = Self {
+        let mut own = Self {
             past: None,
             unfinished: None,
             ..self.clone()
         };
+        match under_box(&self.view) {
+            View::Answer { .. } => {
+                (own.view, own.run) = (View::Compose, None);
+                // the others are left in the boxes of that answer
+                own.asides.retain(|a| a.kind == InputKind::Explain);
+            }
+            View::Fill => (own.view, own.fill) = (View::Compose, None),
+            _ => {}
+        }
         !own.parts().is_empty()
     }
 

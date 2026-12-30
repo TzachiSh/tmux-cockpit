@@ -649,7 +649,7 @@ textf=${saved%.state}.text
 [ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || move_whole "$textf" "$d/hidden.text" ||
     log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
-# beside its state. One that holds only a last answer or a form that Esc left has none, as the
+# beside its state. One that holds only an answer or a filled form has none, as the
 # state names their pane, so new words are for the pane of now (#3238): its
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or

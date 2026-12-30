@@ -1332,15 +1332,15 @@ impl App {
     }
 
     /// The pane that this panel is for.
-    fn of(&self) -> Of {
+    pub fn of(&self) -> Of {
         Of {
             cmd: self.cap.cmd.clone(),
             beside: self.beside.clone(),
         }
     }
 
-    /// The pane that the text on screen is for, when it is an answer's or of a template whose answers Esc
-    /// left. Any other is for the panel's.
+    /// The pane that the text on screen is for, when it is an answer's or of a template's answers that
+    /// were left. Any other is for the panel's.
     pub fn of_text(&self) -> Option<&Of> {
         match under(&self.view) {
             View::Answer { .. } => self.run.as_ref()?.of.as_ref(),
