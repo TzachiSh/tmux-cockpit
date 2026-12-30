@@ -139,15 +139,17 @@ The order is set when the board opens (`board::sorted`). While it is open no row
 (`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
 above the done line, and so does one under that line that starts to need you or to work again. The counts
 in the first row are always true, and the done line counts only what stands under it. The next time the
-board opens, everything is sorted again.
+board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
+digits start from 1, and the selection stays on its agent.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
 place is selected.
 
 **Digits and scrolling.** The first nine agents have the digits `1`-`9` when the board opens, and an agent keeps its
-digit while the board is open. One that comes in above the done line gets the next free digit after the
-highest one there, or none after 9. The digit of an agent that is gone stays free. The right end of the
+digit while the board is open. One that comes in above the done line gets the digit after the
+highest one given so far, or none after 9, and one from under that line keeps the digit it has. The digit of an
+agent that is gone goes to nobody else until the board is sorted again. The right end of the
 key line says which agent is selected, `3 of 13`.
 
 **Find.** `/` opens a field at the top of the list, and the list
@@ -516,7 +518,7 @@ In the find field every printable key is text, `q`, `?` and the act and
 | `↵` | keep the filter and close the field |
 | `esc` | clear the filter and close the field |
 | `F1` | the keys |
-| `^L` | refetch and redraw now |
+| `^L` | sort again, off a new read |
 | `^C` | close the board |
 
 In the tiles (`v`):
@@ -541,7 +543,7 @@ In the tiles (`v`):
 | `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name> in session <session>?` and `Unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
-| `^L` | refetch and redraw now |
+| `^L` | sort again, off a new read |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
 | `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the ask popup open, `q` and `esc` close only that, and `^C` still closes the board |
 
@@ -589,7 +591,7 @@ to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, o
 with a session id and no job (`board::restartable`), and has the claude that ran there at the
 key press, its pane's process, session id and own process (`data::claude_id`), as `.expect`, which `cockpit-board` passes
 as `resume restart --seen`. It always asks (`board::ask_before_resume`): `Restart <name> in session
-<session>?` and `Unsent text is lost.`, then for a claude `Pane::busy`
+<session>?` and in the warning color `Unsent text is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
 once after the key press through the restart's own `layout::resume_flags`. Three things are
@@ -604,14 +606,17 @@ gives no question exits at once. An entry with `reads` set, `m` and `R`, reads i
 and then runs `confirm` off the board's keys (`board::row_read`, #2986), as they read the process
 tree, the account folders and tmux (#2880): see the confirm below.
 
-`R`'s question has a third row, `Restart every idle agent in api`, when the agent's session holds another
-claude `R` can restart (#3281), and then it asks `Restart Docs, or every idle agent in session api?`. `y` is for
+`R`'s question has a third row, `Restart all 3 idle agents in api`, when that would restart another claude than
+this one (#3281), and then it asks `Restart Docs, or all 3 idle agents in session api?`. The number is read with
+the question, by the session's own check below, and counts this agent when it is one of them: `both idle agents`
+for two, and `the other idle agent` or `all 3 other idle agents` when it is not. The row leads to the session's
+question, which reads them all again, so it has the number of that moment. `y` is for
 this agent, also when the session's row is lit, and the key line says so where it has room. On an agent `R` can't restart itself, a busy one, the key goes straight to the
 session's question. That question (`board::session_restart_ask`, #2671) reads each claude of the
 session in list order by the row's own check, on the same thread as a row's `R` (#2880), and
 asks one question: `Restart 6 idle agents in
 session api?` (`Restart 1 idle agent in session api?` for one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
-names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
+names it in the warning color: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
 then `and N more`. Every other claude the row's R would ask more about is skipped and counted,
 in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `without a session
 cockpit knows` (an idle claude with no session id, or bound to a job), `with typed text` (a
@@ -840,7 +845,7 @@ i         info for this pane
 view
 ?         this help
 v         tiles / list
-^L        refresh now
+^L        sort again
 q esc     close the board
 
 on a row

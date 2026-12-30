@@ -148,7 +148,8 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
 /// place or its digit, and one under the done line that starts to wait comes in above that line.
 #[test]
 fn who_needs_you_is_on_top_and_no_row_moves() {
-    let ps = board::sorted(fleet());
+    let mut last = 0;
+    let ps = board::arrange(&[], fleet(), &mut last);
     let opened = [
         "Part(Needs)",
         "1 %3",
@@ -174,7 +175,7 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     set(&mut read, "%4", "done");
     set(&mut read, "%6", "needs-input");
     read.push(pane("%20", "new:0", "fresh", "running"));
-    let ps = board::arrange(&ps, read);
+    let ps = board::arrange(&ps, read.clone(), &mut last);
     let later = [
         "Part(Needs)",
         "1 %3",
@@ -195,4 +196,26 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
         "0 %10",
     ];
     assert_eq!(shown(&ps), later);
+    // a wheel shows the last agent, however little of the list fits
+    let n = board::rows(&ps, "").len();
+    for room in 2..=n {
+        let mut nav = board::Nav::new(ps[0].id.clone());
+        (0..n).for_each(|_| nav.wheel(true, &ps, room));
+        assert_eq!(nav.top + room, n, "{room} rows");
+    }
+    // ^L sorts again, and only then a digit goes to another agent
+    last = 0;
+    let ps = board::arrange(&ps, read, &mut last);
+    assert_eq!(shown(&ps)[..3], ["Part(Needs)", "1 %6", "2 %7"]);
+    let one = board::arrange(
+        &[],
+        vec![pane("%1", "a:0", "one", "running"), pane("%2", "a:1", "two", "running")],
+        &mut 0,
+    );
+    let two = board::arrange(
+        &one,
+        vec![pane("%1", "a:0", "one", "running"), pane("%3", "a:2", "new", "running")],
+        &mut 2,
+    );
+    assert_eq!(shown(&two), ["Part(Running)", "1 %1", "3 %3"]);
 }

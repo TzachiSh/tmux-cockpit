@@ -1,4 +1,4 @@
-//! The board: a list of agents grouped by tmux session (the default), or one
+//! The board: a list of agents, who needs you first (the default), or one
 //! live-preview tile per agent behind `v`. `render` is pure over `&[Pane]` (no
 //! tmux, no clock); `run` is the only impure entry.
 use crate::ask::popup::{Popup, Step};
@@ -56,7 +56,7 @@ pub struct View<'a> {
     /// (#2378), or a listing tmux cut at each read (#2718); `None` while no fetch has failed since
     /// the last good one
     pub cause: Option<&'a ReadFail>,
-    /// the grouped list and its selection; `None` draws the tiles (`v`)
+    /// the list and its selection; `None` draws the tiles (`v`)
     pub list: Option<&'a Nav>,
     /// the confirm over either layout, which then owns the keys (D18)
     pub confirm: Option<&'a Confirm>,
@@ -136,10 +136,9 @@ fn pane_num(id: &str) -> u64 {
 /// Where an agent stands on a board that is sorted now (#3281). One that ended waits on nobody.
 fn part_of(p: &Pane) -> Part {
     match drawn(p) {
-        _ if p.ended => Part::Done,
-        State::NeedsInput | State::Error => Part::Needs,
-        State::Running => Part::Running,
-        State::Done | State::Unknown => Part::Done,
+        _ if urgent(p) => Part::Needs,
+        State::Running if !p.ended => Part::Running,
+        _ => Part::Done,
     }
 }
 
@@ -154,18 +153,22 @@ pub fn sorted(mut ps: Vec<Pane>) -> Vec<Pane> {
         let window = window(p).parse().unwrap_or(u64::MAX);
         (p.part, failed, session(p).to_string(), window, pane_num(&p.id))
     });
-    for (p, n) in ps.iter_mut().zip(1..=9) {
-        p.num = n;
+    for (i, p) in ps.iter_mut().enumerate() {
+        p.num = if i < 9 { i as u8 + 1 } else { 0 };
     }
     ps
 }
 
 /// #3281: the panes of a later read. Each keeps the place and the digit it has in `was`, the panes on
 /// screen, whatever its state is now, so no row moves under a finger. A new one, and one under the done
-/// line that has work again, comes in as the last row above that line, with the next digit no row has.
-pub fn arrange(was: &[Pane], mut ps: Vec<Pane>) -> Vec<Pane> {
-    if was.is_empty() {
-        return sorted(ps);
+/// line that has work again, comes in as the last row above that line. A row under the line keeps its digit. A new one
+/// gets the digit after `last`, the highest given since the order was set, which is now where `last` is 0: the digit of one that is gone goes
+/// to nobody else, as a finger may remember it.
+pub fn arrange(was: &[Pane], mut ps: Vec<Pane>, last: &mut u8) -> Vec<Pane> {
+    if *last == 0 {
+        let ps = sorted(ps);
+        *last = ps.iter().map(|p| p.num).max().unwrap_or(0);
+        return ps;
     }
     ps.sort_by_key(|p| pane_num(&p.id));
     let mut out: Vec<Pane> = Vec::with_capacity(ps.len());
@@ -183,8 +186,13 @@ pub fn arrange(was: &[Pane], mut ps: Vec<Pane>) -> Vec<Pane> {
     }
     for p in ps {
         let at = out.iter().position(|o| o.part == Part::Done).unwrap_or(out.len());
-        let above = out[..at].iter().map(|o| o.num).max().unwrap_or(0);
-        let num = (above + 1..=9).find(|n| out.iter().all(|o| o.num != *n)).unwrap_or(0);
+        let num = match was.iter().find(|o| o.id == p.id).map_or(0, |o| o.num) {
+            0 if *last < 9 => {
+                *last += 1;
+                *last
+            }
+            own => own,
+        };
         out.insert(
             at,
             Pane {
@@ -269,7 +277,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         }
         let mut drawn = frame(f, area, v, hints, String::new());
         let yes = format!("{} {}", c.verb(), c.target);
-        let all = c.all.as_ref().map(|s| format!("{} {}", c.verb(), idle_in(s)));
+        let all = c.all.as_ref().map(|(s, who)| format!("{} {who} in {s}", c.verb()));
         let mut answers = vec![chrome::NO];
         answers.extend([Some(&yes), all.as_ref()].into_iter().flatten().map(|text| chrome::Answer {
             text,
@@ -278,6 +286,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         let body = chrome::areas(area, true).body;
         let ask = chrome::Choice {
             say: &c.ask,
+            lost: &c.lost,
             rows: &answers,
             lit: rows,
         };
@@ -1193,7 +1202,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "^L",
-        desc: "refresh",
+        desc: "sort again",
         grp: Grp::View,
         acts: &[Act::Refresh],
         hint: "",
@@ -1846,10 +1855,6 @@ pub fn view_top(rows: &[Row], top: usize, r: usize, room: usize) -> usize {
     } else if r >= top + room {
         top = r + 1 - room;
     }
-    // a part's line has no key of its own, so it shows with the part's first agent
-    if top > 0 && matches!(rows[top - 1], Row::Part(_)) && r < top - 1 + room {
-        top -= 1;
-    }
     // a guard: the budget adds tree lines only to a list that fits, where top is
     // 0, so no list reaches this today; it holds if that rule ever loosens
     if rows.get(top).is_some_and(Row::tree) {
@@ -2140,6 +2145,10 @@ impl Nav {
         let Some(t) = to else { return };
         self.put(&rows, ps, t);
         self.clamp(&rows, room);
+        // a part's line has no key of its own, so it shows with the part's first agent
+        if self.row == self.top && self.top > 0 && room > 1 && matches!(rows[self.top - 1], Row::Part(_)) {
+            self.top -= 1;
+        }
     }
 
     /// `s` (#313): opens or closes an agent's tree, one that gets a line: the caller says why not.
@@ -3546,6 +3555,7 @@ fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd).1);
     Ok(Some(ConfirmAsk {
         text,
+        lost: String::new(),
         yes: None,
         targets: None,
     }))
@@ -3601,6 +3611,7 @@ fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let why = trace.as_deref().and_then(crate::data::ran_apart);
     Ok(why.map(|why| ConfirmAsk {
         text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
+        lost: String::new(),
         yes: Some("sandbox".into()),
         targets: None,
     }))
@@ -3683,6 +3694,7 @@ pub(crate) fn ask_before_restart(
     let text = text.join(" ");
     Some(ConfirmAsk {
         text,
+        lost: String::new(),
         yes: Some(words),
         targets: None,
     })
@@ -3839,7 +3851,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         .map(|(k, n)| format!("{n} {k}"))
         .collect::<Vec<_>>()
         .join(", ");
-    // the row's R says why a pane cannot be read: so does the header, for the first
+    // the row's R says why a pane cannot be read: so does the session's, for the first
     match unread.as_slice() {
         [] => {}
         [one] => skip.push_str(&format!(" ({one})")),
@@ -3855,21 +3867,14 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
     } else {
         format!("Restart {n} idle agents in session {session}?")
     };
-    if !unmarked.is_empty() || !skip.is_empty() {
-        text.push('\n');
-    }
-    match unmarked.as_slice() {
-        [] => {}
-        [a] => text.push_str(&format!("Can't tell if {a} has unsent text: it would be lost.")),
-        [a, b] => text.push_str(&format!("Can't tell if {a} and {b} have unsent text: it would be lost.")),
-        [a, b, rest @ ..] => text.push_str(&format!(
-            "Can't tell if {a}, {b} and {} more have unsent text: it would be lost.",
-            rest.len()
-        )),
-    }
+    let lost = match unmarked.as_slice() {
+        [] => String::new(),
+        [a] => format!("Can't tell if {a} has unsent text: it would be lost."),
+        [a, b] => format!("Can't tell if {a} and {b} have unsent text: it would be lost."),
+        [a, b, rest @ ..] => format!("Can't tell if {a}, {b} and {} more have unsent text: it would be lost.", rest.len()),
+    };
     if !skip.is_empty() {
-        let gap = if unmarked.is_empty() { "" } else { " " };
-        text.push_str(&format!("{gap}Skipped: {skip}."));
+        text.push_str(&format!("\nSkipped: {skip}."));
     }
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
@@ -3878,6 +3883,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
     }
     Ok(Some(ConfirmAsk {
         text,
+        lost,
         yes: None,
         targets: Some(targets),
     }))
@@ -3917,13 +3923,13 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
 /// text typed after the question leaves the pane), and `background` for the doubt.
 pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
-    let mut text = format!("Restart {} in session {}?\nUnsent text is lost.", p.called(), session(p));
+    let mut lost = "Unsent text is lost.".to_string();
     if doubt {
-        text.push_str(&format!(" {BG_LOST}"));
+        lost.push_str(&format!(" {BG_LOST}"));
     }
     let dropped = !changes.is_empty();
     if dropped {
-        text.push_str(&format!(" It starts without {}.", changes.join(", ")));
+        lost.push_str(&format!(" It starts without {}.", changes.join(", ")));
     }
     let yes = Yes {
         dropped,
@@ -3932,14 +3938,21 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
         conversation: false,
     }
     .words();
-    ConfirmAsk { text, yes, targets: None }
+    ConfirmAsk {
+        text: format!("Restart {} in session {}?", p.called(), session(p)),
+        lost,
+        yes,
+        targets: None,
+    }
 }
 
 /// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
 /// (#2673), `None` for a question whose yes carries nothing past the action line.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConfirmAsk {
     pub text: String,
+    /// what a yes loses, which stands under the question in the warning color
+    pub lost: String,
     pub yes: Option<String>,
     /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
     /// a session's ([`session_restart_ask`]); `None` for a row's key, whose pane the confirm holds
@@ -4027,7 +4040,7 @@ pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
     /// what `y` acts on, in order: the one agent of a row's key, or the panes of `R` on a
-    /// header (#2671), each with its `.expect` value and what a yes to it covers
+    /// session (#2671), each with its `.expect` value and what a yes to it covers
     /// ([`ConfirmAsk::yes`])
     pub targets: Vec<Target>,
     pub verb: &'static str,
@@ -4039,9 +4052,12 @@ pub struct Confirm {
     /// no again.
     pub lit: usize,
     /// #3281: the session of `R`'s pane, where it holds another claude `R` can restart: the question then has
-    /// a row for the whole session, which asks a question of its own ([`Confirm::session_reading`])
-    pub all: Option<String>,
+    /// a row for the whole session, which asks a question of its own ([`Confirm::session_reading`]). With the
+    /// agents that row names ([`idle`]), once they are read
+    pub all: Option<(String, String)>,
     pub ask: String,
+    /// [`ConfirmAsk::lost`]
+    pub lost: String,
     /// #2880: the read its question waits on, while it runs: `y` does nothing then
     pub reading: Option<Reading>,
     /// #2978: the question `x` got its yes to, while it is read again: the same one kills, and
@@ -4057,9 +4073,16 @@ pub struct Reading {
     pub since: Instant,
 }
 
-/// What the row of the yes to `session`'s question names.
-fn idle_in(session: &str) -> String {
-    format!("every idle agent in {session}")
+/// The `n` idle agents that `R` restarts in a session. `other`: the one it was pressed on is not among them.
+fn idle(n: usize, other: bool) -> String {
+    match (n, other) {
+        (1, false) => "the one idle agent".into(),
+        (1, true) => "the other idle agent".into(),
+        (2, false) => "both idle agents".into(),
+        (2, true) => "both other idle agents".into(),
+        (_, false) => format!("all {n} idle agents"),
+        (_, true) => format!("all {n} other idle agents"),
+    }
 }
 
 /// #2880: what a confirm of `e` says while its question is read.
@@ -4094,6 +4117,7 @@ impl Confirm {
     pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
         let ask = ConfirmAsk {
             text: checking(e),
+            lost: String::new(),
             yes: None,
             targets: None,
         };
@@ -4127,6 +4151,7 @@ impl Confirm {
             lit: 0,
             all: None,
             ask: ask.text,
+            lost: ask.lost,
             reading,
             sure: None,
         }
@@ -4140,10 +4165,11 @@ impl Confirm {
             targets: vec![],
             verb: e.verb,
             yes: e.label,
-            target: idle_in(session),
+            target: session.to_string(),
             lit: 0,
             all: None,
             ask: checking(e),
+            lost: String::new(),
             reading: Some(Reading { seq, since }),
             sure: None,
         }
@@ -4175,7 +4201,7 @@ impl Confirm {
     /// the whole question has no room (#2671).
     pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<usize> {
         let body = chrome::areas(area, true).body;
-        let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, self.len(), body);
+        let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, &self.lost, self.len(), body);
         there.then_some(self.lit)
     }
 }
@@ -4199,13 +4225,15 @@ pub type Asked = Result<Option<ConfirmAsk>, String>;
 pub struct KeyRead {
     pub expect: Option<String>,
     pub ask: Option<ConfirmAsk>,
+    /// #3281: the panes that a restart of the row's whole session takes now, for the row that offers it
+    pub all: Vec<String>,
 }
 
 /// #2986: [`Extra::reads`]'s job for `e` on `p`.
 pub fn row_read(e: &Extra, p: &Pane) -> Result<KeyRead, String> {
     let expect = expected(e, p)?;
     let ask = (e.confirm)(p)?;
-    Ok(KeyRead { expect, ask })
+    Ok(KeyRead { expect, ask, all: vec![] })
 }
 
 /// #2880: runs `job`, a confirm's reads, on a thread of its own, in one
@@ -4239,7 +4267,11 @@ fn read_session<'p>(
 ) -> Confirm {
     let (s, ps, opener) = (session.to_string(), ps.cloned().collect(), opener.to_string());
     let read = move || match e.all {
-        Some(all) => all(&s, ps, &opener).map(|ask| KeyRead { expect: None, ask }),
+        Some(all) => all(&s, ps, &opener).map(|ask| KeyRead {
+            expect: None,
+            ask,
+            all: vec![],
+        }),
         None => Err(format!("{} acts on one agent", e.verb)),
     };
     read_on_thread(seq, read, tx.clone());
@@ -4267,7 +4299,14 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
     let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
         return Landed::Dropped;
     };
-    let got = got.map(|KeyRead { expect, ask }| {
+    let got = got.map(|KeyRead { expect, ask, all }| {
+        // the session's row counts what it restarts, and goes where that is this agent alone or nobody
+        let own = o.targets.first().map(|t| t.pane.clone()).unwrap_or_default();
+        let other = !all.contains(&own);
+        o.all = o.all.take().filter(|_| all.iter().any(|id| *id != own));
+        if let Some((_, who)) = &mut o.all {
+            *who = idle(all.len(), other);
+        }
         if expect.is_some() {
             o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
         }
@@ -4278,14 +4317,17 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         Ok(Some(ask)) => {
             let new = if o.sure.take().is_some() { CHANGED } else { "" };
             // #3281: with a row for the session the question asks about both
-            let text = match (&o.all, ask.text.split_once('\n')) {
-                (Some(s), Some((_, rest))) => format!("{} {}, or every idle agent in session {s}?\n{rest}", o.verb(), o.target),
-                _ => ask.text,
+            let text = match &o.all {
+                Some((s, who)) => format!("{} {}, or {who} in session {s}?", o.verb(), o.target),
+                None => ask.text,
             };
-            (o.ask, o.reading, o.lit) = (format!("{new}{text}"), None, 0);
+            (o.ask, o.lost, o.reading, o.lit) = (format!("{new}{text}"), ask.lost, None, 0);
             // #2671: a session's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
-                Some(targets) => o.targets = targets,
+                Some(targets) => {
+                    o.target = format!("{} in {}", idle(targets.len(), false), o.target);
+                    o.targets = targets;
+                }
                 None => o.targets.iter_mut().for_each(|t| t.yes.clone_from(&ask.yes)),
             }
             return Landed::Asks;
@@ -5184,6 +5226,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // its last capture instead of a false "capture failed"
     let mut seen: HashMap<String, Option<String>> = HashMap::new();
     let (mut sel, mut top, mut loaded) = (0usize, 0usize, false);
+    // the highest digit given since the order was set, 0 to have the next read sort ([`arrange`])
+    let mut last_num = 0u8;
     let mut help: Option<usize> = None;
     // what is open over the board (#252), while it is open
     let mut overlay: Option<Overlay> = None;
@@ -5292,13 +5336,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let was = std::mem::take(&mut panes);
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
-                    None => panes = arrange(&was, s.panes),
+                    None => panes = arrange(&was, s.panes, &mut last_num),
                     Some(_) if !ok => panes = was,
-                    Some(Ok(ps)) => panes = arrange(&was, ps),
+                    Some(Ok(ps)) => panes = arrange(&was, ps, &mut last_num),
                     Some(Err(msg)) => {
                         confirm = None;
                         note = Some(Note::failed(msg, Instant::now()));
-                        panes = arrange(&was, s.panes);
+                        panes = arrange(&was, s.panes, &mut last_num);
                         dirty = true;
                     }
                 }
@@ -5561,7 +5605,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Yes) if tapped && k.code != KeyCode::Enter && c.lit != 1 => c.lit = 1,
                 // #3281: the session's row asks for all of it
                 Some(Answer::Yes) if c.lit == 2 && k.code == KeyCode::Enter => {
-                    if let (Some(s), Some(e)) = (c.all.take(), extra('R')) {
+                    if let (Some((s, _)), Some(e)) = (c.all.take(), extra('R')) {
                         read_seq += 1;
                         checking_drawn = false;
                         read_runs.push((read_seq, e.reads));
@@ -5578,7 +5622,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         // the window its first read gave stays: the yes is for the pane seen then
                         read_on_thread(
                             read_seq,
-                            move || kill_ask(&p).map(|ask| KeyRead { expect: None, ask }),
+                            move || {
+                                kill_ask(&p).map(|ask| KeyRead {
+                                    expect: None,
+                                    ask,
+                                    all: vec![],
+                                })
+                            },
                             read_tx.clone(),
                         );
                         continue;
@@ -5652,7 +5702,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match find_key(k) {
                 Some(FindKey::Close) => break,
                 Some(FindKey::Help) => help = Some(0),
-                Some(FindKey::Refresh) => ask(Kind::Now, here, &pick, &tiles),
+                Some(FindKey::Refresh) => {
+                    last_num = 0;
+                    ask(Kind::Now, here, &pick, &tiles);
+                }
                 Some(fk) => nav.find_act(fk, &panes, list_room(here)),
                 None => {}
             }
@@ -5677,7 +5730,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
         match (a, p) {
             (Act::Quit, _) => break,
             (Act::Help, _) => help = Some(0),
-            (Act::Refresh, _) => ask(Kind::Now, here, &pick, &tiles),
+            // #3281: the next read sorts, as when the board opens. The selection stays on its agent
+            (Act::Refresh, _) => {
+                last_num = 0;
+                ask(Kind::Now, here, &pick, &tiles);
+            }
             (Act::Find, _) => nav.open_find(&panes, room),
             (Act::Layout, _) => {
                 // the selection crosses over by identity
@@ -5723,11 +5780,23 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         continue;
                     }
                     confirm = Some(Confirm {
-                        all: whole.then(|| session(p).to_string()),
+                        all: whole.then(|| (session(p).to_string(), String::new())),
                         ..Confirm::reading(e, p, read_seq, Instant::now())
                     });
-                    let p = p.clone();
-                    read_on_thread(read_seq, move || row_read(e, &p), read_tx.clone());
+                    let (p, opener) = (p.clone(), active.clone());
+                    let its: Vec<Pane> = in_session(&panes, &nav, session(&p)).filter(|_| whole).cloned().collect();
+                    let read = move || {
+                        let mut read = row_read(e, &p)?;
+                        // a session with nothing to restart has no row, and the log says why
+                        let said = |why: &String| log(&format!("cockpit-tui: board: {} offers no whole session: {why}", e.verb));
+                        let all = e
+                            .all
+                            .filter(|_| whole)
+                            .and_then(|all| all(session(&p), its, &opener).inspect_err(said).ok()?);
+                        read.all = all.and_then(|a| a.targets).into_iter().flatten().map(|t| t.pane).collect();
+                        Ok(read)
+                    };
+                    read_on_thread(read_seq, read, read_tx.clone());
                     continue;
                 }
                 let value = match expected(e, p) {

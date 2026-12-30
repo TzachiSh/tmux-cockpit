@@ -471,7 +471,7 @@ impl View {
         let (Mode::Armed { lit, .. }, Some((say, _))) = (&self.mode, self.question()) else {
             return None;
         };
-        let there = !self.reading() && chrome::choice_fits(&self.g, &say, 2, self.pick.frame(area).body);
+        let there = !self.reading() && chrome::choice_fits(&self.g, &say, "", 2, self.pick.frame(area).body);
         there.then_some(*lit)
     }
 
@@ -677,6 +677,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         let lit = v.rows(area).map(usize::from);
         let ask = chrome::Choice {
             say: &say,
+            lost: "",
             rows: &[chrome::NO, yes],
             lit,
         };
