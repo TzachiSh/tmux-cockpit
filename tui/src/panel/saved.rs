@@ -396,7 +396,7 @@ impl Row {
         }
         if self.unfinished {
             let gap = if self.rest.is_empty() { "" } else { "  " };
-            l.push_span(Span::styled(format!("not finished{gap}"), bold(value)));
+            l.push_span(Span::styled(format!("not finished{gap}"), Style::new().fg(th.value)));
         }
         let room = w.saturating_sub(l.width());
         l.push_span(Span::styled(th.g.trunc(&self.rest, room), rest));
