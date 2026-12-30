@@ -155,25 +155,35 @@ fn nav_on(ps: &[Pane], sel: Sel, f: &[&str], room: usize) -> Nav {
     n
 }
 
-/// D4: a folded group shows its header and every ▲ and ✕ row, and nothing
-/// unfolds by itself.
+/// D4, #3281: who needs you stands on top, a fold hides no row that came to need you since, no row moves
+/// before the rows are sorted again, and nothing unfolds by itself.
 #[test]
 fn a_fold_never_hides_an_urgent_row_and_never_opens_by_itself() {
-    let mut ps = fleet();
-    let f = folds(&["api", "infra", "web", "ml"]);
-    assert_eq!(shown(&ps, &f), ["[api]", "%3", "[infra]", "%11", "[web]", "%7", "[ml]"]);
-    // a folded session that gains a ▲ stays folded and shows the row
-    let mut nav = nav_on(&ps, Sel::Head("ml".into()), &["api", "infra", "web", "ml"], 20);
-    set(&mut ps, "%15", "needs-input");
+    let mut ps = board::sorted(fleet());
+    let all = ["api", "infra", "web", "ml"];
+    assert_eq!(
+        shown(&ps, &folds(&all)),
+        ["Needs", "%3", "%7", "%11", "[api]", "[infra]", "[ml]", "[web]"]
+    );
+    let mut nav = nav_on(&ps, Sel::Head("ml".into()), &all, 20);
+    // the next read: one in a folded session waits, one that waited goes on, and a session is new
+    let mut read = fleet();
+    set(&mut read, "%15", "needs-input");
+    set(&mut read, "%3", "running");
+    read.push(pane("%20", "new:0", "fresh", "running"));
+    ps = board::arrange(&ps, read);
     nav.settle(&ps, 20);
-    assert!(nav.folds.contains("ml"), "nothing unfolds by itself");
     assert_eq!(
         shown(&ps, &nav.folds),
-        ["[api]", "%3", "[infra]", "%11", "[ml]", "%15", "[web]", "%7"]
+        [
+            "Needs", "%3", "%7", "%11", "[api]", "[infra]", "[ml]", "%15", "[web]", "[new]", "%20"
+        ]
     );
     assert_eq!(nav.sel, Sel::Head("ml".into()), "the selection stays on its header");
-    // a new session appears unfolded
-    ps.push(pane("%20", "new:0", "fresh", "running"));
-    nav.settle(&ps, 20);
-    assert!(shown(&ps, &nav.folds).ends_with(&["[new]".to_string(), "%20".to_string()]));
+    // sorted again, the new one is on top and the one that goes on is back in its folded session
+    ps = board::sorted(ps);
+    assert_eq!(
+        shown(&ps, &nav.folds),
+        ["Needs", "%7", "%15", "%11", "[api]", "[infra]", "[ml]", "[new]", "%20", "[web]"]
+    );
 }

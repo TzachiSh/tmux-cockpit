@@ -3,10 +3,9 @@
 This page is how to use the board, `prefix + w`: open it, read a row, jump to an agent,
 the tiles, the info screen and the board as the review queue.
 
-`prefix + w` opens every agent pane in a list grouped by tmux session: the
-state glyph, what the agent is doing and how long it has been doing it. The
-sessions holding a blocked agent sort first, and a folded session still shows
-its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
+`prefix + w` opens every agent pane in a list: who needs you on top, then a group per
+tmux session, with the state glyph, what the agent is doing and how long it has been
+doing it. A folded session still shows its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
 `↵` jumps to the agent you are on and closes the board. The popup's title is
 ` board `. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `↵` keeps the filter and `esc` clears it.
@@ -59,23 +58,24 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
 ┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
+│  Needs you ────────────────────────────────────────────────────────────────────────────────────  │
 │▎ 1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
-│  2 ●  1 api · tests          Runs cargo test --workspace                                   1m03s │
-│  3 ●  3 api · migrate        Edits migrate.rs                                                22s │
-│  4 ✓◆ 4 api · auth           Pushed PR #231, waiting on review                               12m │
+│  2 ▲  2 web · docs           plan ready: approve?                                            38s │
+│  3 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
+│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
+│  4 ●  1 api · tests          Runs cargo test --workspace                                   1m03s │
+│  5 ●  3 api · migrate        Edits migrate.rs                                                22s │
+│  6 ✓◆ 4 api · auth           Pushed PR #231, waiting on review                               12m │
 │  ▾ infra ───────────────────────────────────────────────────────────────────────────── ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
-│  6 ●  1 infra · dns          Runs dig +short api.internal                                     9s │
-│  7 ○  2 infra · k8s          idle                                                                │
+│  7 ●  1 infra · dns          Runs dig +short api.internal                                     9s │
+│  8 ○  2 infra · k8s          idle                                                                │
+│  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
+│  9 ●  0 ml · train           Runs python train.py --epochs 40                                41m │
+│    ✓  1 ml · eval            Wrote eval/test_report.md                                     2h05m │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  8 ▲  2 web · docs           plan ready: approve?                                            38s │
-│  9 ●  0 web · ui             Runs pnpm test Board                                          3m40s◂│
+│    ●  0 web · ui             Runs pnpm test Board                                          3m40s◂│
 │    ✓◆ 1 web · checkout       Opened PR #88: card form a11y                                   25m │
 │    ○  5 web · a11y           idle                                                                │
-│  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│    ●  0 ml · train           Runs python train.py --epochs 40                                41m │
-│    ✓  1 ml · eval            Wrote eval/test_report.md                                     2h05m │
 │                                                                                                  │
 │  Enter jump  a answer  r review  f panel  i info  space fold  / find  ? keys  esc close          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -129,28 +129,32 @@ goes first, then the folder, and the title is cut last. With no title either, th
 In the list the names take up to half of what they share with the message, and a message keeps at
 least 8 cells at 40 columns.
 
-**Order.** One group per tmux session. Sessions holding a `▲` or `✕` come
-first, then the rest, each band by session name. Inside a group,
-`(state rank, pane id)`, as in the tiles. No clock: a group moves only when it
-starts or stops needing you, never when an agent goes from running to done.
+**Order.** The first group is `Needs you`: every `▲` and `✕`, whatever its session (#3281). Then
+one group per tmux session, by name. Inside a group, `(state rank, pane id)`. The tiles stand in the
+same order. The rows are sorted when the board opens, on `^L`, and when you go to an agent that newly
+waits. At no other time does a row move: an agent that starts to wait or finishes changes in its place,
+and a new one stands last in its session. The first line names one that newly waits, `New: Cart  u goes
+there`, with `+1` when there is one more. `u`, or a tap on the name, sorts the rows and selects it. The
+header `Needs you` takes no key and does not fold.
 
 **Folding.** `h`, `space`, `↵` on a header, or `-` fold a group to its header,
 which counts what it hides and shows every `▲` and `✕` row it holds, so
 folding never hides an agent waiting on you:
 
 ```
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
+│  Needs you ────────────────────────────────────────────────────────────────────────────────────  │
 │  1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
+│  2 ▲  2 web · docs           plan ready: approve?                                            38s │
+│  3 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
+│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
 │  …                                                                                               │
 │▎ ▸ infra ────────────────────────────────────────────────────────────────── 2 folded · ✕1 ●1 ○1  │
-│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
-│  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
-│  6 ▲  2 web · docs           plan ready: approve?                                            38s │
 │  ▸ ml ──────────────────────────────────────────────────────────────────────── 2 folded · ●1 ✓1  │
+│  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
 ```
 
 Nothing unfolds by itself: a new session appears unfolded, and a folded
-session that gains a `▲` stays folded and shows the row. A digit or `u` that
+session that gains a `▲` stays folded and shows the row. A fold leaves the agents under `Needs you` where they are. A digit or `u` that
 lands in a folded group unfolds it. Folds are kept in `board.state`.
 
 **Selection.** The selection is a pane id, or a session name on a header,
@@ -182,13 +186,14 @@ the field is open, and its fold is kept for after. The matches are renumbered
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
+│  Needs you ────────────────────────────────────────────────────────────────────────────────────  │
 │  1 ▲◆ 0 api · server  Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
+│  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
 │▎ 2 ●  1 api · tests   Runs cargo test --workspace                  +42 -7 ⑂feat/rate-limit 1m03s │
-│  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 web · ui       Runs pnpm test Board                          +120 -33 ?2 new ⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 ml · eval        Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│  3 ✓  1 ml · eval        Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
+│  4 ●  0 web · ui       Runs pnpm test Board                          +120 -33 ?2 new ⑂main 3m40s◂│
 │                                                                                                  │
 │  Enter keep  ↑↓ move  F1 keys  esc clear                                                 2 of 4  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -285,8 +290,9 @@ folded group, nor in a list too long to leave a row spare. There `s` opens
 nothing and says `no room for its subagent tree` for 2 seconds:
 
 ```
-│  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
+│  Needs you ────────────────────────────────────────────────────────────────────────────────────  │
 │▎ 1 ▲  0 api · server       Do you want to run npm test?                            no repo 4m12s │
+│  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
 │  2 ●  1 api · tests    Runs cargo test --workspace                      ✦2·1✕ +42 -7 ⑂main 1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
@@ -343,14 +349,14 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 ┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
 │                                                                                                  │
-│  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │
+│  Needs you ──────────────────────────  │ ▲◆ api:0 · api · server               needs you · 4m12s │
 │▎ 1 ▲◆ 0 server Do you want to … 4m12s  │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
-│  2 ●  1 tests  Runs cargo test… 1m03s◂ │ asked  add a token-bucket rate limiter to the router    │
-│  3 ●  3 migra… Edits migrate.rs   22s  │ said   I added the token-bucket limiter and wired it i… │
-│  ▾ infra ──────────────────────── ✕1   │ needs  Do you want to run npm test?                     │
-│  4 ✕  0 terra… terraform plan:… 6m02s  │                                                         │
-│  ▾ web ─────────────────────── ▲1 ◌1   │ ── live · 13 lines ──────────────────────────────────── │
-│  5 ▲  2 docs   plan ready: app…   38s  │ ⏺ I added the token-bucket limiter and wired it into t› │
+│  2 ▲  2 docs   plan ready: app…   38s  │ asked  add a token-bucket rate limiter to the router    │
+│  3 ✕  0 terra… terraform plan:… 6m02s  │ said   I added the token-bucket limiter and wired it i… │
+│  ▾ api ─────────────────────── ▲1 ●2   │ needs  Do you want to run npm test?                     │
+│  4 ●  1 tests  Runs cargo test… 1m03s◂ │                                                         │
+│  5 ●  3 migra… Edits migrate.rs   22s  │ ── live · 13 lines ──────────────────────────────────── │
+│  ▾ web ─────────────────────── ▲1 ◌1   │ ⏺ I added the token-bucket limiter and wired it into t› │
 │  6 ◌  0 ui     ended                   │                                                         │
 │                                        │ ⏺ Bash(npm test -- --runInBand)                         │
 │                                        │                                                         │
@@ -488,9 +494,8 @@ its top-right end. The `◆` after its state glyph is a pending review. The righ
 rail is exactly 5 columns of elapsed duration. A 6-column duration would be
 clipped by the rail and lose its leading digit.
 
-Tiles sort by `(state rank, pane id)`: needs-input, error, running, done, idle.
-Nothing in the sort key is a clock, so tiles do not reorder while you read them.
-Page 1 is the triage page by construction.
+Tiles stand in the list's order, so page 1 begins with who needs you, and they
+do not reorder while you read them.
 
 The grid is `clamp(width / 48, 1, 3)` columns, then `min(cols, n)`. Height picks
 a density: 2 header rows at `h >= 7`, 1 at `h >= 5` (the `said` line drops),
@@ -514,7 +519,7 @@ Inside the board, the list (the default layout):
 | `n` `p` | next / previous session header, wrapping |
 | `1`-`9` | the Nth agent row on screen. Selects, does not jump. A row in a folded group unfolds it |
 | `g` `G` | first / last row |
-| `u` | the next `▲` agent, wrapping. It unfolds its group |
+| `u` | the `▲` agent the first line names as new, else the next one, wrapping. It unfolds its group |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
 | `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
@@ -877,7 +882,7 @@ i         info for this pane
 view
 ?         this help
 v         tiles / list
-^L        refresh now
+^L        refresh and sort
 q esc     close the board
 
 on a row

@@ -1317,7 +1317,7 @@ pub const KEYS: &[Key] = &[
     },
     Key {
         keys: "^L",
-        desc: "refresh now",
+        desc: "refresh and sort",
         grp: Grp::View,
         acts: &[Act::Refresh],
         hint: "",
