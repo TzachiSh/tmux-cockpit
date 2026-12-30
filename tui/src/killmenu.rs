@@ -135,7 +135,7 @@ fn size(client: &str) -> Result<Client, String> {
         "status",
         "@cockpit_popup_width",
         "@cockpit_popup_height",
-        "@cockpit_popup_frame",
+        "E:@cockpit_popup_frame",
         "client_name",
     ];
     let f = f.map(|f| format!("#{{{f}}}")).join("\u{1f}");

@@ -379,7 +379,9 @@ next-3.9 a popup is a pane, whose corners tmux draws square.
 
 What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
 other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
-these when it loads. With `@cockpit_statusbar off` the border keeps its colour too, as the colours are yours then.
+these when it loads. With `@cockpit_statusbar off` a popup still has cockpit's background, text and border colours, for
+the light or the dark of your terminal, as the text in it is drawn for them (#3305). A `popup-style` of your own stays. A menu
+keeps the colours of tmux's theme then, as tmux takes no format in a menu's style.
 
 ## The menus
 
