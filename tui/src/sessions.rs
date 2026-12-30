@@ -529,19 +529,19 @@ impl View {
         let g = &self.g;
         vec![
             r("", "type"),
-            r("any key", "adds to the search, j k q ? included"),
-            r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
+            r("any key", "adds to the search, also j k q and ?"),
+            r(&format!("{}  ^U", g.key_bksp), "delete a letter, clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
             r("1-9", "open the session with that number, while the search is empty"),
-            r("click", "select a row; click it again to open it"),
+            r("click", "choose a session; a second click opens it"),
             r("", "act"),
-            r("Enter", "open the session; with no match, create the typed name"),
-            r("alt-Enter", "create the typed name even when a row matches"),
-            r("^X", "kill the row; it asks first"),
-            r("F2", "rename the row; Enter confirms, esc goes back"),
+            r("Enter", "open the session; with none found, create one with the name you typed"),
+            r("alt-Enter", "create a session with the name you typed, also when one is found"),
+            r("^X", "kill the session; it asks first"),
+            r("F2", "rename the session; Enter keeps the new name, esc goes back"),
             r("", "leave"),
-            r("esc  ^C", "close, print nothing"),
+            r("esc  ^C", "close"),
             r("F1", "this help"),
         ]
     }
@@ -610,7 +610,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
-    v.pick.help_len = v.help().len();
+    v.pick.keys = v.help();
     if let Some(a) = v.question().filter(|_| v.pick.help.is_none()) {
         let title = a.title();
         let shell = Shell {
@@ -641,7 +641,6 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints(area)),
-        help: Some(v.help()),
         row: Some(&row),
         note: v.note.is_some(),
         counts: v.counts(),

@@ -69,7 +69,7 @@ impl View {
             copy: false,
         };
         let mut pick = Pick::new(uses.iter().map(row).collect(), &opts, None);
-        pick.help_len = help(g).len();
+        pick.keys = help(g);
         let note = note.join(" ");
         Self {
             pick,
@@ -125,8 +125,9 @@ fn help(g: &Glyphs) -> Vec<(String, String)> {
         ("", "move"),
         (g.key_updown, "one row, as ^N ^P"),
         ("PgUp PgDn", "one page"),
-        ("Home End", "the first / the last row"),
-        ("click wheel", "select a row / scroll"),
+        ("Home End", "the first row, the last"),
+        ("click", "choose a row"),
+        ("wheel", "scroll"),
         ("", "leave"),
         ("esc ^C", "close"),
         ("F1", "this help"),
@@ -137,7 +138,6 @@ fn draw(f: &mut Frame, area: Rect, v: &View, th: &Theme) -> chrome::Drawn {
     let row = |i: usize, lit: bool, w: usize| v.line(i, lit, w, th);
     let look = Look {
         hints: Some(hints(&th.g)),
-        help: Some(help(&th.g)),
         row: Some(&row),
         empty: v.uses.is_empty().then(|| v.empty.clone()),
         note: !v.note.is_empty(),

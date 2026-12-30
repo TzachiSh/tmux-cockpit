@@ -138,7 +138,7 @@ impl Files {
             note: None,
             g: *g,
         };
-        f.pick.help_len = help(g).len();
+        f.pick.keys = help(g);
         let dir = f.dir.clone();
         let (rows, cut) = f.read(&dir).map_err(|e| format!("cannot read {}: {e}", f.dir.display()))?;
         f.cut = cut;
@@ -395,21 +395,24 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows_for(g, true);
     let left = g.key_left;
     if let Some(r) = rows.iter_mut().find(|(k, _)| k == "Enter") {
-        r.1 = "view the file (print its path), or go into the folder".into();
+        r.1 = "view the file, or go into the folder".into();
     }
     let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
     rows.insert(
         at,
-        (format!("{left}  {}", g.key_bksp), "up a folder (⌫ only on an empty search)".into()),
+        (
+            format!("{left}  {}", g.key_bksp),
+            "up a folder; ⌫ only while the search is empty".into(),
+        ),
     );
-    rows.insert(at + 1, (".".into(), "show or hide dotfiles (on an empty search)".into()));
-    rows.insert(at + 2, ("alt-i".into(), "show or hide what .gitignore hides, drawn dim".into()));
-    let edit = "open the file in the editor: print its path, exit";
+    rows.insert(at + 1, (".".into(), "show or hide dotfiles, while the search is empty".into()));
+    rows.insert(
+        at + 2,
+        ("alt-i".into(), "show or hide the files that git ignores; they are dim".into()),
+    );
+    let edit = "open the file in the editor";
     rows.insert(at + 3, ("alt-e".into(), edit.into()));
-    if let Some(r) = rows.iter_mut().find(|(k, _)| k == "alt-c") {
-        r.1 = "copy: print this row's path, exit".into();
-    }
-    let add = "add the file to the pane's prompt basket: print its path, exit";
+    let add = "add the file to your next prompt from the panel";
     // after alt-c, as the footer has it (the lead's NIT on #557)
     let after_copy = rows.iter().position(|(k, _)| k == "alt-c").map_or(rows.len(), |i| i + 1);
     rows.insert(after_copy, ("alt-a".into(), add.into()));
@@ -430,7 +433,6 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome
     let look = pick::Look {
         row: Some(&row),
         hints: Some(hints(&th.g, u.hidden, u.show_ignored)),
-        help: Some(help(&th.g)),
         empty: u
             .pick
             .query

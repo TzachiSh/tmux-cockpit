@@ -6060,13 +6060,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Some(t) = help {
             // a help screen you have to learn a key to leave is a joke: any
             // key but a scroll key closes it
-            let rows = here.height.saturating_sub(2) as usize;
-            let n = if let Some(c) = &confirm {
-                confirm_help_rows(c.all.is_some()).len()
-            } else {
-                help_rows(&th.g, list).len()
+            let ks = match &confirm {
+                Some(c) => confirm_help_rows(c.all.is_some()),
+                None => help_rows(&th.g, list),
             };
-            help = chrome::scroll(k.code, t, n.saturating_sub(rows), rows);
+            help = chrome::help_scroll(k.code, t, &ks, here);
             continue;
         }
         if k.code == KeyCode::Enter && !tapped && !wait.takes_enter(ms()) {

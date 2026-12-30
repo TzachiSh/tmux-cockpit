@@ -185,8 +185,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
 /// A key over `area`. The help takes any key but a scroll key as its close.
 pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     if let Some(t) = s.help {
-        let rows = chrome::help_room(area);
-        s.help = chrome::scroll(code, t, help_rows(&th.g).len().saturating_sub(rows), rows);
+        s.help = chrome::help_scroll(code, t, &help_rows(&th.g), area);
         return Out::Stay;
     }
     if matches!(code, KeyCode::Esc | KeyCode::Char('q')) || chrome::too_small(area, (MIN_W, MIN_H)) {
