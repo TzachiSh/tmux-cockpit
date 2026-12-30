@@ -139,6 +139,7 @@ impl View {
             rows(&v),
             &pick::Opts {
                 title: "Sessions".into(),
+                fact: String::new(),
                 header: String::new(),
                 preview: None,
                 copy: false,

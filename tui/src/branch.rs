@@ -110,6 +110,7 @@ impl Ui {
     pub fn new(dir: &str, bs: Vec<Branch>, g: &Glyphs, tx: Option<Sender<String>>) -> Self {
         let o = Opts {
             title: "Branches".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: false,
