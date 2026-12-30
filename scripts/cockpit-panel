@@ -109,7 +109,7 @@ if [ -n "$open" ]; then
     run=$(popup_cmd "$DIR/scripts/cockpit-panel" -p "$PANE" -c "$CLIENT" ${ask[@]+"${ask[@]}"})
     new=$(tmux if-shell -F -t "$PANE" \
         "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_for},$PANE},x,}}}}#{?pane_id,.,},.}" \
-        "new-pane -A -P -F '#{pane_id}' -t $PANE $at -T ' panel ' \
+        "new-pane -A -P -F '#{pane_id}' -t $PANE $at -T ' panel ' -s bg=themedarkgrey \
 -c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=${COCKPIT_PANEL_MODE:-auto}") -e COCKPIT_NAMED=$named $(shq "$run") ; \
 set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
     if is_pane "$new"; then

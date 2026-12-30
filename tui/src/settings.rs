@@ -226,7 +226,7 @@ pub static ALL: [Setting; 74] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, menus and popups.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab, menus, popups and the panel.", "#2a2f3a", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Needs you", "An agent that waits for you.", "#ff5f6d", When::Drawn),
