@@ -214,8 +214,8 @@ are, since the next event puts each one right:
   the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
   sets again. A read error taken back so comes back at its poller's next failing tick, through
   its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
-- In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar clicks
-  (`MouseUp1Status` and `MouseUp3Status`): a cut takes the wrong branch of one press. A cut in
+- In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar click
+  (`MouseUp1Status`): a cut takes the wrong branch of one press. A cut in
   the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
   some of their borders as they were for that press.
 - The sweep hooks' `@cockpit_sweep_seq` bump in `cockpit.tmux`, the sweep sequence: a cut in

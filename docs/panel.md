@@ -1200,6 +1200,23 @@ pane's. The title is in that border, the view's name in bold and then the pane o
 its own pane as `@cockpit_panel_title` and `@cockpit_panel_fact`. With `@cockpit_statusbar off` the border is your own,
 so the title is the panel's first row. In full screen (`prefix + e`) no border has a text, so no title shows.
 
+**The panel is as high as its text** and stands in the middle of the window. From 100 columns it is 92 wide, else as wide
+as the window. It has at least 14 rows. In a window of 30 rows or more, 4 rows stay free around it, and it has an empty
+row under its title and one over its key line. A lower window it may fill.
+
+- A new screen gets its own height. The same screen only grows, so nothing jumps while you type. While Claude works the
+  panel keeps the height it has.
+- A box opens with 5 rows for words. When they are full it gets 4 more.
+- Its size never changes while a mouse button is down, as tmux gives the release to the pane it finds under the mouse. It
+  gets lower only 300 ms after the release, so a double click's second press lands on it too. The first
+  key while the button is down counts as the release, as tmux may have lost that one.
+- The buttons stand at the lower edge, and spare rows are between them and the text.
+- A click in the first 300 ms after a growth is dropped, as it was aimed at the old place. An `Enter` is taken.
+
+The rule is one tmux format, `@cockpit_panel_put` in `scripts/lib/statusbar.conf`. The open, the hooks for a new
+window size and for another active pane, and the panel all use it. The panel writes the rows it needs to
+`@cockpit_panel_rows` on its own pane before it draws a screen (`push::panel_rows`).
+
 At 40x12 (a phone in portrait), Steps:
 
 ```
@@ -1319,7 +1336,6 @@ In tablet mode:
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: clear or bring back, new line, next, keys, close), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
-- **The button row** of a result stays at the bottom, over those buttons.
 - **An armed Answer** gets a big `discard it`
   (`esc`) and `keep it` (`n`) at the top, and its `[ back ]` button becomes
   `[ keep it ]` in place. Its note names "discard it".

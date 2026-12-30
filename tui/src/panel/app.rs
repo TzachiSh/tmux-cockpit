@@ -24,7 +24,7 @@ use crate::board::read_small;
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::agentid::claude_cmd;
 use crate::data::gitsafe::git_entry_above;
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::layout::Rect;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -247,6 +247,35 @@ pub struct Aside {
     pub kind: InputKind,
     pub about: String,
     pub text: String,
+}
+
+/// The last press of a mouse button in the panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Press {
+    None,
+    Down,
+    /// Released at this time, or the first key while it was down came then: a release that got lost
+    /// holds nothing for long.
+    Up(u64),
+}
+
+impl Press {
+    pub fn after(self, e: &Event, ms: u64) -> Self {
+        match e {
+            Event::Mouse(m) if matches!(m.kind, MouseEventKind::Down(_)) => Self::Down,
+            Event::Mouse(m) if matches!(m.kind, MouseEventKind::Up(_)) => Self::Up(ms),
+            Event::Key(_) | Event::Paste(_) if self == Self::Down => Self::Up(ms),
+            _ => self,
+        }
+    }
+
+    /// Until when a second press of a double click can come.
+    pub fn again_until(self) -> Option<u64> {
+        match self {
+            Self::Up(at) => Some(at + TAP_GUARD_MS),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -726,6 +755,11 @@ pub struct App {
     pub closed: bool,
     /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
+    /// The panel's own pane, whose size follows the text ([`App::grows`]); None with no tmux.
+    pub own: Option<String>,
+    /// The rows it asked for last, for which screen and at how many columns.
+    asked_rows: Option<(Seen, u16, usize)>,
+    pub press: Press,
     /// Whether the pane's border names the view ([`crate::chrome::named`]), so the first row does not.
     pub named: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
@@ -928,6 +962,9 @@ impl App {
             counts: None,
             counting: None,
             watch: None,
+            own: None,
+            asked_rows: None,
+            press: Press::None,
             named: false,
             quit: false,
             last_step: None,
@@ -1611,6 +1648,32 @@ impl App {
             tiny: self.tiny,
             tablet: self.tablet,
         }
+    }
+
+    /// The rows to ask of tmux before the next frame, which needs `needs` of them at `w` columns. A new screen
+    /// gets its own height. The same one only grows, so what is under it stays while you type, and while Claude
+    /// works the panel keeps the height it has.
+    ///
+    /// tmux gives a click to the pane it finds under the mouse, so nothing changes while a button is down, and the
+    /// panel gets no lower as long as a second press of the same click can come.
+    pub fn grows(&mut self, needs: usize, w: u16, ms: u64) -> Option<usize> {
+        let mut now = self.shown();
+        // the help card, a screen too small and a cost line that says more are no other screen
+        (now.help, now.tiny, now.acts, now.shows) = (false, false, 0, 0);
+        now.question = now.question.map(|(n, _)| (n, false));
+        let had = self.asked_rows.as_ref().filter(|(_, at, _)| *at == w);
+        let rows = match had {
+            Some((_, _, rows)) if self.view == View::Busy => *rows,
+            Some((screen, _, rows)) if *screen == now => needs.max(*rows),
+            _ => needs,
+        };
+        let lower = had.is_some_and(|(_, _, had)| *had > rows);
+        if self.press == Press::Down || lower && self.press.again_until().is_some_and(|t| ms < t) {
+            return None;
+        }
+        let new = had.is_none_or(|(_, _, had)| *had != rows);
+        self.asked_rows = Some((now, w, rows));
+        new.then_some(rows)
     }
 
     /// Called after each frame is drawn: a view that differs from the last
