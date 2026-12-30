@@ -14,11 +14,11 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | key | does |
 |-----|------|
 | `prefix a` | the menu below. Every row has its letter on screen. |
-| `prefix u` | jump to the pane that needs you; again for the next one. |
+| `prefix u` | open the pane that needs you; again for the next one. |
 | `prefix 0` | then a session's number, then a window's number: `prefix 0 2 5` is window 5 of session 2. The window's number may be left out. Only where `base-index` is not 0. |
 | `prefix r` | the board: every agent, blocked ones first; `r` on a row reviews its diff. |
 | `prefix i` | one screen about this pane: cwd, git root, state, review. |
-| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane goes back to it. Needs `cockpit-tui`. |
+| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane brings it back. Needs `cockpit-tui`. |
 | `prefix e` | hide the status line, and the pane borders of every window, for this session; a message names the key that brings them back. Again restores them. |
 | `prefix b` | the branch popup (`cockpit-tui branch`) for this pane's repo. |
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
@@ -126,7 +126,7 @@ runs that pane's binding instead and nothing is copied.
 The panel takes the mouse itself, so these keys write it the release
 (`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
 With the panel in front, a drag let go on a tab stays in its window. A tab click that
-tmux took for a drag's end (#21) switches at its release, which a real drag has not.
+tmux took for a drag's end (#21) opens the tab at its release, which a real drag has not.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.
