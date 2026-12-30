@@ -254,7 +254,8 @@ is used of each window and the time to its reset. A reading 5 minutes old or mor
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The border holds the account and the allowance, then the model and the context,
 when all of it fits. What does not fit goes in this order: when a window that is not low resets, the
-model and the context, that whole window, the less full one of two low windows and the word `ahead`, the end of the account's name. A low window
+model and the context, that whole window, the less full one of two low windows and the word `ahead`, the end of the account's name, and the name where fewer than 3 cells are left for it. From
+the step that leaves out a whole window on, the age goes too. A low window
 with its reset stays. With no low window the context alone is last. Each part is drawn whole or not at all. The rows' hash skips the whole allowance, and the redraw gate
 takes it as printed, so the countdown moves on screen while the fleet is quiet. The gate also takes
 whether each part warns, which changes its colour and not its text. It takes each

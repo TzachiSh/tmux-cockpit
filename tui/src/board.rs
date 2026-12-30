@@ -734,13 +734,12 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
         acct_parts(p, g, Limits::All),
         acct_parts(p, g, Limits::CalmNoTime),
         acct_parts(p, g, Limits::Low).filter(|_| low),
-        fullest,
     ];
     let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
         .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
-    let parts = accts.into_iter().chain([named, spent, ctx]).flatten().find(fits)?;
+    let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
     for (i, (s, tone)) in parts.into_iter().enumerate() {
