@@ -2066,8 +2066,9 @@ pub struct Nav {
     /// #313: the agents whose subagent tree is open, by pane id. Memory only,
     /// never `board.state`
     pub trees: BTreeSet<String>,
-    /// the list was scrolled and the selection stayed, so it may be out of sight until the next key
-    loose: bool,
+    /// the list was scrolled and the selection stayed, so it may be out of sight until the next key: the first agent in
+    /// sight, by pane id, and the rows above it, which hold the view while agents come and go
+    held: Option<(String, usize)>,
     /// #313: the read's clock and what earlier reads saw of the subagents
     pub seen: Seen,
     /// the list's room at the last placement, net of the field
@@ -2129,7 +2130,7 @@ impl Nav {
             now: false,
             live: false,
             trees: BTreeSet::new(),
-            loose: false,
+            held: None,
             seen: Seen::default(),
             room: Room::default(),
         }
@@ -2251,7 +2252,7 @@ impl Nav {
     /// Selects agent `id`, where the person comes back to it. One under the closed done line opens the line on this
     /// board, or another agent would take its keys.
     pub fn reveal(&mut self, ps: &[Pane], id: String) {
-        self.loose = false;
+        self.held = None;
         self.now |= ps.iter().any(|p| p.id == id && p.part == Part::Done);
         self.sel = id;
     }
@@ -2274,13 +2275,13 @@ impl Nav {
             FindKey::Cancel => return self.clear_find(ps, room),
             _ => return,
         }
-        self.loose = false;
+        self.held = None;
         self.settle(ps, room);
     }
 
     /// The rows of the list in sight in `room` rows, with the selection on row `r`.
     pub fn view(&self, rows: &[Row], r: usize, room: usize) -> Shown {
-        if self.loose {
+        if self.held.is_some() {
             Shown::from(rows, self.top, room)
         } else {
             Shown::with(rows, self.top, r, room)
@@ -2325,7 +2326,16 @@ impl Nav {
             .retain(|id| ps.iter().any(|p| p.id == *id && (!p.subs.is_empty() || p.subs_unread.is_some())));
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
-        if self.placed && !self.loose {
+        if let Some((id, above)) = self.held.take() {
+            let first = rows.iter().position(|r| matches!(r, Row::Agent(i) if ps[*i].id == id));
+            let at = Shown::from(&rows, first.map_or(self.top, |k| k.saturating_sub(above)), room.rows.max(1));
+            let lost = !matches!(rows.get(r), Some(Row::Agent(i)) if ps[*i].id == self.sel);
+            // the choice falls on what is seen, or Enter would open an agent that is not
+            let r = if lost { at.nearest(&rows, at.top) } else { r };
+            self.put(&rows, ps, r);
+            return self.hold(at, &rows, ps);
+        }
+        if self.placed {
             let screen = self.row.saturating_sub(self.top);
             self.top = r.saturating_sub(screen);
         }
@@ -2347,7 +2357,7 @@ impl Nav {
         if !self.done && ps.iter().any(|p| p.id == self.sel && p.part == Part::Done) {
             self.put(&rows, ps, self.row);
         }
-        self.loose = false;
+        self.held = None;
         self.settle(ps, room);
         let (rows, room) = (self.rows(ps), self.room.rows.max(1));
         let line = rows.iter().position(|r| matches!(r, Row::Part(Part::Done)));
@@ -2362,8 +2372,18 @@ impl Nav {
         } else {
             all
         };
+        self.hold(at, &rows, ps);
+    }
+
+    /// Scrolls to `at` and leaves the selection, which may be out of sight.
+    fn hold(&mut self, at: Shown, rows: &[Row], ps: &[Pane]) {
         self.top = at.top;
-        self.loose = !at.has(&rows, self.row);
+        // in a very low window it can stand just below the view
+        let k = near(rows, at.top);
+        self.held = match rows.get(k) {
+            Some(Row::Agent(i)) if !at.has(rows, self.row) => Some((ps[*i].id.clone(), k.saturating_sub(at.top))),
+            _ => None,
+        };
     }
 
     /// The selected agent; `None` when the filter keeps none, or when all are done and hidden.
@@ -2385,8 +2405,8 @@ impl Nav {
             let room = self.room.rows.max(1);
             let r = self.find(&rows, ps);
             let at = self.view(&rows, r, room).page(&rows, i == BELOW, room);
-            self.top = at.top;
-            self.loose = !at.has(&rows, r);
+            self.row = r;
+            self.hold(at, &rows, ps);
             return false;
         }
         match rows.get(i) {
@@ -2402,7 +2422,7 @@ impl Nav {
         let top = self.view(&rows, was, self.room.rows.max(1)).top;
         self.put(&rows, ps, r);
         self.top = top;
-        self.loose = false;
+        self.held = None;
         self.clamp(&rows, self.room.rows.max(1));
         r == was
     }
@@ -2422,7 +2442,7 @@ impl Nav {
     /// Scrolls to `at`. The selection, on row `r`, only moves to stay in sight.
     fn show(&mut self, at: Shown, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
         self.top = at.top;
-        self.loose = false;
+        self.held = None;
         self.put(rows, ps, at.nearest(rows, r));
         self.clamp(rows, room);
     }
@@ -2442,7 +2462,7 @@ impl Nav {
             let at = self.view(&rows, r, room).page(&rows, a == Act::PageDown, room);
             return self.show(at, &rows, ps, r, room);
         }
-        self.loose = false;
+        self.held = None;
         self.clamp(&rows, room);
         let agents: Vec<usize> = (0..rows.len()).filter(|&k| matches!(rows[k], Row::Agent(_))).collect();
         // `n` and `p` stop at the first agent of each run of one session
