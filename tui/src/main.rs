@@ -102,6 +102,7 @@ fn panel(args: &[String]) {
     }
     if let Ok(own) = std::env::var("TMUX_PANE") {
         a.watch = cockpit_tui::push::watch_pane(pane.into(), own);
+        a.named = a.watch.is_some() && cockpit_tui::chrome::named();
     }
     if !view::run(&mut a) {
         keep_draft(&a);

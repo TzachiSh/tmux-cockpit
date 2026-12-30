@@ -726,6 +726,8 @@ pub struct App {
     pub closed: bool,
     /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
+    /// Whether the pane's border names the view ([`crate::chrome::named`]), so the first row does not.
+    pub named: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Vec<PathBuf>,
     /// The last key or tap asked for the settings popup.
@@ -926,6 +928,7 @@ impl App {
             counts: None,
             counting: None,
             watch: None,
+            named: false,
             quit: false,
             last_step: None,
             room: 0,
@@ -3177,7 +3180,7 @@ impl App {
             }
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
-                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w));
+                let w = self.box_at().map_or(usize::MAX, |b| b.on.width.into());
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
             _ => {
@@ -3860,13 +3863,25 @@ impl App {
         all.into_iter().flatten().map(|act| self.button(act, view)).collect()
     }
 
-    /// What Enter does now, on a row or in More.
-    fn act_lit(&self) -> Option<Do> {
+    /// The button that Enter presses now, on a row or in More.
+    fn on_lit(&self) -> Option<Button<Do>> {
         let (all, at) = match &self.view {
             View::More { sel, back } => (self.more(back), *sel),
             v => (self.buttons(v), self.lit),
         };
-        all.get(at).map(|b| b.act)
+        all.into_iter().nth(at)
+    }
+
+    fn act_lit(&self) -> Option<Do> {
+        self.on_lit().map(|b| b.act)
+    }
+
+    /// What Enter does now, for the key line: the lit button's name. The title says what is written, and
+    /// a phone has room for the help key then.
+    pub fn enter_does(&self) -> String {
+        let name = self.on_lit().map_or("", |b| if b.act == Do::Write { "write" } else { b.name });
+        let mut rest = name.chars();
+        rest.next().map(|c| c.to_lowercase().chain(rest).collect()).unwrap_or_default()
     }
 
     fn row_key(&mut self, code: KeyCode, here: View) {

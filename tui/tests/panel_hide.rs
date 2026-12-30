@@ -1500,7 +1500,7 @@ fn a_prompt_of_another_project_is_listed_and_found_by_its_window() {
         "{:?}",
         b.view
     );
-    assert!(screen(&b, 120).contains(" from proj ── for "), "{}", screen(&b, 120));
+    assert!(screen(&b, 120).contains(" from proj, for "), "{}", screen(&b, 120));
     // its way back is the list
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Saved);
