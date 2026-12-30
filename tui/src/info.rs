@@ -80,6 +80,9 @@ fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> 
         None => String::new(),
     };
     r.push((STATE, joined([&state, &x.msg])));
+    if !x.choices.is_empty() {
+        r.push(("choices", x.choices.join(&format!(" {} ", g.dot))));
+    }
     if let Some((name, id)) = &x.job {
         r.push(("job", format!("{name}  (@cockpit_job {id})")));
     }
