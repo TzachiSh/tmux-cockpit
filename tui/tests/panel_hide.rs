@@ -520,7 +520,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 13\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -578,6 +578,61 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let j = json(&hide_body(&a, NOW).unwrap());
         let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).reuse.unwrap();
         assert_eq!(back.plain(), a.reuse.unwrap().plain(), "{keys:?}");
+    }
+    // #3238: Esc on a form goes to the list at once. The row says it is not finished and opens it again, in
+    // the next panel too. A second one, or another text in its file, sends its words to a tmux buffer
+    for n in ["mine", "other"] {
+        std::fs::write(d.join(format!("{n}.json")), template(n, "3")).unwrap();
+    }
+    let open = |a: &mut App, name: &str, by: Do| {
+        a.saved.as_mut().unwrap().pick(&Key::Template(global(name)));
+        act(a, by);
+    };
+    let marked = |a: &App| {
+        let rows = a.saved.as_ref().unwrap().lines(80, &Theme::fixed());
+        let rows = rows.iter().map(|(l, _)| l.to_string());
+        rows.filter(|l| l.contains("not finished")).collect::<Vec<_>>()
+    };
+    for by in [Do::Use, Do::Rework] {
+        let mut a = app("bash");
+        a.templates = Some(d.to_path_buf());
+        act(&mut a, Do::Saved);
+        let typed = |a: &mut App| {
+            if by == Do::Use {
+                typ(a, "77")
+            } else {
+                key(a, KeyCode::Char(' '))
+            }
+            let plain = a.fill.as_ref().map(|f| f.plain());
+            let plain = plain.or(a.reuse.as_ref().map(Reuse::plain)).unwrap();
+            key(a, KeyCode::Esc);
+            assert_eq!(a.view, View::Saved, "{by:?}");
+            plain
+        };
+        open(&mut a, "mine", by);
+        let first = typed(&mut a);
+        assert!(marked(&a).len() == 1 && marked(&a)[0].contains("mine"), "{:?}", marked(&a));
+        let (_s, p) = saved(&a, "unfinished");
+        let mut b = app("bash");
+        b.templates = a.templates.clone();
+        b.unhide_in(read_hidden(&p, "%3", NOW + 5).unwrap(), None);
+        act(&mut b, Do::Saved);
+        open(&mut b, "mine", by);
+        assert_eq!(
+            b.fill.as_ref().map(|f| f.plain()).or(b.reuse.as_ref().map(Reuse::plain)),
+            Some(first.clone())
+        );
+        key(&mut b, KeyCode::Esc);
+        open(&mut b, "other", by);
+        let second = typed(&mut b);
+        assert!(marked(&b).len() == 1 && marked(&b)[0].contains("other"), "{:?}", marked(&b));
+        assert_eq!(b.gone, [first.clone()]);
+        std::fs::write(d.join("other.json"), template("other", "4")).unwrap();
+        key(&mut b, KeyCode::Esc);
+        act(&mut b, Do::Saved);
+        assert!(marked(&b).is_empty() && b.unfinished.is_none());
+        assert_eq!(b.gone, [first, second]);
+        std::fs::write(d.join("other.json"), template("other", "3")).unwrap();
     }
 }
 
@@ -1258,7 +1313,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 13\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();

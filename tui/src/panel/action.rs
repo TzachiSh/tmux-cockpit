@@ -6,6 +6,7 @@ use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::reuse::Reuse;
+use super::unfinished::Unfinished;
 use crate::board::read_small;
 use serde_json::{Map, Value, json};
 use std::io::Write;
@@ -13,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const HIDE_HEAD: &str = "cockpit-panel-state 12";
+const HIDE_HEAD: &str = "cockpit-panel-state 13";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -194,6 +195,8 @@ pub struct Hidden {
     pub compose_back: Option<View>,
     /// The last answer that the panel went on from, which the box leads back to.
     pub past: Option<Past>,
+    /// The form that Esc left ([`App::unfinished`]).
+    pub unfinished: Option<Unfinished>,
     /// The words of the one-line boxes that Esc left.
     pub asides: Vec<Aside>,
     /// Those that no box leads to any more and that tmux did not take ([`App::gone`]).
@@ -258,6 +261,7 @@ pub fn held(app: &App) -> Hidden {
         run,
         compose_back,
         past: app.past.clone(),
+        unfinished: app.unfinished.clone(),
         asides: app.asides.clone(),
         gone: app.gone.clone(),
         view,
@@ -326,6 +330,7 @@ impl Hidden {
             reuse: None,
             compose_back: None,
             past: self.past,
+            unfinished: self.unfinished,
             asides: self.asides,
             gone: self.gone,
             entry: None,
@@ -357,6 +362,7 @@ impl Hidden {
             // the answer is in the run
             compose_back: _,
             past,
+            unfinished,
             asides,
             gone,
             // settings and where its text is from, no work
@@ -413,6 +419,7 @@ impl Hidden {
             earlier.map(|b| ("earlier text", written(&b.view))),
             talk,
             last,
+            unfinished.as_ref().map(|f| (f.name(), f.plain())),
         ];
         all.into_iter().flatten().filter(|(_, text)| !text.trim().is_empty()).collect()
     }
@@ -465,6 +472,7 @@ impl Hidden {
             reuse,
             compose_back,
             past,
+            unfinished,
             asides,
             gone,
             entry,
@@ -492,6 +500,9 @@ impl Hidden {
         }
         if let Some(p) = past {
             j["past"] = json!([run_out(&p.run), asides_out(&p.asides)]);
+        }
+        if let Some(f) = unfinished {
+            j["unfinished"] = f.state(|v| view_out(&screen(v)))?;
         }
         if let Some(b) = compose_back {
             j["compose_back"] = view_out(b)?;
@@ -1125,6 +1136,10 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             Some(Past { run, asides })
         }
     };
+    let unfinished = match o.0.remove("unfinished") {
+        None => None,
+        Some(v) => Some(Unfinished::restore(v, |v| view_in(v, true)).map_err(|e| format!("its unfinished form: {e}"))?),
+    };
     let gone = match o.0.remove("gone") {
         None => vec![],
         Some(v) => list(v)?.into_iter().map(text).collect::<Result<_, _>>()?,
@@ -1194,6 +1209,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         reuse,
         compose_back,
         past,
+        unfinished,
         asides,
         gone,
         entry,

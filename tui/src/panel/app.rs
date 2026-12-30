@@ -19,6 +19,7 @@ use super::saved::{self, Doomed, Item, Key, List};
 use super::shelf;
 use super::stream::Events;
 use super::template::{Act, Form, Id, Owner};
+use super::unfinished::Unfinished;
 use super::view::{Came, TABLET_MIN_H, TABLET_MIN_W};
 use super::words::{self, Picks};
 use crate::board::read_small;
@@ -895,6 +896,8 @@ pub struct App {
     /// The template being filled in (#2923), from the list until the way back to it. One with no
     /// places shows its text as a result.
     pub fill: Option<Fill>,
+    /// The form that Esc left unfinished. There is one: a second one takes its place.
+    pub unfinished: Option<Unfinished>,
     /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// The history has what the run wrote last.
@@ -972,6 +975,7 @@ impl App {
             again: None,
             saved: None,
             fill: None,
+            unfinished: None,
             wrapped: RefCell::default(),
             cells: RefCell::default(),
             top: Cell::default(),
@@ -1239,7 +1243,7 @@ impl App {
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
         (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
-        self.past = h.past;
+        (self.past, self.unfinished) = (h.past, h.unfinished);
         (self.loads, self.gone) = (!h.gone.is_empty(), h.gone);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
@@ -2148,8 +2152,7 @@ impl App {
     /// Esc here only asks first: the "too small" card cannot say that it goes back.
     pub fn esc_asks(&self) -> bool {
         match self.view {
-            View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
-            View::Fill | View::Change => self.boxes().is_some_and(Boxes::touched),
+            View::Change => self.boxes().is_some_and(Boxes::touched),
             _ => false,
         }
     }
@@ -2286,8 +2289,6 @@ impl App {
     /// A yes to what was asked.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Leave if self.view == View::Fill => self.leave_fill(),
-            About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::Leave if self.view == View::Change => self.back_to_changes(),
             About::TakeBack => self.close_change(false),
             About::Static | About::Secret if self.view == View::Name => self.save_named(Some(&about)),
@@ -2671,6 +2672,13 @@ impl App {
         if let Some(key) = select {
             l.pick(key);
         }
+        let dir = self.templates.as_deref();
+        if let Some(f) = self.unfinished.take_if(|f| f.over(dir)) {
+            self.let_out(vec![f.plain()]);
+        }
+        if let Some(f) = &self.unfinished {
+            l.mark(|item| f.on(item));
+        }
         (self.saved, self.view, self.entry) = (Some(l), View::Saved, None);
     }
 
@@ -2725,24 +2733,33 @@ impl App {
     /// The template `id`, whose file holds `file`, to fill in for this pane.
     fn fill_in(&mut self, id: &Id, file: Result<String, String>) {
         match file.and_then(|file| Fill::new(id, file, &self.here())) {
-            Ok(f) => {
-                self.end_run();
-                self.last_step = None;
-                self.view = match f.fixed() {
-                    Some(_) => View::Result {
-                        label: id.name.clone(),
-                        text: f.text(),
-                        scroll: 0,
-                    },
-                    None => View::Fill,
-                };
-                let stale = f.stale(self.templates.as_deref());
-                self.fill = Some(f);
-                if let Some(why) = stale {
-                    self.say(Level::Warn, why);
-                }
-            }
+            Ok(f) => self.show_fill(f),
             Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+        }
+    }
+
+    fn show_fill(&mut self, f: Fill) {
+        self.end_run();
+        self.last_step = None;
+        self.view = match f.fixed() {
+            Some(_) => View::Result {
+                label: f.id().name.clone(),
+                text: f.text(),
+                scroll: 0,
+            },
+            None => View::Fill,
+        };
+        let stale = f.stale(self.templates.as_deref());
+        self.fill = Some(f);
+        if let Some(why) = stale {
+            self.say(Level::Warn, why);
+        }
+    }
+
+    /// Esc left `f`, which stays as the one unfinished form. The words of an older one leave the panel.
+    fn put_aside(&mut self, f: Unfinished) {
+        if let Some(old) = self.unfinished.replace(f) {
+            self.let_out(vec![old.plain()]);
         }
     }
 
@@ -2784,7 +2801,11 @@ impl App {
     }
 
     fn leave_fill(&mut self) {
-        let id = self.fill.take().map(|f| Key::Template(f.id().clone()));
+        let f = self.fill.take();
+        let id = f.as_ref().map(|f| Key::Template(f.id().clone()));
+        if let Some(f) = f.filter(|f| f.boxes.touched()) {
+            self.put_aside(Unfinished::Answers(f));
+        }
         self.open_saved(id.as_ref());
     }
 
@@ -2809,6 +2830,11 @@ impl App {
             Ok(()) => self.say(Level::Info, "deleted"),
             Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
         }
+    }
+
+    /// "Reuse it" on `text` opens the changes that Esc left, and calls nobody.
+    fn goes_on(&self, text: &str) -> bool {
+        self.unfinished.as_ref().is_some_and(|f| f.of_text(text))
     }
 
     /// "Reuse it" on `text`, which is on screen.
@@ -2900,7 +2926,6 @@ impl App {
     fn reuse_key(&mut self, k: KeyEvent, sel: usize, scroll: Option<usize>) {
         self.note = None;
         let here = self.view.clone();
-        let asks = self.esc_asks();
         let Some(plan) = self.reuse.as_mut().and_then(|r| r.done.as_mut()).map(|(_, p)| p) else {
             return self.leave_reuse();
         };
@@ -2908,11 +2933,7 @@ impl App {
         let (n, all) = (plan.edits.len(), plan.edits.len() + plan.left.len());
         let pick = |sel: usize| (usize::from(sel < n), View::Reuse { sel, scroll: None });
         match k.code {
-            KeyCode::Esc if asks => {
-                let how = "go back again to drop it, anything else keeps it";
-                self.ask_first(About::Leave, format!("this is not saved: {how}"));
-            }
-            KeyCode::Esc => self.leave_reuse(),
+            KeyCode::Esc => self.leave_unsaved(),
             KeyCode::Char(' ') => {
                 if let Err(why) = plan.flip(sel) {
                     self.say(Level::Info, why);
@@ -2927,6 +2948,15 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Back to the text it came from. Changes that are saved nowhere stay as the unfinished form.
+    fn leave_unsaved(&mut self) {
+        let left = self.reuse.clone().filter(Reuse::unsaved);
+        if let Some(r) = left {
+            self.put_aside(Unfinished::Changes(r));
+        }
+        self.leave_reuse();
     }
 
     /// Back to the text it came from.
@@ -3202,7 +3232,10 @@ impl App {
         let e = match self.saved.as_ref().and_then(List::selected) {
             Some(Item::Template(s)) => {
                 let (id, file) = (s.id.clone(), s.seen.clone());
-                return self.fill_in(&id, file);
+                return match self.unfinished.take_if(|f| f.answers(&id)) {
+                    Some(Unfinished::Answers(f)) => self.show_fill(f),
+                    _ => self.fill_in(&id, file),
+                };
             }
             Some(Item::Entry(k)) => k.entry.clone().ok(),
             None => None,
@@ -3236,7 +3269,10 @@ impl App {
             return;
         };
         let (id, read) = (s.id.clone(), s.seen.clone());
-        let made = read.and_then(|file| Reuse::edit_saved(&id, file, self.here()));
+        let made = match self.unfinished.take_if(|f| f.changes(&id)) {
+            Some(Unfinished::Changes(r)) => Ok(r),
+            _ => read.and_then(|file| Reuse::edit_saved(&id, file, self.here())),
+        };
         match (made, &self.templates) {
             (Ok(r), _) => {
                 self.reuse = Some(r);
@@ -3556,12 +3592,26 @@ impl App {
                 Some(Item::Template(s)) => {
                     let (n, title) = (s.form.as_ref().map_or(0, |f| f.rows().len()), s.id.title());
                     match n {
+                        _ if self.unfinished.as_ref().is_some_and(|f| f.answers(&s.id)) => {
+                            ("Fill it in", "Opens your answers again, which are not finished.".into())
+                        }
                         0 => ("Open it", format!("Opens the text of {title}.")),
                         n => ("Fill it in", format!("Opens the {} of {title}.", saved::count(n, "question"))),
                     }
                 }
                 _ => ("Open it", "Opens the text, to put in this pane, send, copy or edit.".into()),
             },
+            Do::Rework
+                if matches!(
+                    (&self.unfinished, self.saved.as_ref().and_then(List::selected)),
+                    (Some(f), Some(Item::Template(s))) if f.changes(&s.id)
+                ) =>
+            {
+                (
+                    "Change",
+                    "Opens your changes again, which are not finished. Nothing is sent.".into(),
+                )
+            }
             Do::Rework => ("Change", "Opens its places, their questions and its name. Nothing is sent.".into()),
             Do::Asked => (
                 "What you asked",
@@ -3618,6 +3668,10 @@ impl App {
                 "Edit it here",
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
+            Do::Reuse if self.goes_on(&acted(view)) => {
+                let name = if self.fixed().is_some() { "Make reusable" } else { "Reuse it" };
+                (name, "Opens your changes again, which are not finished. Nothing is sent.".into())
+            }
             Do::Reuse => {
                 let hidden = match reuse::hidden(&acted(view)) {
                     1 => "1 secret".into(),
@@ -3887,7 +3941,8 @@ impl App {
     fn takes_two(&self, act: Do, view: &View) -> bool {
         match act {
             // they start a paid call
-            Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse | Do::Retry => true,
+            Do::Reuse => !self.goes_on(&acted(view)),
+            Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Retry => true,
             Do::Answer(i) => self.answer_pays(i),
             Do::Quick(i) => i < QUICK.len(),
             Do::Say => match view {
@@ -3979,6 +4034,7 @@ impl App {
             View::Compose if self.past.is_some() => &[Do::Write, Do::More, Do::Reopen, Do::Saved, Do::Ask],
             View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
+                Some(Item::Template(s)) if self.unfinished.as_ref().is_some_and(|f| f.changes(&s.id)) => &[Do::Rework, Do::Use, Do::Delete],
                 Some(Item::Template(s)) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
                 Some(Item::Template(_)) => &[Do::Delete],
                 Some(Item::Entry(k)) if k.entry.is_ok() => &[Do::Use, Do::Asked, Do::Delete],
@@ -4145,6 +4201,12 @@ impl App {
                 // while the person picks a question (#1000)
                 self.look_ahead();
                 self.view = View::ExplainAsk { sel: 0 };
+            }
+            Do::Reuse if self.goes_on(&text) => {
+                if let Some(Unfinished::Changes(mut r)) = self.unfinished.take() {
+                    r.back = std::mem::replace(&mut self.view, View::Reuse { sel: 0, scroll: Some(0) });
+                    self.reuse = Some(r);
+                }
             }
             Do::Reuse => {
                 if text.len() > reuse::SENT_MAX {
@@ -5485,7 +5547,7 @@ impl App {
         let asides = self.asides.extract_if(.., |a| a.kind != InputKind::Explain).collect();
         self.drop_asides();
         if let Some(old) = self.past.replace(Past { run, asides }) {
-            self.let_out(old.asides);
+            self.let_out(old.asides.into_iter().map(|a| a.text).collect());
         }
     }
 
@@ -5510,15 +5572,15 @@ impl App {
 
     /// The words that no box leads to any more leave the panel, and none is dropped without a word (#3010).
     fn let_go(&mut self, gone: impl Fn(InputKind, &String) -> bool) {
-        let out = self.asides.extract_if(.., |a| gone(a.kind, &a.about)).collect();
+        let out = self.asides.extract_if(.., |a| gone(a.kind, &a.about)).map(|a| a.text).collect();
         self.let_out(out);
         self.cleared
             .retain(|own, _| own.as_ref().is_none_or(|(kind, about)| !gone(*kind, about)));
     }
 
-    fn let_out(&mut self, out: Vec<Aside>) {
+    fn let_out(&mut self, out: Vec<String>) {
         self.loads |= !out.is_empty();
-        self.gone.extend(out.into_iter().map(|a| a.text));
+        self.gone.extend(out);
     }
 
     /// The words of [`App::gone`] as one text, when they are to be put in a tmux buffer now.
@@ -5531,11 +5593,11 @@ impl App {
         match buffer {
             Ok(b) => {
                 self.gone.clear();
-                self.say_too(Level::Info, format!("in tmux buffer {b}: words left in a box that is gone"));
+                self.say_too(Level::Info, format!("in tmux buffer {b}: words you left unfinished"));
             }
             Err(why) => self.say_too(
                 Level::Warn,
-                format!("words left in a box that is gone are in no tmux buffer yet, the next panel here tries again: {why}"),
+                format!("words you left unfinished are in no tmux buffer yet, the next panel here tries again: {why}"),
             ),
         }
     }

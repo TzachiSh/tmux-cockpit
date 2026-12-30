@@ -1611,9 +1611,9 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(
                 "esc",
                 if app.edits().is_some() {
-                    "back to the saved prompts, asks when you changed something"
+                    "back to the saved prompts, your changes are kept"
                 } else {
-                    "back to the text, asks when there are changes"
+                    "back to the text, the changes are kept"
                 },
             ),
             s("^C", "close the panel; the changes are kept"),
@@ -1634,7 +1634,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
                 s(
                     "esc",
                     if app.view == View::Fill {
-                        "back to the saved prompts, asks when you typed"
+                        "back to the saved prompts, your answers are kept"
                     } else {
                         "back to the changes"
                     },
