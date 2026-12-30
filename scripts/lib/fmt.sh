@@ -275,7 +275,7 @@ thm_sgr() {                   # <role>...
 # colour. No fold: it counts bytes, and cuts a Hebrew letter in two.
 # What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
 esc_close() {                 # [text]
-    local k rest line word out rows='' cols='' side=2 pad col=0 down='' SGR
+    local k rest line word out rows='' cols='' side=2 pad col=0 down='' e='é' SGR
     thm_sgr needs accent dim fg
     read -r rows cols < <(stty size 2>/dev/null)
     [ "${cols:-0}" -gt 0 ] || cols=80
@@ -298,8 +298,12 @@ esc_close() {                 # [text]
                 elif [ "$col" -gt 0 ]; then
                     out+=' ' col=$((col + 1))
                 fi
-                # a word wider than the line is the terminal's to wrap, which cuts no letter
-                out+=$word col=$(((col + ${#word}) % cols))
+                # a word wider than the line goes on in rows of its own. Where bash counts bytes the
+                # terminal wraps it, from column 0, which cuts no letter
+                while [ "${#e}" = 1 ] && [ "${#word}" -gt "$cols" ]; do
+                    out+=${word:0:cols}$'\n'$pad word=${word:cols}
+                done
+                out+=$word col=$((col + ${#word}))
             done
             printf '%s%s\033[0m\n' "$pad" "$out"
         done <<< "${1/ · /$'\n\r'}"

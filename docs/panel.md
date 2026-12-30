@@ -1258,7 +1258,7 @@ At 40x12 (a phone in portrait), Steps:
  Enter put in pane  ←→ move  esc back
 ```
 
-- **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
+- **Footers drop whole hints**, lowest priority first, never cut one, and a narrow one shows four at most. `esc` and
   the help key stay, but in a box `^U`, `^Z` or, with text marked, `⌫` stays before the help key, so at
   44 columns no hint names `F1`, which still works. With buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `box`, `draft`,
