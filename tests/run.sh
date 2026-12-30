@@ -2939,7 +2939,7 @@ if need_tmux "reviews of two servers"; then :; else
 TSA="cockpit-tsa-$$" TSB="cockpit-tsb-$$"; SOCKS="$SOCKS $TSA $TSB"; TSD=$(mktmpd)
 mkdir -m 700 "$TSD/rt" "$TSD/repo"; git init -q "$TSD/repo"; TSR=$(cd -P "$TSD/repo" && pwd)
 ts() { local s=$1; shift; env -u TMUX_PANE TMUX="$SOCKDIR/$s,0,0" XDG_STATE_HOME="$TSD/s" XDG_RUNTIME_DIR="$TSD/rt" "$@" </dev/null; }
-ts_pinned() { ts "$1" "$COCKPIT_TUI_BIN" info --text "$TSP" 2>&1 | grep -o '[0-9]* pinned' || echo none; }
+ts_unsent() { ts "$1" "$COCKPIT_TUI_BIN" info --text "$TSP" 2>&1 | grep -o '[0-9]* not sent' || echo none; }
 for s in "$TSA" "$TSB"; do
     TSP=$("$TMUX_REAL" -L "$s" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$TSR" -P -F '#{pane_id}' 'exec -a claude cat')
     "$TMUX_REAL" -L "$s" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
@@ -2952,15 +2952,15 @@ mkdir -p "$tsold"; printf '## a:1 (+)\n> x\nfirst\n\n' > "$tsold/comments.md"
 for i in 1 2 3 4; do ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" > "$TSD/name.$i" 2>&1 & done; wait
 mkdir "$tsold"; printf '## b:1 (+)\n> y\nsecond\n\n## b:2 (+)\n> z\nsecond\n\n' > "$tsold/comments.md"
 ts "$TSA" "$COCKPIT_TUI_BIN" review-name --open "$TSP" "$TSR" >/dev/null 2>&1
-is "a comment pinned on one server shows there alone, and a folder of the old name never replaces it" \
-    "1 pinned|none|1|first|second" "$(ts_pinned "$TSA")|$(ts_pinned "$TSB")|$(sort -u "$TSD"/name.* | wc -l)|$(
+is "a comment kept on one server shows there alone, and a folder of the old name never replaces it" \
+    "1 not sent|none|1|first|second" "$(ts_unsent "$TSA")|$(ts_unsent "$TSB")|$(sort -u "$TSD"/name.* | wc -l)|$(
         grep first "$(cat "$TSD/name.1")/comments.md")|$(grep -m1 second "$tsold/comments.md")"
 { printf '## a:1 (+)\n> x\n'; printf '%2100s\n\n' long; } > "$TSD/store"
 ts_send() { ts "$1" "$DIR/scripts/tmux-review" --deliver '' "$TSP" "$TSD/store" >/dev/null 2>&1; }
 ts_send "$TSA"; tsf=$(ls "$TSD/rt"); ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"; ts_send "$TSB"
 is "long reviews on one server delete none of the other's review files, and only the oldest of their own" \
     "there|4" "$([ -n "$tsf" ] && [ -f "$TSD/rt/$tsf" ] && echo there)|$(ls "$TSD/rt" | wc -l | tr -d ' ')"
-unset -f ts ts_pinned ts_send
+unset -f ts ts_unsent ts_send
 "$TMUX_REAL" -L "$TSA" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$TSB" kill-server >/dev/null 2>&1
 fi
 
