@@ -15,7 +15,7 @@ amends this page in its own PR and says so in the PR body.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that ▲ row opens the question window (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507 it is read-only, and `↵` opens the pane. It offers submit
+   fold carries for that pane (R5). Until #1507 it is read-only, and `Enter` opens the pane. It offers submit
    only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started
    after the ask.

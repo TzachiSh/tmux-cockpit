@@ -1968,7 +1968,7 @@ fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
         ("Home End", "first / last"),
         (th.g.key_right, "open a group / go into it / read all on a setting"),
         (th.g.key_left, "close a group / go to the one around it / back"),
-        ("tab", "the next button"),
+        (th.g.key_tab, "the next button"),
         ("Enter", "does what the lit button says"),
         ("click, wheel", "choose a row, open or close a group / scroll"),
         ("click again", "change the setting, or read all on it"),

@@ -167,12 +167,18 @@ bar_was=$(bar_opts)
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
+# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
+# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
+menu_lit='bg=themeblue,fg=themeblack'
+
 # NO_COLOR: every slot is the terminal's default colour (the slots are the bar's), and the current
 # tab's fill is a slot. tmux expands
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
+    # its slots would show nothing, and tmux takes only colours for the lit row: a grey, and white on it
+    menu_lit='bg=colour242,fg=colour231'
     set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
     set -- "$@" set-option -gq @cockpit_no_color 1 ';' set-option -gq @cockpit_no_color 1 ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
@@ -809,10 +815,6 @@ if [ -n "$rlk" ]; then
         printf '}\n'
     } | skey reload "$rlk" || rlk=""
 fi
-
-# The lit row of cockpit's menus, in the accent colour. It goes with each menu, so tmux's own
-# menu-selected-style stays as it is. The move menu reads it from an option, as its block is quoted.
-menu_lit='bg=themeblue,fg=themeblack'
 
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
 # or a menu of the user's own keeps its look. With the bar off the colours are tmux's or the user's, and their blue

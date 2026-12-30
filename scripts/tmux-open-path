@@ -14,7 +14,7 @@
 # --dry-run touches no tmux and opens nothing: one "path:line:col" per candidate.
 # The binding stashes the whole clicked line in @cockpit_click_line: tmux's
 # word-separators include / . : -, so #{mouse_word} on "src/foo-bar.ts:31" is "foo".
-# One candidate opens at once; several open cockpit-tui pick (↵ opens, alt-c copies).
+# One candidate opens at once; several open cockpit-tui pick (Enter opens, alt-c copies).
 # Editor: VS Code by default, at the line; `set -g @cockpit_editor nvim` for a
 # terminal editor in a new window.
 set -uo pipefail
@@ -667,8 +667,7 @@ for i in "${!FILES[@]}"; do
 done
 # Stderr to a file: a cockpit-tui without --copy is told apart from a crash.
 tui_err
-key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path" --fact "$dirlast" \
-      --header 'open which path' 2>"$err"); rc=$?
+key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path" --fact "$dirlast" 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
 if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
 case "$rc" in

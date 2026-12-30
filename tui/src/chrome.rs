@@ -9,7 +9,7 @@ use crate::panel::view::{many, plain, styled};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::backend::Backend;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
@@ -134,7 +134,6 @@ pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
         "Enter" => KeyCode::Enter,
         "esc" => KeyCode::Esc,
         "space" => KeyCode::Char(' '),
-        k if k == g.key_enter => KeyCode::Enter,
         k if k == g.key_tab => KeyCode::Tab,
         k if k == g.key_bksp => KeyCode::Backspace,
         k if k == g.key_left => KeyCode::Left,
@@ -161,7 +160,8 @@ pub enum Input {
     Nothing,
 }
 
-/// A screen's draw and its input. A tap is judged by the last frame that was drawn. Taps in a burst count as one on
+/// A screen's draw and its input. A tap is judged by the last frame that was drawn, and does nothing when the window
+/// has another size by then. Taps in a burst count as one on
 /// a hint or an answer, as these may end something: a tap on one starts [`TAP_GUARD_MS`] in which no hint and no
 /// answer takes another, and so do hints that just changed. Each press that falls into that time starts it again,
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
@@ -170,6 +170,8 @@ pub enum Input {
 /// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
+    /// the window's size as it was drawn last
+    size: Size,
     tapped: bool,
     wait: Wait<Vec<(Rect, KeyEvent)>>,
     /// a question's rows were drawn last
@@ -182,6 +184,7 @@ impl Default for Taps {
     fn default() -> Self {
         Self {
             drawn: Drawn::default(),
+            size: Size::default(),
             tapped: false,
             wait: Wait::default(),
             asks: false,
@@ -197,7 +200,10 @@ impl Taps {
     }
 
     pub fn draw<B: Backend>(&mut self, t: &mut Terminal<B>, one: impl FnOnce(&mut Frame) -> Drawn) -> Result<(), B::Error> {
-        t.draw(|f| self.drawn = one(f))?;
+        t.draw(|f| {
+            self.size = f.area().as_size();
+            self.drawn = one(f);
+        })?;
         let hints = self.drawn.keys().collect();
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
@@ -253,7 +259,10 @@ impl Taps {
                 let press = matches!(m.kind, MouseEventKind::Down(_));
                 let first = press && self.wait.press(self.ms(), acts);
                 let on_row = press && self.asked.press(self.ms(), false);
+                // the window has another size since, as when a phone's keyboard opens: its rows stand elsewhere by now
+                let moved = crossterm::terminal::size().is_ok_and(|now| self.size != now.into());
                 match hit {
+                    Some(_) if moved => Input::Nothing,
                     Some(Hit::Row(i)) if on_row => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
@@ -407,7 +416,12 @@ impl Shell<'_> {
     /// The hints that `w` has room for, and the count where they leave enough: a key that acts comes before it.
     fn line(&self, w: usize) -> (Vec<(String, String)>, &str) {
         // `fit` counts a space at each end, which this line has not
-        let ps = fit(self.hints.clone(), w + 2, GAP);
+        let mut ps = fit(self.hints.clone(), w + 2, GAP);
+        // a phone's line has four at most, and the others stand in the help
+        while w < usize::from(ROOMY.0) - 2 && ps.len() > 4 {
+            let Some(i) = ps.iter().rposition(|(k, _)| !kept(k)) else { break };
+            ps.remove(i);
+        }
         let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
         (ps, if room { &self.count } else { "" })
     }

@@ -275,6 +275,14 @@ fn main() {
                     out::err_line(format_args!("cockpit-tui: cannot write the confirm's yes: {err}; nothing was sent"));
                     std::process::exit(1);
                 }
+                if let Some(p) = a.next.as_deref()
+                    && let Err(err) = action::write_next(std::path::Path::new(&f), p)
+                {
+                    out::err_line(format_args!(
+                        "cockpit-tui: cannot write the agent to come back to: {err}; nothing was sent"
+                    ));
+                    std::process::exit(1);
+                }
                 let _ = std::fs::write(f, format!("{}\n", a.line));
             }
             _ if a.expect.is_some() => {

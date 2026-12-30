@@ -102,7 +102,7 @@ Code's managed settings, set `apiKeyHelper` is not asked either: claude would an
 helper's key, not the folder's login. Its row says `login unknown`, and the logged reason names
 the file (#2606). So does a settings file that cannot be read or is no JSON, whose reason is
 `cannot tell whether <file> sets apiKeyHelper: <why>`.
-On a narrow client the bars go from 10 cells to 5, then only the numbers stay. `1` to `9`, or ↵ on a row, opens a new window in the pane's work folder, the one the board
+On a narrow client the bars go from 10 cells to 5, then only the numbers stay. `1` to `9`, or Enter on a row, opens a new window in the pane's work folder, the one the board
 shows, and for a shell pane its `@cockpit_dir` when that is a folder, else its cwd (#2467),
 running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
 is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
