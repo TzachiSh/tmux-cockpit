@@ -406,7 +406,12 @@ impl Shell<'_> {
     /// The hints that `w` has room for, and the count where they leave enough: a key that acts comes before it.
     fn line(&self, w: usize) -> (Vec<(String, String)>, &str) {
         // `fit` counts a space at each end, which this line has not
-        let ps = fit(self.hints.clone(), w + 2, GAP);
+        let mut ps = fit(self.hints.clone(), w + 2, GAP);
+        // a phone's line has four at most, and the others stand in the help
+        while w < usize::from(ROOMY.0) - 2 && ps.len() > 4 {
+            let Some(i) = ps.iter().rposition(|(k, _)| !kept(k)) else { break };
+            ps.remove(i);
+        }
         let room = width(&ps, GAP) + GAP + self.count.width() <= w + 2;
         (ps, if room { &self.count } else { "" })
     }
