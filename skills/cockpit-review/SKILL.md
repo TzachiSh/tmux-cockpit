@@ -23,8 +23,8 @@ Read the exit code:
   question in chat first, then make the edits in one pass, disagree out loud
   where a comment is wrong, and end with one close-out line per comment
   (`<path>:<line> — done | skipped: <reason>`).
-- **0**: the human pinned nothing, or left the review for later (their
-  comments stay pinned, and running this again resumes them), discarded, or
+- **0**: the human left no comment, or left the review for later (their
+  comments stay, and running this again resumes them), discarded, or
   approved. Say so in one line and continue with what you were doing.
 - **1**: the popup could not open (no client that can show a popup is attached
   to the pane's session, tmux refuses the popup, no review popup ran, most
@@ -50,4 +50,4 @@ Read the exit code:
 
 If the command timed out, the popup is still open and nothing is lost: wait
 for the human to tell you the review is done, then run the same command
-again: it resumes the pinned comments, and their `d` at the prompt hands them to you.
+again: it resumes the kept comments, and their `d` at the prompt hands them to you.

@@ -150,7 +150,7 @@ the pane you came from. The selection is
 session that has no room is cut at its end, with `…`. A branch is cut in its middle, as two of them often differ only at the end.
 
 **How a pane is named.** A row and a tile have the name and the session, `Builder · shop`, and the live side the name and the
-window, `Builder · shop:0`. A pane with no name shows its title there. The description, the project and the folder stand in [the info screen](#the-info-screen),
+window, `Builder · shop:0`. A pane with no name shows its description there, else its title, else its folder. The description, the project and the folder stand in [the info screen](#the-info-screen),
 and find reads them.
 In the list the name's column is as wide as the widest name and session, up to two fifths of the row, or half of it
 where a done agent has one line in a narrow list. The session is cut first, to 6 cells, then it goes, and the name is
@@ -206,7 +206,7 @@ as fit under the done line, and the selected agent too where there is room for b
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `error`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case, and in the state word from the start of one of its words. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
@@ -962,6 +962,11 @@ well formed, an action tag included, stays in the text.
 | `esc` `q` | back to the answers, or to the board |
 | `?` | the keys |
 
+A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
+click on a question's name shows that question. No click answers anything. A click on a
+hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
+The wheel does nothing here.
+
 When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
 closed), the window closes with the note `the question is no longer open`; when it finds
 another one in its place, with `a newer ask replaced it`. A board too
@@ -985,8 +990,8 @@ there`, `Claude's folder` or `the pane's folder` (#1355), `project` (the repo's 
 `state` with its mark and `@panestate_msg` or the whole question, `choices` of that question, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`changes`, what they are compared with and 10 letters of its commit, `chat id`, the Claude Code session, `title`, `cockpit` (the version, and the binary's path when the plugin asks for another version) and `reviews in`, the review dir, with its pinned and
-delivered counts. The git root and the review base are Rust, on the `gitsafe`
+`changes`, what they are compared with and 10 letters of its commit, `chat id`, the Claude Code session, `title`, `cockpit` (the version, and the binary's path when the plugin asks for another version) and `reviews in`, the review dir, with how many comments
+are not sent yet and how many are delivered. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
 `review_base` splits its ref rows on the US byte and the Rust one on a tab

@@ -919,7 +919,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 _ => "reading the screen",
             };
             let spin = g.spin[(tick as usize) % g.spin.len()];
-            let mut line = format!("{spin} {model} is {does}, {} s.", tick / 10);
+            let mut line = format!("{spin} {} is {does}, {} s.", super::app::spelled(&model), tick / 10);
             if !app.timeout.is_zero() {
                 line.push_str(&format!(" It stops by itself at {} s.", app.timeout.as_secs()));
             }
@@ -1487,7 +1487,7 @@ fn heads(app: &App, th: &Theme) -> (String, Option<String>) {
     let form = |fact: &str| s(edits.unwrap_or("Make it reusable"), fact);
     let name = match &app.view {
         View::Compose => return (format!("Write {}", what(app.out)), None),
-        View::Kinds { .. } => "Write something else",
+        View::Kinds { .. } => "What to write",
         View::Input { kind, .. } => match kind {
             InputKind::Change => "What should change?",
             InputKind::Other => "Your answer",

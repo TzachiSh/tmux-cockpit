@@ -7,7 +7,7 @@
 #   tmux-review --loop <dir> <store>       the review: revdiff, then what to do
 #                                          next; exits 20 (deliver), 21
 #                                          (approved), 127 (no revdiff), else
-#                                          leaves the batch pinned
+#                                          keeps the batch
 #   tmux-review --compose <store>          the composed review, ready to deliver
 #   tmux-review --deliver <client> <pane> <store>  one bracketed paste, typed-but-unsent
 #
@@ -93,7 +93,7 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         Claude Code's env scrub no tmux server answered
   tmux-review --request <pane>          the agent asks: one popup on <pane>. Exit 10 when the
                                         human hands back comments, the batch on stdout,
-                                        0 when nothing comes back (none pinned, approved,
+                                        0 when nothing comes back (no comments, approved,
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
                                         pane's session, or only control-mode ones, its
@@ -127,11 +127,21 @@ USAGE
 
 # --- the session dir ---------------------------------------------------------
 # One review is one directory the popup does not own, so a dropped SSH client
-# cannot take it along. Keyed on pane + repo root; 0700, as it holds the diff.
+# cannot take it along. Keyed on the tmux server, pane and repo root; 0700, as it holds the diff.
 # `rm -rf ~/.local/state/tmux-cockpit/review` is the purge.
-session_dir() {               # <pane-id> <root>
-    printf '%s/tmux-cockpit/review/%s-%s' "$STATE" \
-        "${1#%}" "$(printf '%s' "$2" | cksum | cut -d' ' -f1)"
+# The binary names it, and the key of a pane alone (#3357): a pane's number is unique only on its own
+# server. REPLY is the name, or with status 1 why there is none, and then no other name is tried.
+review_name() {               # [--open] <pane-id> [<root>]
+    local rc
+    REPLY=$(bound "$WORKDIR_BOUND" "$COCKPIT_TUI_BIN" review-name "$@" </dev/null 2>&1); rc=$?
+    case $rc in
+        0) [ -z "$REPLY" ] || return 0; stale_fix ;;
+        1) REPLY=${REPLY#cockpit-tui: } ;;
+        124) REPLY="cockpit-tui review-name took over $WORKDIR_BOUND s" ;;
+        *) stale_fix ;;
+    esac
+    REPLY="this pane's review has no name: $REPLY"
+    return 1
 }
 
 # -p pane_id and -c client. Defaulted, not reset: review_pane exports both around its --loop
@@ -192,7 +202,7 @@ case "${1:-}" in --delta|--request|"")
     need xdg.sh hook.sh
     scrub_state || { printf 'cockpit: %s\n' "$SCRUB_NO_STATE" >&2; exit 4; }
     state_home || { printf 'cockpit: %s\n' "$NO_STATE_HOME" >&2; exit 4; }
-    STATE=$REPLY ;;
+    tui_log && export COCKPIT_LOG=$REPLY ;;   # where review-name says what it did with an old folder
 esac
 
 case "${1:-}" in

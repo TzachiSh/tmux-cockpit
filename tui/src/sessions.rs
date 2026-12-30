@@ -10,7 +10,7 @@
 use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
-use crate::data::{State, WAITS_FOR_YOU, fmt_dur, plural};
+use crate::data::{State, WAITS_FOR_YOU, fmt_age, plural};
 use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -566,7 +566,7 @@ impl View {
         let age = if here {
             String::new()
         } else {
-            fmt_dur(wait.unwrap_or_else(|| s.age(self.now)))
+            fmt_age(wait.unwrap_or_else(|| s.age(self.now)))
         };
         let (na, nw) = (s.agents(), s.wins.len());
         // wide first; the name needs 14 cells to afford both counts, 10 the agents alone.

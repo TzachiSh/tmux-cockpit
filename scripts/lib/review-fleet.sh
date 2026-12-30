@@ -36,7 +36,8 @@ review may already be in the pane: look there before sending it again$(keep_hint
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
-    sess=$(session_dir "$pane" "$dir"); store="$sess/comments.md"
+    review_name --open "$pane" "$dir" || { say_to "$REVIEW_CLIENT" "cockpit: $REPLY"; return 1; }
+    sess=$REPLY store="$REPLY/comments.md"
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
@@ -67,7 +68,7 @@ review_pane() {
 # not the store: the popup's /bin/sh writes it to <sess>/rc, read below. display-popup hands
 # back the command's own status as well (a #1248 row shows it), which nothing here
 # reads. A timed-out launcher leaves the popup running; running it again resumes
-# the pinned comments.
+# the kept comments.
 request() {                   # <pane>
     local pane=$1 dir root sess store w h rc t client why='' had=''
     is_pane "$pane" || { usage; exit 2; }
@@ -90,9 +91,10 @@ request() {                   # <pane>
                "$(label_ask "$pane")" >&2
            exit 1 ;;
     esac
-    sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
+    review_name --open "$pane" "$root" || { printf 'tmux-review: %s\n' "$REPLY" >&2; exit 1; }
+    sess=$REPLY store="$REPLY/comments.md"
     # A folder already there may be a review still open in a popup whose launcher died, which the
-    # agent asks for again, with or without a store (after `Unpin` it has none): a call that
+    # agent asks for again, with or without a store (after `Delete` it has none): a call that
     # opens no popup removes only what it made (#2768).
     [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
@@ -122,7 +124,7 @@ is already open where it would show. Ask the human to close it, or to finish it 
 review, and run this again only when they say so"
     [ -z "$why" ] || {
         printf 'tmux-review: %s\n' "$why" >&2
-        # the store made above, when nothing is pinned in it, and then its folder; a folder
+        # the store made above, when no comment is in it, and then its folder; a folder
         # that was already there stays, with what it holds
         [ -n "$had" ] || { [ -s "$store" ] || rm -f -- "$store"; rmdir -- "$sess" 2>/dev/null; }
         exit 1; }

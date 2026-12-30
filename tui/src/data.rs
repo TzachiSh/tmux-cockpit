@@ -1845,6 +1845,7 @@ impl Pane {
         Label {
             wher: crate::pick::clean(&self.wher),
             role: self.role.clone(),
+            job: self.job.clone(),
             title: crate::pick::clean(self.label()),
         }
     }
@@ -1862,6 +1863,8 @@ pub const LABEL_MAX: usize = 60;
 pub struct Label {
     pub wher: String,
     pub role: String,
+    /// the background job it is bound to, `""` with none ([`Pane::job`])
+    pub job: String,
     pub title: String,
 }
 
@@ -1870,6 +1873,21 @@ impl Label {
     /// and the rest are joined. A pane with no name reads `session:window · title`.
     pub fn spelled(&self, dot: &str) -> String {
         format!("{} {dot} {}", self.wher, role_title(&self.role, &self.title, dot))
+    }
+
+    /// `name · session:window`, for a window that shows the rest itself.
+    pub fn short(&self, g: &crate::theme::Glyphs) -> String {
+        format!("{} {} {}", self.name(g), g.dot, self.wher)
+    }
+
+    /// The pane's name, its title when it has none, and the background job it is bound to.
+    pub fn name(&self, g: &crate::theme::Glyphs) -> String {
+        match (self.role.is_empty(), self.job.is_empty()) {
+            (true, true) => self.title.clone(),
+            (false, true) => self.role.clone(),
+            (true, false) => format!("{} {}", g.arrow, self.job),
+            (false, false) => format!("{} {} {} {}", self.role, g.dot, g.arrow, self.job),
+        }
     }
 }
 
@@ -5439,7 +5457,7 @@ pub fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The 5-column right rail: 32s, 7m12s, 1h04m, 3d. Seconds drop past ten
+/// How long is left, in at most five columns: 32s, 7m12s, 1h04m, 3d. How long ago is [`fmt_age`]. Seconds drop past ten
 /// minutes and minutes past ten hours so a clipped digit never lies.
 pub fn fmt_dur(s: u64) -> String {
     match s {
@@ -5454,7 +5472,7 @@ pub fn fmt_dur(s: u64) -> String {
     }
 }
 
-/// An agent's age on its row, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
+/// How long ago something was, on every screen, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
 pub fn fmt_age(s: u64) -> String {
     match s {
         0..60 => format!("{s}s"),
@@ -5476,7 +5494,7 @@ pub fn trunc(s: &str, n: usize) -> String {
     c[..n - 1].iter().collect::<String>() + "…"
 }
 
-/// Paths truncate left: `…/tmux-cockpit/review/14-…`.
+/// Paths truncate left: `…_.default-14-3048642062`.
 pub fn trunc_left(s: &str, n: usize) -> String {
     let c: Vec<char> = s.chars().collect();
     if c.len() <= n {

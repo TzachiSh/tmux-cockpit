@@ -157,7 +157,7 @@ review_loop() {
     # shellcheck source=lib/review-store.sh
     . "$LIBDIR/review-store.sh" || exit 3      # 3: could not load, never a verdict (#959)
 
-    # 125: refused, so --request can tell it from "reviewed, no comments" (0). A pinned batch stays.
+    # 125: refused, so --request can tell it from "reviewed, no comments" (0). The comments kept stay.
     # A filter read past its bound, or none run for want of timeout, is no review opened (124),
     # said as that (#2572). Each review, r and b too, reads the drivers again (#2887).
     check_drivers() {
@@ -208,9 +208,9 @@ review_loop() {
     set_base_line
 
     # Status, not output: a tree_diff that fails prints nothing too, and is no clean tree
-    # (#944). Its store stays: the pinned comments are not the failure's to drop. 124 with
+    # (#944). Its store stays: the kept comments are not the failure's to drop. 124 with
     # the reason in revdiff.err is the loop's "no review opened", which --request reports
-    # as a failure: the agent must not read it as a review that pinned nothing.
+    # as a failure: the agent must not read it as a review with no comments.
     local tdo
     if ! tdo=$(tree_diff "$dir" --numstat); then
         say_to "$REVIEW_CLIENT" "cockpit: could not read the diff in $dir"
@@ -223,7 +223,7 @@ review_loop() {
         exit 0
     fi
     if [ -s "$store" ]; then
-        say_to "$REVIEW_CLIENT" "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)"
+        say_to "$REVIEW_CLIENT" "cockpit: $(some_comments "$(grep -c '^## ' -- "$store")") from your last review, not sent yet"
     fi
 
     local rc n some key choice to msg hrc errf="${store%/*}/revdiff.err"
@@ -276,16 +276,16 @@ review_loop() {
             10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
                     ingest_revdiff "$dir" "$store" "$store.rdout" "$rev"
                 fi ;;
-            # revdiff exits 0 and writes no -o both when every pinned comment it
-            # loaded was deleted and on Q, so ask which: y unpins, n keeps
+            # revdiff exits 0 and writes no -o both when every kept comment it
+            # loaded was deleted and on Q, so ask which: y deletes, n keeps
             # them. Untouched ones come back with 10. Nothing loaded:
             # nothing to ask.
             0)  if [ -s "$store.rdin" ] && [ ! -L "$store.rdin" ]; then
                     n=$(grep -c '^## ' -- "$store.rdin")
                     some=$(some_comments "$n")
                     choice=$(ask_key "No comments came back" "" \
-                        "You deleted them, or left with Q. Keep the $some you had pinned?" "" keep \
-                        n Keep "as before" y Unpin "$some")
+                        "You deleted them, or left with Q. Keep the $some you had?" "" keep \
+                        n Keep "as before" y Delete "$some")
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
             *)  # Kept, for --request to print once the popup is gone.
@@ -304,8 +304,8 @@ review_loop() {
             some=$(some_comments "$n")
             args=(l Leave)
             if [ "$n" -gt 0 ]; then
-                msg="You have $some pinned. What now?"
-                args+=("what is pinned stays" d Deliver "to $to")
+                msg="$some, not sent yet. What now?"
+                args+=("kept for next time" d Deliver "to $to")
             else
                 msg="You left no comments. What now?"
                 args+=("nothing changes")

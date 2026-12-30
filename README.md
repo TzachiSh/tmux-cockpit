@@ -19,7 +19,7 @@ phone.
 | state | marker | colour | means |
 |-------|--------|--------|-------|
 | blocked | `▲` | red | waiting on **you**: a permission prompt |
-| error | `✕` | red | a turn failed (an API error) |
+| failed | `✕` | red | a turn failed (an API error) |
 | running | `●` | yellow | working |
 | done | `✓` | green | finished, you have not picked it back up |
 | idle | `○` | grey | an agent with nothing happening |

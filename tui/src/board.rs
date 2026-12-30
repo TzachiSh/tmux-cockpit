@@ -447,14 +447,10 @@ const BOARD: &str = "Board";
 /// whole, those that run first and those that wait last.
 fn counts(v: &View, w: u16) -> String {
     let many = |s: State| v.panes.iter().filter(|p| !p.ended && drawn(p) == s).count();
-    let all = [
-        (State::NeedsInput, WAITS_FOR_YOU),
-        (State::Error, "failed"),
-        (State::Running, "running"),
-    ];
+    let all = [State::NeedsInput, State::Error, State::Running];
     let mut says: Vec<String> = all
         .into_iter()
-        .map(|(s, word)| (many(s), word))
+        .map(|s| (many(s), state_word(s)))
         .filter(|(n, _)| *n > 0)
         .map(|(n, word)| format!("{n} {word}"))
         .collect();
@@ -508,7 +504,7 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
     let stale = v
         .stale
         .filter(|_| !v.never)
-        .map(|s| format!("{} for {}", not_updated(th).content, fmt_dur(s)));
+        .map(|s| format!("{} for {}", not_updated(th).content, fmt_age(s)));
     let stale_w = stale.as_ref().map_or(0, |s| s.width() + sep.width());
     if let Some(s) = stale {
         parts.push((3, s, not_updated(th).style));
@@ -986,7 +982,7 @@ pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
         parts.push((s, tone));
     }
     if a.age >= AGED && !some {
-        parts.push((format!("{} ago", fmt_dur(a.age)), Tone::Calm));
+        parts.push((format!("{} ago", fmt_age(a.age)), Tone::Calm));
     }
     parts
 }
@@ -1077,7 +1073,7 @@ fn fold(s: &str, first_w: usize, rest_w: usize, rows: usize, g: &Glyphs) -> Vec<
 /// mean the server exited: tmux answered every read of a cut listing.
 fn lost(f: &mut Frame, body: Rect, v: &View) {
     let cause = v.cause.map_or_else(|| "tmux is not answering".to_string(), ReadFail::to_string);
-    let age = fmt_dur(v.stale.unwrap_or(0));
+    let age = fmt_age(v.stale.unwrap_or(0));
     let read = match v.cause {
         _ if v.never => "No read has worked yet.".to_string(),
         Some(ReadFail::Listing(_)) => format!("The rows are from {age} ago."),
@@ -1175,13 +1171,14 @@ pub fn help_rows(th: &Theme, list: bool, go: Option<&(String, String)>) -> Vec<(
 /// its color.
 fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
     let mark = |(mark, color): (&'static str, _)| Span::styled(mark, Style::new().fg(color));
+    let state = |s| (mark(th.glyph(s)), state_word(s));
     let live = Pane::default();
     let mut all = vec![
-        (mark(th.glyph(State::NeedsInput)), WAITS_FOR_YOU),
-        (mark(th.glyph(State::Error)), "failed"),
-        (mark(th.glyph(State::Running)), "running"),
-        (mark(th.glyph(State::Done)), "done"),
-        (mark(th.glyph(State::Unknown)), "idle"),
+        state(State::NeedsInput),
+        state(State::Error),
+        state(State::Running),
+        state(State::Done),
+        state(State::Unknown),
         (
             mark(sub_glyph(th, &live, SubState::EndUnknown)),
             if list { "ended. For a subagent: it may still run" } else { "ended" },
@@ -1983,7 +1980,7 @@ pub const BELOW: usize = usize::MAX;
 pub fn state_word(s: State) -> &'static str {
     match s {
         State::NeedsInput => WAITS_FOR_YOU,
-        State::Error => "error",
+        State::Error => "failed",
         State::Running => "running",
         State::Done => "done",
         State::Unknown => "idle",
@@ -2810,7 +2807,7 @@ fn place_of(p: &Pane) -> (String, String) {
 /// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session is cut
 /// first, and goes where it has no room.
 fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
-    let name = row_name(p, g);
+    let name = p.full_label().name(g);
     let head = format!("{name} {} ", g.dot);
     let whole = format!("{head}{}", session(p));
     if whole.width() <= w {
@@ -2819,15 +2816,6 @@ fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
     match w.saturating_sub(head.width()) {
         SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
         _ => g.trunc(&name, w),
-    }
-}
-
-/// An agent's name, and the background job it is bound to.
-fn row_name(p: &Pane, g: &Glyphs) -> String {
-    match (p.role.is_empty(), p.job.is_empty()) {
-        (_, true) => p.called(),
-        (true, false) => format!("{} {}", g.arrow, p.job),
-        (false, false) => format!("{} {} {} {}", p.role, g.dot, g.arrow, p.job),
     }
 }
 
@@ -3429,7 +3417,7 @@ fn who_line(p: &Pane, word: String, w: usize, style: Style, th: &Theme) -> Line<
     let (rv, rv_c) = th.review_mark(&p.review);
     let word = format!(" {} {word}", g.dot);
     let room = w.saturating_sub([gl, rv, &word].iter().map(|t| t.width()).sum::<usize>() + 1);
-    let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
+    let (name, wher) = (p.full_label().name(g), crate::pick::clean(&p.wher));
     let left = room.saturating_sub(name.width() + 3);
     let wher = match left >= SESSION_MIN.min(wher.width()) {
         true => format!(" {} {}", g.dot, g.trunc(&wher, left)),
@@ -6145,8 +6133,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 dirty = true;
-                note = note.filter(|n| n.ttl.is_some());
-                let lit = if list {
+                // as with a key, a failure note waits behind the question window, which does not show it
+                note = note.filter(|n| overlay.is_some() || n.ttl.is_some());
+                let lit = if let Some(Overlay::Ask { popup, .. }) = &mut overlay {
+                    popup.tap(&th, i, screen(here))
+                } else if list {
                     nav.tap(i, &panes, room)
                 } else {
                     std::mem::replace(&mut sel, i) == i
