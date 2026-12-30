@@ -80,7 +80,7 @@ file and the answer to a private temp file for the paste.
   by itself, and what was sent. Its one button is Cancel. It is not lit, so an `Enter` ends
   no call: `⇥` lights it, and `esc` cancels at once.
 - Claude may ask up to 3 multiple-choice questions first (6 for Explain). Each answer is a
-  row: Claude's options, with "(Claude suggests this)" on the one it prefers, "Something
+  row: Claude's options, with "Recommended" on the one it prefers, "Something
   else: type it", and "You decide, and say what you assumed". `Enter` answers the lit
   row, and a digit its own row at once. The line under the rows says what the lit one does
   and costs, so a digit of a row that pays only lights it while that line says another
@@ -1186,7 +1186,7 @@ Explain shows it (`panel::look`):
   the limit allows, is drawn there when it lands: the panel's loop wakes every
   100 ms while a collect is under way, so it appears with no key pressed.
 - **Seen.** Last-seen is written once a frame has drawn the answer at its top
-  with the list on it, never earlier: not under the size-floor card or the
+  with the list on it, never earlier: not under the "too small" card or the
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
   as it was, and a second question shows the same list with no new git or gh
   call. It takes the head and the time the collect started. With commits left
@@ -1225,9 +1225,9 @@ under 28x12 (a warn note says so), since the card would leave only `esc`,
 which closes the panel. Back to pc is always allowed. A panel that
 starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
 card like any other start, and `esc` closes it from the box. Below the floor the
-panel draws one card,
-`make the window larger or rotate` and `esc goes back`. `esc` does what
-it does on the view under the card (Compose closes and keeps its draft).
+panel draws the card of cockpit's other screens, `Make the window larger or rotate`, and
+under it what `esc` does on the view it covers: `esc close`, `esc cancel` or `esc back`.
+The box closes and keeps its draft.
 No question can be read there, so none is asked or answered. A question that was open ends
 when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key and a
@@ -1352,8 +1352,7 @@ In both modes:
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
   the card hides the view, and what `esc` does there differs by view (it cancels
   a paid call), so a tap on a card the user cannot read must not lose anything.
-  The `esc` key still goes back, but for an Answer and a changed template, where
-  it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
+  The `esc` key does what the card says, and its remedy, a larger window or a rotation, needs no tap.
 - **A tap on a button does what it says.** One that pays, sends to anything but Claude, deletes or
   writes over something takes two taps while it is not lit (`App::takes_two`, for every button and row): the first
   lights it, so you read its line. More's list works the same.
@@ -1720,7 +1719,7 @@ goes to that one and says so. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches. A tap and a release, then a press,
 a drag and a release, select
-from the first line to the drag's end. Under the floor card or the help a tap
+from the first line to the drag's end. Under the "too small" card or the help a tap
 does nothing, and `c` on an empty file, or one the viewer refused, is a note.
 
 ### The prompt basket

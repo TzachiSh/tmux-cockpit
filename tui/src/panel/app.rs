@@ -1897,7 +1897,7 @@ impl App {
         self.wait.frame(self.shown(), now, self.first_guard);
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
-        // the floor card and the help overlay are drawn in the body's place (#1269)
+        // the "too small" card and the help overlay are drawn in the body's place (#1269)
         let body = top && !self.tiny && self.help.is_none();
         if body
             && self.changes_shown().is_some()

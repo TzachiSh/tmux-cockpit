@@ -339,7 +339,6 @@ impl Popup {
                     label: clean(&o.label),
                     note: clean_lines(&note),
                     mark: String::new(),
-                    badge: None,
                     fact: recommended(t, text).then_some("Recommended"),
                     warning: warning(th, &[t]),
                     bar: bar(th, t, drawn),
