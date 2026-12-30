@@ -8,7 +8,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-/// The rows that a longer text keeps before buttons are boxes: half of what 80x24 leaves it.
+/// The rows that a longer text keeps before the buttons get theirs: half of what 80x24 leaves it.
 pub const TEXT: usize = 8;
 
 /// An Enter is a new press only after this long without one. A held key first repeats after 660 ms
@@ -172,10 +172,12 @@ fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>,
     (vec![w], 0)
 }
 
-/// The first buttons of a row as boxes, with no limit on their rows.
-struct Boxes {
+/// The first buttons of a row, with no limit on their rows.
+struct Shape {
     wide: Vec<usize>,
     gap: usize,
+    /// A button's rows: three for a box, else one.
+    high: usize,
     /// With the line under them, an empty row before each, and the list if there is one.
     rows: usize,
 }
@@ -188,8 +190,8 @@ pub struct Row {
     long: usize,
     /// How many are buttons in every window. The others are a list where there is room for one.
     own: usize,
-    listed: Option<Boxes>,
-    boxes: Option<Boxes>,
+    listed: Option<Shape>,
+    whole: Option<Shape>,
 }
 
 /// The rows of a list of `n` buttons: an empty one and its heading are over it.
@@ -201,8 +203,8 @@ fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
     many(&b.line, w, "", Style::new().fg(th.meta))
 }
 
-/// What the buttons `all` take at the width `w`. [`place`] puts them into a window.
-pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize) -> Row {
+/// What the buttons `all` take at the width `w`. [`place`] puts them into a window. `touch`: they are boxes, for a finger.
+pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize, touch: bool) -> Row {
     let name = |b: &Button<A>| {
         if b.opens {
             format!("{} {}", b.name, th.g.opens)
@@ -213,37 +215,41 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize) -> Row {
     let names: Vec<String> = all.iter().map(name).collect();
     let long = all.iter().map(|b| said(th, b, w).len()).max().unwrap_or(0);
     let own = all.iter().take_while(|b| !b.row).count();
-    let boxes = |n: usize| {
-        let (wide, gap) = columns(&names[..n], 6, 3, w);
-        let rows = 3 * n.div_ceil(wide.len()) + long + 2 + list_rows(all.len() - n);
-        names[..n].iter().all(|n| n.width() + 6 <= w).then_some(Boxes { wide, gap, rows })
+    let (extra, gap, high) = if touch { (6, 3, 3) } else { (4, 2, 1) };
+    let shape = |n: usize| {
+        let (wide, gap) = columns(&names[..n], extra, gap, w);
+        let rows = high * n.div_ceil(wide.len()) + long + 2 + list_rows(all.len() - n);
+        names[..n]
+            .iter()
+            .all(|n| n.width() + extra <= w)
+            .then_some(Shape { wide, gap, high, rows })
     };
     Row {
         w,
         long,
         own,
-        listed: if own < all.len() { boxes(own) } else { None },
-        boxes: boxes(all.len()),
+        listed: if own < all.len() { shape(own) } else { None },
+        whole: shape(all.len()),
         names,
     }
 }
 
 impl Row {
-    /// The rows the buttons take with room for all, whichever of them is lit. None when they are no boxes at this width.
+    /// The rows the buttons take with room for all, whichever of them is lit. None when a name is cut at this width.
     pub fn rows(&self) -> Option<usize> {
-        self.listed.as_ref().or(self.boxes.as_ref()).map(|b| b.rows)
+        self.listed.as_ref().or(self.whole.as_ref()).map(|b| b.rows)
     }
 }
 
 /// The buttons `all`, measured as `m`, then what the lit one does, in a window with `room` rows for them and
 /// for a text of `text` rows. Returns the rows and where each button is.
 ///
-/// Buttons are boxes when all of it fits under the text, of which [`TEXT`] rows are enough. With less
-/// room they are filled and one row high. Then the empty rows go first, then the line is cut, then
+/// All of it stands under the text when it fits there, of which [`TEXT`] rows are enough. With less
+/// room a box becomes a button of one row. Then the empty rows go first, then the line is cut, then
 /// the buttons away from the lit one: the lit one and a row of its line stay from two rows on. A paid
 /// button's line comes before the other buttons, and a line that ends with the cost keeps it.
 ///
-/// Those that are rows are a list under the line when all of it fits as boxes, and buttons like the others
+/// Those that are rows are a list under the line when all of it fits, and buttons like the others
 /// when it does not, so the lit one is on the screen at every size.
 ///
 /// With `lit` past the last one none is lit, and the line is the first one's.
@@ -255,27 +261,27 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
         w, ref names, long, own, ..
     } = *m;
     let free = room.saturating_sub(text.min(TEXT));
-    let fits = |b: &&Boxes| b.rows <= free;
+    let fits = |b: &&Shape| b.rows <= free;
     let listed = m.listed.as_ref().filter(fits);
     let list = listed.is_some();
     let (n, under) = if list { (own, list_rows(all.len() - own)) } else { (all.len(), 0) };
-    let boxes = listed.or(m.boxes.as_ref().filter(fits));
+    let shape = listed.or(m.whole.as_ref().filter(fits));
     let (room, free) = (room - under, free - under);
-    let boxed = boxes.is_some();
-    let (wide, gap) = boxes.map_or_else(|| columns(names, 4, 2, w), |b| (b.wide.clone(), b.gap));
+    let whole = shape.is_some();
+    let (wide, gap) = shape.map_or_else(|| columns(names, 4, 2, w), |b| (b.wide.clone(), b.gap));
     let cols = wide.len();
     let bands = n.div_ceil(cols);
-    let high = if boxed { 3 } else { 1 };
-    // one empty row before the line, one before the buttons, then those between filled ones
+    let high = shape.map_or(1, |b| b.high);
+    // one empty row before the line, one before the buttons, then those between two rows of buttons
     let spare = free.saturating_sub(bands * high + long);
-    let apart = usize::from(!boxed && spare > bands);
+    let apart = usize::from(!whole && spare > bands);
 
     let mut said = said(th, on, w);
     let half = room / 2;
     let most = if on.twice { half.max(room.saturating_sub(1).min(7)) } else { half };
     let most = most.max(free).max(2);
     let words = if on.twice { said.len() } else { 1 };
-    let shown = if boxed {
+    let shown = if whole {
         bands
     } else {
         bands.min(most.saturating_sub(words).max(1))
@@ -361,8 +367,8 @@ pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) 
     said
 }
 
-/// One button `w` wide at the end of `rows`: three rows make a box, one is filled. The mark has its
-/// room in each, so no width changes with the light.
+/// One button `w` wide at the end of `rows`: three rows make a box, for a finger. Only the lit one
+/// is filled. The mark has its room in each, so no width changes with the light.
 fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
     let mark = if lit { th.g.lit } else { " " };
     if let [top, mid, low] = rows {
@@ -377,10 +383,10 @@ fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool)
         mid.spans.push(Span::styled(g.vertical_right, frame));
         low.spans.push(edge(g.bottom_left, g.horizontal_bottom, g.bottom_right));
     } else if let [row] = rows {
-        // with no colour a button that is not lit has brackets for its fill
+        // with no colour a button that is not lit has brackets
         let bare = !lit && th.faint == Color::Reset;
         let (l, r) = if bare { ("[", "]") } else { (mark, " ") };
-        let (n, st) = (w.saturating_sub(4), if lit { th.lit() } else { th.unlit() });
+        let (n, st) = (w.saturating_sub(4), if lit { th.lit() } else { Style::new().fg(th.value) });
         let name = th.g.trunc(name, n);
         row.spans.push(Span::styled(format!("{l} {name:<n$} {r}"), st));
     }

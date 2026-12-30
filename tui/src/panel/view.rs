@@ -1805,7 +1805,7 @@ fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) 
     Page {
         chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
         asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
-        row: buttons::measure(th, &buttons, w),
+        row: buttons::measure(th, &buttons, w, app.tablet),
         buttons,
         body,
     }

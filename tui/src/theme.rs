@@ -19,8 +19,8 @@ pub struct Theme {
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
-    /// frames, rules, separators, the fill of small buttons, and of text the file names git ignores and
-    /// the account names not checked yet (@thm_faint, 3:1)
+    /// frames, rules, separators, and of text the file names git ignores and the account names not checked
+    /// yet (@thm_faint, 3:1)
     pub faint: Color,
     /// behind the text marked in the panel and the lines selected in the viewer (@thm_sel)
     pub sel: Color,
@@ -207,14 +207,6 @@ impl Theme {
             fill => Style::new().fg(ink(fill)).bg(fill),
         };
         st.add_modifier(Modifier::BOLD)
-    }
-
-    /// A button of one row that is not lit. `sel` is too close to the background to show where it ends.
-    pub fn unlit(&self) -> Style {
-        match self.faint {
-            Color::Reset => Style::new().fg(self.value),
-            fill => Style::new().fg(ink(fill)).bg(fill),
-        }
     }
 
     /// Per-state glyph and colour, on an urgency ramp.

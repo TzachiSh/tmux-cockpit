@@ -237,7 +237,7 @@ fn cancel() -> Button<Act> {
     button(Act::Back, "Cancel", "Nothing changes.".into())
 }
 
-/// The list with its search, its text and the footer keep this many rows before buttons are boxes.
+/// The list with its search, its text and the footer keep this many rows before the buttons get theirs.
 const LIST_ROOM: usize = 20;
 
 struct Screen {
@@ -1447,7 +1447,7 @@ impl Screen {
     fn feet(&self, th: &Theme, area: Rect) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
         let at = self.part(area);
         let (w, rows) = (usize::from(at.width), usize::from(at.height));
-        // boxes only in the rows that the text leaves
+        // only the rows that the text leaves
         let free = if !self.view.with_list() {
             let (info, main) = self.page(th, w);
             rows.saturating_sub(1 + info.len() + main.len() + usize::from(!main.is_empty()))
@@ -1458,12 +1458,12 @@ impl Screen {
         };
         let place = |all: &[Button<Act>], lit, row| buttons::place(th, all, lit, row, buttons::TEXT, buttons::TEXT + free);
         let own = self.buttons();
-        let row = buttons::measure(th, &own, w);
+        let row = buttons::measure(th, &own, w, self.tablet);
         let (mut lines, mut places) = place(&own, self.lit(), &row);
         if self.view.read_first() {
             // the text has the same rows with each button there and lit, so none hides a row that was read
             let all = self.every_button();
-            let row = buttons::measure(th, &all, w);
+            let row = buttons::measure(th, &all, w, self.tablet);
             let most = (0..all.len()).map(|lit| place(&all, lit, &row).0.len()).max().unwrap_or(0);
             let over = most.saturating_sub(lines.len());
             lines.splice(0..0, vec![Line::default(); over]);
