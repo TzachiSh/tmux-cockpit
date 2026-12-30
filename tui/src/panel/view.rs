@@ -773,11 +773,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             // the window moves no more than the cursor makes it
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
-            let esc = match &app.compose_back {
-                Some(_) => "back",
-                None if !app.tablet && w >= 76 => "close, words are kept",
-                None => "close",
-            };
+            let esc = if app.compose_back.is_some() { "back" } else { "close" };
             b.footer = pills(&[
                 ("Enter", &does),
                 clears(app, g, Some(&app.draft)),
@@ -922,12 +918,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
             (b.scroll, b.sel) = (app.top.get(), Some((at, at + 1)));
             b.typing.push(Typing::new(0, (0, b.lines.len()), 0, w));
-            b.footer = pills(&[
-                ("Enter", &does),
-                clears(app, g, Some(text)),
-                ("F1", "keys"),
-                ("esc", if w >= 76 { "back, words are kept" } else { "back" }),
-            ]);
+            b.footer = pills(&[("Enter", &does), clears(app, g, Some(text)), ("F1", "keys"), ("esc", "back")]);
             // what is to change, the guesses in it first
             if *kind == InputKind::Change {
                 let was = written(back);
@@ -1115,7 +1106,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 &does,
                 "",
                 &[
-                    (&format!("{}{}", g.key_sides, g.key_updown), "a word"),
+                    (&format!("{}{}", g.key_sides, g.key_updown), "move"),
                     ("Shift+arrows", "more words"),
                 ],
             );
@@ -1697,7 +1688,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc", "twice: drop it, back to the box"),
+            s("esc", "back to the box, where \"Back to the answer\" opens it again"),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
