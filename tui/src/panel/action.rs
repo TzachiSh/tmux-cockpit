@@ -863,7 +863,7 @@ pub(super) fn of_out(j: &mut Value, of: Option<&Of>) {
 }
 
 pub(super) fn of_in(o: &mut Obj) -> Result<Option<Of>, String> {
-    let Some(v) = o.may("of") else { return Ok(None) };
+    let Some(v) = o.0.remove("of") else { return Ok(None) };
     let [cmd, dir, claude] = tuple(v)?;
     Ok(Some(Of {
         cmd: text(cmd)?,
@@ -1155,7 +1155,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         Value::Null => None,
         v => Some(run_in(v)?),
     };
-    let before = match o.may("before") {
+    let before = match o.0.remove("before") {
         None => None,
         Some(v) => {
             let [view, r] = tuple(v)?;
@@ -1169,7 +1169,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             Some(Before { view, run: r })
         }
     };
-    let compose_back = match o.may("compose_back") {
+    let compose_back = match o.0.remove("compose_back") {
         None => None,
         Some(v) => match (view_in(v, true)?, &view, &run) {
             (b @ View::Answer { .. }, View::Compose, Some(_)) => Some(b),
@@ -1190,7 +1190,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
     if run.is_none() && asides.iter().any(|a| a.kind != InputKind::Explain) {
         return Err("words for a conversation that is not there".into());
     }
-    let past = match o.may("past") {
+    let past = match o.0.remove("past") {
         None => None,
         Some(v) => {
             let [run, asides] = tuple(v)?;
@@ -1201,15 +1201,15 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
             Some(Past { run, asides })
         }
     };
-    let unfinished = match o.may("unfinished") {
+    let unfinished = match o.0.remove("unfinished") {
         None => None,
         Some(v) => Some(Unfinished::restore(v, |v| view_in(v, true)).map_err(|e| format!("its unfinished form: {e}"))?),
     };
-    let gone = match o.may("gone") {
+    let gone = match o.0.remove("gone") {
         None => vec![],
         Some(v) => list(v)?.into_iter().map(text).collect::<Result<_, _>>()?,
     };
-    let reuse = match (&view, o.may("reuse")) {
+    let reuse = match (&view, o.0.remove("reuse")) {
         (View::Reuse { .. } | View::Change | View::Name, Some(v)) => {
             let r = Reuse::restore(v, |v| view_in(v, true)).map_err(|e| format!("its changes: {e}"))?;
             let n = r.plan().map_or(0, |p| (p.edits.len() + p.left.len()).max(1));
@@ -1225,7 +1225,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         (_, None) => None,
         _ => return Err("changes under another view".into()),
     };
-    let fill = match o.may("fill") {
+    let fill = match o.0.remove("fill") {
         None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
         None => None,
         Some(v) if (matches!(view, View::Fill | View::Result { .. }) || reuse.is_some()) && run.is_none() => {

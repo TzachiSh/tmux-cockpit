@@ -1297,6 +1297,7 @@ impl App {
             r.of.get_or_insert_with(|| of.clone());
         }
         self.kept = h.kept;
+        self.lit = self.first_lit();
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
         self.first_guard = RESUME_GUARD_MS;
@@ -3121,6 +3122,7 @@ impl App {
             View::Reuse { sel: 0, scroll: Some(0) }
         };
         self.reuse_over();
+        self.lit = self.first_lit();
         if let Some(why) = why {
             // the next Enter tries again, and does not put the text in the pane
             let retry = |b: &Button<Do>| matches!(b.act, Do::Reuse | Do::Again);
@@ -5308,7 +5310,6 @@ impl App {
         self.req = None;
         self.started = None;
         if self.asks_reuse() {
-            self.lit = 0;
             return self.reuse_reply(a);
         }
         self.replied(a);
