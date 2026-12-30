@@ -2404,14 +2404,19 @@ until_file "$KCS/delivered.md" '*is now so*B quoted*on a file with no changes*' 
 # #3367: the review's pane goes while revdiff runs. A stand-in that, as revdiff does, then writes
 # its comments to its history only, and some time after the signal. The user deleted one before.
 cat > "$KCT/b/revdiff" <<'CUTRD'
-#!/usr/bin/env bash
-exec 2>/dev/null        # bash says there that the signal ended its sleep, which revdiff has not
-for a; do case ${p:-} in --history-dir) h=$a ;; esac; p=$a; done
-trap 'sleep 1; mkdir -p "$h/r"
-      printf "# Review: now\npath: r\n\n## Annotations\n\n## b.txt:3 (+)\ntyped\n\n---\n\n ## Diff\n\n---\n\n## Diff\n\n+D4\n" > "$h/r/1.md"
-      exit 0' HUP TERM
-: > "$FAKE_RD_DIR/up"
-while :; do sleep 0.1; done
+#!/usr/bin/env -S python3 -I
+# python and no shell, which cannot catch a signal that it was started with ignored, as revdiff can
+import os, signal, sys, time
+def end(*_):
+    time.sleep(1)
+    h = sys.argv[sys.argv.index("--history-dir") + 1] + "/r"
+    os.makedirs(h)
+    open(h + "/1.md", "w").write("# Review: now\npath: r\n\n## Annotations\n\n## b.txt:3 (+)\ntyped\n\n---\n\n"
+                                 " ## Diff\n\n---\n\n## Diff\n\n+D4\n")
+    os._exit(0)
+signal.signal(signal.SIGHUP, end); signal.signal(signal.SIGTERM, end)
+open(os.environ["FAKE_RD_DIR"] + "/up", "w").close()
+time.sleep(120)
 CUTRD
 printf 'a\nB2\nD4\n' > "$KCT/r/b.txt"; mkdir -p "$KCS"
 printf '## b.txt:2 (+)\n> B2\nthe user deletes it\n\n' > "$KCS/comments.md"
