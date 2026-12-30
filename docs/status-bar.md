@@ -106,7 +106,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_bg` | `#16181d` | `#f7f7f5` | the status background |
 | `@thm_fg` | `#e6e4df` | `#1b1e24` | text |
 | `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab. The windows take this colour too, until you give them one of their own |
-| `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5` |
+| `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5`. A raised colour set to exactly its default counts as not set |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
 | `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡ |
 | `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
@@ -115,7 +115,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
 | `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
-| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
+| `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 | `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
 | `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
 | `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
@@ -125,7 +125,7 @@ light value. Set any of them before the `run-shell` line to override it.
 The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
 takes its colours from the same sets, but may give a word another one of them. Some stand out less from
 the background than cockpit's other text does. A comment on a light terminal is darker here than in the
-review, where it is too weak to read well. A comment in the lines you mark has the colour of the text.
+review, where it is too weak to read well. A comment in the lines you mark is in `@thm_fg`.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.

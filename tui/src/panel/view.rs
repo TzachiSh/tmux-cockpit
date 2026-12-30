@@ -597,7 +597,7 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
             (" ", Style::new().fg(th.value))
         };
         let fill = on && button;
-        let (mark, st) = if fill { (th.g.lit, th.lit()) } else { (mark, st) };
+        let (mark, st) = if fill { (th.lit_mark(), th.lit()) } else { (mark, st) };
         let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };
         let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
         if rows[0].width() + 3 + note.width() <= tw {
@@ -1808,7 +1808,7 @@ fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) 
     Page {
         chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
         asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
-        row: buttons::measure(th, &buttons, w),
+        row: buttons::measure(th, &buttons, w, app.tablet),
         buttons,
         body,
     }

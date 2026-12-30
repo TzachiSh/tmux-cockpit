@@ -240,7 +240,7 @@ pub static ALL: [Setting; 88] = [
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and the lines you select in the viewer.", "#3a4252", SCREEN),
-    colour("@thm_faint", "Lines", "Frames, lines, small buttons, ignored files and names not checked yet.", "#717885", SCREEN),
+    colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
     colour("@thm_code_keyword", "Code: keywords", "A word of the language, as if or return.", "#c6a0f6", SCREEN),
     colour("@thm_code_string", "Code: strings", "Text in quotes.", "#a6da95", SCREEN),
