@@ -210,18 +210,29 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     ];
     assert_eq!(shown(&ps, true), later);
     assert_eq!(shown(&ps, false), later[..13]);
-    // a wheel shows the last row and then the first one again, however little of the list fits
-    for done in [true, false] {
-        let n = board::rows(&ps, "", done).len();
-        for room in 3..=n {
+    // a wheel shows the last row and then the first one again, however little of the list fits, with the agents on
+    // one line or on two
+    for (done, two) in [(true, false), (false, false), (true, true), (false, true)] {
+        let all = board::Room { rows: 99, two };
+        for rows in 4..=30 {
+            let room = board::Room { rows, two };
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
-            (0..n).for_each(|_| nav.wheel(true, &ps, room));
-            assert_eq!(nav.top + room, n, "{room} rows");
-            (0..n).for_each(|_| nav.wheel(false, &ps, room));
-            assert_eq!(nav.top, 0, "{room} rows");
+            nav.settle(&ps, all);
+            (0..30).for_each(|_| nav.wheel(true, &ps, room));
+            assert!(nav.top + rows >= nav.rows(&ps).len(), "{room:?}");
+            (0..30).for_each(|_| nav.wheel(false, &ps, room));
+            assert_eq!(nav.top, 0, "{room:?}");
         }
     }
+    // a tap on either line of an agent is a tap on the agent
+    let room = board::Room { rows: 30, two: true };
+    let mut nav = board::Nav::new(ps[0].id.clone());
+    nav.settle(&ps, room);
+    assert_eq!(nav.rows(&ps)[3..5], [Row::Agent(1), Row::Text(1)]);
+    assert!(!nav.tap(4, &ps, room));
+    assert!(nav.tap(3, &ps, room));
+    assert_eq!(nav.sel, ps[1].id);
     // ^L sorts again, and only then a digit goes to another agent
     last = None;
     let ps = board::arrange(&ps, read, &mut last);

@@ -5321,6 +5321,16 @@ pub fn fmt_dur(s: u64) -> String {
     }
 }
 
+/// An agent's age on its row, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
+pub fn fmt_age(s: u64) -> String {
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
+        _ => format!("{}d", (s / 86400).min(9999)),
+    }
+}
+
 /// Truncate right to `n` display columns with `…`. Counts chars, not bytes.
 pub fn trunc(s: &str, n: usize) -> String {
     let c: Vec<char> = s.chars().collect();

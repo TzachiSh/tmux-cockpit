@@ -8,7 +8,7 @@ use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::words;
 use crate::data::{
-    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
+    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, Window, Yes, fmt_age, fmt_dur, hash_rows, list_fleet, log,
 };
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -408,7 +408,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
         parts.push((4, format!("{needs} needs you"), th.needs));
     }
     if errors > 0 {
-        parts.push((3, format!("{errors} error{}", plural(errors)), th.error));
+        parts.push((3, format!("{errors} error{}", plural(errors)), th.needs));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
         parts.push((2, format!("Find: {}", th.g.trunc(nav.filter.trim(), 24)), th.value));
@@ -421,7 +421,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
     if !v.poll_err.is_empty() {
         let head = format!("{} agent view cannot poll: ", th.g.error);
         let room = w.saturating_sub(head.width() + stale_w);
-        parts.push((5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.error));
+        parts.push((5, format!("{head}{}", th.g.trunc(v.poll_err, room)), th.needs));
     }
     while parts.iter().map(|p| p.1.width() + sep.width()).sum::<usize>() > w + sep.width() {
         let Some(k) = (0..parts.len()).min_by_key(|&k| parts[k].0) else {
@@ -483,7 +483,7 @@ fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let tail = format!(" {} ", g.dot);
     let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
     Line::from(vec![
-        Span::styled(text, Style::new().fg(th.error)),
+        Span::styled(text, Style::new().fg(th.needs)),
         Span::styled(tail, Style::new().fg(th.value)),
         Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
         Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
@@ -594,14 +594,20 @@ fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
 
 /// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
 /// with, what failed, the last thing it said once it is done, else its newest tool call.
-fn does(p: &Pane) -> String {
+fn doing(p: &Pane) -> (&'static str, String) {
     match p.state {
-        State::NeedsInput if !p.msg.is_empty() => words::line("Ask", &p.msg),
-        State::Error if !p.msg.is_empty() => words::line("Failed", &p.msg),
-        State::Error => words::line("Failed", &p.does()),
-        State::Done if !p.said.is_empty() => words::line("Said", &p.said),
-        _ => p.does(),
+        State::NeedsInput if !p.msg.is_empty() => ("Ask", p.msg.clone()),
+        State::Error if !p.msg.is_empty() => ("Failed", p.msg.clone()),
+        State::Error => ("Failed", p.does()),
+        State::Done if !p.said.is_empty() => ("Said", p.said.clone()),
+        _ => (p.kind, p.doing.clone()),
     }
+}
+
+/// [`doing`] on one line.
+fn does(p: &Pane) -> String {
+    let (kind, text) = doing(p);
+    words::line(kind, &text)
 }
 
 /// The word an ended agent shows where the doing line goes.
@@ -619,10 +625,8 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     let (gl, gl_c) = glyph(th, p);
     let (rv, rv_c) = th.review_mark(&p.review);
 
-    let border_c = if needs {
+    let border_c = if urgent(p) {
         th.needs
-    } else if p.state == State::Error && !p.ended {
-        th.error
     } else if focused {
         th.accent
     } else {
@@ -795,15 +799,9 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
     // runs straight into the elapsed time
     let text_w = iw.saturating_sub(RAIL_W + 1);
     let age = p.since.map(fmt_dur).unwrap_or_default();
-    // claudectl's escalation: "blocked 4m12s" in meta reads as a fact, in red as a queue
-    let rail_c = match (needs, p.since) {
-        (true, Some(s)) if s >= 300 => th.needs,
-        (true, Some(s)) if s >= 60 => th.error,
-        _ => th.meta,
-    };
     // {:>w} is a minimum, not a maximum: a duration past 9999d would take six
     // columns and render an age with its unit clipped off
-    let rail = Span::styled(format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)), Style::new().fg(rail_c));
+    let rail = Span::styled(format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)), Style::new().fg(th.meta));
 
     let mut out = Vec::new();
     if needs {
@@ -1390,8 +1388,12 @@ fn urgent(p: &Pane) -> bool {
 pub enum Row {
     /// #3281: the line over a part of the list, which no key selects
     Part(Part),
+    /// the empty line over a part, where the list has room for one
+    Gap,
     /// an index into the panes
     Agent(usize),
+    /// a narrow list's second line of agent `.0`: what it does
+    Text(usize),
     /// #313: a subagent line under agent `.0`, `.1` indexing its `subs`
     Sub(usize, usize),
     /// the `✓ N done` line: agent `.0`'s `.1` done or stopped subagents past
@@ -1408,6 +1410,11 @@ impl Row {
     /// A subagent tree's line, which no key selects (#313).
     pub fn tree(&self) -> bool {
         matches!(self, Row::Sub(..) | Row::Done(..) | Row::Quiet(..) | Row::More(..))
+    }
+
+    /// A line of the agent above it, which no key selects.
+    fn under(&self) -> bool {
+        self.tree() || matches!(self, Row::Text(_))
     }
 }
 
@@ -1560,7 +1567,7 @@ fn sub_glyph(th: &Theme, p: &Pane, st: SubState) -> (&'static str, ratatui::styl
     match st {
         SubState::Running | SubState::Idle if p.ended => (th.g.ended, th.meta),
         SubState::Running => (th.g.running, th.running),
-        SubState::Failed => (th.g.error, th.error),
+        SubState::Failed => (th.g.error, th.needs),
         SubState::Done => (th.g.done, th.done),
         SubState::Stopped => (pick(SUB_STOP), th.meta),
         SubState::Idle => (pick(SUB_IDLE), th.meta),
@@ -1619,31 +1626,32 @@ fn cut(lines: Vec<Row>, i: usize, k: usize) -> Vec<Row> {
     live
 }
 
-/// The selectable row at or above `r`: a tree line gives way to its agent.
+/// The selectable row at or above `r`: a line under an agent gives way to the agent.
 fn lift(rows: &[Row], r: usize) -> usize {
     let r = r.min(rows.len().saturating_sub(1));
-    (0..=r).rev().find(|&k| rows.get(k).is_some_and(|row| !row.tree())).unwrap_or(r)
+    (0..=r).rev().find(|&k| rows.get(k).is_some_and(|row| !row.under())).unwrap_or(r)
 }
 
-/// The agent's row nearest `r`: a tree line's agent, and under a part's line the first agent.
+/// The last line of what agent row `r` is: its second line, where it has one.
+fn foot(rows: &[Row], r: usize) -> usize {
+    r + usize::from(matches!(rows.get(r + 1), Some(Row::Text(_))))
+}
+
+/// The agent's row nearest `r`: that of a line under it, and under a part's line the first agent.
 fn near(rows: &[Row], r: usize) -> usize {
     let r = lift(rows, r);
     let agent = |k: &usize| matches!(rows.get(*k), Some(Row::Agent(_)));
     (r..rows.len()).find(agent).or_else(|| (0..r).rev().find(agent)).unwrap_or(r)
 }
 
-/// The agent's row nearest `r` of those that `room` rows from `top` show, so a scroll moves the selection and the
-/// selection does not move the list back.
+/// The agent's row nearest `r` of those that `room` rows from `top` show whole, so a scroll moves the selection and
+/// the selection does not move the list back.
 fn on_screen(rows: &[Row], top: usize, room: usize, r: usize) -> usize {
     let end = (top + room).min(rows.len());
-    let r = r.clamp(top, end.saturating_sub(1).max(top));
-    let near = near(rows, r);
-    let agent = |k: &usize| matches!(rows[*k], Row::Agent(_));
-    if near < end {
-        near
-    } else {
-        (top..r).rev().find(agent).unwrap_or(near)
-    }
+    (top..end)
+        .filter(|&k| matches!(rows[k], Row::Agent(_)) && foot(rows, k) < end)
+        .min_by_key(|k| k.abs_diff(r))
+        .unwrap_or_else(|| near(rows, r))
 }
 
 // ------------------------------------------------ find (D7, D21)
@@ -1887,16 +1895,31 @@ pub struct Nav {
     pub trees: BTreeSet<String>,
     /// #313: the read's clock and what earlier reads saw of the subagents
     pub seen: Seen,
-    /// the list rows on screen at the last placement, net of the field
-    room: usize,
+    /// the list's room at the last placement, net of the field
+    room: Room,
 }
 
 /// A wheel notch on the list, in rows.
 const WHEEL: usize = 3;
 
-/// The list rows a screen of `area` shows.
-pub fn list_room(area: Rect) -> usize {
-    chrome::areas(area, true).rows()
+/// The room a screen gives the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub rows: usize,
+    /// too narrow for one line: an agent above the done line takes two
+    pub two: bool,
+}
+
+/// From this width an agent stands on one line of the list. Below it its name and what it does would leave each
+/// other too little.
+const ONE_LINE_W: u16 = 72;
+
+/// The room the list has on a screen of `area`.
+pub fn list_room(area: Rect) -> Room {
+    Room {
+        rows: chrome::areas(area, true).rows(),
+        two: list_w(area.width).unwrap_or(area.width) < ONE_LINE_W,
+    }
 }
 
 /// `n` steps along `ks` (sorted rows) from `r`, wrapping; `None` when empty.
@@ -1908,28 +1931,18 @@ fn cycle(ks: &[usize], r: usize, fwd: bool) -> Option<usize> {
     }
 }
 
-/// The viewport's first row: in the list, with selection `r` on screen, and never
-/// a tree line (#313), so a tree shows under its agent. A top on one goes up to the
-/// agent when `r` still fits, else down past the tree; `r` is never a tree line.
+/// The viewport's first row: in the list, with selection `r` and its second line on screen, and never a line
+/// under an agent, so each stands under its own. A top on one goes down to the next row.
 pub fn view_top(rows: &[Row], top: usize, r: usize, room: usize) -> usize {
     let room = room.max(1);
     let mut top = top.min(rows.len().saturating_sub(room));
+    let end = foot(rows, r);
     if r < top {
         top = r;
-    } else if r >= top + room {
-        top = r + 1 - room;
+    } else if end >= top + room {
+        top = (end + 1 - room).min(r);
     }
-    // a guard: the budget adds tree lines only to a list that fits, where top is
-    // 0, so no list reaches this today; it holds if that rule ever loosens
-    if rows.get(top).is_some_and(Row::tree) {
-        let up = lift(rows, top);
-        top = if r < up + room {
-            up
-        } else {
-            (top..r).find(|&k| !rows[k].tree()).unwrap_or(r)
-        };
-    }
-    top
+    (top..r).find(|&k| !rows[k].under()).unwrap_or(r)
 }
 
 impl Nav {
@@ -1963,7 +1976,7 @@ impl Nav {
             now: false,
             trees: BTreeSet::new(),
             seen: Seen::default(),
-            room: 0,
+            room: Room::default(),
         }
     }
 
@@ -1988,17 +2001,20 @@ impl Nav {
     /// screen (#313). The selected agent's tree gets them first, then the blocked
     /// agents', then the rest in board order; a tree with fewer than it wants ends
     /// in `+N more`, and one with none shows its badge only.
-    fn rows_in(&self, ps: &[Pane], room: usize) -> Vec<Row> {
+    fn rows_in(&self, ps: &[Pane], room: Room) -> Vec<Row> {
         self.rows_for(ps, room, &self.trees)
     }
 
     /// [`Nav::rows_in`] with `trees` open.
-    fn rows_for(&self, ps: &[Pane], room: usize, trees: &BTreeSet<String>) -> Vec<Row> {
+    fn rows_for(&self, ps: &[Pane], room: Room, trees: &BTreeSet<String>) -> Vec<Row> {
         let base = self::rows(ps, &self.filter, self.open());
-        let budget = room.saturating_sub(base.len()).min(room / 2);
-        if budget == 0 || trees.is_empty() {
-            return base;
-        }
+        let two = |i: usize| room.two && ps[i].part != Part::Done;
+        let mut lines = base.len() + base.iter().filter(|r| matches!(r, Row::Agent(i) if two(*i))).count();
+        // the empty lines come where the list is wide and all of it still fits
+        let gaps = base.iter().skip(1).filter(|r| matches!(r, Row::Part(_))).count();
+        let spaced = !room.two && lines + gaps <= room.rows;
+        lines += if spaced { gaps } else { 0 };
+        let budget = room.rows.saturating_sub(lines).min(room.rows / 2);
         let mut want: Vec<(usize, usize)> = base
             .iter()
             .enumerate()
@@ -2018,18 +2034,25 @@ impl Nav {
                 got.insert(i, cut(lines, i, k));
             }
         }
-        let mut out = Vec::with_capacity(base.len() + budget - left);
+        let mut out = Vec::with_capacity(lines + budget - left);
         for r in base {
-            let tree = if let Row::Agent(i) = r { got.remove(&i) } else { None };
+            if spaced && !out.is_empty() && matches!(r, Row::Part(_)) {
+                out.push(Row::Gap);
+            }
+            let agent = if let Row::Agent(i) = r { Some(i) } else { None };
             out.push(r);
-            out.extend(tree.into_iter().flatten());
+            out.extend(agent.filter(|&i| two(i)).map(Row::Text));
+            out.extend(agent.and_then(|i| got.remove(&i)).into_iter().flatten());
         }
         out
     }
 
     /// The rows the list shows in `room`: the open field and the empty row under it take two.
-    pub fn fit(&self, room: usize) -> usize {
-        room.saturating_sub(if self.field { 2 } else { 0 })
+    pub fn fit(&self, room: Room) -> Room {
+        Room {
+            rows: room.rows.saturating_sub(if self.field { 2 } else { 0 }),
+            ..room
+        }
     }
 
     /// A filter is set, typed or kept.
@@ -2038,14 +2061,14 @@ impl Nav {
     }
 
     /// `/`: open the field on the filter there is, so a kept one is edited.
-    pub fn open_find(&mut self, ps: &[Pane], room: usize) {
+    pub fn open_find(&mut self, ps: &[Pane], room: Room) {
         self.field = true;
         self.settle(ps, room);
     }
 
     /// `esc` on a kept filter, or the field's `esc`: no filter, no field. The
     /// selection stays on the agent it was on.
-    pub fn clear_find(&mut self, ps: &[Pane], room: usize) {
+    pub fn clear_find(&mut self, ps: &[Pane], room: Room) {
         self.filter.clear();
         self.field = false;
         self.reveal(ps, self.sel.clone());
@@ -2065,7 +2088,7 @@ impl Nav {
     }
 
     /// One key in the field. Close, Help and Refresh are the caller's.
-    pub fn find_act(&mut self, k: FindKey, ps: &[Pane], room: usize) {
+    pub fn find_act(&mut self, k: FindKey, ps: &[Pane], room: Room) {
         match k {
             FindKey::Type(c) if self.filter.len() + c.len_utf8() <= FILTER_MAX => self.filter.push(c),
             FindKey::Back => {
@@ -2109,13 +2132,13 @@ impl Nav {
 
     /// Re-place the selection after the rows changed under it: by identity, on the screen row it had where that fits, so the
     /// viewport moves and the cursor does not (D5).
-    pub fn settle(&mut self, ps: &[Pane], room: usize) {
+    pub fn settle(&mut self, ps: &[Pane], room: Room) {
         self.seen.observe(ps);
         self.settle_in(ps, self.fit(room));
     }
 
     /// `settle` with `room` already net of the field.
-    fn settle_in(&mut self, ps: &[Pane], room: usize) {
+    fn settle_in(&mut self, ps: &[Pane], room: Room) {
         self.room = room;
         // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it; one not
         // read yet (#2876) stays open
@@ -2129,12 +2152,12 @@ impl Nav {
         }
         self.placed = !rows.is_empty();
         self.put(&rows, ps, r);
-        self.clamp(&rows, room);
+        self.clamp(&rows, room.rows);
     }
 
     /// `d`: shows or hides the agents under the done line. A selection that goes with them moves to the
     /// nearest agent above. A filter shows what it finds, so there it does nothing.
-    pub fn toggle_done(&mut self, ps: &[Pane], room: usize) {
+    pub fn toggle_done(&mut self, ps: &[Pane], room: Room) {
         if self.filtering() {
             return;
         }
@@ -2159,7 +2182,7 @@ impl Nav {
     /// A tap on row `i` of the list selects it, a tree line its agent. The done line shows or hides its agents, and
     /// another part's line does nothing. True when
     /// it was selected already.
-    pub fn tap(&mut self, i: usize, ps: &[Pane], room: usize) -> bool {
+    pub fn tap(&mut self, i: usize, ps: &[Pane], room: Room) -> bool {
         self.room = self.fit(room);
         let rows = self.rows(ps);
         match rows.get(i) {
@@ -2167,19 +2190,19 @@ impl Nav {
                 self.toggle_done(ps, room);
                 return false;
             }
-            Some(Row::Part(_)) => return false,
+            Some(Row::Part(_) | Row::Gap) => return false,
             _ => {}
         }
         let (was, r) = (self.find(&rows, ps), lift(&rows, i.min(rows.len().saturating_sub(1))));
         self.put(&rows, ps, r);
-        self.clamp(&rows, self.room);
+        self.clamp(&rows, self.room.rows);
         r == was
     }
 
     /// A wheel notch scrolls the list, and the selection stays on screen.
-    pub fn wheel(&mut self, down: bool, ps: &[Pane], room: usize) {
+    pub fn wheel(&mut self, down: bool, ps: &[Pane], room: Room) {
         self.room = self.fit(room);
-        let (rows, room) = (self.rows(ps), self.room.max(1));
+        let (rows, room) = (self.rows(ps), self.room.rows.max(1));
         let r = self.find(&rows, ps);
         let top = view_top(&rows, self.top, r, room);
         self.top = if down {
@@ -2192,13 +2215,13 @@ impl Nav {
     }
 
     /// One key on the list, `room` rows on screen (D4, D6).
-    pub fn act(&mut self, a: Act, ps: &[Pane], room: usize) {
+    pub fn act(&mut self, a: Act, ps: &[Pane], room: Room) {
         self.room = self.fit(room);
         let rows = self.rows(ps);
         if rows.is_empty() {
             return;
         }
-        let room = self.fit(room).max(1);
+        let (whole, room) = (self.room, self.room.rows.max(1));
         // the viewport render draws, which a resize may have moved
         let r = self.find(&rows, ps);
         self.row = r;
@@ -2240,7 +2263,7 @@ impl Nav {
                 self.clamp(&rows, room);
                 return;
             }
-            Act::Tree => return self.tree(&rows, ps, r, room),
+            Act::Tree => return self.tree(&rows, ps, r, whole),
             _ => None,
         };
         let Some(t) = to else { return };
@@ -2251,13 +2274,14 @@ impl Nav {
         let end = rows.len().saturating_sub(room);
         if agents.last() == Some(&self.row) && self.row >= end {
             self.top = end;
-        } else if self.row == self.top && self.top > 0 && room > 1 && matches!(rows[self.top - 1], Row::Part(_)) {
+            self.clamp(&rows, room);
+        } else if self.row == self.top && self.top > 0 && room > 2 && matches!(rows[self.top - 1], Row::Part(_)) {
             self.top -= 1;
         }
     }
 
     /// `s` (#313): opens or closes an agent's tree, one that gets a line: the caller says why not.
-    fn tree(&mut self, rows: &[Row], ps: &[Pane], r: usize, room: usize) {
+    fn tree(&mut self, rows: &[Row], ps: &[Pane], r: usize, room: Room) {
         if let Some(Row::Agent(i)) = rows.get(r)
             && self.shows(ps, &ps[*i].id)
         {
@@ -2298,92 +2322,68 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
     // #301: an ended agent's badge is meta and dim, as the rest of its row
     let st = match (p.ended, f) {
         (true, _) => Style::new().fg(th.meta).add_modifier(Modifier::DIM),
-        (false, 1..) => Style::new().fg(th.error),
+        (false, 1..) => Style::new().fg(th.needs),
         (false, 0) => Style::new().fg(th.running),
     };
     let t = [wide, total].into_iter().find(|t| t.width() < left)?;
     Some(Span::styled(format!(" {t}"), st))
 }
 
-/// The list row's extra cells (#253), drawn between the message and the age:
-/// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
-/// branch (the review mark is the leading column's). `room` is the width they may take, which
-/// `agent_row` sizes so the name keeps its own width and the message [`MSG_MIN`]. A cell that does
-/// not fit is dropped, with every cell to its right. The branch cell is [`loc_cell`]'s. A row with no loc,
-/// `no repo`, [`facts::UNRESOLVED`] (#2094), [`facts::GIT_SLOW`] (#2363) while
-/// rev-parse has not answered, [`facts::GIT_TIMED_OUT`] (#2367) when rev-parse ran past
-/// its limit, or [`facts::GIT_UNWAITED`] (#2459) when its wait failed, has none. A blank
-/// stat ([`facts::GIT_PENDING`], a first scan under `GIT_WAIT` old) takes no cell. The facts come off `Pane`,
-/// filled on the fetch thread by `data::fleet`: nothing here forks.
-pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'static>> {
+/// What is special about an agent, in the row's `room` cells between its name or text and its time: its subagents
+/// (#313), its panel's call (#3062), its account ran out (#2673), its branch with `apart`, and `dirty` when it is
+/// done and its changes are not committed. A cell with no room is left out.
+fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec<Span<'static>> {
     let g = &th.g;
-    let stat = facts::stat_text(&p.loc, &p.pm);
-    let stat_c = match stat.as_str() {
-        "clean" | "no repo" | "?" | facts::UNRESOLVED | facts::GIT_SLOW | facts::GIT_TIMED_OUT | facts::GIT_UNWAITED => th.meta,
-        _ => th.running,
-    };
-    let mut left = room as usize;
-    let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
-    left -= out.iter().map(|s| s.content.width()).sum::<usize>();
-    let fits = |t: &str, left: usize| t.width() < left;
-    if let Some(mark) = panel_mark(p, th).filter(|m| m.content.width() < left) {
-        left -= mark.content.width() + 1;
-        out.extend([Span::raw(" "), mark]);
-    }
-    // #2673: the spent notice, after the badge
-    if spent_shown(p) {
-        if !fits(SPENT_WORD, left) {
-            return out;
+    let mut left = room;
+    let mut out = vec![];
+    let mut add = |s: Span<'static>| {
+        if s.width() <= left {
+            left -= s.width();
+            out.push(s);
         }
-        out.push(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.error)));
-        left -= SPENT_WORD.width() + 1;
-    }
-    let left = if stat.is_empty() {
-        left
-    } else if fits(&stat, left) {
-        out.push(Span::styled(format!(" {stat}"), Style::new().fg(stat_c)));
-        left - stat.width() - 1
-    } else {
-        return out;
     };
-    if let Some(cell) = loc_cell(p, g, left) {
-        out.push(Span::styled(format!(" {cell}"), Style::new().fg(th.label)));
+    if let Some(b) = badge(p, th, room, seen) {
+        add(b);
+    }
+    if let Some(m) = panel_mark(p, th) {
+        add(Span::styled(format!(" {}", m.content), m.style));
+    }
+    if spent_shown(p) {
+        add(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.needs)));
+    }
+    let dirty = p.state == State::Done && !p.ended && facts::dirty(&p.pm);
+    if apart {
+        let br = facts::branch(&p.loc);
+        let w = room.saturating_sub(2 + if dirty { DIRTY.width() } else { 0 }).min(16);
+        if w >= BRANCH_MIN {
+            add(Span::styled(
+                format!(" {}{}", branch_mark(g, br), g.trunc_middle(br, w)),
+                Style::new().fg(th.meta),
+            ));
+        }
+    }
+    if dirty {
+        add(Span::styled(DIRTY, Style::new().fg(th.value)));
     }
     out
 }
 
-/// The row's branch cell (#253, #312) in `left` cells, its leading space counted: the first
-/// of these that fits. `⑂branch`, plus ` · wt name` in a linked worktree, the name
-/// cut to at least one character; then
-/// `⑂branch` alone. None when not even that fits, or when the pane's `loc` names no branch. The
-/// branch and the worktree name are each cut to 16 cells first, and none is cut further but the
-/// worktree name.
-fn loc_cell(p: &Pane, g: &Glyphs, left: usize) -> Option<String> {
-    let fits = |t: &str| t.width() < left;
-    let br = facts::branch(&p.loc);
-    if br.is_empty() {
-        return None;
+/// A done agent's changes that are not committed.
+const DIRTY: &str = " dirty";
+/// The least a row's branch keeps.
+const BRANCH_MIN: usize = 6;
+
+/// The repos that agents work in on different branches.
+fn apart(ps: &[Pane]) -> BTreeSet<&str> {
+    let mut first: HashMap<&str, &str> = HashMap::new();
+    let mut out = BTreeSet::new();
+    for p in ps.iter().filter(|p| !p.ended) {
+        let (repo, br) = (facts::repo(&p.loc), facts::branch(&p.loc));
+        if !br.is_empty() && *first.entry(repo).or_insert(br) != br {
+            out.insert(repo);
+        }
     }
-    let cell = format!("{}{}", branch_mark(g, br), g.trunc_middle(br, 16));
-    let wt = facts::worktree(&p.loc);
-    let sep = format!(" {} wt ", g.dot);
-    let full = if wt.is_empty() {
-        cell.clone()
-    } else {
-        format!("{cell}{sep}{}", g.trunc_middle(wt, 16))
-    };
-    let fit = left.saturating_sub(1 + cell.width() + sep.width());
-    if fits(&full) {
-        Some(full)
-    } else if !wt.is_empty() && fit > g.ellipsis.width() && g.trunc_middle(wt, fit) != g.ellipsis {
-        // a cut keeps at least one character beside the ellipsis; a wide
-        // first character that cannot fit leaves only the ellipsis: drop it
-        Some(format!("{cell}{sep}{}", g.trunc_middle(wt, fit)))
-    } else if fits(&cell) {
-        Some(cell)
-    } else {
-        None
-    }
+    out
 }
 
 /// Where the pane works (#3064): its project, the repo that all its worktrees share, else its
@@ -2462,22 +2462,27 @@ fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> String {
         })
 }
 
-/// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session
-/// goes first where there is no room.
+/// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session is cut
+/// first, and goes where it has no room.
 fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
     let name = match (p.role.is_empty(), p.job.is_empty()) {
         (_, true) => p.called(),
         (true, false) => format!("{} {}", g.arrow, p.job),
         (false, false) => format!("{} {} {} {}", p.role, g.dot, g.arrow, p.job),
     };
-    let whole = format!("{name} {} {}", g.dot, session(p));
-    if whole.width() <= w { whole } else { g.trunc_middle(&name, w) }
+    let head = format!("{name} {} ", g.dot);
+    let whole = format!("{head}{}", session(p));
+    if whole.width() <= w {
+        return whole;
+    }
+    match w.saturating_sub(head.width()) {
+        SESSION_MIN.. => format!("{head}{}", g.trunc_middle(session(p), w - head.width())),
+        _ => g.trunc_middle(&name, w),
+    }
 }
 
-/// The width the rows' name column asks for: the widest [`row_label`] in the fleet.
-fn label_w(ps: &[Pane], g: &Glyphs) -> usize {
-    ps.iter().map(|p| row_label(p, g, usize::MAX).width()).max().unwrap_or(0)
-}
+/// The least a cut session keeps.
+const SESSION_MIN: usize = 6;
 
 /// The mark before a branch name: ascii's is `@`, which a detached HEAD's
 /// `@sha` already starts with.
@@ -2487,11 +2492,6 @@ fn branch_mark(g: &Glyphs, br: &str) -> &'static str {
         (true, false) => "@",
         (true, true) => "",
     }
-}
-
-/// The window index column: as wide as the widest index in the fleet.
-fn win_w(ps: &[Pane]) -> usize {
-    ps.iter().map(|p| window(p).width()).max().unwrap_or(1).max(1)
 }
 
 /// An agent's label, its name before the first separator and the rest dim. The name is the lit row's or tile's as in
@@ -2514,57 +2514,48 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
         "running" => (g.running, th.running),
         "done" => (g.done, th.done),
         "asks" => ("?", th.needs),
-        "error" => (g.error, th.error),
+        "error" => (g.error, th.needs),
         _ => return None,
     };
     Some(Span::styled(format!("{}{call}", g.panel), Style::new().fg(c)))
 }
 
-/// The least a row's message keeps: the start of what a waiting agent asks, at 40 columns too.
-const MSG_MIN: usize = 8;
+/// `▎1 ▲ `: what stands before the name.
+const LEAD_W: usize = 5;
+/// The kinds' column on one line, `Message` and two of air.
+const KIND_W: usize = 9;
 
-/// One agent row (6.1): `▎ 1 ▲◆ 0 Builder · api  Do you want…  4m12◂`.
+/// The agent's own line, `▎1 ▲ Lead · shop   Ask      Which frame?   dirty ◆ 6h`, whose name column asks for `lw`
+/// cells. In a narrow list, `two`, what it does is on the line under it ([`text_row`]), but a done agent has one
+/// line in every list and shows no kind there.
 #[allow(clippy::too_many_arguments)]
-fn agent_row(p: &Pane, sel: bool, active: bool, ww: usize, lw: usize, w: usize, seen: &Seen, th: &Theme) -> Line<'static> {
+fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, seen: &Seen, apart: bool, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
-    // `▎ 1 ▲◆ ` + window + ` ` + name + ` ` + msg + extra + ` ` + rail + mark
-    let fixed = 7 + ww + 1 + 1 + 1 + RAIL_W + 1;
-    let flex0 = w.saturating_sub(fixed);
-    // the name's own width, at least 6, and the start of a bound job (#460), never so much that
-    // the message keeps under MSG_MIN
-    let role_w = if p.role.is_empty() { 0 } else { p.role.width() + g.dot.width() + 2 };
-    let own = if p.job.is_empty() {
-        p.role.width().max(6)
-    } else {
-        role_w + g.arrow.width() + 1 + 6
-    };
-    let own = own.min(flex0.saturating_sub(MSG_MIN));
-    // the cells take a third of what the name and message would share, and nothing of either's least
-    let extra_room = (flex0 / 3).min(flex0.saturating_sub(own + MSG_MIN)) as u16;
-    let extra = row_extra(p, th, extra_room, seen);
-    let flex = flex0.saturating_sub(extra.iter().map(|s| s.content.width()).sum());
-    // as wide as the widest row asks, up to half of what name and message share
-    let name_w = lw.min(flex / 2).min(flex.saturating_sub(MSG_MIN)).max(own);
-    let (msg_w, label) = (flex.saturating_sub(name_w), row_label(p, g, name_w));
-    let msg = match p.state {
-        _ if p.ended => ENDED.to_string(),
-        State::Unknown => g.trunc(pane_word(p), msg_w),
-        _ if does(p).is_empty() => g.trunc(g.dash, msg_w),
-        _ => g.trunc(&does(p), msg_w),
-    };
+    let alone = two && p.part != Part::Done;
+    let mut end = vec![];
+    if !p.review.is_empty() {
+        let (rv, c) = th.review_mark(&p.review);
+        end.push(Span::styled(format!(" {rv}"), Style::new().fg(c)));
+    }
     // idle has no age worth reading: the word says it (6.1)
-    let age = match p.state {
-        State::Unknown => String::new(),
-        _ => p.since.map(fmt_dur).unwrap_or_default(),
-    };
-    let rail_c = match (needs(p), p.since) {
-        (true, Some(s)) if s >= 300 => th.needs,
-        (true, Some(s)) if s >= 60 => th.error,
-        _ => th.meta,
-    };
-    let text_c = if dimmed(p) { th.quote } else { th.value };
+    if let Some(s) = p.since.filter(|_| p.state != State::Unknown) {
+        end.push(Span::styled(format!(" {}", fmt_age(s)), Style::new().fg(th.meta)));
+    }
+    end.push(Span::styled(if active { pane_mark(g) } else { " " }, Style::new().fg(th.accent)));
+    let width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
+    let flex = w.saturating_sub(LEAD_W + width(&end));
+    // the name comes before what is special, and that before the session
+    let own = row_label(p, g, usize::MAX).width() - session(p).width();
+    let extra = row_extra(
+        p,
+        th,
+        if alone { flex.saturating_sub(own + SESSION_MIN) } else { flex / 4 },
+        seen,
+        apart,
+    );
+    let flex = flex.saturating_sub(width(&extra));
+    let name_w = if alone { flex } else { lw.min(flex / 2) };
     // #301: the whole row, the name too; DIM besides the colour (D17)
     let (name_c, dim) = if p.ended {
         (th.quote, Modifier::DIM)
@@ -2574,25 +2565,54 @@ fn agent_row(p: &Pane, sel: bool, active: bool, ww: usize, lw: usize, w: usize, 
     let bold = if urgent(p) { Modifier::BOLD } else { Modifier::empty() };
     let mut spans = vec![
         chrome::lit(th, sel),
-        Span::styled(format!(" {:1} ", digit(p)), Style::new().fg(th.meta)),
+        Span::styled(format!("{:1} ", digit(p)), Style::new().fg(th.meta)),
         Span::styled(gl, Style::new().fg(gl_c).add_modifier(bold)),
-        Span::styled(rv, Style::new().fg(rv_c)),
-        Span::styled(format!(" {:>ww$} ", g.trunc(window(p), ww)), Style::new().fg(th.label)),
+        Span::raw(" "),
     ];
-    spans.extend(label_spans(
-        pad(label, name_w + 1),
-        sel,
-        Style::new().fg(name_c).add_modifier(dim),
-        th,
-    ));
-    spans.push(Span::styled(pad(msg, msg_w), Style::new().fg(text_c).add_modifier(dim)));
+    let label = pad(row_label(p, g, name_w), name_w);
+    spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));
+    if !alone {
+        let kind_w = if two { 0 } else { KIND_W };
+        spans.extend(text_spans(p, kind_w, flex.saturating_sub(name_w), th));
+    }
     spans.extend(extra);
-    spans.push(Span::styled(
-        format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)),
-        Style::new().fg(rail_c),
-    ));
-    spans.push(Span::styled(if active { pane_mark(g) } else { " " }, Style::new().fg(th.accent)));
+    spans.extend(end);
     Line::from(spans)
+}
+
+/// What the agent does, in `w` cells after two of air: its kind in a column of `kind_w`, or none, and the text, cut
+/// at its end.
+fn text_spans(p: &Pane, kind_w: usize, w: usize, th: &Theme) -> [Span<'static>; 2] {
+    let (kind, text) = match p.state {
+        _ if p.ended || p.state == State::Unknown => ("", pane_word(p).to_string()),
+        _ => doing(p),
+    };
+    let text = if kind.is_empty() && text.is_empty() {
+        th.g.dash.to_string()
+    } else {
+        text
+    };
+    let kind = if kind_w == 0 {
+        String::new()
+    } else {
+        pad(kind.to_string(), kind_w)
+    };
+    let kind = format!("  {kind}");
+    let left = w.saturating_sub(kind.width());
+    let c = if dimmed(p) { th.quote } else { th.value };
+    let dim = if p.ended { Modifier::DIM } else { Modifier::empty() };
+    [
+        Span::styled(kind, Style::new().fg(th.meta)),
+        Span::styled(pad(th.g.trunc(&text, left), left), Style::new().fg(c).add_modifier(dim)),
+    ]
+}
+
+/// A narrow list's second line: the kind and the text, under the name.
+fn text_row(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
+    let (kind, _) = doing(p);
+    let kind_w = if kind.is_empty() { 0 } else { kind.width() + 2 };
+    let [kind, text] = text_spans(p, kind_w, w.saturating_sub(LEAD_W - 1), th);
+    Line::from(vec![Span::raw(" ".repeat(LEAD_W - 2)), kind, text])
 }
 
 /// A subagent's type column: its `agentType`, else what kind it is.
@@ -2619,7 +2639,7 @@ fn age_of(p: &Pane, s: &Sub, now: u64) -> String {
         // an end nobody recorded (#361) is a quiet row, never a line: quiet_age ages it
         SubState::EndUnknown => s.active_at.or(s.started),
     };
-    from.map(|t| fmt_dur(now.saturating_sub(t))).unwrap_or_default()
+    from.map(|t| fmt_age(now.saturating_sub(t))).unwrap_or_default()
 }
 
 /// The `◌ N quiet` line's age: its newest sign of life.
@@ -2631,7 +2651,7 @@ fn quiet_age(p: &Pane, now: u64) -> String {
     let q = p.subs.iter().filter(|s| quiet(s.state));
     q.filter_map(|s| s.active_at.or(s.started))
         .max()
-        .map(|t| fmt_dur(now.saturating_sub(t)))
+        .map(|t| fmt_age(now.saturating_sub(t)))
         .unwrap_or_default()
 }
 
@@ -2679,14 +2699,14 @@ fn tree_cols(avail: usize, tcol: usize) -> (usize, usize, bool) {
 fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let branch = match (g.ascii, last) {
-        (false, false) => "     ├ ",
-        (false, true) => "     └ ",
-        (true, false) => "    |- ",
-        (true, true) => "    `- ",
+        (false, false) => "    ├ ",
+        (false, true) => "    └ ",
+        (true, false) => "   |- ",
+        (true, true) => "   `- ",
     };
     let mut spans = vec![Span::styled(branch, Style::new().fg(th.faint))];
-    // `     ├ ● ` + text + ` ` + rail + the mark column
-    let avail = w.saturating_sub(9 + 1 + RAIL_W + 1);
+    // `    ├ ● ` + text + ` ` + rail + the mark column
+    let avail = w.saturating_sub(8 + 1 + RAIL_W + 1);
     let (text, age) = match *row {
         Row::Done(i, n, stopped) => {
             // a stop is the user's (#336), not a finish: named apart when there is one,
@@ -2757,7 +2777,7 @@ fn tree_row(ps: &[Pane], row: &Row, last: bool, tcol: usize, w: usize, now: u64,
                 age_of(&ps[i], s, now),
             )
         }
-        Row::Part(_) | Row::Agent(_) => return Line::default(),
+        Row::Part(_) | Row::Gap | Row::Agent(_) | Row::Text(_) => return Line::default(),
     };
     spans.extend(text);
     spans.push(Span::styled(
@@ -2816,8 +2836,9 @@ fn part_row(part: Part, agents: &[&Pane], show: Option<bool>, w: usize, th: &The
 
 fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     let th = v.th;
-    let room = nav.fit(list_room(area)).max(1);
-    let rows = nav.rows_in(v.panes, room);
+    let space = nav.fit(list_room(area));
+    let room = space.rows.max(1);
+    let rows = nav.rows_in(v.panes, space);
     let r = nav.find(&rows, v.panes);
     // the same clamp Nav applies; a resize can land between a key and a draw
     let top = view_top(&rows, nav.top, r, room);
@@ -2858,8 +2879,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         f.render_widget(Paragraph::new(no_match(th, nav, inner.width as usize)), inner);
     } else {
         let w = inner.width as usize;
-        let ww = win_w(v.panes);
-        let lw = label_w(v.panes, &th.g);
+        let two = space.two;
+        // in a narrow list only the done agents share a line with what they do
+        let lw = kept.iter().map(|&i| &v.panes[i]).filter(|p| !two || p.part == Part::Done);
+        let lw = lw.map(|p| row_label(p, &th.g, usize::MAX).width()).max().unwrap_or(0);
+        let apart = apart(v.panes);
         let lines: Vec<Line> = rows[top..last]
             .iter()
             .enumerate()
@@ -2872,8 +2896,11 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
                     }
                     Row::Agent(i) => {
                         let p = &v.panes[*i];
-                        agent_row(p, sel, p.id == v.active, ww, lw, w, &nav.seen, th)
+                        let apart = apart.contains(facts::repo(&p.loc));
+                        agent_row(p, sel, p.id == v.active, two, lw, w, &nav.seen, apart, th)
                     }
+                    Row::Gap => Line::default(),
+                    Row::Text(i) => text_row(&v.panes[*i], w, th),
                     Row::Sub(i, _) | Row::Done(i, ..) | Row::Quiet(i, _) | Row::More(i, _) => {
                         let last = !rows.get(top + k + 1).is_some_and(Row::tree);
                         // the type column: the widest type among the tree's lines
@@ -2925,7 +2952,7 @@ const PANE_HEAD: u16 = 7;
 /// The screen rows the pane shows on a board of `area`, which is what the worker
 /// captures.
 pub fn pane_rows(area: Rect) -> usize {
-    list_room(area).saturating_sub(usize::from(PANE_HEAD))
+    list_room(area).rows.saturating_sub(usize::from(PANE_HEAD))
 }
 
 /// The mark on a screen line cut at the pane's edge, one cell in both tiers:
@@ -2952,13 +2979,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
         return;
     };
     let p = &v.panes[i];
-    let urgent_c = if needs(p) {
-        Some(th.needs)
-    } else if p.state == State::Error && !p.ended {
-        Some(th.error)
-    } else {
-        None
-    };
+    let urgent_c = urgent(p).then_some(th.needs);
     let word = if needs(p) { "needs you" } else { pane_word(p) };
     // the list row's age rule: idle has none worth reading
     let right = match (p.state, p.since) {
@@ -3048,7 +3069,7 @@ fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
         _ if p.ended => ("doing", ENDED.to_string(), th.meta),
         State::Unknown if p.other => ("doing", g.trunc(NO_STATE, tw), th.meta),
         State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
-        State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
+        State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.needs),
         _ if p.doing.is_empty() => ("doing", String::new(), th.value),
         _ => ("doing", g.trunc(&p.does(), tw), th.value),
     };
