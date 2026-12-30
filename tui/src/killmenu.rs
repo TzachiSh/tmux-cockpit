@@ -26,7 +26,7 @@ const NAME_MIN: usize = 8;
 /// What the popup runs. Each value comes in by its environment, so no shell reads one, and the mark in
 /// front says that the popup is cockpit's own (`@cockpit_own`). tmux gives the popup's status: [`YES`],
 /// [`BROKE`], or anything else for a no.
-const POPUP: &str = "COCKPIT_POPUP=1 sh -c 'a=$(\"$ASK_BIN\" choose \"$ASK_TITLE\" \"$ASK_FACT\" \"$ASK_SAY\" \"$ASK_LOST\" back n \"No, go back\" \"\" y \"$ASK_YES\" \"\") || exit 11; [ \"$a\" = y ] && exit 10; exit 0'";
+const POPUP: &str = "COCKPIT_POPUP=1 sh -c 'a=$(\"$ASK_BIN\" choose \"$ASK_TITLE\" name \"$ASK_FACT\" \"$ASK_SAY\" \"$ASK_LOST\" back n \"No, go back\" \"\" y \"$ASK_YES\" \"\") || exit 11; [ \"$a\" = y ] && exit 10; exit 0'";
 const YES: i32 = 10;
 const BROKE: i32 = 11;
 /// The cells of a popup's border, both sides.
@@ -73,7 +73,7 @@ fn asked(a: &Ask, say: &str, id: &str, client: &str, (w, h): (u16, u16), frame: 
         &crate::theme::Theme::load().g,
         usize::from(w).saturating_sub(6),
         &a.title(),
-        &a.fact,
+        chrome::Fact::Name(&a.fact),
     );
     let (w, h) = (w.to_string(), h.to_string());
     let mut args = vec!["display-popup", "-c", client, "-t", id, "-w", &w, "-h", &h, "-T", &title];

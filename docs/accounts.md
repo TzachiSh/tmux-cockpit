@@ -75,7 +75,7 @@ Where it has none, the time to the reset stands behind the share, `⚠ 5h ━━
 either, as on a phone, the time stands in the place of the bar, `⚠ 5h 92% 48m`. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
 `oauthAccount.organizationUuid`, which Add account compares, and nothing else of the file, and
-only draws the email. A long email is cut at its end in the list and in the middle in the title.
+only draws the email. A long email is cut at its end, in the list and in the title.
 The email column is at least 20 cells wide, or the longest email's width when that is less.
 Narrower than that, the title shows the selected account's email, or `no email`, in place of
 `start Claude as`. With no email on any account there is no email column. An account with no

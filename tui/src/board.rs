@@ -278,7 +278,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     };
     if let Some(card) = chrome::small(f, area, v.th, LEAST) {
         // who waits matters most where nothing else shows
-        chrome::name_border(&v.th.g, area, BOARD, &counts(v, area.width.saturating_sub(4)));
+        chrome::name_border(&v.th.g, area, BOARD, chrome::Fact::Name(&counts(v, area.width.saturating_sub(4))));
         return card;
     }
     if let Some(top) = v.help {
@@ -375,9 +375,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     };
     let shell = Shell {
         title: Some(match (v.confirm.map(|c| &c.title), &verb) {
-            (Some((name, fact)), _) if !name.is_empty() => (name, fact),
-            (_, Some(verb)) => (verb, ""),
-            _ => (BOARD, &counts),
+            (Some((name, fact)), _) if !name.is_empty() => (name, chrome::Fact::Name(fact)),
+            (_, Some(verb)) => (verb, chrome::Fact::NONE),
+            _ => (BOARD, chrome::Fact::Name(&counts)),
         }),
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
@@ -1101,7 +1101,7 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
         return card;
     }
     let shell = Shell {
-        title: Some((BOARD, "")),
+        title: Some((BOARD, chrome::Fact::NONE)),
         hints: vec![],
         count: String::new(),
     };

@@ -1988,7 +1988,7 @@ fn alone(
     app: &App,
     th: &Theme,
     at: &crate::chrome::Areas,
-    title: Option<(&str, &str)>,
+    title: Option<(&str, crate::chrome::Fact<'_>)>,
 ) -> (usize, usize, Vec<Hit>) {
     let (inner, w) = (at.body, at.cols());
     let shell = crate::chrome::Shell {
@@ -2045,7 +2045,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (0, 0, vec![]);
     }
     let (name, fact) = title(app, th);
-    let heading = (!app.named).then_some((name.as_str(), fact.as_str()));
+    let heading = (!app.named).then_some((name.as_str(), crate::chrome::Fact::Name(&fact)));
     // the empty rows are there where all of the view fits beside them, the one over the key line first
     let spare = usize::from(area.height).saturating_sub(needs(app, th, area.width, tick));
     let frame = crate::chrome::areas_with(area, heading.is_some(), (spare > 1, spare > 0));
