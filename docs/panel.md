@@ -669,6 +669,10 @@ tree-sitter were turned down for the binary's size.
   left open runs to the end of the text. A shorter fence inside is content.
   An answer's fence that `highlight::flow_body` names a flow is drawn as one
   instead (see **The flow renderer**).
+- **An answer's marks.** The Answer view draws the text as the viewer draws markdown
+  (`mdview::drawn`): bold, inline code, lists, tables and code blocks without their marks. Each line
+  that Claude wrote stays a line. Only the eye sees this: Copy and the buttons that put or send a text
+  use it as Claude wrote it. A drag copies the rows as they are on the screen.
 - **An answer that is one block.** A reply fenced whole is read from inside
   its fence: the first line opens it, the last line is a bare closer of at
   least as many backticks, and a tagged block inside is paired with its own
@@ -911,7 +915,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   `flow::render` in place of its lines, at the view's width and in the theme's
   glyph tier, so it follows a resize. Its lines come back fitted and are not
   wrapped again, and a fence that does not parse shows `flow::not_drawn`. The
-  rest of the answer draws as before (see **Code in the panel**). A Result's
+  rest of the answer draws as markdown (see **Code in the panel**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
   source, and Copy still copies the answer as written.

@@ -773,6 +773,19 @@ fn ink_style(th: &Theme, i: Ink) -> Style {
     s
 }
 
+fn opts(th: &Theme) -> Opts {
+    Opts {
+        ascii: th.g.ascii,
+        urls: true,
+        colour: th.accent != Color::Reset,
+    }
+}
+
+/// The rows of the markdown `text` at `w` columns, as the viewer draws them: an answer in the panel.
+pub fn drawn(th: &Theme, text: &str, w: usize) -> Vec<Line<'static>> {
+    render::render(text, w, opts(th)).iter().map(|r| line(th, r, &[])).collect()
+}
+
 /// One row's spans, a match reversed and the current one bold as well, so
 /// both read without colour.
 fn line(th: &Theme, row: &Row, hits: &[(usize, usize, bool)]) -> Line<'static> {
@@ -987,11 +1000,7 @@ pub fn main(args: &[String]) -> i32 {
     let path = std::path::Path::new(&file);
     let name = path.file_name().map_or(file.clone(), |n| n.to_string_lossy().into_owned());
     let th = Theme::load();
-    let opts = Opts {
-        ascii: th.g.ascii,
-        urls: true,
-        colour: th.accent != Color::Reset,
-    };
+    let opts = opts(&th);
     let doc = load(path, MAX_FILE);
     let m = mode(&name, doc.as_deref().unwrap_or(""));
     let mut s = Screen::new(&name, doc, opts).with_mode(m);
