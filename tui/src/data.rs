@@ -1208,6 +1208,17 @@ impl Drop for ReadPass {
     }
 }
 
+/// A part of the board (#3281), in the order they stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Part {
+    /// who waits for you, or failed
+    Needs,
+    #[default]
+    Running,
+    /// done, idle or ended
+    Done,
+}
+
 /// Declared in rank order: the derived `Ord` is the fleet sort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
@@ -1312,6 +1323,10 @@ pub struct Pane {
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
+    /// #3281: the part of the board it stands in, and the digit that picks it there, 0 for none. The
+    /// board's own: no read sets them.
+    pub part: Part,
+    pub num: u8,
     /// #460: `@cockpit_job_name`, the background job the poller bound this viewer
     /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
@@ -1348,7 +1363,7 @@ pub struct Pane {
     pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
-    /// The ask popup opens from it and closes when it goes or another takes its place
+    /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
     /// that claude's hooks left on the pane is not shown as this one's
@@ -1684,6 +1699,8 @@ impl Hash for Pane {
             subs,
             subs_unread,
             ended,
+            part,
+            num,
             job,
             agent_name,
             doing_to: _,
@@ -1703,7 +1720,7 @@ impl Hash for Pane {
             job, agent_name, model, role,
         ]
         .hash(h);
-        (state, subs_n, ended, ctx, account, kind).hash(h);
+        (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
@@ -1786,6 +1803,11 @@ impl Pane {
             .into_iter()
             .find(|s| !s.is_empty())
             .map_or(NO_TITLE, |s| s.as_str())
+    }
+
+    /// The shortest name for it in a sentence: the one its agent was given, else [`Pane::label`], cleaned.
+    pub fn called(&self) -> String {
+        crate::pick::clean(if self.role.is_empty() { self.label() } else { &self.role })
     }
 
     /// What it does on one line, the kind and the text.
@@ -2040,6 +2062,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
         && let Some(q) = words::asked(&fa.open, asks)
     {
         p.msg = q;
+    } else if p.state == State::NeedsInput && p.msg.is_empty() && asks.starts_with('/') {
+        p.msg = "a permission".into();
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
@@ -2942,9 +2966,6 @@ pub fn list_panes() -> Result<Vec<Pane>, String> {
 #[derive(Default)]
 pub struct Fleet {
     pub panes: Vec<Pane>,
-    /// every tmux session name off the read, agents or not: a session always holds a pane, so
-    /// these are all of them
-    pub sessions: std::collections::BTreeSet<String>,
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
@@ -2995,7 +3016,7 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
     t0.elapsed().saturating_sub(OPTION_TIME.get().saturating_sub(o0))
 }
 
-/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
+/// `list_panes`, plus `@cockpit_poll_err` off the same read ([`Fleet`]), off
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
@@ -3014,7 +3035,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
         e => ReadFail::Listing(listing_why(e)),
     })?;
     parts.list = spent(start);
-    let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
     let (mut procs_t, mut skipped) = (None, 0);
@@ -3038,13 +3058,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         }
         poll_err = f[Field::PollErr.i()];
-        // `session:window`; a session name never holds a `:` (tmux swaps it)
-        sessions.insert(
-            f[Field::Wher.i()]
-                .rsplit_once(':')
-                .map_or(f[Field::Wher.i()], |(s, _)| s)
-                .to_string(),
-        );
         let Some((mut p, live_by)) = row_pane(&f, &mut procs_t, true) else {
             continue;
         };
@@ -3075,7 +3088,6 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     parts.options = OPTION_TIME.get().saturating_sub(start.1);
     Ok(Fleet {
         panes: ps,
-        sessions,
         poll_err: poll_err.to_string(),
         parts,
     })
@@ -3090,8 +3102,7 @@ fn name_messages(ps: &mut [Pane]) {
         let Some(p) = ps.iter().find(it).filter(|_| !to.is_empty()) else {
             continue;
         };
-        let name = crate::pick::clean(if p.role.is_empty() { p.label() } else { &p.role });
-        ps[i].doing = words::named(&ps[i].doing, &name);
+        ps[i].doing = words::named(&ps[i].doing, &p.called());
     }
 }
 

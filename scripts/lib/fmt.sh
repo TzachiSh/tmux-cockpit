@@ -240,19 +240,30 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR. One is empty
-# with NO_COLOR, when tmux does not answer, and when a role holds no #rrggbb.
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR: #rrggbb, colour0 to
+# colour255, and the 16 names from black to brightwhite. One is empty when its role holds anything else, and all
+# are with NO_COLOR and when tmux does not answer.
 thm_sgr() {                   # <role>...
-    local role fmt='' got c i=0
+    local role fmt='' got c n i
+    local -a all names=(black red green yellow blue magenta cyan white)
     SGR=()
     for role; do
-        SGR+=('') fmt+="#{?#{E:@cockpit_light},#{@thm_${role}_light},#{@thm_$role}} "
+        SGR+=('') fmt+="#{?#{E:@cockpit_light},#{@thm_${role}_light},#{@thm_$role}}|"
     done
     [ -z "${NO_COLOR:-}" ] && got=$(tmux display-message -p "$fmt" 2>/dev/null) || return 0
-    for c in $got; do
-        [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]] || return 0
-        printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
-        i=$((i + 1))
+    IFS='|' read -ra all <<< "$got"
+    for i in "${!SGR[@]}"; do
+        c=${all[i]:-}
+        if [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+            printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
+        elif [[ $c =~ ^colou?r([0-9]{1,3})$ ]]; then
+            SGR[i]=$'\033[38;5;'"${BASH_REMATCH[1]}m"
+        else
+            for n in "${!names[@]}"; do
+                [ "$c" != "${names[n]}" ] || SGR[i]=$'\033['"$((30 + n))m"
+                [ "$c" != "bright${names[n]}" ] || SGR[i]=$'\033['"$((90 + n))m"
+            done
+        fi
     done
 }
 
@@ -284,7 +295,7 @@ esc_close() {                 # [text]
         done <<< "$1"
         printf '\033[0m'
     fi
-    printf '\n%sesc%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
+    printf '\n%sesc\033[0m%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break
@@ -327,7 +338,7 @@ esc_close() {                 # [text]
 # (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
 # its own with cockpit-tui border.
 # NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
-# dim. Its look is @cockpit_popup_frame and @cockpit_popup_name, which the load writes. The title ends in a space,
+# dim. Its look is @cockpit_popup_frame, _name and _fact, which the load writes. The title ends in a space,
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
 # escaped here unless fesc did it.
@@ -335,7 +346,7 @@ esc_close() {                 # [text]
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said frame
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
-    -T " #{@cockpit_popup_name}$name#[nobold]${fact:+  #[fg=themelightgrey]$fact} ")
+    -T " #{@cockpit_popup_name}$name#[nobold]${fact:+  #{@cockpit_popup_fact\}$fact} ")
   read -ra frame <<< "$(tmux show-option -gqv @cockpit_popup_frame)"
   args+=(${frame[@]+"${frame[@]}"})
   shift 6

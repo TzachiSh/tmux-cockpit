@@ -7,16 +7,18 @@
 //! a UI drawn on it.
 use crate::backend::{self, WideCellBackend};
 use crate::chrome::{self, Areas, Drawn, Hit, Input, Shell, Taps};
+use crate::data::State;
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
+use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
 
 /// Below this, in columns and rows, a list shows the card in its place.
@@ -73,6 +75,8 @@ pub struct Pick {
     /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
+    /// The rows of the preview that say what failed.
+    pub failed: Range<usize>,
     pub copy: bool,
     /// Rows in the help this picker shows, to bound its scroll. A caller that
     /// brings its own `Look::help` sets it.
@@ -332,6 +336,7 @@ impl Pick {
             below: 0,
             beside: false,
             cursor: true,
+            failed: 0..0,
         }
     }
 
@@ -543,6 +548,10 @@ pub struct Look<'a> {
     pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
     pub empty: Option<String>,
+    /// whether the header says what happened, so that a mark at its start gives its colour
+    pub note: bool,
+    /// how many agents are in each state, after the header
+    pub counts: Vec<(State, usize)>,
 }
 
 pub fn render(f: &mut Frame, area: Rect, p: &Pick, th: &Theme) -> Drawn {
@@ -569,8 +578,28 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         find_line(f, g.find, p, th);
     }
     let w = usize::from(g.header.width);
-    let header = p.header.lines().map(|l| chrome::counted(th, &th.g.trunc(l, w), th.meta));
-    f.render_widget(Paragraph::new(header.collect::<Vec<_>>()), g.header);
+    let mut header = p
+        .header
+        .lines()
+        .map(|l| {
+            (
+                l,
+                if look.note {
+                    chrome::said(th, l, th.meta)
+                } else {
+                    Style::new().fg(th.meta)
+                },
+            )
+        })
+        .map(|(l, st)| Line::styled(th.g.trunc(l, w), st))
+        .collect::<Vec<_>>();
+    if let Some(line) = header.last_mut() {
+        for (state, n) in &look.counts {
+            let (mark, colour) = th.glyph(*state);
+            line.push_span(Span::styled(format!(" {mark}{n}"), Style::new().fg(colour)));
+        }
+    }
+    f.render_widget(Paragraph::new(header), g.header);
     list(f, g.list, p, th, look, &mut drawn);
     let b = Block::new()
         .borders(Borders::LEFT)
@@ -589,8 +618,8 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         };
         let text = p.preview.as_deref().unwrap_or_default();
         let mut lines = chrome::cut(th, text, usize::from(inner.width), usize::from(inner.height), value);
-        for (line, whole) in lines.iter_mut().zip(text.lines()) {
-            line.style = chrome::said(th, whole, th.value);
+        for line in lines.iter_mut().take(p.failed.end).skip(p.failed.start) {
+            line.style = Style::new().fg(th.needs);
         }
         f.render_widget(Paragraph::new(lines), inner);
     }
@@ -609,7 +638,6 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
 }
 
 fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut Drawn) {
-    let value = Style::new().fg(th.value);
     let w = usize::from(r.width).saturating_sub(1);
     let mut rows = DefaultHasher::new();
     p.shown.iter().for_each(|&i| p.rows[i].key.hash(&mut rows));
@@ -625,10 +653,7 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut D
     for (at, row) in (p.top..p.shown.len()).zip(r.rows()) {
         let (i, sel) = (p.shown[at], at == p.sel);
         let mut line = look.row.map_or_else(
-            || {
-                let bold = if sel { value.add_modifier(Modifier::BOLD) } else { value };
-                Line::styled(th.g.trunc_middle(&p.rows[i].text, w), bold)
-            },
+            || Line::styled(th.g.trunc_middle(&p.rows[i].text, w), chrome::name(th, sel)),
             |draw| draw(i, sel, w),
         );
         line.spans.insert(0, chrome::lit(th, sel));

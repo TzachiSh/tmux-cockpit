@@ -13,9 +13,10 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::mpsc;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
@@ -260,8 +261,10 @@ impl View {
     /// What ↵ would do: the save, what it holds and how it differs from the one before, its
     /// restore's plan, and the last restore's report when it was of this save. Each line is
     /// wrapped to `width`, so a failed pane's reason is never cut.
-    pub fn preview(&self, th: &Theme, width: usize) -> String {
-        let Some(s) = self.selected() else { return String::new() };
+    /// With it, the rows that say why the plan failed.
+    pub fn preview(&self, th: &Theme, width: usize) -> (String, Range<usize>) {
+        let Some(s) = self.selected() else { return Default::default() };
+        let mut failed = 0..0;
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
         let mut out = format!("{} {} {age} ago\n", s.name, th.g.dot);
         out.push_str(&match &s.counts {
@@ -278,7 +281,11 @@ impl View {
             match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {
                 None => out.push_str("reading what a restore would do…\n"),
                 Some(Ok(plan)) => out.push_str(plan),
-                Some(Err(why)) => out.push_str(&format!("{} {why}\n", th.g.error)),
+                Some(Err(why)) => {
+                    let from = out.lines().count();
+                    out.push_str(&format!("{} {why}\n", th.g.error));
+                    failed = from..out.lines().count();
+                }
             }
         }
         if let Some(r) = self.report.as_ref().filter(|r| r.save == s.name) {
@@ -288,13 +295,19 @@ impl View {
         // pick draws a preview line in its width less the border and a column of pad; every part
         // is wrapped short of that by the continuation's indent, so none is cut
         let w = width.saturating_sub(2 + INDENT.len()).max(20);
-        let mut lines = Vec::new();
-        for l in out.trim_end().lines() {
+        let (mut lines, mut red) = (Vec::new(), 0..0);
+        for (i, l) in out.trim_end().lines().enumerate() {
+            if i == failed.start {
+                red.start = lines.len();
+            }
             let mut parts = wrap(l, w).into_iter();
             lines.extend(parts.next());
             lines.extend(parts.map(|p| format!("{INDENT}{p}")));
+            if failed.contains(&i) {
+                red.end = lines.len();
+            }
         }
-        lines.join("\n")
+        (lines.join("\n"), red)
     }
 
     fn hints(&self) -> Vec<(String, String)> {
@@ -327,7 +340,7 @@ impl View {
 
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
         let lead = format!("{age:>3} {:<7}", s.trigger);
         let (what, ch) = match &s.counts {
@@ -338,11 +351,10 @@ impl View {
         let what = th.g.trunc(&what, room.max(1));
         let ch = th.g.trunc(&ch, room.saturating_sub(what.width() + 2));
         let pad = room.saturating_sub(what.width() + ch.width());
-        let what_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(lead, meta),
             Span::raw(" "),
-            Span::styled(what, what_style),
+            Span::styled(what, chrome::name(th, sel)),
             Span::raw(" ".repeat(pad)),
             Span::styled(ch, meta),
         ])
@@ -353,13 +365,16 @@ impl View {
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Drawn {
     v.pick.header = v.header();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
-    v.pick.preview = Some(v.preview(th, pw));
+    let (text, failed) = v.preview(th, pw);
+    (v.pick.preview, v.pick.failed) = (Some(text), failed);
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints()),
         help: Some(v.help()),
         row: Some(&row),
         empty: Some("No saves yet. Press s to save the layout now.".into()),
+        note: v.note.is_some() || v.warn.is_some(),
+        ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)
 }
