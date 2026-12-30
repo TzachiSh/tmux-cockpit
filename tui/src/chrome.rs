@@ -291,7 +291,7 @@ pub fn popup() -> Option<String> {
 /// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
 /// that is open. It reads the width only for a new one (tmux 3.8, `cmd_display_popup_exec`), so 0 makes that an
 /// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
-/// `popup_name` in scripts/lib/fmt.sh is the scripts' copy of this.
+/// A script calls it by [`border`].
 pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
     static SAID: Mutex<String> = Mutex::new(String::new());
     let Some(client) = popup() else { return };
@@ -313,6 +313,25 @@ pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
             crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
         }
         *last = title;
+    }
+}
+
+/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// popup it does nothing.
+pub fn border(args: &[String]) -> i32 {
+    let [name] = args else {
+        crate::out::err_line("usage: cockpit-tui border <name>");
+        return 2;
+    };
+    match crossterm::terminal::size() {
+        Ok((w, h)) => {
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            0
+        }
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: border: {e}"));
+            1
+        }
     }
 }
 

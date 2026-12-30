@@ -243,7 +243,7 @@ review_loop() {
     fi
     revdiff_colours
     while :; do
-        popup_name "${REVIEW_TITLE:-Review · $(folder_title "$dir")}"
+        "$COCKPIT_TUI_BIN" border "${REVIEW_TITLE:-Review · $(folder_title "$dir")}" || :   # revdiff can't
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
         # review. The reason goes where --request prints it, the scratch as l's.

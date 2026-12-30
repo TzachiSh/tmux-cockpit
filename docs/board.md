@@ -56,7 +56,7 @@ wide so every cell fits: 13 agents in 4 sessions, the first `▲` selected. At 9
 columns and over the list shares the body with the [right pane](#the-right-pane).
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
@@ -172,7 +172,7 @@ the field is open, and its fold is kept for after. The matches are renumbered
 `1`-`9` as any rows are, and the count at the end of the key line is of the agents that match:
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
 │  Find: test▏                                                                                     │
@@ -335,7 +335,7 @@ At 96 columns and over (D1) the list takes the left of the body,
 which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
 │                                                                                                  │
 │  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │

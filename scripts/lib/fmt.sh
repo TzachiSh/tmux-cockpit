@@ -307,7 +307,8 @@ esc_close() {                 # [text]
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
 # COCKPIT_POPUP_CLIENT tells the program in it whose popup it is: cockpit-tui names each view in the border
-# (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). popup_name does it for a script.
+# (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
+# its own with cockpit-tui border.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
 popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5" -e "COCKPIT_POPUP_CLIENT=$1")
@@ -319,20 +320,6 @@ popup_open() {  # <client> <target> <width> <height> <title> [display-popup opti
   [ -z "$said" ] && return 0
   REPLY="tmux opened no popup: $said"
   return 1
-}
-
-# Names the view in the border of the popup around this script, for a program that can't, as revdiff. With
-# -w 0 tmux changes the open popup and never opens one, and next-3.9 has it in a pane, as name_border says.
-popup_name() {                # <title>
-  local t
-  [ -n "${COCKPIT_POPUP_CLIENT:-}" ] || return 0
-  t=$(fesc " $1 ")
-  tmux display-popup -c "$COCKPIT_POPUP_CLIENT" -w 0 -T "$t" >/dev/null 2>&1
-  if [ -n "${TMUX_PANE:-}" ] &&
-    [ "$(tmux display-message -p -t "$TMUX_PANE" '#{E:@cockpit_own}' 2>/dev/null)" = 1 ]; then
-    tmux select-pane -t "$TMUX_PANE" -T "$t" 2>/dev/null
-  fi
-  return 0
 }
 
 # A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,
