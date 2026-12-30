@@ -322,10 +322,16 @@ popup_open() {  # <client> <target> <width> <height> <title> [display-popup opti
 }
 
 # Names the view in the border of the popup around this script, for a program that can't, as revdiff. With
-# -w 0 tmux changes the open popup and never opens one, as name_border says.
+# -w 0 tmux changes the open popup and never opens one, and next-3.9 has it in a pane, as name_border says.
 popup_name() {                # <title>
-  [ -z "${COCKPIT_POPUP_CLIENT:-}" ] ||
-    tmux display-popup -c "$COCKPIT_POPUP_CLIENT" -w 0 -T "$(fesc " $1 ")" >/dev/null 2>&1
+  local t
+  [ -n "${COCKPIT_POPUP_CLIENT:-}" ] || return 0
+  t=$(fesc " $1 ")
+  tmux display-popup -c "$COCKPIT_POPUP_CLIENT" -w 0 -T "$t" >/dev/null 2>&1
+  if [ -n "${TMUX_PANE:-}" ] &&
+    [ "$(tmux display-message -p -t "$TMUX_PANE" '#{E:@cockpit_own}' 2>/dev/null)" = 1 ]; then
+    tmux select-pane -t "$TMUX_PANE" -T "$t" 2>/dev/null
+  fi
   return 0
 }
 

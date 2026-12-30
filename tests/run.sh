@@ -5901,7 +5901,7 @@ printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine --token sk
 HOME="$SSD" CLAUDE_CONFIG_DIR='' "$DIR/install.sh" --hooks --only=hooks >/dev/null 2>&1
 ss_all=$(jq -cS . "$SSF"); jq 'del(.hooks.SubagentStop)' "$SSF" > "$SSD/less"; cat "$SSD/less" > "$SSF"; rm -f "$SSF".bak-*
 for _ in 1 2 3 4 5 6; do
-    sso capture-pane -p | grep -q '─ settings ─' || break
+    sso capture-pane -p | grep -q '┌─' || break   # the popup, whichever view its border names
     sso send-keys Escape; sleep 0.7
 done
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
