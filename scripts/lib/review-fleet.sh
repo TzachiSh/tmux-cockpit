@@ -92,7 +92,7 @@ request() {                   # <pane>
     esac
     sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
     # A folder already there may be a review still open in a popup whose launcher died, which the
-    # agent asks for again, with or without a store (after `Unpin` it has none): a call that
+    # agent asks for again, with or without a store (after `Delete` it has none): a call that
     # opens no popup removes only what it made (#2768).
     [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {

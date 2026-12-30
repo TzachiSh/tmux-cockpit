@@ -556,11 +556,19 @@ fn hides(n: usize) -> Option<String> {
     (n > 0).then(|| format!("{} hidden", saved::count(n, "secret")))
 }
 
+/// The model's name as the panel shows it, `Sonnet`.
+pub(super) fn spelled(model: &str) -> String {
+    let (first, rest) = model.split_at(model.chars().next().map_or(0, char::len_utf8));
+    first.to_uppercase() + rest
+}
+
 /// The line under a paid button: the model, the cost and what else is worth a word.
 fn short(model: &str, cost: &str, more: impl IntoIterator<Item = String>) -> String {
-    let (first, rest) = model.split_at(model.chars().next().map_or(0, char::len_utf8));
-    let model = first.to_uppercase() + rest;
-    [model, cost.into()].into_iter().chain(more).collect::<Vec<_>>().join(" · ")
+    [spelled(model), cost.into()]
+        .into_iter()
+        .chain(more)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 impl Run {
@@ -3852,7 +3860,7 @@ impl App {
                 let name = self.kind().name;
                 let (first, rest) = name.split_at(1);
                 now = first.to_lowercase() + rest;
-                ("Write something else", "Opens the list. It holds for one text.".into())
+                ("What to write", "Opens the list. It holds for one text.".into())
             }
             Do::Model => {
                 let r = self.write_route();
@@ -5358,11 +5366,11 @@ impl App {
         }
         crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
         if matches!(f, Fail::Timeout) && !self.timeout.is_zero() {
-            return format!("claude took longer than {} s", self.timeout.as_secs());
+            return format!("Claude took longer than {} s", self.timeout.as_secs());
         }
         let t = f.to_string();
         let cut = if t.chars().count() > 160 { "..." } else { "" };
-        format!("claude failed: {}{cut}", t.chars().take(160).collect::<String>())
+        format!("Claude failed: {}{cut}", t.chars().take(160).collect::<String>())
     }
 
     /// The answer from claude, or why there is none.

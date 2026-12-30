@@ -1871,6 +1871,12 @@ impl Label {
     pub fn spelled(&self, dot: &str) -> String {
         format!("{} {dot} {}", self.wher, role_title(&self.role, &self.title, dot))
     }
+
+    /// `name · session:window`, for a window that shows the rest itself. A pane with no name has its title there.
+    pub fn short(&self, dot: &str) -> String {
+        let name = if self.role.is_empty() { &self.title } else { &self.role };
+        format!("{name} {dot} {}", self.wher)
+    }
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
@@ -5439,7 +5445,7 @@ pub fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The 5-column right rail: 32s, 7m12s, 1h04m, 3d. Seconds drop past ten
+/// How long is left, in at most five columns: 32s, 7m12s, 1h04m, 3d. How long ago is [`fmt_age`]. Seconds drop past ten
 /// minutes and minutes past ten hours so a clipped digit never lies.
 pub fn fmt_dur(s: u64) -> String {
     match s {
@@ -5454,7 +5460,7 @@ pub fn fmt_dur(s: u64) -> String {
     }
 }
 
-/// An agent's age on its row, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
+/// How long ago something was, on every screen, in its one biggest unit: `22s`, `4m`, `6h`, `2d`.
 pub fn fmt_age(s: u64) -> String {
     match s {
         0..60 => format!("{s}s"),

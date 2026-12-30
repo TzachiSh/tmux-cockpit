@@ -2,9 +2,9 @@
 //! `pick`'s screen. The menu's row opens it. The rows are the lines of the used plugin's file
 //! ([`used::list`]), in the order of first use. It only shows: Enter does nothing.
 use crate::chrome::{self, Input, Taps};
+use crate::data::fmt_age;
 use crate::hook::plugin::{self, Switch};
 use crate::hook::plugins::used::{self, Use};
-use crate::layout::age;
 use crate::pick::{self, Look, Outcome, Pick, Row};
 use crate::theme::{Glyphs, Theme};
 use crate::{backend, board, data, out, store};
@@ -95,7 +95,7 @@ impl View {
         let u = &self.uses[i];
         let meta = Style::new().fg(th.meta);
         let who = if u.by == "you" { "you" } else { "Claude" };
-        let end = format!("{who} {} {}", th.g.dot, age(self.now.saturating_sub(u.at)));
+        let end = format!("{who} {} {}", th.g.dot, fmt_age(self.now.saturating_sub(u.at)));
         let room = w.saturating_sub(KIND_W + end.width() + 1);
         let name = th.g.trunc(&u.name, room);
         let pad = " ".repeat(room.saturating_sub(name.width()) + 1);

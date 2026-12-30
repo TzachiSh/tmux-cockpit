@@ -4,7 +4,9 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer, plural};
+use crate::data::{
+    LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, fmt_age, pane_answer, plural,
+};
 use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -1562,7 +1564,7 @@ fn last(w: &dyn World) -> Result<String, String> {
         Ok(n) if secs.bytes().all(|b| b.is_ascii_digit()) => n,
         _ => return Err(not_a_record(value)),
     };
-    let age = age((now_ms(w)? / 1000).saturating_sub(secs));
+    let age = fmt_age((now_ms(w)? / 1000).saturating_sub(secs));
     let (trigger, outcome) = (restore::escaped(trigger), restore::escaped(outcome));
     Ok(format!("{age} ago ({trigger}): {outcome}\n"))
 }
@@ -1575,17 +1577,7 @@ fn not_a_record(value: &str) -> String {
 /// The line `list` prints for save `name`, made at `ms` by `trigger` and holding `what`, at
 /// `now` (ms).
 fn list_line(name: &str, ms: u64, trigger: &str, what: &str, now: u64) -> String {
-    format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000))
-}
-
-/// `42s`, `5m`, `3h`, `2d`: the largest unit. A save's age, in `layout list` and the picker.
-pub fn age(secs: u64) -> String {
-    match secs {
-        s if s < 60 => format!("{s}s"),
-        s if s < 3600 => format!("{}m", s / 60),
-        s if s < 86400 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86400),
-    }
+    format!("{name}\t{trigger}\t{}\t{what}\n", fmt_age(now.saturating_sub(ms) / 1000))
 }
 
 #[cfg(test)]

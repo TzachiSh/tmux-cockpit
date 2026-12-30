@@ -132,7 +132,7 @@ impl Item {
                 (vec![clean(&s.id.name), n, s.id.owner.whom()], rest)
             }
             Item::Entry(k) => {
-                let age = crate::layout::age(now.saturating_sub(k.ms / 1000));
+                let age = crate::data::fmt_age(now.saturating_sub(k.ms / 1000));
                 match &k.entry {
                     Ok(e) => {
                         let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();

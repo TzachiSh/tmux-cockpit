@@ -223,7 +223,7 @@ review_loop() {
         exit 0
     fi
     if [ -s "$store" ]; then
-        say_to "$REVIEW_CLIENT" "cockpit: resumed $(grep -c '^## ' -- "$store") pinned comment(s)"
+        say_to "$REVIEW_CLIENT" "cockpit: $(some_comments "$(grep -c '^## ' -- "$store")") from your last review, not sent yet"
     fi
 
     local rc n some key choice to msg hrc errf="${store%/*}/revdiff.err"
@@ -284,8 +284,8 @@ review_loop() {
                     n=$(grep -c '^## ' -- "$store.rdin")
                     some=$(some_comments "$n")
                     choice=$(ask_key "No comments came back" "" \
-                        "You deleted them, or left with Q. Keep the $some you had pinned?" "" keep \
-                        n Keep "as before" y Unpin "$some")
+                        "You deleted them, or left with Q. Keep the $some you had?" "" keep \
+                        n Keep "as before" y Delete "$some")
                     [ "$choice" = y ] && rm -f -- "$store"
                 fi ;;
             *)  # Kept, for --request to print once the popup is gone.
@@ -304,8 +304,8 @@ review_loop() {
             some=$(some_comments "$n")
             args=(l Leave)
             if [ "$n" -gt 0 ]; then
-                msg="You have $some pinned. What now?"
-                args+=("what is pinned stays" d Deliver "to $to")
+                msg="$some, not sent yet. What now?"
+                args+=("kept for next time" d Deliver "to $to")
             else
                 msg="You left no comments. What now?"
                 args+=("nothing changes")

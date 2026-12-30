@@ -176,7 +176,7 @@ Any other key does nothing, nor does one from the table outside its "when", or
 one that was typed or pasted before the question could be read. `?` or `F1`
 lists the keys. Leaving keeps the comments on disk:
 `prefix + r` and `r` on that pane pick the review up where you left it and say
-`cockpit: resumed N pinned comment(s)`. A review opened on a tree that does not
+`cockpit: 2 comments from your last review, not sent yet`. A review opened on a tree that does not
 differ from its base never starts revdiff: it ends with
 `cockpit: no uncommitted changes in <dir>`, and drops any comments pinned for
 that tree. A diff that cannot be read at all (no private temp dir, or a blob git
@@ -417,8 +417,8 @@ What this deliberately does **not** do, and why:
   the comments, and the directory goes with them unless an earlier batch's
   `delivered.md` is in it. A delivered batch leaves `delivered.md` standing, and a
   refused delivery keeps the store and names it in the message. `prefix + i` prints the
-  directory for the pane you are on, with how many comments are pinned and
-  delivered.
+  directory for the pane you are on, with how many comments are not sent yet and
+  how many are delivered.
   There is no garbage collector; `rm -rf ~/.local/state/tmux-cockpit/review`
   is the purge.
   The spillover file an oversized review lands in is the delivery vehicle,

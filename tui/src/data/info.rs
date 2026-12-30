@@ -88,7 +88,7 @@ pub struct Facts {
     /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job the poller
     /// bound this viewer pane to; `None` when unbound
     pub job: Option<(String, String)>,
-    /// the review dir, its pinned count and its delivered count; `None` when absent
+    /// the review dir, its count of comments not sent yet and of those delivered; `None` when absent
     pub rev_dir: Option<(String, usize, usize)>,
     /// how the title names the pane (#1407); `None` when tmux did not say
     pub label: Option<crate::data::Label>,

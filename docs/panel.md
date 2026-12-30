@@ -26,7 +26,7 @@ file and the answer to a private temp file for the paste.
   the pane's name, and on a pane without Claude the program it runs.
   `⇥` goes to "More", which has the rest:
   - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
-  - "Write something else" lists the kinds: a prompt, a shell command and a message for a person.
+  - "What to write" lists the kinds: a prompt, a shell command and a message for a person.
     Where Claude picks the kind, that is the first in the list. The one you pick holds until its
     text comes back or the box is empty.
   - "Model" takes the next one on each `Enter`.
