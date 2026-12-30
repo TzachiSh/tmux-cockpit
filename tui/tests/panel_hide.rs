@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a state file, which `--resume <file> --last kept` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -120,6 +120,13 @@ fn put(d: &Path, body: &str) -> PathBuf {
     let p = d.join("act.state");
     std::fs::write(&p, body).unwrap();
     p
+}
+
+/// The body at `p` as cockpit-panel keeps it for a pane, with no claude, folder or text.
+fn tail(p: &Path) -> PathBuf {
+    let body = std::fs::read_to_string(p).unwrap();
+    std::fs::write(p, body + "\n\0").unwrap();
+    p.into()
 }
 
 /// The file, and a new panel on it, as after a refused send. A panel that closes keeps the same, with the
@@ -523,7 +530,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -627,7 +634,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let (_s, p) = saved(&a, "unfinished");
         let mut b = app("vim");
         b.templates = a.templates.clone();
-        b.unhide_file(&p, NOW + 5);
+        b.unhide_file(&tail(&p), NOW + 5, &p);
         assert_eq!(b.cap.cmd, "vim");
         act(&mut b, Do::Saved);
         open(&mut b, "mine", by);
@@ -942,7 +949,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         let p = put(&d, &k.body(NOW).unwrap());
         let mut b = app(cmd);
         b.beside = ["/home/u/proj".into(), now.into()];
-        b.unhide_file(&p, NOW);
+        b.unhide_file(&tail(&p), NOW, &p);
         b
     };
     let sends = |a: &mut App| {
@@ -968,7 +975,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     let p = put(&d, &Keep::of(&c, "x".into()).unwrap().body(NOW).unwrap());
     c = app("vim");
     c.cap.work.dir = "/elsewhere".into();
-    c.unhide_file(&p, NOW);
+    c.unhide_file(&tail(&p), NOW, &p);
     assert!(note(&c).unwrap().contains("the pane now runs vim, not claude"), "{:?}", note(&c));
     assert!(note(&c).unwrap().contains(", not /home/u/proj"), "{:?}", note(&c));
     wrote(&mut b, "<prompt>new words</prompt>");
@@ -1514,7 +1521,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 11\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 12\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();

@@ -1491,34 +1491,41 @@ pane brings it back, for a day.
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
   on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
-  cockpit-unsent-…: the work kept for a pane that is gone`. The files go once tmux has the text. When
-  tmux does not take it, they stay for the next open, up to the 24 h (#3082).
+  cockpit-unsent-…: the work an earlier panel kept`. The file goes once tmux has the text. When
+  tmux does not take it, or the text can't be read, it stays for the next open, up to the 24 h (#3082).
 - **Too much to keep** (over 1 MiB), or a state that can't be read back as it is written: the text goes to a
   tmux buffer, with all the parts above in it.
 
-**The state file.** The binary writes `$COCKPIT_ACTION.keep` as it ends with no action, and the wrapper
-moves the file to
+**The kept file.** What a panel keeps is one file (#3332). The binary writes the state as `$COCKPIT_ACTION.keep` as it
+ends with no action, and the wrapper makes the file from it, under a name `new.*` that nothing reads, and renames it once to
 
 ```
-$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.state
+$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.kept
 ```
 
 (`~/.local/state` if not absolute), in a 0700 directory, `<N>` the pane id
 without its `%`. The server pid is in
 the name because pane ids start again at `%0` with a new server and every `-L`
-server shares the directory. The next run on the pane moves the file into its
-private directory before the binary starts (a second client's `prefix f` finds
-nothing) and passes it back:
+server shares the directory. The next run on the pane reads the file where it is:
 
 ```
-cockpit-tui panel %N --resume <state> --last hidden
+cockpit-tui panel %N --resume <file> --last kept
 ```
 
-The binary deletes the file once it holds what the file brought back, for its own way out, and a file
-it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
-finds it. When it cannot, the text goes to a tmux buffer.
+The binary deletes the file once it holds what the file brought back, for its own way out, and a file it refuses once
+the text is on its way to a tmux buffer. A file with no text that can be read stays, and the note names it. When the
+panel ends before that, the file is still there for the next run. A panel that ends while another file is there never
+writes over it, and its text goes to a tmux buffer.
 
-It is version 11 of the panel's state file: a `cockpit-panel-state 11` line,
+After the state the file has a line with `pane:` and the claude, then the folder ended by a NUL, and then the text of what
+it holds. The claude and the folder are those that the panel was opened on, and either may be empty. The line is empty when
+the state names the pane of each text it has.
+The 1 MiB counts all of it. Up to version 11 these were four files, `.state`, `.claude`, `.wd` and
+`.text`. The next panel on that server makes one file of them, and a text that can't go into one goes to a tmux buffer.
+A cockpit from before does not know the new file. After a step back to one, the draft stays on disk for up to
+24 h and opens again only in the new version.
+
+The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
