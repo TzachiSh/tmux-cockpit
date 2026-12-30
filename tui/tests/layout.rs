@@ -325,6 +325,18 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
     assert_eq!(text(&again.stdout), "restored 0 of 4 panes, 4 already there or running, 0 failed\n");
 
+    // a shell closed in a window that stays is named, and the window is not changed (#3337)
+    r.tmux(&["kill-pane", "-t", "=w:1.1"]);
+    assert_eq!(
+        text(&restore(&r).stdout),
+        format!(
+            "w:1.1  missing: shell in {a_s}\n\
+             w:1    is open, so no pane is added: split it in the folder of a missing one\n\
+             restored 0 of 4 panes, 1 missing, 3 already there or running, 0 failed\n"
+        )
+    );
+    assert_eq!(r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_index}"]), "0");
+
     // a folder gone since the save: that pane fails, its window with it, the rest is restored
     fresh(&mut r);
     std::fs::remove_dir_all(&s).unwrap();
@@ -335,7 +347,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(lines.contains(&gone), "{lines}");
     assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
     assert!(
-        lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
+        lines.ends_with("restored 3 of 4 panes, 1 failed, 0 already there or running\n"),
         "{lines}"
     );
 }
