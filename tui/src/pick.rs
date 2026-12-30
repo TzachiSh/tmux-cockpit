@@ -65,9 +65,9 @@ pub struct Pick {
     pub sel: usize,
     pub top: usize,
     pub help: Option<usize>,
-    /// The view's name, drawn when the border around it does not say it.
+    /// The view's name, and a short fact after it.
     title: String,
-    named: bool,
+    pub fact: String,
     /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
     pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
@@ -321,7 +321,7 @@ impl Pick {
             top: 0,
             help: None,
             title: clean(&o.title),
-            named: chrome::named(),
+            fact: String::new(),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -354,7 +354,13 @@ impl Pick {
 
     /// The parts of the frame around this list.
     pub fn frame(&self, area: Rect) -> Areas {
-        chrome::areas(area, !self.named)
+        chrome::room(area)
+    }
+
+    /// The frame's title. The fact is for a popup's border alone, as the line under the search says it too.
+    pub fn titled(&self) -> Option<(&str, &str)> {
+        let fact = chrome::popup().map_or("", |_| self.fact.as_str());
+        Some((&self.title, fact))
     }
 
     /// The row lit of those shown, as "3 of 12".
@@ -569,7 +575,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         return chrome::help(f, area, th, &look.help.clone().unwrap_or_else(own), top).2;
     }
     let shell = Shell {
-        title: (!p.named).then_some((p.title.as_str(), "")),
+        title: p.titled(),
         hints: look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy)),
         count: p.count(),
     };

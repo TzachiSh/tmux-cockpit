@@ -309,8 +309,6 @@ pub struct Screen {
     pub can_ask: bool,
     /// the launcher named the pane whose basket `a` adds to (`COCKPIT_BASKET_PANE`)
     pub can_add: bool,
-    /// the popup's border names the file, so no first row does while it has the room
-    pub named: bool,
 }
 
 impl Screen {
@@ -336,7 +334,6 @@ impl Screen {
             held: None,
             can_ask: false,
             can_add: false,
-            named: false,
         }
     }
 
@@ -711,13 +708,7 @@ impl Screen {
     }
 
     fn areas(&self, area: Rect) -> chrome::Areas {
-        chrome::areas(area, self.titled(area))
-    }
-
-    /// Whether the first row names the file: the border names another view, or would cut the end of the name,
-    /// as tmux cuts nowhere else. 4 for its line and a space at each end.
-    fn titled(&self, area: Rect) -> bool {
-        !self.named || render::cols(&self.name) + 4 > usize::from(area.width)
+        chrome::room(area)
     }
 }
 
@@ -850,11 +841,11 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     h
 }
 
-/// The frame over `area`, with `room` rows for the file.
-fn shell<'a>(s: &'a Screen, g: &Glyphs, area: Rect, room: usize) -> chrome::Shell<'a> {
+/// The frame, with `room` rows for the file.
+fn shell<'a>(s: &'a Screen, g: &Glyphs, room: usize) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: s.titled(area).then_some((s.name.as_str(), "")),
+        title: Some((&s.name, "")),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
@@ -899,7 +890,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let mut shell = shell(s, &th.g, area, room);
+    let mut shell = shell(s, &th.g, room);
     if s.field.is_some() || s.note.is_some() {
         shell.hints.clear();
         shell.count.clear();
@@ -1008,7 +999,6 @@ pub fn main(args: &[String]) -> i32 {
     let m = mode(&name, doc.as_deref().unwrap_or(""));
     let mut s = Screen::new(&name, doc, opts).with_mode(m);
     s.can_ask = can_ask(std::env::var("COCKPIT_VIEW_ASK").ok().as_deref());
-    s.named = chrome::named();
     s.back = std::env::var("COCKPIT_VIEW_BACK").as_deref() == Ok("1");
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));

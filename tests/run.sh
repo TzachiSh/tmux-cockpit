@@ -377,7 +377,7 @@ unset suite_v
 # tests' own guard, set by .cargo/config.toml for cargo: dropped here for the suite alone.
 unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_EFFORT
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
-unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
+unset COCKPIT_VIEW_BACK COCKPIT_NAMED COCKPIT_POPUP_CLIENT COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
 unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -3530,7 +3530,7 @@ KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
 until_cap "$KB" "$KBW" '*Find: *'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
 until_cap "$KB" "$KBW" '*Find: two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
 is "the sessions popup counts the agent stopped behind another one" 0 \
-    "$(until_cap "$KB" "$KBW" '*kill two? 2 agents, 1 stopped*'; echo $?)"
+    "$(until_cap "$KB" "$KBW" '*Kill two? 2 agents, 1 stopped*'; echo $?)"
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
 KA=$(mktmpd); kb_open "$KBS" "$KA"; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 is "x names the agent stopped behind the one in front" 0 \
@@ -3548,15 +3548,16 @@ KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec s
 attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
 '$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
-until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
+until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *No, go back*' ||
     bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
         "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
 until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "the menu asks again when another agent is in front by its y" 0 \
-    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it? (y/n)*'; echo $?)"
+    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it?*No, go back*'; echo $?)"
 "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+sleep 0.9   # a new question takes no key for 750 ms
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
@@ -3578,8 +3579,11 @@ is "the [x] of a floating pane closes that idle shell at once, and no other pane
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
-    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
-$("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell?*No, go back*'; echo $?) \
+$("$TMUX_REAL" -L "$KB" list-panes -t two -f '#{!:#{E:@cockpit_own}}' -F '#{pane_id}' | xargs)"
+sleep 0.9; "$TMUX_REAL" -L "$KBO" send-keys -t o n   # tmux next-3.9 has the question in a pane, the active one
+kb_asked() { "$TMUX_REAL" -L "$KBO" capture-pane -p -t o | grep -c 'No, go back'; }
+until_out 0 kb_asked; unset -f kb_asked
 # #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
 kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
 "$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
@@ -3600,7 +3604,6 @@ is "a window has its agent's name, one named by hand keeps its own, and so does 
     "$kbs $("$TMUX_REAL" -L "$KB" show -gv automatic-rename-format)"
 unset -f kb_wins
 # #3238: the panel takes the mouse itself, and tmux tells a pane nothing of a drag that left it.
-"$TMUX_REAL" -L "$KBO" send-keys -t o n   # the question about KBF is still open
 "$TMUX_REAL" -L "$KB" kill-pane -t "$KBF"
 "$TMUX_REAL" -L "$KB" run-shell "XDG_STATE_HOME=$(tq "$KBD/state") XDG_CONFIG_HOME=$(tq "$KBD") \
     XDG_CACHE_HOME=$(tq "$KBD") $(tq "$DIR/scripts/cockpit-panel") --open -p $KBX -c x >/dev/null 2>&1"
@@ -5336,9 +5339,9 @@ is "a name nothing matches creates it, cleaned, and attaches" "fresh_one" \
 
 sv_server b3; SVD=$(mktmpd)
 sv_tm "$SVD" --; sv_cap '*Find: *3 sessions*'
-sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*kill gamma?*'; sv_key C-x
+sv_key g a m m a; sv_cap '*Find: gamma*1 of 1*'; sv_key C-x; sv_cap '*Kill gamma?*No, go back*'; sv_key y
 until_out 'alpha beta ' sv_names
-is "^X twice kills the session through tm" "alpha beta " "$(sv_names)"
+is "^X and a yes kill the session through tm" "alpha beta " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 
@@ -5354,7 +5357,7 @@ fi
 
 echo "== tm sessions picker: tm re-checks the id and the name before it acts (#245) =="
 # A stand-in picker writes the action and, when asked, renames the session
-# between the print and tm's act: the window a person's ^X ^X can lose.
+# between the print and tm's act: the time between a person's ^X and y and the kill.
 if need_tmux "tm re-check"; then :; else
 sv_server c; SVD=$(mktmpd); sv_stub "$SVD"
 # svrun <env words...> -- run tm against the stub
@@ -5652,7 +5655,7 @@ PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --
     </dev/null >/dev/null 2>&1
 ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
 is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
-   " review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   " Review · requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
@@ -5908,7 +5911,7 @@ printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine --token sk
 HOME="$SSD" CLAUDE_CONFIG_DIR='' "$DIR/install.sh" --hooks --only=hooks >/dev/null 2>&1
 ss_all=$(jq -cS . "$SSF"); jq 'del(.hooks.SubagentStop)' "$SSF" > "$SSD/less"; cat "$SSD/less" > "$SSF"; rm -f "$SSF".bak-*
 for _ in 1 2 3 4 5 6; do
-    sso capture-pane -p | grep -q '─ settings ─' || break
+    sso capture-pane -p | grep -q '┌─' || break   # the popup, whichever view its border names
     sso send-keys Escape; sleep 0.7
 done
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'

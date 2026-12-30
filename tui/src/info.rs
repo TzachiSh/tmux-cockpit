@@ -26,8 +26,6 @@ pub struct Screen {
     pub top: usize,
     /// the `?` help's scroll offset while it is open
     pub help: Option<usize>,
-    /// the popup's border names the screen, so no first row does
-    named: bool,
 }
 
 pub enum Out {
@@ -41,12 +39,7 @@ impl Screen {
     }
 
     pub fn of(facts: Result<Facts, String>) -> Self {
-        Self {
-            facts,
-            top: 0,
-            help: None,
-            named: false,
-        }
+        Self { facts, top: 0, help: None }
     }
 }
 
@@ -145,11 +138,6 @@ fn label(s: &Screen) -> Option<&Label> {
     s.facts.as_ref().ok()?.label.as_ref()
 }
 
-/// The parts of the frame. Its first row names the pane, and the view too when the border does not.
-fn areas(s: &Screen, area: Rect) -> chrome::Areas {
-    chrome::areas(area, !s.named || label(s).is_some())
-}
-
 pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Drawn {
     if let Some(card) = chrome::small(f, area, th, (MIN_W, MIN_H)) {
         return card;
@@ -157,15 +145,11 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
     if let (Some(top), Ok(_)) = (s.help, &s.facts) {
         return chrome::help(f, area, th, &help_rows(&th.g), top).2;
     }
-    // the pane by its label, never its id, which the first row keeps (#1407)
-    let at = areas(s, area);
+    // the pane by its label, never its id (#1407)
+    let at = chrome::room(area);
     let pane = label(s).map_or_else(String::new, |l| l.spelled(th.g.dot));
     let of = format!("for {}", th.g.trunc_middle(&pane, at.cols().saturating_sub("Info for ".len())));
-    let title = match (s.named, pane.is_empty()) {
-        (true, true) => None,
-        (true, false) => Some((pane.as_str(), "")),
-        (false, none) => Some(("Info", if none { "" } else { of.as_str() })),
-    };
+    let title = Some(("Info", if pane.is_empty() { "" } else { of.as_str() }));
     let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut hints = vec![kv("esc", "close")];
     let (mut count, mut lines) = (String::new(), vec![]);
@@ -209,7 +193,7 @@ pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
     match code {
         KeyCode::Char('?') | KeyCode::F(1) => s.help = Some(0),
         c => {
-            let at = areas(s, area);
+            let at = chrome::room(area);
             let b = bottom(x, &th.g, at);
             if let Some(t) = chrome::scroll(c, s.top, b, at.rows()) {
                 s.top = t;
@@ -271,7 +255,6 @@ pub fn main(args: &[String]) -> i32 {
     }
     let th = Theme::load();
     let mut s = Screen::open(pane);
-    s.named = chrome::named();
     let mut term = match crate::backend::init(false, true) {
         Ok(t) => t,
         Err(e) => {

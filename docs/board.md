@@ -7,8 +7,8 @@ the tiles, the info screen and the board as the review queue.
 state glyph, what the agent is doing and how long it has been doing it. The
 sessions holding a blocked agent sort first, and a folded session still shows
 its blocked agents. `v` swaps to the tiles, one live `capture-pane` per agent.
-`↵` jumps to the agent you are on and closes the board. The popup's title is
-` board `. `/` narrows the list as you type, over the session, window, title,
+`↵` jumps to the agent you are on and closes the board. The popup's border
+names the open view: `Board`, `Keys` for the help, `Info`, or `Kill` for a kill's question. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `↵` keeps the filter and `esc` clears it.
 
 See [the board screen](#the-board) for what it looks like.
@@ -56,7 +56,7 @@ wide so every cell fits: 13 agents in 4 sessions, the first `▲` selected. At 9
 columns and over the list shares the body with the [right pane](#the-right-pane).
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
@@ -180,7 +180,7 @@ the field is open, and its fold is kept for after. The matches are renumbered
 `1`-`9` as any rows are, and the count at the end of the key line is of the agents that match:
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  13 agents, 2 needs you, 1 error                                                                 │
 │                                                                                                  │
 │  Find: test▏                                                                                     │
@@ -343,7 +343,7 @@ At 96 columns and over (D1) the list takes the left of the body,
 which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 ```
-┌─ board ──────────────────────────────────────────────────────────────────────────────────────────┐
+┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
 │                                                                                                  │
 │  ▾ api ─────────────────────── ▲1 ●2   │ ▲◆ api:0 · api · server               needs you · 4m12s │
@@ -715,7 +715,7 @@ kills nothing and asks again, with `This changed meanwhile:` in front and the no
 
 A question too long for the body is never shown cut: the board says
 `Make the window taller to read the whole question. It takes no yes until then.`, and `y` does
-nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
+nothing until it fits (`chrome::choice_fits`, #2671). The footer lists those keys only (D19):
 `Enter back  y kill  ↑↓ move  ? keys  esc back`. While it is open a refresh
 keeps the rows as they were, so none moves, folds or goes. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's

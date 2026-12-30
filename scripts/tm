@@ -3,7 +3,7 @@
 #   tm <name>        attach to <name>, creating it if missing
 #   tm               pick a session; a name nothing matches + ↵ creates it
 #   tm --needs       pick among the sessions waiting on you or in error
-#   tm -k [name...]  kill sessions (no name = pick one: ^X twice)
+#   tm -k [name...]  kill sessions (no name = pick one: ^X, then y)
 #   tm -l            list sessions
 #   tm -r            pick a layout save to restore: ↵ restores it, s saves now
 #   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
@@ -113,7 +113,7 @@ tm — tmux session launcher.
   tm <name>        attach to <name>, creating it if missing
   tm               pick a session; a name nothing matches + ↵ creates it
   tm --needs       pick among the sessions waiting on you or in error
-  tm -k [name...]  kill sessions (no name = pick one: ^X twice)
+  tm -k [name...]  kill sessions (no name = pick one: ^X, then y)
   tm -l            list sessions
   tm -r            pick a layout save to restore: ↵ restores it, s saves now
   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
@@ -124,7 +124,7 @@ tm — tmux session launcher.
 With no tmux session running, tm offers the newest save, past exit saves that lost panes:
 ↵ or y restores it.
 In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
-^X twice kills · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
+^X kills, after a question · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
 USAGE
 }
 
@@ -560,11 +560,11 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, and popup_open).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
     -e "TM_PANE=$pane")
-  local title=' sessions '
+  local title=' Sessions '
   case $mode in
     --needs) words+=(--needs) ;;
-    --layouts) words+=(-r) title=' layout saves ' ;;
-    --accounts) words+=(--accounts) title=' accounts ' ;;
+    --layouts) words+=(-r) title=' Layout saves ' ;;
+    --accounts) words+=(--accounts) title=' Start claude as ' ;;
   esac
   # Under 14 lines a list has no room in a popup and its border: a window of the client's
   # session has no border.
@@ -707,7 +707,7 @@ case "${1:-}" in
     sessions=$(list) || [ $? != 2 ] ||
       die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
     [ -n "$sessions" ] || die "cockpit: no tmux sessions to kill"
-    # In the picker ^X kills the highlighted session, twice to confirm.
+    # In the picker ^X asks before it kills the highlighted session.
     if can_pick; then pick; exit; fi
     printf 'Kill which session?\n%s\n' "$sessions" >&2
     kill_one "$(ask_name 'Name (empty cancels): ')" || [ $? != 2 ] || exit 1

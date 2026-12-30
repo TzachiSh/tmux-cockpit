@@ -259,8 +259,18 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     }
     if let Some(c) = v.confirm {
         let rows = c.rows(area, &v.th.g);
-        let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c, rows), String::new());
-        question(f, rows_of(area), chrome::areas(area, true).body, v.th, c, rows, &mut drawn);
+        let mut drawn = frame(f, area, v, confirm_hints(&v.th.g, c.yes, rows), String::new());
+        let yes = chrome::Answer {
+            text: &format!("{} {}", c.verb(), c.target),
+            ..Default::default()
+        };
+        let body = chrome::areas(area, true).body;
+        let ask = chrome::Choice {
+            say: &c.ask,
+            rows: &[chrome::NO, yes],
+            lit: rows.map(usize::from),
+        };
+        chrome::choice(f, area, body, v.th, &ask, &mut drawn);
         return drawn;
     }
     let drawn = match v.list {
@@ -285,6 +295,9 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
     if !hints.iter().any(|(k, _)| k == "esc") {
         hints.extend(chrome::pairs(&[("?", "keys"), ("esc", "close")]));
     }
+    // the first row is the board's own, and says the counts in a popup too
+    let kill = v.confirm.map(Confirm::verb);
+    chrome::name_border(&v.th.g, area, kill.as_deref().unwrap_or("Board"), "");
     let shell = Shell {
         title: Some(("", "")),
         hints: if note.is_some() { vec![] } else { hints },
@@ -307,16 +320,6 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         f.render_widget(line, at.keys);
     }
     drawn
-}
-
-/// The body with the margin left of it, where the lit row's mark stands.
-fn rows_of(area: Rect) -> Rect {
-    let body = chrome::areas(area, true).body;
-    Rect {
-        x: area.x,
-        width: body.right().saturating_sub(area.x),
-        ..body
-    }
 }
 
 fn grid_board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
@@ -353,7 +356,7 @@ fn header(f: &mut Frame, area: Rect, v: &View) {
     let needs = v.panes.iter().filter(|p| self::needs(p)).count();
     let errors = v.panes.iter().filter(|p| p.state == State::Error && !p.ended).count();
     let plural = |k: usize| if k == 1 { "" } else { "s" };
-    let name = if chrome::named() { "" } else { "Board  " };
+    let name = if chrome::popup().is_some() { "" } else { "Board  " };
     let sep = ", ";
     let w = usize::from(area.width).saturating_sub(name.width());
     // (drop rank, text, colour): the lowest rank goes first
@@ -876,7 +879,7 @@ pub fn loading(f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
     if let Some(card) = chrome::small(f, area, th, LEAST) {
         return card;
     }
-    let name = if chrome::named() { "" } else { "Board" };
+    let name = if chrome::popup().is_some() { "" } else { "Board" };
     let shell = Shell {
         title: Some((name, "")),
         hints: vec![],
@@ -2745,7 +2748,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         keys_on(v, nav.pane(v.panes))
     };
     let mut drawn = frame(f, area, v, hints, count);
-    let body = rows_of(area);
+    let body = chrome::with_margin(area, chrome::areas(area, true).body);
     // D1: at 96 columns and over the selection's pane takes the right of the body
     let (mut inner, side) = match list_w(area.width) {
         Some(lw) => {
@@ -4075,6 +4078,11 @@ const CHANGED: &str = "This changed meanwhile: ";
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
+    /// What the yes does, as the first word of its row.
+    fn verb(&self) -> String {
+        format!("{}{}", self.yes[..1].to_uppercase(), &self.yes[1..])
+    }
+
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
     /// is [`expected`]'s value.
     pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {
@@ -4166,7 +4174,7 @@ impl Confirm {
     /// none: while the question is read, as nobody has read it (#2880), under the floor, and where
     /// the whole question has no room (#2671).
     pub fn rows(&self, area: Rect, g: &Glyphs) -> Option<bool> {
-        let there = self.reading.is_none() && !too_small(area) && confirm_fits(area, g, self);
+        let there = self.reading.is_none() && !too_small(area) && chrome::choice_fits(g, &self.ask, 2, chrome::areas(area, true).body);
         there.then_some(self.lit)
     }
 }
@@ -4297,10 +4305,10 @@ pub fn confirm_key(k: KeyEvent, rows: Option<bool>) -> Option<Answer> {
 }
 
 /// The confirm's footer, those keys only (D19).
-pub fn confirm_hints(g: &Glyphs, c: &Confirm, rows: Option<bool>) -> Vec<(String, String)> {
+pub fn confirm_hints(g: &Glyphs, yes: &'static str, rows: Option<bool>) -> Vec<(String, String)> {
     let mut ks = vec![];
     if let Some(lit) = rows {
-        ks = vec![("Enter", if lit { c.yes } else { "back" }), ("y", c.yes), (g.key_updown, "move")];
+        ks = vec![("Enter", if lit { yes } else { "back" }), ("y", yes), (g.key_updown, "move")];
     }
     ks.extend([("?", "keys"), ("esc", "back")]);
     chrome::pairs(&ks)
@@ -4313,9 +4321,9 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
         ("Enter", "take the lit row"),
         ("↑ ↓ j k", "move"),
         ("y", "yes, do it"),
-        ("n esc", "back to the board, nothing done"),
+        ("n esc", "back, nothing done"),
         ("?", "this help"),
-        ("q ^C", "close the board, nothing done"),
+        ("q ^C", "close this screen, nothing done"),
         ("", ""),
         ("", "every other key does nothing here"),
     ]
@@ -4346,52 +4354,6 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
             None => o.clone(),
         })
         .collect())
-}
-
-/// #2671: whether the confirm's whole question and the two rows show in the board of `area`. Where they do
-/// not, the board says so in place of a cut question, and nothing says yes, as below the floor.
-pub fn confirm_fits(area: Rect, g: &Glyphs, c: &Confirm) -> bool {
-    let at = chrome::areas(area, true);
-    asked(g, c, at.body).len() + 2 <= at.rows()
-}
-
-/// The confirm's question as its lines in `body`, no wider than text that reads well.
-fn asked(g: &Glyphs, c: &Confirm, body: Rect) -> Vec<String> {
-    let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
-    wrap(&ask, usize::from(body.width.min(86)))
-}
-
-/// The confirm in the list's place: the question, and a row for each answer while `lit` says which is lit
-/// ([`Confirm::rows`]). `rows` is `body` with its margin.
-fn question(f: &mut Frame, rows: Rect, body: Rect, th: &Theme, c: &Confirm, lit: Option<bool>, drawn: &mut Drawn) {
-    let g = &th.g;
-    let mut say = asked(g, c, body);
-    // a question cut would hide what a yes loses: below its height the board asks for room
-    if say.len() + 2 > usize::from(body.height) {
-        let taller = "Make the window taller to read the whole question. It takes no yes until then.";
-        say = wrap(taller, usize::from(body.width));
-    }
-    let text = Style::new().fg(th.value);
-    let margin = " ".repeat(usize::from(body.x - rows.x));
-    let mut lines: Vec<Line> = say.into_iter().map(|l| Line::styled(format!("{margin}{l}"), text)).collect();
-    if lines.len() + 3 <= usize::from(body.height) {
-        lines.push(Line::default());
-    }
-    let target = if g.ascii { c.target.replace('·', g.dot) } else { c.target.clone() };
-    let yes = format!("{}{} {target}", c.yes[..1].to_uppercase(), &c.yes[1..]);
-    for (i, a) in ["No, go back", &yes].iter().enumerate().filter(|_| lit.is_some()) {
-        let lit = lit == Some(i == 1);
-        let st = if lit { text.add_modifier(Modifier::BOLD) } else { text };
-        let gap = " ".repeat(margin.len().saturating_sub(1));
-        if let Some(at) = rows.rows().nth(lines.len()) {
-            drawn.add(at, Hit::Answer(i));
-        }
-        lines.push(Line::from(vec![
-            chrome::lit(th, lit),
-            Span::styled(format!("{gap}{}", g.trunc_middle(a, usize::from(body.width))), st),
-        ]));
-    }
-    f.render_widget(Paragraph::new(lines), rows);
 }
 
 const DRAW_BUDGET: u8 = 5;

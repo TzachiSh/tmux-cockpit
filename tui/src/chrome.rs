@@ -14,6 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::{Frame, Terminal};
 use std::io;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
@@ -165,10 +166,16 @@ pub enum Input {
 /// a hint or an answer, as these may end something: a tap on one starts [`TAP_GUARD_MS`] in which no hint and no
 /// answer takes another, and so do hints that just changed. Each press that falls into that time starts it again,
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
+///
+/// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
+/// row of a list and no Enter is taken until it is over.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
     wait: Wait<Vec<(Rect, KeyEvent)>>,
+    /// a question's rows were drawn last
+    asks: bool,
+    asked: Wait<()>,
     born: Instant,
 }
 
@@ -178,6 +185,8 @@ impl Default for Taps {
             drawn: Drawn::default(),
             tapped: false,
             wait: Wait::default(),
+            asks: false,
+            asked: Wait::default(),
             born: Instant::now(),
         }
     }
@@ -194,6 +203,12 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
+        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        if std::mem::replace(&mut self.asks, asks) != asks {
+            let now = self.ms();
+            self.asked.start(now);
+            self.asked.guard_taps(now);
+        }
         Ok(())
     }
 
@@ -215,28 +230,31 @@ impl Taps {
         let end = most.map(|m| Instant::now() + m);
         loop {
             let left = end.map(|e| e.saturating_duration_since(Instant::now()));
-            let guard = self.wait.looks_for(self.ms()).map(Duration::from_millis);
-            let Some(wait) = left.into_iter().chain(guard).min() else { break };
+            let now = self.ms();
+            let guards = [self.wait.looks_for(now), self.asked.looks_for(now)];
+            let guards = guards.into_iter().flatten().map(Duration::from_millis);
+            let Some(wait) = left.into_iter().chain(guards).min() else { break };
             let unread = backend::wake_unread();
             if event::poll(wait)? {
                 break;
             }
             self.wait.no_input(self.ms(), unread);
+            self.asked.no_input(self.ms(), unread);
             if left == Some(wait) {
                 return Ok(None);
             }
         }
         Ok(Some(match backend::read()? {
+            Event::Key(k) if k.code == KeyCode::Enter && !self.asked.takes_enter(self.ms()) => Input::Nothing,
             Event::Key(k) if k.kind != KeyEventKind::Release => Input::Key(k),
             Event::Mouse(m) => {
                 let hit = self.drawn.at(&m);
-                let first = self.wait.takes_tap();
-                let pressed = matches!(m.kind, MouseEventKind::Down(_));
-                if pressed && !first || matches!(hit, Some(Hit::Key(_) | Hit::Answer(_))) {
-                    self.wait.guard_taps(self.ms());
-                }
+                let acts = matches!(hit, Some(Hit::Key(_) | Hit::Answer(_)));
+                let press = matches!(m.kind, MouseEventKind::Down(_));
+                let first = press && self.wait.press(self.ms(), acts);
+                let on_row = press && self.asked.press(self.ms(), false);
                 match hit {
-                    Some(Hit::Row(i)) => Input::Row(i),
+                    Some(Hit::Row(i)) if on_row => Input::Row(i),
                     Some(Hit::Key(k)) if first => {
                         self.tapped = true;
                         Input::Key(k)
@@ -259,14 +277,67 @@ pub struct Areas {
     pub keys: Rect,
 }
 
-/// Whether the border around this program names its view: a popup's launcher says so (`popup_open`).
+/// Whether the border around the panel names its view, which `cockpit-panel` says.
 pub fn named() -> bool {
     std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
+/// The client whose popup this program runs in, when cockpit opened it (`popup_open`): its border names the view
+/// ([`name_border`]), and no first row says it again.
+pub fn popup() -> Option<String> {
+    std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
+}
+
+/// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
+/// that is open. It reads the width only for a new one (tmux 3.8, `cmd_display_popup_exec`), so 0 makes that an
+/// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
+/// A script calls it by [`border`].
+pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    let Some(client) = popup() else { return };
+    let said = if fact.is_empty() {
+        name.into()
+    } else {
+        format!("{name} {} {fact}", g.dot)
+    };
+    // the border's line and a space stand at each end
+    let title = g.trunc_middle(&crate::pick::clean(&said), usize::from(area.width).saturating_sub(4));
+    let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last != title {
+        let t = format!(" {} ", title.replace('#', "##"));
+        crate::data::tmux_set(&["display-popup", "-c", &client, "-w", "0", "-T", &t]);
+        // in a popup of 3.8 TMUX_PANE is unset, or another pane's from where the server was started
+        if let Ok(pane) = std::env::var("TMUX_PANE")
+            && crate::data::tmux(&["display-message", "-p", "-t", &pane, "#{E:@cockpit_own}"]).is_some_and(|own| own.trim() == "1")
+        {
+            crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
+        }
+        *last = title;
+    }
+}
+
+/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// popup it does nothing.
+pub fn border(args: &[String]) -> i32 {
+    let [name] = args else {
+        crate::out::err_line("usage: cockpit-tui border <name>");
+        return 2;
+    };
+    match crossterm::terminal::size() {
+        Ok((w, h)) => {
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            0
+        }
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: border: {e}"));
+            1
+        }
+    }
+}
+
 /// The frame of one screen (#3238): the first row, the text's room and the key line. It draws no border, as tmux
-/// or the terminal has one around it. `title` is the view's name and a short fact, and None when that border
-/// names the view already.
+/// or the terminal has one around it. `title` is the view's name and a short fact, which a popup's border says. None
+/// is no name and no first row, and an empty name leaves the first row to the screen.
 pub struct Shell<'a> {
     pub title: Option<(&'a str, &'a str)>,
     /// the keys, in the order Enter, other actions, move, help, esc
@@ -300,6 +371,11 @@ pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
     Areas { first, body, keys }
 }
 
+/// The parts of `area` for a screen whose [`Shell`] has a name: a popup's border says it, so no first row does.
+pub fn room(area: Rect) -> Areas {
+    areas(area, popup().is_none())
+}
+
 /// The rows of a frame with `body` rows in it and no empty ones.
 pub fn rows_for(body: usize, titled: bool) -> usize {
     body + 1 + usize::from(titled)
@@ -326,14 +402,21 @@ impl Shell<'_> {
 
     /// Clears `area`, and draws the first row and the key line.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
-        self.draw_at(f, area, &areas(area, self.title.is_some()), th)
+        let own = self.title.is_some_and(|(name, _)| name.is_empty());
+        let titled = own || self.title.is_some() && popup().is_none();
+        self.draw_at(f, area, &areas(area, titled), th)
     }
 
     /// [`Shell::draw`] with the parts of `area` as `at` has them.
     pub fn draw_at(&self, f: &mut Frame, area: Rect, at: &Areas, th: &Theme) -> Drawn {
+        let named = self.title.filter(|(name, _)| !name.is_empty());
+        let row = named.filter(|_| popup().is_none());
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
-        if let Some((name, fact)) = self.title {
+        if let Some((name, fact)) = named {
+            name_border(&th.g, area, name, fact);
+        }
+        if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
             let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
@@ -451,15 +534,15 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
 /// Where [`help`] draws its rows.
 pub fn help_text(area: Rect) -> Rect {
     Rect {
-        y: area.y + 1,
+        y: area.y + u16::from(popup().is_none()),
         height: help_room(area) as u16,
-        ..areas(area, true).body
+        ..room(area).body
     }
 }
 
-/// The rows of [`help`]: all but the first and the key line, however high the window is.
+/// The rows of [`help`]: all but the name's and the key line, however high the window is.
 pub fn help_room(area: Rect) -> usize {
-    usize::from(area.height).saturating_sub(2)
+    usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
 }
 
 /// The one card drawn under a screen's floor: what is wrong, then the way out.
@@ -582,6 +665,95 @@ fn bar_lines(bar: &[Span<'static>], full: usize, tw: usize, pad: &str, dim: Styl
         out.push(Line::from(line));
     }
     out
+}
+
+/// Where text goes in `body`, from the window's edge, as the mark of a lit row stands in the margin.
+pub fn with_margin(area: Rect, body: Rect) -> Rect {
+    Rect {
+        x: area.x,
+        width: body.right().saturating_sub(area.x),
+        ..body
+    }
+}
+
+/// A row of [`choice`]: its text, the letter before it and the fact after it.
+#[derive(Clone, Copy, Default)]
+pub struct Answer<'a> {
+    pub key: Option<char>,
+    pub text: &'a str,
+    pub note: &'a str,
+}
+
+/// The row of [`choice`] that changes nothing. It is the first one, and lit at the start.
+pub const NO: Answer = Answer {
+    key: None,
+    text: "No, go back",
+    note: "",
+};
+
+/// The question's lines in `body`, no wider than text that reads well.
+fn asked(g: &Glyphs, say: &str, body: Rect) -> Vec<String> {
+    let say = if g.ascii { say.replace('·', g.dot) } else { say.to_string() };
+    wrap(&say, usize::from(body.width.min(86)))
+}
+
+/// #2671: whether the whole question and its `n` rows show in `body`. Where they do not, [`choice`] says so in
+/// place of a cut question, and nothing may say yes.
+pub fn choice_fits(g: &Glyphs, say: &str, n: usize, body: Rect) -> bool {
+    asked(g, say, body).len() + n <= usize::from(body.height)
+}
+
+/// A question with a row for each answer, which show while `lit` says which is lit.
+#[derive(Clone, Copy)]
+pub struct Choice<'a> {
+    pub say: &'a str,
+    pub rows: &'a [Answer<'a>],
+    pub lit: Option<usize>,
+}
+
+/// Draws `c` in `body`. Each row is [`Hit::Answer`] of its place.
+pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, drawn: &mut Drawn) {
+    let (g, Choice { say, rows, lit }) = (&th.g, *c);
+    let at = with_margin(area, body);
+    let fits = choice_fits(g, say, rows.len(), body);
+    let mut say = if fits {
+        asked(g, say, body)
+    } else {
+        let taller = "Make the window taller to read the whole question. It takes no yes until then.";
+        wrap(taller, usize::from(body.width))
+    };
+    if say.len() + 1 + rows.len() <= usize::from(body.height) {
+        say.push(String::new());
+    }
+    let text = Style::new().fg(th.value);
+    let margin = usize::from(body.x - area.x);
+    let mut lines: Vec<Line> = say
+        .into_iter()
+        .map(|l| Line::styled(format!("{}{l}", " ".repeat(margin)), text))
+        .collect();
+    let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
+    for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
+        let lit = lit == Some(i);
+        let bold = |s: Style| if lit { text.add_modifier(Modifier::BOLD) } else { s };
+        let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
+        let room = usize::from(body.width).saturating_sub(key.width());
+        let name = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
+        let name = g.trunc_middle(&name, room);
+        let mut row = vec![
+            self::lit(th, lit),
+            Span::styled(format!("{}{key}{name}", " ".repeat(margin.saturating_sub(1))), bold(text)),
+        ];
+        if !r.note.is_empty() {
+            let gap = wide.saturating_sub(name.width()) + 3;
+            let note = g.trunc(r.note, room.saturating_sub(name.width() + gap));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(Style::new().fg(th.meta))));
+        }
+        if let Some(row) = at.rows().nth(lines.len()) {
+            drawn.add(row, Hit::Answer(i));
+        }
+        lines.push(Line::from(row));
+    }
+    f.render_widget(Paragraph::new(lines), at);
 }
 
 /// A question as the panel and the ask popup draw it: "question k of N" when

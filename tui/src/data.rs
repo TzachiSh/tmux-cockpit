@@ -830,6 +830,26 @@ fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxErro
     }))
 }
 
+/// The exit status of a tmux call that waits for the person, as a popup does until it closes, so it has no
+/// [`TMUX_WAIT`]. Any word from tmux is its refusal.
+pub(crate) fn tmux_waits(args: &[&str]) -> Result<i32, String> {
+    let argv = tmux_argv();
+    let (Some(bin), false) = (argv.first(), refuses(&argv)) else {
+        return Err(UNREACHABLE.into());
+    };
+    let ran = Command::new(bin)
+        .args(&argv[1..])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
+    if !said.is_empty() {
+        return Err(said);
+    }
+    ran.status.code().ok_or("tmux was killed by a signal".into())
+}
+
 pub fn readonly() -> bool {
     std::env::var_os("COCKPIT_READONLY").is_some_and(|v| !v.is_empty())
 }
