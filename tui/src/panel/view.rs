@@ -798,6 +798,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
         b.pin = b.head.len();
     }
     let run = app.run.as_ref();
+    let back = app.leave_to().to_string();
     let help = ("?", "keys");
     let does = app.enter_does();
     match &app.view {
@@ -845,7 +846,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 "",
                 meta,
             ));
-            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "back")]);
+            b.footer = pills(&[("Enter", "pick"), (g.key_updown, "move"), help, ("esc", "box")]);
         }
         View::Busy => {
             let reuse = app.reuse.as_ref().filter(|_| app.asks_reuse());
@@ -942,13 +943,8 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             b.count = true;
-            b.footer = pills(&[
-                ("Enter", "answer"),
-                (&digits(rows.len()), "answer"),
-                (g.key_updown, "move"),
-                help,
-                ("esc", "back"),
-            ]);
+            let esc = if app.asked_before() { "the question before" } else { &back };
+            b.footer = pills(&[(&digits(rows.len()), "answer"), (g.key_updown, "move"), help, ("esc", esc)]);
         }
         View::Input { kind, text, cur, back } => {
             let title = match kind {
@@ -1345,7 +1341,7 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 }
             }
             let n = digits(QUICK.len() + 1);
-            b.footer = pills(&[("Enter", "ask"), (&n, "pick"), help, ("esc", "back")]);
+            b.footer = pills(&[(&n, "pick"), ("Enter", "ask"), help, ("esc", "back")]);
         }
         View::Answer { scroll } => {
             let Some(r) = run else { return b };

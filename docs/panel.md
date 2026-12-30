@@ -202,7 +202,7 @@ keys and clicks work while it is open:
   the board, which has the marks alone: `▣ panel` is open, `▣ panel ●` waits for Claude,
   `▣ panel ✓` has the answer, `▣ panel ?` has questions for you, and `▣ panel ✕` had a call that
   failed, and the panel says why. The border has the marks alone under 40 columns, and nothing under 20.
-- Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
+- Each pane has one panel. `prefix + f` on a pane whose panel is open brings that panel back.
 - With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
   panel's border and tmux's `prefix + x` close the panel alone. Your words are kept.
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the

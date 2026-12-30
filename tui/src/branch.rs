@@ -497,7 +497,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
     // Enter acts here (#228); pick's own row says it prints the row's key
     if at > 0 && rows[at - 1].0 == "Enter" {
-        rows[at - 1].1 = "switch to it, or its worktree".to_string();
+        rows[at - 1].1 = "switch to it, or open its worktree".to_string();
     }
     rows.insert(
         at,
