@@ -859,6 +859,9 @@ pub struct App {
     pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// Where the last frame drew each word that can be picked.
     pub cells: RefCell<Vec<words::Cell>>,
+    /// The text that "Reuse it" would send, and how many secrets it has: the buttons are made a few times for each
+    /// key, and the search takes milliseconds.
+    searched: RefCell<(String, usize)>,
     /// The first line of the body that the last frame drew.
     pub top: Cell<usize>,
     /// The view the wheel or a tap was on, and the first line on screen since then.
@@ -960,6 +963,7 @@ impl App {
             fill: None,
             wrapped: RefCell::default(),
             cells: RefCell::default(),
+            searched: RefCell::default(),
             top: Cell::default(),
             wheeled: None,
             text_at: Cell::default(),
@@ -3685,7 +3689,7 @@ impl App {
                 "Puts the text in the writing box, for you to change yourself. No paid call.".into(),
             ),
             Do::Reuse => {
-                let hidden = match reuse::hidden(&acted(view)) {
+                let hidden = match self.secrets_in(acted(view)) {
                     1 => "1 secret".into(),
                     n => format!("{n} secrets"),
                 };
@@ -4167,6 +4171,16 @@ impl App {
         let (at, back) = (*sel, back.clone());
         let sel = listed(k.code, at, self.more(&back).len());
         self.view = View::More { sel, back };
+    }
+
+    /// How many secrets "Reuse it" hides in `text`, searched once for each text.
+    fn secrets_in(&self, text: String) -> usize {
+        let mut last = self.searched.borrow_mut();
+        if last.0 != text {
+            let n = reuse::hidden(&text);
+            *last = (text, n);
+        }
+        last.1
     }
 
     /// The text a button on `view` acts on.
