@@ -160,6 +160,9 @@ pub fn moved(code: KeyCode, lit: usize, n: usize) -> Option<usize> {
     }
 }
 
+/// How much wider than its name a button of one row is, and the columns between two.
+const SLIM: (usize, usize) = (4, 2);
+
 /// The buttons in columns for `w`: how wide each is, and the columns between two. As many columns as
 /// fit, `gap` apart, or closer when that saves a row. A button is `extra` wider than its name.
 fn columns(names: &[String], extra: usize, gap: usize, w: usize) -> (Vec<usize>, usize) {
@@ -229,7 +232,7 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize, touch: bool) -> Row {
     let names: Vec<String> = all.iter().map(name).collect();
     let long = all.iter().map(|b| said(th, b, w).len()).max().unwrap_or(0);
     let own = all.iter().take_while(|b| !b.row).count();
-    let (extra, gap, high) = if touch { (6, 3, 3) } else { (4, 2, 1) };
+    let (extra, gap, high) = if touch { (6, 3, 3) } else { (SLIM.0, SLIM.1, 1) };
     let shape = |n: usize| {
         let (wide, gap) = columns(&names[..n], extra, gap, w);
         let rows = high * n.div_ceil(wide.len()) + long + 2 + list_rows(all.len() - n);
@@ -251,7 +254,7 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize, touch: bool) -> Row {
 impl Row {
     /// The fewest rows that hold all buttons and the whole line: each button one row high, an empty row before them.
     pub fn least(&self) -> usize {
-        let cols = columns(&self.names, 4, 2, self.w).0.len();
+        let cols = columns(&self.names, SLIM.0, SLIM.1, self.w).0.len();
         self.names.len().div_ceil(cols) + self.long + 1
     }
 
@@ -288,7 +291,7 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
     let shape = listed.or(m.whole.as_ref().filter(fits));
     let (room, free) = (room - under, free - under);
     let whole = shape.is_some();
-    let (wide, gap) = shape.map_or_else(|| columns(names, 4, 2, w), |b| (b.wide.clone(), b.gap));
+    let (wide, gap) = shape.map_or_else(|| columns(names, SLIM.0, SLIM.1, w), |b| (b.wide.clone(), b.gap));
     let cols = wide.len();
     let bands = n.div_ceil(cols);
     let high = shape.map_or(1, |b| b.high);
@@ -367,7 +370,7 @@ pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) 
 /// One button `w` wide at the end of `rows`: three rows make a box, for a finger. Only the lit one
 /// is filled, and marked where no colour can show it. The mark has its room in each, so no width changes
 /// with the light.
-fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
+pub fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
     let mark = if lit { th.lit_mark() } else { " " };
     if let [top, mid, low] = rows {
         let (g, inner) = (&th.g.round, w - 2);
@@ -384,7 +387,7 @@ fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool)
         // with no colour a button that is not lit has brackets
         let bare = !lit && th.faint == Color::Reset;
         let (l, r) = if bare { ("[", "]") } else { (mark, " ") };
-        let (n, st) = (w.saturating_sub(4), if lit { th.lit() } else { Style::new().fg(th.value) });
+        let (n, st) = (w.saturating_sub(SLIM.0), if lit { th.lit() } else { Style::new().fg(th.value) });
         let name = th.g.trunc(name, n);
         row.spans.push(Span::styled(format!("{l} {name:<n$} {r}"), st));
     }
