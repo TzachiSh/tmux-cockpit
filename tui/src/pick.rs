@@ -38,6 +38,8 @@ pub struct Row {
 #[derive(Debug)]
 pub struct Opts {
     pub title: String,
+    /// Said dim after the title in a popup's border.
+    pub fact: String,
     pub header: String,
     /// A path, read once before the screen opens.
     pub preview: Option<String>,
@@ -209,6 +211,7 @@ pub fn filter(rows: &[Row], q: &str) -> Vec<usize> {
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         title: "Pick".into(),
+        fact: String::new(),
         header: String::new(),
         preview: None,
         copy: false,
@@ -217,6 +220,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
             "--title" => &mut o.title,
+            "--fact" => &mut o.fact,
             "--header" => &mut o.header,
             "--copy" => {
                 o.copy = true;
@@ -316,7 +320,7 @@ impl Pick {
             top: 0,
             help: None,
             title: clean(&o.title),
-            fact: String::new(),
+            fact: clean(&o.fact),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -565,7 +569,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         find_line(f, g.find, p, th);
     }
     let w = usize::from(g.header.width);
-    let header = p.header.lines().map(|l| Line::styled(th.g.trunc(l, w), value));
+    let header = p.header.lines().map(|l| chrome::counted(th, &th.g.trunc(l, w), th.meta));
     f.render_widget(Paragraph::new(header.collect::<Vec<_>>()), g.header);
     list(f, g.list, p, th, look, &mut drawn);
     let b = Block::new()
@@ -584,20 +588,22 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
             ..inner
         };
         let text = p.preview.as_deref().unwrap_or_default();
-        let lines = chrome::cut(th, text, usize::from(inner.width), usize::from(inner.height), value);
+        let mut lines = chrome::cut(th, text, usize::from(inner.width), usize::from(inner.height), value);
+        for (line, whole) in lines.iter_mut().zip(text.lines()) {
+            line.style = chrome::said(th, whole, th.value);
+        }
         f.render_widget(Paragraph::new(lines), inner);
     }
     drawn
 }
 
 fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
-    let accent = Style::new().fg(th.accent);
     let (asks, text) = p.entry.as_ref().map_or(("Find", &p.query), |(asks, text)| (*asks, text));
     let room = usize::from(r.width).saturating_sub(asks.width() + 3);
     let line = vec![
-        Span::styled(format!("{asks}: "), accent),
+        Span::styled(format!("{asks}: "), Style::new().fg(th.meta)),
         Span::styled(th.g.trunc_left(text, room), Style::new().fg(th.value)),
-        Span::styled(if p.cursor { th.g.cursor } else { "" }, accent),
+        Span::styled(if p.cursor { th.g.cursor } else { "" }, Style::new().fg(th.accent)),
     ];
     f.render_widget(Line::from(line), r);
 }
@@ -631,7 +637,7 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut D
     }
 }
 
-const USAGE: &str = "cockpit-tui pick [--title <text>] [--header <text>] \
+const USAGE: &str = "cockpit-tui pick [--title <text>] [--fact <text>] [--header <text>] \
 [--preview <file>] [--copy]  (rows on stdin: <key>TAB<display>)";
 
 /// The screen both pickers draw on: /dev/tty in raw mode on the alternate

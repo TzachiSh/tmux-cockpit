@@ -103,6 +103,7 @@ impl View {
             rows(&saves),
             &pick::Opts {
                 title: "Layout saves".into(),
+                fact: String::new(),
                 header: String::new(),
                 preview: None,
                 copy: false,

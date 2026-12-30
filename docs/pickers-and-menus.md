@@ -250,7 +250,7 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --fact api --header 'switch to' --preview notes.txt
 ```
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
@@ -377,7 +377,7 @@ next-3.9 a popup is a pane, whose corners tmux draws square.
 
 What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
 other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
-these when it loads.
+these when it loads. With `@cockpit_statusbar off` the border keeps its colour too, as the colours are yours then.
 
 ## The menus
 
