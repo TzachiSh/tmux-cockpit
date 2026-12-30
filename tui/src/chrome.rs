@@ -89,6 +89,14 @@ impl Drawn {
         self.0.push((at, hit));
     }
 
+    /// The hints, each with its key.
+    pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
+        self.0.iter().filter_map(|(at, hit)| match hit {
+            Hit::Key(k) => Some((*at, *k)),
+            Hit::Row(_) => None,
+        })
+    }
+
     /// What `m` taps: a left press with no key held, as one with Shift, Ctrl or Alt is meant for the terminal.
     pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
         let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
@@ -174,11 +182,7 @@ impl Taps {
 
     pub fn draw<B: Backend>(&mut self, t: &mut Terminal<B>, one: impl FnOnce(&mut Frame) -> Drawn) -> Result<(), B::Error> {
         t.draw(|f| self.drawn = one(f))?;
-        let key = |(at, hit): &(Rect, Hit)| match hit {
-            Hit::Key(k) => Some((*at, *k)),
-            Hit::Row(_) => None,
-        };
-        let hints = self.drawn.0.iter().filter_map(key).collect();
+        let hints = self.drawn.keys().collect();
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
@@ -384,11 +388,7 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         count,
     };
     let drawn = shell.draw(f, area, th);
-    let inner = Rect {
-        y: area.y + 1,
-        height: rows as u16,
-        ..areas(area, true).body
-    };
+    let inner = help_text(area);
     let kw = ks.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
     let room = (inner.width as usize).saturating_sub(kw + 2);
     let lines: Vec<Line> = ks
@@ -406,6 +406,15 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
     (total, rows, drawn)
+}
+
+/// Where [`help`] draws its rows.
+pub fn help_text(area: Rect) -> Rect {
+    Rect {
+        y: area.y + 1,
+        height: help_room(area) as u16,
+        ..areas(area, true).body
+    }
 }
 
 /// The rows of [`help`]: all but the first and the key line, however high the window is.
