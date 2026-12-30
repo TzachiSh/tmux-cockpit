@@ -120,6 +120,16 @@ impl<S: PartialEq> Wait<S> {
         self.since.is_none()
     }
 
+    /// Whether a press at `now` is taken. One in the wait is not, and starts it again, wherever it lands. So does one
+    /// that is taken on a part that acts, as `acts` says: a burst of presses there counts as one.
+    pub fn press(&mut self, now: u64, acts: bool) -> bool {
+        let first = self.takes_tap();
+        if acts || !first {
+            self.guard_taps(now);
+        }
+        first
+    }
+
     /// The second half of a double tap at `now` is not taken.
     pub fn guard_taps(&mut self, now: u64) {
         self.taps_at = Some(now + TAP_GUARD_MS);
