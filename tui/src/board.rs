@@ -4350,7 +4350,7 @@ pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
         ("", "on the confirm"),
         ("Enter", "take the lit row"),
         ("↑ ↓ j k", "move"),
-        ("y", if both { "this agent, whichever row is lit" } else { "yes, do it" }),
+        ("y", if both { "this agent" } else { "yes, do it" }),
         ("n esc", "back, nothing done"),
         ("?", "this help"),
         ("q ^C", "close this screen, nothing done"),
