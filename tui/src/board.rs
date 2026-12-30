@@ -1628,6 +1628,20 @@ fn near(rows: &[Row], r: usize) -> usize {
     (r..rows.len()).find(agent).or_else(|| (0..r).rev().find(agent)).unwrap_or(r)
 }
 
+/// The agent's row nearest `r` of those that `room` rows from `top` show, so a scroll moves the selection and the
+/// selection does not move the list back.
+fn on_screen(rows: &[Row], top: usize, room: usize, r: usize) -> usize {
+    let end = (top + room).min(rows.len());
+    let r = r.clamp(top, end.saturating_sub(1).max(top));
+    let near = near(rows, r);
+    let agent = |k: &usize| matches!(rows[*k], Row::Agent(_));
+    if near < end {
+        near
+    } else {
+        (top..r).rev().find(agent).unwrap_or(near)
+    }
+}
+
 // ------------------------------------------------ find (D7, D21)
 
 /// The word find reads for a state, the one the legend uses. An ended
@@ -2140,7 +2154,7 @@ impl Nav {
         } else {
             top.saturating_sub(WHEEL)
         };
-        self.put(&rows, ps, r.clamp(self.top, self.top + room - 1));
+        self.put(&rows, ps, on_screen(&rows, self.top, room, r));
         self.clamp(&rows, room);
     }
 
@@ -2148,7 +2162,9 @@ impl Nav {
     pub fn act(&mut self, a: Act, ps: &[Pane], room: usize) {
         self.room = self.fit(room);
         let rows = self.rows(ps);
-        let Some(last) = rows.len().checked_sub(1) else { return };
+        if rows.is_empty() {
+            return;
+        }
         let room = self.fit(room).max(1);
         // the viewport render draws, which a resize may have moved
         let r = self.find(&rows, ps);
@@ -2186,8 +2202,7 @@ impl Nav {
                 } else {
                     (self.top + room).min(rows.len().saturating_sub(room))
                 };
-                let k = r.clamp(self.top, (self.top + room - 1).min(last));
-                self.put(&rows, ps, k);
+                self.put(&rows, ps, on_screen(&rows, self.top, room, r));
                 // a guard, as in view_top: a no-op while trees show only in a list that fits
                 self.clamp(&rows, room);
                 return;
@@ -2199,7 +2214,11 @@ impl Nav {
         self.put(&rows, ps, t);
         self.clamp(&rows, room);
         // a part's line has no key of its own, so it shows with the part's first agent
-        if self.row == self.top && self.top > 0 && room > 1 && matches!(rows[self.top - 1], Row::Part(_)) {
+        // and the done line under the last agent shows with it
+        let end = rows.len().saturating_sub(room);
+        if agents.last() == Some(&self.row) && self.row >= end {
+            self.top = end;
+        } else if self.row == self.top && self.top > 0 && room > 1 && matches!(rows[self.top - 1], Row::Part(_)) {
             self.top -= 1;
         }
     }

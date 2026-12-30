@@ -200,13 +200,17 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     ];
     assert_eq!(shown(&ps, true), later);
     assert_eq!(shown(&ps, false), later[..13]);
-    // a wheel shows the last agent, however little of the list fits
-    let n = board::rows(&ps, "", true).len();
-    for room in 2..=n {
-        let mut nav = board::Nav::new(ps[0].id.clone());
-        nav.done = true;
-        (0..n).for_each(|_| nav.wheel(true, &ps, room));
-        assert_eq!(nav.top + room, n, "{room} rows");
+    // a wheel shows the last row and then the first one again, however little of the list fits
+    for done in [true, false] {
+        let n = board::rows(&ps, "", done).len();
+        for room in 3..=n {
+            let mut nav = board::Nav::new(ps[0].id.clone());
+            nav.done = done;
+            (0..n).for_each(|_| nav.wheel(true, &ps, room));
+            assert_eq!(nav.top + room, n, "{room} rows");
+            (0..n).for_each(|_| nav.wheel(false, &ps, room));
+            assert_eq!(nav.top, 0, "{room} rows");
+        }
     }
     // ^L sorts again, and only then a digit goes to another agent
     last = None;

@@ -102,7 +102,7 @@ kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill
 and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
 `in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`.
-With two open calls of the same tool the hooks don't tell which one waits, so it shows what the hook gave, such as `Bash: rm`. A `✕` shows
+With two open calls of the same tool the hooks don't tell which one waits, so it says `a permission`. A `✕` shows
 `Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
 the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
