@@ -207,8 +207,11 @@ fn list_rows(n: usize) -> usize {
 fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
     let mut rows = many(&b.line.replace('·', th.g.dot), w, "", Style::new().fg(th.meta));
     // no dot at the end of a row, where the next part starts a new one
+    let dot = format!(" {}", th.g.dot);
     for s in rows.iter_mut().flat_map(|l| &mut l.spans) {
-        s.content = s.content.trim_end().trim_end_matches(th.g.dot).trim_end().to_string().into();
+        if let Some(t) = s.content.trim_end().strip_suffix(&dot) {
+            s.content = t.to_string().into();
+        }
     }
     rows
 }
