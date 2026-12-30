@@ -342,23 +342,19 @@ impl View {
         };
         let nw = self.name_w();
         let f = fit(w, nw, self.email_w());
-        let value = Style::new().fg(th.value);
         // #1846: faint until its claude says whether the folder is logged in
-        let name = if a.login.is_some() { value } else { Style::new().fg(th.faint) };
-        let mut spans = vec![
-            Span::styled(
-                padded(self.g.trunc_middle(&a.name, nw), nw),
-                if sel { name.add_modifier(Modifier::BOLD) } else { name },
-            ),
-            Span::raw(GAP),
-        ];
+        let name = match a.login {
+            None if !sel => Style::new().fg(th.faint),
+            _ => chrome::name(th, sel),
+        };
+        let mut spans = vec![Span::styled(padded(self.g.trunc_middle(&a.name, nw), nw), name), Span::raw(GAP)];
         if f.email > 0 {
-            let (email, c) = match &a.email {
-                Ok(Some(e)) => (self.g.trunc_middle(e, f.email), th.value),
-                Ok(None) => (self.g.dash.to_string(), th.meta),
-                Err(_) => (self.g.trunc(EMAIL_UNKNOWN, f.email), th.meta),
+            let email = match &a.email {
+                Ok(Some(e)) => self.g.trunc_middle(e, f.email),
+                Ok(None) => self.g.dash.to_string(),
+                Err(_) => self.g.trunc(EMAIL_UNKNOWN, f.email),
             };
-            spans.push(Span::styled(padded(email, f.email), Style::new().fg(c)));
+            spans.push(Span::styled(padded(email, f.email), Style::new().fg(th.meta)));
             spans.push(Span::raw(GAP));
         }
         let login = match &a.login {
@@ -484,6 +480,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         help: Some(help(&v.g)),
         row: Some(&row),
         empty: None,
+        ..Default::default()
     };
     pick::render_with(f, area, &v.pick, th, &look)
 }

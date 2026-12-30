@@ -235,7 +235,7 @@ pub static ALL: [Setting; 78] = [
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
-    colour("@thm_error", "Warning", "A limit or a context that runs low, and what tmux's search finds. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
+    colour("@thm_error", "Warning", "A limit or a context that runs low, a line that warns, and what tmux's search finds. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
