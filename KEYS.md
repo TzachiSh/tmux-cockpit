@@ -14,17 +14,17 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | key | does |
 |-----|------|
 | `prefix a` | the menu below. Every row has its letter on screen. |
-| `prefix u` | jump to the pane that needs you; again for the next one. |
+| `prefix u` | open the pane that needs you; again for the next one. |
 | `prefix 0` | then a session's number, then a window's number: `prefix 0 2 5` is window 5 of session 2. The window's number may be left out. Only where `base-index` is not 0. |
 | `prefix r` | the board: every agent, blocked ones first; `r` on a row reviews its diff. |
 | `prefix i` | one screen about this pane: cwd, git root, state, review. |
-| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane goes back to it. Needs `cockpit-tui`. |
+| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane brings it back. Needs `cockpit-tui`. |
 | `prefix e` | hide the status line, and the pane borders of every window, for this session; a message names the key that brings them back. Again restores them. |
 | `prefix b` | the branch popup (`cockpit-tui branch`) for this pane's repo. |
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
 | `prefix w` | the board: every agent pane in a list, who needs you first, then who runs, then who is done; `v` shows them as live tiles, `/` filters the list as you type (`↵` keeps the filter, `esc` clears it). `r`, `f`, `x`, `m`, `R` and an `o` that is refused or fails come back to it (`@cockpit_board_return off` makes them one-way, except that a `✕` note brings the board back once to show it); `L` opens the layout saves in its popup, and a cancel comes back to it too; `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane, under the account it ran under. `m` on a claude with no turn running or waiting for an answer moves it to the next open account of `@cockpit_pool` (`cockpit-tui accounts switch`), through the account mod, or by a restart in the same pane when the mod is not loaded or cannot switch it, and a refusal stays on the footer. Before a restart of a claude whose hooks set no state, as after Esc, or `error`, it asks first, as a background command may still be running. `R` on a claude with a session id and no turn running restarts it in the same pane and resumes its conversation (`cockpit-tui resume restart`), after a question that says unsent text in its prompt is lost and names what the resume starts it without. Where its session holds another idle claude, the question has a row that restarts all of them, one at a time, after one question that counts the ones it skips. `d` shows the done agents, which are one line at first, and hides them again. `^L` sorts the list again. Needs the `cockpit-tui` binary. |
 | `prefix M` | move this window to another session, or a new one. The client follows. |
-| `prefix y` | the accounts picker, a popup with a row per account, the config folders `~/.claude` and each `~/.claude-<name>`: its login's email, what is left of its 5-hour and weekly windows, and when each resets, or `not logged in` when its folder's claude says so. `1` to `9`, or `↵` on a row, runs `claude` under that account in a new window here, after giving an account other than `main` each folder `main` trusts that it does not trust yet. `a` logs a new `~/.claude-<N>` in and gives it the folders `main` trusts, and `F1` shows the keys. tmux-yank loaded after cockpit takes it: see [tmux-yank and prefix + y](docs/reference/options.md#tmux-yank-and-prefix--y). |
+| `prefix y` | the accounts picker, a popup with a row per account, the config folders `~/.claude` and each `~/.claude-<name>`: its login's email, what is used of its 5-hour and weekly limit, and for one that is low when it resets or runs out, or `not logged in` when its folder's claude says so. `1` to `9`, or `↵` on a row, runs `claude` under that account in a new window here, after giving an account other than `main` each folder `main` trusts that it does not trust yet. `a` logs a new `~/.claude-<N>` in and gives it the folders `main` trusts, and `?` shows the keys. tmux-yank loaded after cockpit takes it: see [tmux-yank and prefix + y](docs/reference/options.md#tmux-yank-and-prefix--y). |
 | `prefix R` | reload every config file tmux loaded. |
 
 `M` and `R` are the two Shift keys left: both are rare, and both have a
@@ -126,7 +126,7 @@ runs that pane's binding instead and nothing is copied.
 The panel takes the mouse itself, so these keys write it the release
 (`ESC [ < 0 ; 1 ; 1 m`), as tmux 3.8 sends a pane nothing of a drag that left it.
 With the panel in front, a drag let go on a tab stays in its window. A tab click that
-tmux took for a drag's end (#21) switches at its release, which a real drag has not.
+tmux took for a drag's end (#21) opens the tab at its release, which a real drag has not.
 A selection made with the keyboard is copied too, and copy mode ends, at the end
 of any drag with button 1 that leaves the floating pane active: one that moves it
 by its border, on its scrollbar or along the status bar.

@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{Keep, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
+use cockpit_tui::panel::action::{Keep, hand_over, held, hide_body, keep_once, keep_set, left, read_hidden, write_text};
 use cockpit_tui::panel::app::{App, Asked, Do, InputKind, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
@@ -143,10 +143,13 @@ fn round(a: &mut App, tag: &str) -> App {
     b
 }
 
-/// The next panel opens on `draft`, which was in Compose while another text went to the pane.
+/// The next panel opens on `draft`, which was in Compose while another text went to the pane. An answer that
+/// the panel was on is the last answer there.
 fn draft_left(a: &App, draft: &str) {
     let h = left(a).expect("a draft is left");
-    assert_eq!(h.text(), draft);
+    let answer = a.run.as_ref().filter(|r| r.answered());
+    assert_eq!((h.draft.as_str(), h.past.as_ref().map(|p| &p.run)), (draft, answer));
+    assert!(answer.is_some() || h.text() == draft, "{}", h.text());
     let mut b = app(&a.cap.cmd);
     b.unhide_in(h, None);
     assert_eq!((&b.view, b.draft.as_str(), b.fill.is_none()), (&View::Compose, draft, true));
@@ -689,7 +692,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     (_, "typed") => "typed line, words and conversation",
                     _ => "words and conversation",
                 };
-                assert_eq!(k.words, format!("{want} kept\n"), "{at}");
+                assert_eq!(k.words, format!("{want} kept\npane\n"), "{at}");
                 let whole = if under == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
@@ -713,16 +716,69 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     key(&mut b, KeyCode::Esc);
                 }
                 assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view);
-                key(&mut b, KeyCode::Esc);
+                // #3238: Esc goes to the box at once, and the answer opens again from there, with its box's
+                // words and by a later panel too
                 key(&mut b, KeyCode::Esc);
                 assert_eq!((&b.view, b.quit), (&View::Compose, false), "{at}");
-                // as the event loop does: the typed line is held until a buffer has it
-                assert_eq!(b.puts_by().is_some(), *top == "typed", "{at}");
-                b.put_by(Ok("its-buffer".into()));
-                assert_eq!(held(&b).names().is_empty(), !under.ends_with("draft"), "{at}");
+                assert!(b.puts_by().is_none() && held(&b).names().ends_with("last answer"), "{at}");
+                put(&d, &hide_body(&b, NOW).expect("kept"));
+                let mut c = app("bash");
+                c.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+                act(&mut c, Do::Reopen);
+                assert!(matches!(c.view, View::Answer { .. }), "{at}: {:?}", c.view);
+                assert_eq!((&c.run, &c.asides), (&a.run, &b.past.as_ref().unwrap().asides), "{at}");
+                act(&mut c, Do::Follow);
+                let left = if *top == "typed" { "why" } else { "" };
+                assert!(matches!(&c.view, View::Input { text, .. } if text == left), "{at}: {:?}", c.view);
             }
         }
     }
+    // #3238: a last answer alone ties no later words to the pane it was for. Its own text goes with that
+    // pane, also after a newer panel, and a newer answer takes its place when its text went to the pane
+    let ask = |a: &mut App, reply: &str| {
+        act(a, Do::Ask);
+        key(a, KeyCode::Char('1'));
+        a.reply(Ok(reply.into()));
+    };
+    let next = |a: &App, cmd: &str, now: &str| {
+        let k = Keep::of(a, "x".into()).unwrap();
+        assert_eq!(k.words, "last answer kept\n");
+        let d = dir("alone");
+        let p = put(&d, &k.body(NOW).unwrap());
+        let mut b = app(cmd);
+        b.beside = ["/home/u/proj".into(), now.into()];
+        b.unhide_file(&p, NOW);
+        b
+    };
+    let sends = |a: &mut App| {
+        act(a, Do::Put);
+        if matches!(a.view, View::Ask { .. }) {
+            act(a, Do::Yes);
+        }
+        let d = dir("from");
+        hand_over(a, &d.join("act")).unwrap();
+        let read = |x: &str| std::fs::read_to_string(d.join(x)).ok();
+        (read("act.cmd").unwrap(), read("act.from"))
+    };
+    let mut a = app("claude");
+    a.beside = ["/home/u/proj".into(), "7:7 old".into()];
+    ask(&mut a, "First.<prompt>do one</prompt>");
+    key(&mut a, KeyCode::Esc);
+    let mut b = next(&next(&a, "bash", "8:8 new"), "bash", "8:8 new");
+    wrote(&mut b, "<prompt>new words</prompt>");
+    assert_eq!(sends(&mut b), ("bash\n".into(), None));
+    let mut b = next(&a, "bash", "8:8 new");
+    act(&mut b, Do::Reopen);
+    act(&mut b, Do::Follow);
+    typ(&mut b, "why");
+    key(&mut b, KeyCode::Enter);
+    b.reply(Ok("With no prompt.".into()));
+    assert_eq!(sends(&mut b), ("claude\n".into(), Some("7:7 old\n/home/u/proj".into())));
+    let mut b = next(&a, "bash", "8:8 new");
+    ask(&mut b, "Second.<prompt>do two</prompt>");
+    let run = b.run.clone();
+    assert_eq!(sends(&mut b), ("bash\n".into(), Some("8:8 new\n/home/u/proj".into())));
+    assert_eq!(left(&b).unwrap().past.map(|p| p.run), run);
     // #3010: a line sent from its box is back in it when its call has no answer, and the
     // questions of a write are kept with the answers given
     let asks = "<question>Which host?</question><option>a</option><question>Which port?</question>";
@@ -992,6 +1048,7 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
                     continue;
                 }
                 match older {
+                    "" if name == "an answer" => draft_left(&a, ""),
                     "" => assert!(left(&a).is_none(), "{at}"),
                     _ => draft_left(&a, older),
                 }
@@ -1174,13 +1231,14 @@ fn a_panel_opens_again_on_the_screen_it_was_closed_on() {
     };
     type Go = (InputKind, &'static str, fn(&mut App));
     let goes: [Go; 3] = [
-        (InputKind::FollowUp, "a new text from an answer", |a| {
+        (InputKind::FollowUp, "a newer answer", |a| {
             asked(a);
             open_box(a, InputKind::FollowUp);
             typ(a, "left in FollowUp");
+            (0..2).for_each(|_| key(a, KeyCode::Esc));
+            asked(a);
+            assert!(a.gone.is_empty(), "the last answer is still the older one");
             key(a, KeyCode::Esc);
-            act(a, Do::Edit);
-            key(a, KeyCode::Enter);
         }),
         (InputKind::Other, "another question", |a| {
             a.reply(Ok("<question>Which user?</question><option>a</option>".into()))

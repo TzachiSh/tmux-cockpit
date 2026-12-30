@@ -93,6 +93,8 @@ const SWITCH: Allowed = Allowed::OneOf(
     |v| crate::hook::plugin::switch("", v).is_ok(),
     NO_HOOK,
 );
+/// The unit of a share that the option holds as what is left, and a person reads and types as what is used.
+const USED: &str = "% used";
 const SHARE: Allowed = Allowed::Rule(
     "a whole number from 0 to 100",
     |v| crate::data::warn_line(v, 0).is_ok(),
@@ -154,8 +156,17 @@ impl Setting {
     fn shown(&self, v: &str) -> String {
         match (self.unit, crate::data::agents::all_digits(v)) {
             ("", _) | (_, false) => or_unset(v),
-            ("%", true) => format!("{v}%"),
+            (USED, true) => format!("{}{USED}", self.typed(v)),
             (unit, true) => format!("{v} {unit}"),
+        }
+    }
+
+    /// `v` as the box of the screen has it, and what is typed there as the option has it: a share that is left is
+    /// typed as the share that is used. One that is no share stays as it is, for the check to refuse.
+    fn typed(&self, v: &str) -> String {
+        match crate::data::warn_line(v, 0) {
+            Ok(share) if self.unit == USED && !v.is_empty() => (100 - share).to_string(),
+            _ => v.to_string(),
         }
     }
 
@@ -171,8 +182,8 @@ pub static ALL: [Setting; 88] = [
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
-    key(GO, "Go to a session", "Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
-    key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
+    key(GO, "Open by number", "Opens a session by its number, then a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
+    key("@cockpit_jump_key", "Next that waits", "Opens the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
     key("@cockpit_branch_key", "Branches", "Opens the branches of the pane's repo, where you switch to one.", "b"),
@@ -203,8 +214,8 @@ pub static ALL: [Setting; 88] = [
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
-    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board, the accounts and the toolbar warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
-    row("@cockpit_warn_7d", "Warn at, week", "The board, the accounts and the toolbar warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
+    row("@cockpit_warn_5h", "Warn at, 5 hours", "The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used.", SHARE, "10", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
+    row("@cockpit_warn_7d", "Warn at, week", "The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used.", SHARE, "3", When::Next("line of the toolbar, or opening of the board or the accounts")).of(ACCOUNTS).unit(USED),
 
     row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", CHECK).of(LAYOUTS).unit("minutes"),
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
@@ -903,8 +914,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     found
 }
 
-/// What is wrong in `set`, every global option with its value.
-fn wrong(set: &[(String, String)]) -> Vec<Found> {
+/// What is wrong in `set`, every global option with its value. `share` says which share a limit's line takes where
+/// the words are read: the option holds the one left, and the screen's box the one used.
+fn wrong(set: &[(String, String)], share: &str) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
     let mut found = Vec::new();
     let mut add = |fails, option: &str, wrong: String, right: String, fix: Fix| {
@@ -919,7 +931,8 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     };
     for s in &ALL {
         if let Some((fails, wrong)) = refused(s, now(s.option)) {
-            add(fails, s.option, wrong, format!("use {}", s.allowed), Fix::default_of(s));
+            let of = if s.unit == USED { format!(", {share}") } else { String::new() };
+            add(fails, s.option, wrong, format!("use {}{of}", s.allowed), Fix::default_of(s));
         }
     }
     // each is a value that tmux takes, and a user can want it. With @cockpit_statusbar off cockpit has no bar, no
@@ -1055,7 +1068,7 @@ fn check() -> Result<String, String> {
         let level = if f.fails { "fail" } else { "warn" };
         format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
     };
-    Ok(wrong(&set).into_iter().map(line).collect())
+    Ok(wrong(&set, "the share that is left").into_iter().map(line).collect())
 }
 
 /// `cockpit-tui settings`: 0 with the table on stdout. `settings screen` draws it. `settings check`: 0 with a line for each wrong value, two

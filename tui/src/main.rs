@@ -65,6 +65,7 @@ fn panel(args: &[String]) {
     a.templates = cockpit_tui::panel::template::dir();
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
+    a.beside = ["COCKPIT_PANEL_WD", "COCKPIT_PANEL_CLAUDE"].map(|k| std::env::var(k).unwrap_or_default());
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());

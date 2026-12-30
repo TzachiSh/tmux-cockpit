@@ -311,7 +311,7 @@ while :; do
     case "$verb" in
         # need_client first: a bare switch-client would move the most recently active client (#296).
         jump)
-            if need_client jump; then
+            if need_client "pane opened"; then
                 tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
