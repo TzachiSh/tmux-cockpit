@@ -310,11 +310,11 @@ written the exit is 2. At the narrowest popup the key line keeps `Enter choose` 
 Mouse capture is on for the picker: a list you click is the
 point of it. In each list, the board, the settings, the viewer and the info popup a click on a hint of the key line,
 such as `esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that
-just changed take no click for 300 ms, nor do the rows of a list that has just become another one, nor any hint or
-answer after a click on one. For hints and answers each further click in that time starts it again, so a burst of
-clicks counts as one there. A double click never answers the question that its first half brought up, and opens
-nothing in a folder that it opened. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a
-click is looked up only there.
+just changed take no click for 300 ms, nor do the rows of a list that has just become another one. In the lists, the
+board, the viewer and the info popup a click on a hint or an answer starts that wait too, and each further click on
+one starts it again, so a burst of clicks counts as one there. A double click never answers the question that its
+first half brought up, and opens nothing in a folder that it opened. The code that draws a hint or a row says where
+it is (`chrome::Drawn`), and a click is looked up only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
