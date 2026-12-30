@@ -76,16 +76,20 @@ pub enum Hit {
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
 /// says what is under a tap.
 #[derive(Default)]
-pub struct Drawn(Vec<(Rect, Hit)>);
+pub struct Drawn {
+    parts: Vec<(Rect, Hit)>,
+    /// which rows its list has, those out of sight too, as a hash of their keys. None for a frame with no list.
+    pub list: Option<u64>,
+}
 
 impl Drawn {
     pub fn add(&mut self, at: Rect, hit: Hit) {
-        self.0.push((at, hit));
+        self.parts.push((at, hit));
     }
 
     /// The hints, each with its key.
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
-        self.0.iter().filter_map(|(at, hit)| match hit {
+        self.parts.iter().filter_map(|(at, hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
             Hit::Row(_) | Hit::Answer(_) => None,
         })
@@ -95,7 +99,7 @@ impl Drawn {
     pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
         let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
         let on = |r: &Rect| press && r.contains((m.column, m.row).into());
-        self.0.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
+        self.parts.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
     }
 
     /// Draws a hint in `at`, as much as fits, and says how wide it is.
@@ -162,7 +166,7 @@ pub enum Input {
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
 ///
 /// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
-/// row of a list and no Enter is taken until it is over.
+/// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
@@ -197,7 +201,8 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
-        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        self.asked.list(self.drawn.list, self.ms());
+        let asks = self.drawn.parts.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
         if std::mem::replace(&mut self.asks, asks) != asks {
             let now = self.ms();
             self.asked.start(now);
