@@ -175,7 +175,7 @@ fn who_needs_you_is_on_top_and_no_row_moves() {
     board::number_done(&mut ps, Some(&nav), &mut last);
     assert_eq!(shown(&ps, true)[11], "0 %6");
     nav.reveal(&ps, "%9".into());
-    nav.settle(&ps, 30);
+    nav.settle(&ps, board::Room { rows: 30, two: false });
     assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
     // no digit while a sort is due
     board::number_done(&mut ps, Some(&nav), &mut None);
