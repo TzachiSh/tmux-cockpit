@@ -1733,18 +1733,19 @@ fn help_rows(app: &App, th: &Theme, w: usize) -> Vec<(String, String)> {
             row("^C", "close the panel; what you typed is kept"),
         ];
     }
-    // what the short line under the buttons says, in whole
-    let on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel)).or_else(|| app.on_lit());
-    let whole = on.map(|b| b.whole).filter(|t| !t.is_empty() && app.last.lit.is_none());
-    let mut all: Vec<_> = (whole.iter().flat_map(|t| wrap(t, w).into_iter().chain([String::new()])))
-        .map(|l| (String::new(), l))
-        .collect();
-    all.extend(keys(app, &th.g));
+    let mut all = keys(app, &th.g);
     if !app.last.at.get().is_empty() {
         all.push(("^O".into(), "open or hide the last lines of the pane".into()));
         all.push(("PgUp PgDn".into(), "scroll them, with their row lit".into()));
     }
     all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
+    // what the short line under the buttons says, in whole
+    let on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel)).or_else(|| app.on_lit());
+    if let Some(whole) = on.map(|b| b.whole).filter(|t| !t.is_empty() && app.last.lit.is_none()) {
+        let kw = all.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
+        all.extend(["", "What this sends"].map(|l| (String::new(), l.into())));
+        all.extend(wrap(&whole, w.saturating_sub(kw + 2)).into_iter().map(|l| (" ".into(), l)));
+    }
     all
 }
 
