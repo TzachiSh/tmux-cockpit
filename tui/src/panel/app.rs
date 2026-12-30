@@ -1274,7 +1274,7 @@ impl App {
                 } else {
                     ""
                 };
-                self.say(Level::Warn, format!("the kept work was dropped: {e}{kept}"));
+                self.say(Level::Error, format!("the kept work was dropped: {e}{kept}"));
                 drop_state(state);
             }
         }
@@ -1741,7 +1741,7 @@ impl App {
         if let Err(why) = &done {
             self.stays(now);
             self.say(
-                Level::Warn,
+                Level::Error,
                 format!("nothing went to the pane, as its files could not be written: {why}"),
             );
         }
@@ -2267,7 +2267,7 @@ impl App {
     /// What became of the text [`App::copy_out`] or a drag queued.
     pub fn copied(&mut self, text: &str, how: Result<String, String>) {
         match how {
-            Err(why) => self.say(Level::Warn, why),
+            Err(why) => self.say(Level::Error, why),
             Ok(note) if self.termux && text.len() > COPY_TERMUX => {
                 self.say(Level::Warn, format!("{note}; Termux may cut it near 8 KB"));
             }
@@ -2765,7 +2765,7 @@ impl App {
                 self.basket_body = Some(body);
                 self.asks_now(Asked::Goes(text), View::Compose);
             }
-            (Err(e), _) | (_, Err(e)) => self.say(Level::Warn, e),
+            (Err(e), _) | (_, Err(e)) => self.say(Level::Error, e),
         }
     }
 
@@ -2798,7 +2798,7 @@ impl App {
                 let sel = sel.min(self.basket.len().saturating_sub(1));
                 (self.view, self.lit) = (View::Basket { sel }, 0);
             }
-            Err(e) => self.say(Level::Warn, format!("the basket is unchanged: {e}")),
+            Err(e) => self.say(Level::Error, format!("the basket is unchanged: {e}")),
         }
     }
 
@@ -2909,7 +2909,7 @@ impl App {
     fn fill_in(&mut self, id: &Id, file: Result<String, String>) {
         match file.and_then(|file| Fill::new(id, file, &self.here())) {
             Ok(f) => self.show_fill(f),
-            Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+            Err(why) => self.say(Level::Error, format!("cannot be read: {why}")),
         }
     }
 
@@ -3013,7 +3013,7 @@ impl App {
         let lost = self.note.take();
         match done {
             Ok(()) => self.say(Level::Info, "deleted"),
-            Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
+            Err(why) => self.say(Level::Error, format!("not deleted: {why}")),
         }
         if let Some(n) = lost {
             self.say_too(n.level, n.text);
@@ -3095,7 +3095,7 @@ impl App {
         if r.text.len() > reuse::SENT_MAX {
             let kb = reuse::SENT_MAX / 1024;
             self.reuse_over();
-            return self.say(Level::Warn, format!("not sent: the text is over {kb} KB"));
+            return self.say(Level::Error, format!("not sent: the text is over {kb} KB"));
         }
         r.asking = true;
         self.busy_back = Some(std::mem::replace(&mut self.view, View::Busy));
@@ -3144,7 +3144,7 @@ impl App {
             // the next Enter tries again, and does not put the text in the pane
             let retry = |b: &Button<Do>| matches!(b.act, Do::Reuse | Do::Again);
             self.lit = self.buttons(&self.view).iter().position(retry).unwrap_or(0);
-            self.say(Level::Warn, why);
+            self.say(Level::Error, why);
         }
     }
 
@@ -3440,7 +3440,7 @@ impl App {
                 }
             }
             Act::Ask(about, words) => self.ask_first(about, words),
-            Act::Warn(why) => self.say(Level::Warn, why),
+            Act::Failed(why) => self.say(Level::Error, why),
         }
     }
 
@@ -3685,10 +3685,19 @@ impl App {
     fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str, cost: Cost) -> (String, String) {
         let mut more = vec![];
         let mut sent = vec![own.to_string()];
+        let agent = *flow == Flow::Explain && self.cap.agent.is_some();
         if flow.sends_screen() {
             let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
             let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
-            sent.push(format!("this pane's screen ({lines}, {hidden} hidden)"));
+            // as the envelope has it: a write names the folder, and what is known of an agent has it too
+            let folder = if flow.sends_repo() || agent { ", folder" } else { "" };
+            sent.push(format!("this pane's name{folder} and screen ({lines}, {hidden} hidden)"));
+        }
+        if agent {
+            sent.push("what its agent does and was asked".into());
+        }
+        if self.changes_part(flow).is_some() {
+            sent.push("the list of what changed".into());
         }
         // git may still be reading it, and the call waits for it
         if flow.sends_repo() && self.cap.repo.try_get().is_none_or(|r| !r.is_empty()) {
@@ -3730,11 +3739,6 @@ impl App {
         if flow.sends_screen() {
             more.extend(hides(self.screen_hidden));
         }
-        self.priced(flow, model, cost, more, &format!("Sends {what} to {model}.{reads}"))
-    }
-
-    /// The line and the sentence `says` of a call for `flow`, with its cost and where it stops.
-    fn priced(&self, flow: &Flow, model: &str, cost: Cost, more: Vec<String>, says: &str) -> (String, String) {
         let limit = self.profile_for(flow).budget_usd;
         let (each, stops) = limit.map_or_else(Default::default, |usd| {
             let each = if cost == COST { "" } else { "each " };
@@ -3742,7 +3746,7 @@ impl App {
         });
         (
             short(model, &format!("{}{each}", cost.0), more),
-            format!("{says}{stops} {}", cost.1),
+            format!("Sends {what} to {model}.{reads}{stops} {}", cost.1),
         )
     }
 
@@ -4105,7 +4109,7 @@ impl App {
                     InputKind::Explain
                 };
                 match kind {
-                    InputKind::Other => ("Answer", paid(self.answers_with("Answers Claude and sends it", false))),
+                    InputKind::Other => ("Answer", paid(self.answers_with("your answer", false))),
                     InputKind::Change => ("Change it", paid(self.change_costs())),
                     InputKind::Explain => ("Ask", paid(self.explain_costs("your question"))),
                     InputKind::FollowUp => {
@@ -4388,7 +4392,7 @@ impl App {
                 Do::Settings => {
                     self.popped = true;
                     if let Err(why) = crate::settings::over_this_pane() {
-                        self.say(Level::Warn, format!("the settings did not open: {why}"));
+                        self.say(Level::Error, format!("the settings did not open: {why}"));
                     }
                     return;
                 }
@@ -4502,7 +4506,7 @@ impl App {
                         let back = Box::new(self.view.clone());
                         (self.view, self.lit) = (View::Delete { back, what, scroll: 0 }, 0);
                     }
-                    Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
+                    Err(why) => self.say(Level::Error, format!("not deleted: {why}")),
                 }
             }
             Do::Stay => self.keep_saved(),
@@ -5265,7 +5269,7 @@ impl App {
                 why
             }
         };
-        self.say_too(Level::Warn, why);
+        self.say_too(Level::Error, why);
         true
     }
 
@@ -5704,9 +5708,9 @@ impl App {
         let Some(r) = &self.run else { return Default::default() };
         let guess = i > r.options.len();
         let own = match r.ahead.len() {
-            0 if guess => "Claude decides. Sends that".into(),
-            0 => "Answers Claude and sends it".into(),
-            _ => format!("Claude decides {}. Sends that", r.left()),
+            0 if guess => "that Claude decides".into(),
+            0 => "your answer".into(),
+            _ => format!("that Claude decides {}", r.left()),
         };
         if i == r.options.len() {
             return (FREE.into(), String::new());
@@ -5714,12 +5718,12 @@ impl App {
         self.answers_with(&own, guess)
     }
 
-    /// What an answer to the question on screen does and costs, `own` its first words when it is sent.
+    /// What an answer to the question on screen does and costs, `own` its words in the sentence when it is sent.
     fn answers_with(&self, own: &str, guess: bool) -> (String, String) {
         let Some(r) = &self.run else { return Default::default() };
         if guess || r.ahead.is_empty() {
-            let cost = r.cost(guess);
-            return self.priced(&r.flow, &r.model, cost, vec![], &format!("{own} to {}.", r.model));
+            let own = format!("{own}, the talk so far");
+            return self.costs_of(&r.flow, &r.turns, &own, &r.model, r.cost(guess));
         }
         (format!("Nothing is sent yet. {} more to go.", r.ahead.len()), String::new())
     }

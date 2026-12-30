@@ -1342,7 +1342,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Error { line, hint, .. } => {
-            b.lines = many(line, w, "", Style::new().fg(th.needs));
+            b.lines = many(&format!("{} {line}", g.error), w, "", Style::new().fg(th.needs));
             if let Some(h) = hint {
                 b.lines.extend(many(h, w, "", value));
             }

@@ -21,7 +21,7 @@ file and the answer to a private temp file for the paste.
   text or hint from them. `^J` or `alt-Enter` makes a new line, but not in an empty box. The line under the buttons
   names the model and says that it is one paid call, where that call stops if it has a limit, and how many
   secrets it hides. `F1` says in a whole
-  sentence what goes out. The title says what you write: a prompt on a Claude
+  sentence everything that goes out: your words, the parts of the pane, and the files by name. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind. After it comes
   the pane's name, and on a pane without Claude the program it runs.
   `⇥` goes to "More", which has the rest:
@@ -99,7 +99,7 @@ file and the answer to a private temp file for the paste.
   Where no call can help, as with a wrong setting, "Go back" is the only button.
 - **A box of one line** takes your own answer to Claude, a question about the screen or the code, a
   follow-up, or what should change. Its button is "Answer", "Ask" or "Change it", and the line under
-  it says what goes out, to which model, and what it costs. A question about code may cost up to $0.50.
+  it names the model and what it costs, and `F1` says what goes out. A question about code may cost up to $0.50.
   `esc` goes back and leaves your words in the box, until you send or delete them. A panel that closes
   keeps them too. After "Put in pane" or "Send now" the next panel opens on the answer or the text whose
   box has them, and on its own box for a question about the screen. From the first question about code,
@@ -113,7 +113,7 @@ file and the answer to a private temp file for the paste.
   `▸`, and the others are in brackets. In
   [tablet mode](#on-a-tablet) each is a box three rows high, where there is room for all of them and the longest
   line under them, with 8 rows left for a longer text. The line under the row
-  says what it does, what it sends and what it costs. "Put in pane" does not press
+  says what it does, or for a paid one the model and what it costs. `F1` says what a paid one sends. "Put in pane" does not press
   Enter there, and "Send now" does, [at once](#before-a-text-goes-to-the-pane) in most cases. More holds Copy, "Write it
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
@@ -410,8 +410,8 @@ tmux buffer gets it as text you can read: each place's name, question and defaul
 "Reuse it" on a written text, or on an [earlier one](#earlier-prompts), and "Make reusable" on a
 [template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
-says before that what goes out and to which model: the one you picked in Compose, else
-the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
+names the model before that: the one you picked in Compose, else
+the one of `@cockpit_panel_model`, and `haiku` when that is `auto`. `F1` says what goes out.
 
 - It sends the text, and the folder, project and branch it was written in. No screen and no
   file goes along, and the call has no tools. Secrets are replaced by `[hidden]` first. A
@@ -699,7 +699,7 @@ tree-sitter were turned down for the binary's size.
 "Read the project files first" in Compose's More lets the next write read files in the pane's repo before it
 writes, so the prompt can name the real files and functions. It is off when the
 panel opens, stays as set until the panel closes, and comes back with a kept draft. The line
-under the button says `It may read the project's files`, and Busy says `reading the
+under the button says `may read files`, and Busy says `reading the
 folder, then writing`.
 
 - **The call.** `App::profile_for` is the one place a call's profile is
@@ -1755,8 +1755,8 @@ separator or paragraph separator, under C or a UTF-8 locale, #1887). It then run
 `%N`, and shows the line that prints (`added sub/n.txt (1 in the basket)`). The
 basket's contents are never logged.
 
-The panel shows the basket in Compose: the line under "Write prompt" names the refs that go out,
-three at most and a count past them. "File references" in More lists them all, each from the
+The panel shows the basket in Compose: the line under "Write prompt" says how many refs go out, as in
+`2 file names`, and `F1` names them, three at most and a count past them. "File references" in More lists them all, each from the
 pane's folder, drawn clean, a whole file marked `(whole file)`. `↑↓` pick one, "Take it out" removes it, "Take all out" asks and then empties
 the basket, and esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
