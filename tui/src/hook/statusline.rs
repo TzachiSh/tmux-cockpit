@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(on("106", Payer::Unknown), "context ━━━━━───── 52% used · Fable 5.2 high\n");
         assert_eq!(
             on("67", login(true)),
-            "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-…lling\n"
+            "context ━━╸── 52% used · 7d ╸──── 18% · Fable 5.2 · work-billi…\n"
         );
         // the numbers go first, the servers' before the skills', and none is a 0
         let on = |cols: &str, used| {
