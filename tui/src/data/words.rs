@@ -11,12 +11,25 @@ const ANOTHER: &str = "another agent";
 const ASK: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";
 
-/// The most characters of a call's words.
+/// The most characters of a call's words, but for a message, which [`whole`] cuts.
 const MOST: usize = 300;
 
 /// A line of text as cockpit may show it: secrets hidden (claim 5), then made safe to draw on one line.
 pub(crate) fn safe(line: &str) -> String {
     crate::pick::clean(&crate::panel::redact::redact_clean(line).0).trim().to_string()
+}
+
+/// The most characters of a [`whole`] text.
+const WHOLE: usize = 2000;
+
+/// All of `text` on one line, each of its lines [`safe`] and a blank between them.
+pub(crate) fn whole(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(safe).filter(|l| !l.is_empty()).collect();
+    let all = lines.join(" ");
+    match all.char_indices().nth(WHOLE) {
+        Some((i, _)) => format!("{}\u{2026}", &all[..i]),
+        None => all,
+    }
 }
 
 /// How a call ended, when that is worth a word: [`End::of`] reads it from the row of its result.
@@ -72,7 +85,7 @@ impl Call {
             "WebFetch" => ("Web", host(&field("url"))),
             "SendMessage" => {
                 let who = addressee(&field("to"), &mut to);
-                let says = field("message");
+                let says = input["message"].as_str().map(whole).unwrap_or_default();
                 ("Message", format!("to {who}{}{says}", if says.is_empty() { "" } else { ": " }))
             }
             "Agent" | "Task" => ("Helper", field("description")),
@@ -86,7 +99,11 @@ impl Call {
         Call {
             name: name.into(),
             kind,
-            what: what.chars().take(MOST).collect(),
+            what: if name == "SendMessage" {
+                what
+            } else {
+                what.chars().take(MOST).collect()
+            },
             to,
         }
     }
@@ -114,14 +131,14 @@ pub(crate) fn line(kind: &str, text: &str) -> String {
 }
 
 /// What the user is asked for, when `ask`, `@panestate_ask`, says the main thread waits for one of the `open`
-/// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits, and
-/// the text names none. A subagent's ask has the subagent before the `/`, and none of these calls is its.
+/// calls. The hook names the tool and no id, so with two open calls of it nothing tells which one waits: `None`,
+/// and the row keeps the hook's own text. A subagent's ask has the subagent before the `/`, and none of these calls is its.
 pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
     let tool = ask.strip_prefix('/')?;
     let mut of = open.iter().filter(|c| c.name == tool);
     let c = of.next()?;
     if of.next().is_some() {
-        return Some("a permission".into());
+        return None;
     }
     let to = match c.kind {
         "Plan" => return Some("a yes to its plan".into()),
@@ -269,7 +286,7 @@ mod tests {
             std::fs::write(&f, rows.map(|r| format!("{r}\n")).concat()).unwrap();
             let fa = super::super::read_facts(f.to_str().unwrap());
             let info = super::super::transcript::doing(&f).unwrap();
-            let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.text, fa.user);
+            let board = format!("{} | {} | {}", fa.call.unwrap().text(End::Plain), fa.said, fa.user);
             for shown in [&board, &info] {
                 assert!(!shown.contains("a1B2") && shown.matches("[hidden]").count() >= 3, "{name}: {shown}");
             }

@@ -33,7 +33,8 @@ enum Over {
 
 #[derive(Clone, Default)]
 pub(super) struct Fold {
-    text: At<String>,
+    /// the newest text of the agent: its first line, and all of it
+    text: At<(String, String)>,
     /// what the API said when it ended the turn: the newest assistant row is that error
     failed: At<String>,
     user: At<(String, Option<SystemTime>)>,
@@ -155,12 +156,13 @@ impl Fold {
                             }
                         }
                         Some("text") => {
-                            let t = first_line(b["text"].as_str().unwrap_or(""));
+                            let all = b["text"].as_str().unwrap_or("");
+                            let t = first_line(all);
                             if !t.is_empty() {
                                 if failed {
                                     self.failed = Some((off, t.clone()));
                                 }
-                                self.text = Some((off, t));
+                                self.text = Some((off, (t, words::whole(all))));
                             }
                         }
                         _ => {}
@@ -189,6 +191,7 @@ impl Fold {
     pub(super) fn view(&self, ws: u64) -> Facts {
         let open: Vec<&(u64, String, words::Call)> = self.open.iter().filter(|(o, _, _)| *o >= ws).collect();
         let asks: Vec<&str> = open.iter().filter(|(_, _, c)| c.asks()).map(|(_, id, _)| id.as_str()).collect();
+        let (text, said) = since(&self.text, ws).cloned().unwrap_or_default();
         let (user, user_at) = since(&self.user, ws).cloned().unwrap_or_default();
         let saw = self.saw.is_some_and(|o| o >= ws);
         let over = since(&self.turn_over, ws).copied().unwrap_or_default();
@@ -200,7 +203,8 @@ impl Fold {
             call: last.map(|(_, c, _)| c.clone()),
             call_end,
             open: open.iter().map(|(_, _, c)| c.clone()).collect(),
-            text: since(&self.text, ws).cloned().unwrap_or_default(),
+            text,
+            said,
             failed: since(&self.failed, ws).cloned().unwrap_or_default(),
             user,
             at: since(&self.at, ws).copied(),

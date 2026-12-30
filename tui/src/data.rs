@@ -1303,7 +1303,9 @@ pub struct Pane {
     /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
     pub kind: &'static str,
     pub doing: String,
+    /// The first line of the newest thing it said, and all of it
     pub said: String,
+    pub said_all: String,
     pub asked: String,
     pub loc: String,
     pub pm: String,
@@ -1703,6 +1705,7 @@ impl Hash for Pane {
             kind,
             doing,
             said,
+            said_all,
             asked,
             loc,
             pm,
@@ -1731,8 +1734,8 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, asked, loc, pm, win,
-            job, agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, said_all, asked, loc,
+            pm, win, job, agent_name, model, role,
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
@@ -1932,6 +1935,8 @@ struct Facts {
     /// the calls that have no result yet
     open: Vec<words::Call>,
     text: String,
+    /// all of the text that `text` is the first line of
+    said: String,
     user: String,
     /// the newest assistant row; `newest` is the newest row of any type
     at: Option<SystemTime>,
@@ -2091,6 +2096,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     p.model = fa.model;
     p.ctx = fa.ctx;
     p.said = fa.text;
+    p.said_all = fa.said;
     p.asked = fa.user;
     p.since = fa.at.and_then(age);
     p.asked_since = fa.user_at.and_then(age);

@@ -71,8 +71,13 @@ wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-s
 │ 8 ● ui · web           Run      pnpm test Board                                         ⑂main 3m◂│
 │                                                                                                  │
 │   ✓ 3 done (◆ 2 to review) · 2 idle                                                         Show │
+│──────────────────────────────────────────────────────────────────────────────────────────────────│
+│  ▲ server · api:0 · question 1 of 2                                                              │
+│  Do you want to run npm test?                                                                    │
+│  Yes · Yes, and do not ask again · No                                                            │
 │                                                                                                  │
-│  Enter open  a answer  r review  d show done  f panel  i info  ? keys  esc close          1 of 8 │
+│──────────────────────────────────────────────────────────────────────────────────────────────────│
+│  Enter open  a answer  w show live  d show done  f panel  i info  ? keys  esc close       1 of 8 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -130,7 +135,8 @@ kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill
 `Tool` for the rest. A shell command shows its description as Claude wrote it, and without one the command, less the `cd`
 and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
-`in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`.
+`in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`. Where the
+hook gives no text and nothing tells for what, it says `a permission`.
 With two open calls of the same tool the hooks don't tell which one waits, so it shows what the hook gave, such as `Bash: rm`. A `✕` shows
 `Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
 the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
@@ -173,6 +179,15 @@ in the first row are always true, and the done line counts only what stands unde
 board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
 digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
 closed done line.
+
+**The part at the bottom.** Four rows under the list show more of the selected agent than its row does. The first says
+who it is and what the rest is. Then comes the question, what failed, what it does or all of what it said, cut with `…`
+where the rows end. A question has the names of its choices in the row under it, with no numbers, as digits pick agents,
+and of more questions in one call the first shows. For a permission no choices show, as the board does not read them off
+the agent's screen. The whole text stands in [the info screen](#the-info-screen), `i`, up to 2000 characters of it.
+
+The part always has the same height, so the list does not move. It is gone while the [live side](#the-live-side) shows, and
+in a window under 20 rows, its border counted, so that the list has room.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
@@ -489,7 +504,7 @@ area, not the terminal's.
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 
-  Enter open  a ask  r review  f panel  i info  ? keys  esc close                                              2 of 5
+  Enter open  a answer  f panel  i info  ? keys  esc close                                                      2 of 5
 ```
 
 Tile 1 is blocked: red border and the question in place of the doing line;
@@ -584,8 +599,9 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
-`r review`, `w show live` or `w hide live` in a window of 96 columns or more,
+shrinks. `?` and `esc` always stay. On an agent: `Enter open`, then the key that fits it, `a answer` on a `▲` and
+`r review` on a `◆`. On any other agent that place is empty, so no key after it moves. `a` and `r` still work there, and
+stand under `?`. Then `w show live` or `w hide live` in a window of 96 columns or more,
 `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
@@ -965,7 +981,7 @@ It shows, in this order, and leaves out what is not there: `pane`, `folder` (the
 `set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
 as `<dir>  (<source>)`, the work dir (#452) and its source as
 `workdir --source` names them (#1355), `repo` (the git root), `branch` when HEAD is on one,
-`state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
+`state` with `@panestate_msg` or the whole question, `choices` of that question, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
 `base` with 10 letters of its commit, `session`, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
