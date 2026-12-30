@@ -205,7 +205,12 @@ fn list_rows(n: usize) -> usize {
 }
 
 fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
-    many(&b.line.replace('·', th.g.dot), w, "", Style::new().fg(th.meta))
+    let mut rows = many(&b.line.replace('·', th.g.dot), w, "", Style::new().fg(th.meta));
+    // no dot at the end of a row, where the next part starts a new one
+    for s in rows.iter_mut().flat_map(|l| &mut l.spans) {
+        s.content = s.content.trim_end().trim_end_matches(th.g.dot).trim_end().to_string().into();
+    }
+    rows
 }
 
 /// The first `room` rows of `said`, whose last one then says that there is more.

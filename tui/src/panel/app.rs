@@ -527,10 +527,10 @@ fn hides(n: usize) -> Option<String> {
 }
 
 /// The line under a paid button: the model, the cost and what else is worth a word.
-fn short(model: &str, cost: Cost, more: impl IntoIterator<Item = String>) -> String {
+fn short(model: &str, cost: &str, more: impl IntoIterator<Item = String>) -> String {
     let (first, rest) = model.split_at(model.chars().next().map_or(0, char::len_utf8));
     let model = first.to_uppercase() + rest;
-    [model, cost.0.into()].into_iter().chain(more).collect::<Vec<_>>().join(" · ")
+    [model, cost.into()].into_iter().chain(more).collect::<Vec<_>>().join(" · ")
 }
 
 impl Run {
@@ -3528,15 +3528,12 @@ impl App {
             format!("{} and {last}", sent.join(", "))
         };
         let reads = match flow {
-            Flow::Ask(_) => format!(
-                " It may read the project's files and the web, and stops at ${:.2}.",
-                super::ask::BUDGET_USD
-            ),
-            _ if self.explores(flow) => " It may read the project's files.".into(),
-            _ => String::new(),
+            Flow::Ask(_) => " It may read the project's files and the web.",
+            _ if self.explores(flow) => " It may read the project's files.",
+            _ => "",
         };
         match flow {
-            Flow::Ask(_) => more.push(format!("at most ${:.2} · may read files and the web", super::ask::BUDGET_USD)),
+            Flow::Ask(_) => more.push("may read files and the web".into()),
             _ if reads.is_empty() => {}
             _ => more.push("may read files".into()),
         }
@@ -3546,7 +3543,20 @@ impl App {
         if flow.sends_screen() {
             more.extend(hides(self.screen_hidden));
         }
-        (short(model, cost, more), format!("Sends {what} to {model}.{reads} {}", cost.1))
+        self.priced(flow, model, cost, more, &format!("Sends {what} to {model}.{reads}"))
+    }
+
+    /// The line and the sentence `says` of a call for `flow`, with its cost and where it stops.
+    fn priced(&self, flow: &Flow, model: &str, cost: Cost, more: Vec<String>, says: &str) -> (String, String) {
+        let limit = self.profile_for(flow).budget_usd;
+        let (each, stops) = limit.map_or_else(Default::default, |usd| {
+            let each = if cost == COST { "" } else { "each " };
+            (format!(", {each}stops at ${usd:.2}"), format!(" A call stops at ${usd:.2}."))
+        });
+        (
+            short(model, &format!("{}{each}", cost.0), more),
+            format!("{says}{stops} {}", cost.1),
+        )
     }
 
     /// What a first question about the screen sends and costs.
@@ -3675,7 +3685,7 @@ impl App {
             Do::Again if matches!(view, View::Reuse { .. }) => (
                 "Try again",
                 paid((
-                    short(&self.reuse_model(), COST, []),
+                    short(&self.reuse_model(), COST.0, []),
                     format!(
                         "Replaces these changes. Sends the same text to {} again. {}",
                         self.reuse_model(),
@@ -3717,7 +3727,7 @@ impl App {
                     says.push_str(" The saved one stays as it is.");
                 }
                 let name = if fixed { "Make reusable" } else { "Reuse it" };
-                (name, paid((short(&model, COST, hides(hidden)), says)))
+                (name, paid((short(&model, COST.0, hides(hidden)), says)))
             }
             Do::Name if self.edits().is_some() => ("Next: save it", "You can give it another name there. Nothing is sent.".into()),
             Do::Name if self.reuse.as_ref().is_some_and(Reuse::changes) => {
@@ -5481,7 +5491,7 @@ impl App {
         let Some(r) = &self.run else { return Default::default() };
         if guess || r.ahead.is_empty() {
             let cost = r.cost(guess);
-            return (short(&r.model, cost, []), format!("{own} to {}. {}", r.model, cost.1));
+            return self.priced(&r.flow, &r.model, cost, vec![], &format!("{own} to {}.", r.model));
         }
         (format!("Nothing is sent yet. {} more to go.", r.ahead.len()), String::new())
     }

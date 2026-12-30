@@ -19,7 +19,8 @@ file and the answer to a private temp file for the paste.
 
 - **Compose** is the text box the panel opens on: type rough words, and `Enter` writes a prompt, command, steps,
   text or hint from them. `^J` or `Alt+Enter` makes a new line, but not in an empty box. The line under the buttons
-  names the model and says that it is one paid call, and how many secrets it hides. `F1` says in a whole
+  names the model and says that it is one paid call, where that call stops if it has a limit, and how many
+  secrets it hides. `F1` says in a whole
   sentence what goes out. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind. After it comes
   the pane's name, and on a pane without Claude the program it runs.
