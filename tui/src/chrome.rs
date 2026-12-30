@@ -1,5 +1,5 @@
 //! The chrome the board and the panel share (D14): the footer's hints, the
-//! full-popup `?` help, the floor card, and the question view with its option
+//! full-popup `?` help, the "too small" card, and the question view with its option
 //! tiles (#1516). Callers bring their own key tables.
 use crate::backend;
 use crate::buttons::{TAP_GUARD_MS, Wait};
@@ -644,8 +644,8 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 }
 
 /// One option as [`question`] draws it: the label, the mark before it, and the note wrapped in full
-/// under it. The fact stands at the right end of a label of one line, and else has a row under it. The warning is right under these, before the note, so that a long note
-/// never hides it. The bar parts (a name, the bar, a number) go on lines of their own at the end, joined
+/// under it. The fact stands at the right end of a label of one line, and else has a row under it. The
+/// warning is right under these, before the note, so that a long note never hides it. The bar parts (a name, the bar, a number) go on lines of their own at the end, joined
 /// by a space; the bar follows the name when `bar_full`, the width of the question's largest bar, fits
 /// after it, and starts the next line otherwise, so every option's bar starts at one column.
 /// The panel passes no note, warning or bar.
