@@ -342,8 +342,10 @@ does not know`. For `restart` it holds each target pane's words, `;` between pan
 (`text;;dropped text`), each word passed as `--yes=<word>`, and the wrapper refuses another word,
 a word twice, a count of groups other than the panes', no word at all or a link with `✕ cockpit:
 not restarted: the board wrote a yes the restart does not know`. A kill's confirm writes
-no `.yes`. `scripts/cockpit-board` removes `act.expect` and `act.yes` before each run of the
-board, so one trip's value never stands in for the next.
+no `.yes`. The board also writes `$COCKPIT_ACTION.next`, one line with the pane id of the agent the board
+comes back on after the action, under the same rules (#3281): the one it was on, or after a kill the
+next one on screen. `scripts/cockpit-board` removes `act.expect`, `act.yes` and `act.next` before each run
+of the board, so one trip's value never stands in for the next.
 
 Beside `.text`, `$COCKPIT_ACTION.cmd` is one line: the pane's `#{pane_current_command}` when the
 panel captured it. Both files are written before the action line, each created new with

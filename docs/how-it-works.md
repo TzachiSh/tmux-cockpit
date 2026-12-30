@@ -231,7 +231,7 @@ proc root and clock, for a test).
 ## What the binary is not
 
 - **Not a fuzzy filter.** The fzf fleet queue is gone (#253): `prefix r` opens
-  the board, a list of agents, who needs you first, with their diff stat and branch.
+  the board, a list of agents, who needs you first.
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and
   `scripts/cockpit-board` carries it out. [Using the board](board.md) says what each verb
