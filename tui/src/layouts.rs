@@ -13,7 +13,7 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -339,7 +339,7 @@ impl View {
 
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.saves[i];
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
         let lead = format!("{age:>3} {:<7}", s.trigger);
         let (what, ch) = match &s.counts {
@@ -350,11 +350,10 @@ impl View {
         let what = th.g.trunc(&what, room.max(1));
         let ch = th.g.trunc(&ch, room.saturating_sub(what.width() + 2));
         let pad = room.saturating_sub(what.width() + ch.width());
-        let what_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(lead, meta),
             Span::raw(" "),
-            Span::styled(what, what_style),
+            Span::styled(what, chrome::name(th, sel)),
             Span::raw(" ".repeat(pad)),
             Span::styled(ch, meta),
         ])

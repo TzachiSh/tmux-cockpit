@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -622,7 +622,6 @@ fn find_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
 }
 
 fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut Drawn) {
-    let value = Style::new().fg(th.value);
     let w = usize::from(r.width).saturating_sub(1);
     let mut rows = DefaultHasher::new();
     p.shown.iter().for_each(|&i| p.rows[i].key.hash(&mut rows));
@@ -638,10 +637,7 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut D
     for (at, row) in (p.top..p.shown.len()).zip(r.rows()) {
         let (i, sel) = (p.shown[at], at == p.sel);
         let mut line = look.row.map_or_else(
-            || {
-                let bold = if sel { value.add_modifier(Modifier::BOLD) } else { value };
-                Line::styled(th.g.trunc_middle(&p.rows[i].text, w), bold)
-            },
+            || Line::styled(th.g.trunc_middle(&p.rows[i].text, w), chrome::name(th, sel)),
             |draw| draw(i, sel, w),
         );
         line.spans.insert(0, chrome::lit(th, sel));
