@@ -166,7 +166,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 87] = [
+pub static ALL: [Setting; 88] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -188,6 +188,7 @@ pub static ALL: [Setting; 87] = [
 
     row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
     row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
+    row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -1129,7 +1130,7 @@ pub fn over_this_pane() -> Result<(), String> {
     let scripts = Path::new(&plugin).join("scripts");
     let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
     let mut popup = std::process::Command::new(scripts.join("key-popup"))
-        .args([client, &pane, w, h, " settings "])
+        .args([client, &pane, w, h, "Settings", ""])
         .arg(scripts.join("cockpit-settings"))
         .arg(format!("COCKPIT_PANEL_MODE={mode}"))
         .stdin(std::process::Stdio::null())
@@ -1266,6 +1267,8 @@ mod tests {
         held.push("@cockpit_agents");
         // tmux's own: run.sh's block of the check has a server with no config, which gives no line
         held.extend([MOUSE, STATUS, RENAME, THEME]);
+        assert!(load.contains("[ \"$corners\" = square ] ||") && default("@cockpit_popup_corners") == "round");
+        held.push("@cockpit_popup_corners");
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");

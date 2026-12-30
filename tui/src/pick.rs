@@ -40,6 +40,8 @@ pub struct Row {
 #[derive(Debug)]
 pub struct Opts {
     pub title: String,
+    /// Said dim after the title in a popup's border.
+    pub fact: String,
     pub header: String,
     /// A path, read once before the screen opens.
     pub preview: Option<String>,
@@ -213,6 +215,7 @@ pub fn filter(rows: &[Row], q: &str) -> Vec<usize> {
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         title: "Pick".into(),
+        fact: String::new(),
         header: String::new(),
         preview: None,
         copy: false,
@@ -221,6 +224,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     while let Some(a) = it.next() {
         let slot = match a.as_str() {
             "--title" => &mut o.title,
+            "--fact" => &mut o.fact,
             "--header" => &mut o.header,
             "--copy" => {
                 o.copy = true;
@@ -320,7 +324,7 @@ impl Pick {
             top: 0,
             help: None,
             title: clean(&o.title),
-            fact: String::new(),
+            fact: clean(&o.fact),
             count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
@@ -659,7 +663,7 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look, drawn: &mut D
     }
 }
 
-const USAGE: &str = "cockpit-tui pick [--title <text>] [--header <text>] \
+const USAGE: &str = "cockpit-tui pick [--title <text>] [--fact <text>] [--header <text>] \
 [--preview <file>] [--copy]  (rows on stdin: <key>TAB<display>)";
 
 /// The screen both pickers draw on: /dev/tty in raw mode on the alternate
