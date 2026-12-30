@@ -1457,11 +1457,16 @@ impl Screen {
             false => name,
         };
         let name = cell(th, &name, room);
+        // a value may be a path, a model or a command, and a check's is a sentence
+        let now = match node {
+            Node::Setting(..) => th.g.trunc_middle(&now, w - of_name),
+            _ => th.g.trunc(&now, w - of_name),
+        };
         Line::from(vec![
             Span::raw(" ".repeat(indent)),
             mark,
             Span::styled(format!(" {name}"), st),
-            Span::styled(th.g.trunc(&now, w - of_name), Style::new().fg(second)),
+            Span::styled(now, Style::new().fg(second)),
         ])
     }
 

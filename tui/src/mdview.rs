@@ -840,10 +840,10 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
 }
 
 /// The frame, with `room` rows for the file.
-fn shell<'a>(s: &'a Screen, g: &Glyphs, room: usize) -> chrome::Shell<'a> {
+fn shell<'a>(s: &Screen, g: &Glyphs, room: usize, name: &'a str) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: Some((&s.name, "")),
+        title: Some((name, "")),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))
@@ -888,7 +888,9 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &mut Screen) -> chrome::
     s.top = s.top.min(s.bottom(room));
     let total = s.rows.len();
     let last = (s.top + room).min(total);
-    let mut shell = shell(s, &th.g, room);
+    // a file's name, whose end says the most. A popup's border has 4 columns less than the window
+    let name = th.g.trunc_middle(&s.name, at.cols().min(usize::from(area.width).saturating_sub(4)));
+    let mut shell = shell(s, &th.g, room, &name);
     if s.field.is_some() || s.note.is_some() {
         shell.hints.clear();
         shell.count.clear();
