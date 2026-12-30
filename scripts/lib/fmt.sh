@@ -240,17 +240,34 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
-# Says TEXT, if any, in red and wrapped at its words, and keeps a popup's lines on screen until esc, q
+# The escapes that turn text to the colours of the @thm_* roles named, into the array SGR. One is empty
+# with NO_COLOR, when tmux does not answer, and when a role holds no #rrggbb.
+thm_sgr() {                   # <role>...
+    local role fmt='' got c i=0
+    SGR=()
+    for role; do
+        SGR+=('') fmt+="#{?#{E:@cockpit_light},#{@thm_${role}_light},#{@thm_$role}} "
+    done
+    [ -z "${NO_COLOR:-}" ] && got=$(tmux display-message -p "$fmt" 2>/dev/null) || return 0
+    for c in $got; do
+        [[ $c =~ ^#[0-9A-Fa-f]{6}$ ]] || return 0
+        printf -v "SGR[$i]" '\033[38;2;%d;%d;%dm' "0x${c:1:2}" "0x${c:3:2}" "0x${c:5:2}"
+        i=$((i + 1))
+    done
+}
+
+# Says TEXT, if any, in the colour of what failed and wrapped at its words, and keeps a popup's lines on screen until esc, q
 # or a tap: the popup closes when its script exits, and takes the lines with it. The shell draws it,
 # as the text may say that cockpit-tui broke (#3238). A name in TEXT goes through plain_name, line by
 # line, so it moves and colours nothing. No fold: it counts bytes, and cuts a Hebrew letter in two.
 # What was typed before is dropped. An arrow is an esc with more behind it, and closes nothing.
 esc_close() {                 # [text]
-    local k rest line word out cols='' col=0 down=''
+    local k rest line word out cols='' col=0 down='' SGR
+    thm_sgr needs accent dim
     if [ -n "${1:-}" ]; then
         read -r _ cols < <(stty size 2>/dev/null)
         [ "${cols:-0}" -gt 0 ] || cols=80
-        printf '\033[91m'
+        printf '%s' "${SGR[0]}"
         while IFS= read -r line; do
             line="$(plain_name "$line") " out='' col=0
             while [ -n "$line" ]; do
@@ -267,7 +284,7 @@ esc_close() {                 # [text]
         done <<< "$1"
         printf '\033[0m'
     fi
-    printf '\n\033[2mesc close\033[0m\033[?1000h\033[?1006h'
+    printf '\n%sesc%s close\033[0m\033[?1000h\033[?1006h' "${SGR[1]}" "${SGR[2]}"
     read -rs -d '' -n 9999 -t 0.1 _
     while IFS= read -rsn1 k; do
         [ "$k" != q ] || break
