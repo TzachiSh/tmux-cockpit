@@ -85,6 +85,8 @@ const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
+/// The key of the session numbers.
+const GO: &str = "@cockpit_go_key";
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
 const SWITCH: Allowed = Allowed::OneOf(
     &[("on", ""), ("off", ""), ("observe", "off, but the trace says what it would do")],
@@ -164,11 +166,12 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 76] = [
+pub static ALL: [Setting; 77] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
+    key(GO, "Go to a session", "Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
     key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
@@ -869,7 +872,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));
-        if k == "off" {
+        // unset, prefix 0 is cockpit's only where the load took it
+        let unbound = s.option == GO && now(GO).is_empty() && now("@cockpit_go_bound") != k;
+        if k == "off" || unbound {
             continue;
         }
         let changed = k != s.default;
