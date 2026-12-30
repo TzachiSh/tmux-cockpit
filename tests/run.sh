@@ -3733,13 +3733,13 @@ until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
 sleep 0.85                    # a new question takes no Enter for 0.75 s
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
 rhask="R for the session asks about its two idle claudes and counts the busy one"
-if until_cap "$RH" "$RHW" '*Restart 2 idle agents in session h?*'; then
+if until_cap "$RH" "$RHW" '*Restart both idle agents in h\?*'; then
     case "$(rh_cap)" in
-        *'1 busy'*) ok "$rhask" ;;
-        *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
+        *'1 busy agent'*) ok "$rhask" ;;
+        *) bad "$rhask" "1 busy agent and ..." "$(rh_cap)" ;;
     esac
 else
-    bad "$rhask" "Restart 2 idle agents in session h? ..." "$(rh_cap)"
+    bad "$rhask" "Restart both idle agents in h? ..." "$(rh_cap)"
 fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
 POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
