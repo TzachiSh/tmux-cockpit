@@ -62,7 +62,7 @@ the cockpit table's `o` and a tap on the path on the pane border open `cockpit-t
 popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
-`.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
+`.ignore` and git's global excludes hide (shown entries are drawn dim, but for the lit one; `.git` is
 never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
 the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses
@@ -250,8 +250,10 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --title Branches --fact api --header 'switch to' --preview notes.txt
 ```
+
+`--fact` shows only in the border of a cockpit popup, dim after the title. In a plain window it is left out.
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
 display, and a line with no key is skipped. The chosen key is the only thing on
@@ -278,8 +280,8 @@ acts on the key. Row, header and preview text have control characters stripped
 before they are drawn, and drawn in `value`. Under 28x12 the
 screen is the card "Make the window larger or rotate".
 
-The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`, but only where no
-popup border names the list. The row lit and how many there are stand at the right end of the key line, as
+The screen is drawn in the shared frame (`chrome::Shell`). Its first row is `--title`. In one of cockpit's
+popups the border says it, and there is no such row. The row lit and how many there are stand at the right end of the key line, as
 `3 of 12`. A name too long for its row is cut in the middle.
 
 The filter is a case-insensitive substring over the display text, never the key.
@@ -310,11 +312,12 @@ written the exit is 2. At the narrowest popup the key line keeps `Enter choose` 
 Mouse capture is on for the picker: a list you click is the
 point of it. In each list, the board, the settings, the viewer and the info popup a click on a hint of the key line,
 such as `esc close`, presses its key (#3238). A hint that names several keys, as `↑↓ move`, takes none. Hints that
-just changed take no click for 300 ms, nor do the rows of a list that has just become another one. In the lists, the
-board, the viewer and the info popup a click on a hint or an answer starts that wait too, and each further click on
-one starts it again, so a burst of clicks counts as one there. A double click never answers the question that its
-first half brought up, and opens nothing in a folder that it opened. The code that draws a hint or a row says where
-it is (`chrome::Drawn`), and a click is looked up only there.
+just changed take no click for 300 ms, nor do the rows of a list that has just become another one. A click on a
+hint, an answer or a button that takes two starts that wait too, and each further click in it starts it again,
+so a burst of clicks counts as one. The panel and the question after a review keep the same rule
+(`Wait::press`). A double click never answers the question that its first half brought up, and opens nothing in
+a folder that it opened. The code that draws a hint or a row says where it is (`chrome::Drawn`), and a click is
+looked up only there.
 
 **stderr.** A line with a tab but nothing before it has no key and is skipped.
 When that happens, `cockpit-tui pick` says so once on stderr, whatever else
@@ -368,6 +371,16 @@ With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
 [status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
 its own, so it never takes over the click that selects a window.
 
+## The frame of popups and menus
+
+Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
+in the text's colour, and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+next-3.9 a popup is a pane, whose corners tmux draws square.
+
+What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
+other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
+these when it loads. With `@cockpit_statusbar off` the border keeps its colour too, as the colours are yours then.
+
 ## The menus
 
 ### prefix + M: move a window between sessions
@@ -407,19 +420,22 @@ The lit row of this menu and of the move menu has the accent colour. It comes wi
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
 
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
-running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
-`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A window that another session has too
+running in the background: `Kill pane 1 · claude, and codex, stopped behind it?`, or
+`Kill session api? 3 agents (1 waiting), 1 stopped`. A popup asks it, with a row for each answer:
+`No, go back`, which is lit, and `Kill pane 1`. `y` kills, as `↓` and `↵` do. `n`, `esc` and `↵` on
+the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for
+the popup gets the question on its status line, with `(y/n)`. A window that another session has too
 stays open there with its agents, and the question says so:
-`kill session view? no agent ends · 2 windows stay open in another session (y/n)` (#3050). A read that takes longer than a moment
+`Kill session view? no agent ends · 2 windows stay open in another session` (#3050). A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
 as `This changed: ...`, when the kill would end something else by then. So over a loop in a shell,
 whose program changes all the time, it can ask more than once. The kill goes to the pane or the
-session the menu was opened on. On a narrow client a long session name is cut first, then the end of
+session the menu was opened on. On the status line a long session name is cut first, then the end of
 the question. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
-A pane's question also names each other program in it, as `Kill pane 1 · top? (y/n)`: the jobs of
+A pane's question also names each other program in it, as `Kill pane 1 · top?`: the jobs of
 its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when

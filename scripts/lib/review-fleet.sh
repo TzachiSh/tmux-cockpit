@@ -108,7 +108,8 @@ request() {                   # <pane>
     # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
     t=${root/#"$HOME/"/\~/}
     client_fit review "$client" "$pane" &&
-        popup_open "$client" "$pane" "$w" "$h" "$(fesc " review · requested · $t ")" -- /bin/sh -c \
+        popup_open "$client" "$pane" "$w" "$h" Review "$(fesc "requested · $t")" \
+        -e "REVIEW_FACT=requested · $t" -- /bin/sh -c \
         ': > "$5"; REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' \
         sh "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" || why=$REPLY
     # tmux says nothing, with exit 0, when a popup is already up where this one would open: on

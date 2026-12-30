@@ -21,7 +21,7 @@ use ignore::WalkBuilder;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -122,6 +122,7 @@ impl Files {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         let o = Opts {
             title: "Files".into(),
+            fact: String::new(),
             header: String::new(),
             preview: None,
             copy: true,
@@ -161,6 +162,7 @@ impl Files {
         p.shown = pick::filter(&p.rows, "");
         p.sel = select.and_then(|k| p.shown.iter().position(|&i| p.rows[i].key == k)).unwrap_or(0);
         p.top = 0;
+        p.fact = pick::clean(&self.dir.file_name().unwrap_or(OsStr::new("/")).to_string_lossy());
         p.clamp(area);
     }
 
@@ -416,9 +418,11 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
 
 /// The row's name, dim when the ignore files would hide it.
 fn line(u: &Files, th: &Theme, r: &Row, sel: bool, w: usize) -> Line<'static> {
-    let style = Style::new().fg(if u.ignored.contains(&r.key) { th.faint } else { th.value });
-    let bold = if sel { style.add_modifier(Modifier::BOLD) } else { style };
-    Line::from(Span::styled(th.g.trunc_middle(&r.text, w), bold))
+    let style = match u.ignored.contains(&r.key) && !sel {
+        true => Style::new().fg(th.faint),
+        false => chrome::name(th, sel),
+    };
+    Line::from(Span::styled(th.g.trunc_middle(&r.text, w), style))
 }
 
 pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome::Drawn {
@@ -432,6 +436,8 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) -> chrome
             .query
             .is_empty()
             .then(|| format!("This folder is empty. {} goes up.", th.g.key_left)),
+        note: u.note.is_some(),
+        ..Default::default()
     };
     pick::render_with(f, area, &u.pick, th, &look)
 }

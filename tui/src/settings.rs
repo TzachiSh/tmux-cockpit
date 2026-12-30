@@ -85,6 +85,8 @@ const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
+/// The key of the session numbers.
+const GO: &str = "@cockpit_go_key";
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
 const SWITCH: Allowed = Allowed::OneOf(
     &[("on", ""), ("off", ""), ("observe", "off, but the trace says what it would do")],
@@ -164,11 +166,12 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 74] = [
+pub static ALL: [Setting; 78] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
     key("@cockpit_sessions_key", "Sessions", "Opens the list of sessions.", "s"),
+    key(GO, "Go to a session", "Goes to a session by its number, then to a window by its number. Unset, it is 0 when base-index is not 0.", "0"),
     key("@cockpit_jump_key", "Jump", "Goes to the next pane that waits for you, or that has a review to send or to read.", "u"),
     key("@cockpit_review_key", "Board, second key", "Opens the board too. There r reviews an agent's changes.", "r"),
     key("@cockpit_info_key", "Info", "Opens the info screen of the pane.", "i"),
@@ -185,6 +188,7 @@ pub static ALL: [Setting; 74] = [
 
     row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
     row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
+    row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -226,11 +230,12 @@ pub static ALL: [Setting; 74] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, menus, popups and the panel.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, and keys on a screen.", "#6cb6ff", When::Drawn),
-    colour("@thm_needs", "Needs you", "An agent that waits for you.", "#ff5f6d", When::Drawn),
-    colour("@thm_error", "Error", "An agent that failed.", "#ff9e3d", When::Drawn),
+    colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
+    colour("@thm_error", "Warning", "A limit or a context that runs low, a line that warns, and what tmux's search finds. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
@@ -239,10 +244,11 @@ pub static ALL: [Setting; 74] = [
     colour("@thm_bg_light", "Background, light", "The same on a light terminal.", "#f7f7f5", When::Now),
     colour("@thm_fg_light", "Text, light", "The same on a light terminal.", "#1b1e24", When::Drawn),
     colour("@thm_surface_light", "Raised, light", "The same on a light terminal.", "#e1e5ec", When::Now),
+    colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
     colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
-    colour("@thm_error_light", "Error, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
+    colour("@thm_error_light", "Warning, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
@@ -867,7 +873,9 @@ fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<Clash> {
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));
-        if k == "off" {
+        // unset, prefix 0 is cockpit's only where the load took it
+        let unbound = s.option == GO && now(GO).is_empty() && now("@cockpit_go_bound") != k;
+        if k == "off" || unbound {
             continue;
         }
         let changed = k != s.default;
@@ -1112,7 +1120,7 @@ pub fn over_this_pane() -> Result<(), String> {
     let scripts = Path::new(&plugin).join("scripts");
     let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
     let mut popup = std::process::Command::new(scripts.join("key-popup"))
-        .args([client, &pane, w, h, " settings "])
+        .args([client, &pane, w, h, "Settings", ""])
         .arg(scripts.join("cockpit-settings"))
         .arg(format!("COCKPIT_PANEL_MODE={mode}"))
         .stdin(std::process::Stdio::null())
@@ -1166,6 +1174,8 @@ mod tests {
             let written = match s.group {
                 KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
+                // unset, the bar has a rule of its own for it, which `about` says
+                COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),
                 COLOURS => bar
                     .lines()
                     .any(|l| l.split_whitespace().eq(["set", "-goq", o, &format!("\"{d}\"")])),
@@ -1234,7 +1244,7 @@ mod tests {
         );
         assert_eq!(
             bar.matches("set -goq @thm_").count(),
-            ALL.iter().filter(|s| s.group == COLOURS).count()
+            ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
         assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
@@ -1247,6 +1257,8 @@ mod tests {
         held.push("@cockpit_agents");
         // tmux's own: run.sh's block of the check has a server with no config, which gives no line
         held.extend([MOUSE, STATUS, RENAME, THEME]);
+        assert!(load.contains("[ \"$corners\" = square ] ||") && default("@cockpit_popup_corners") == "round");
+        held.push("@cockpit_popup_corners");
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");
