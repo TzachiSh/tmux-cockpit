@@ -2,7 +2,7 @@
 use super::action::sanitize;
 use super::ask::AskCode;
 use super::capture::{Capture, session_state};
-use super::redact::{added, redact_clean};
+use super::redact::{added, redact_clean, redact_rows};
 use super::request::read_denied;
 use crate::data::workdir::Source;
 use crate::refs::Ref;
@@ -274,7 +274,7 @@ fn refs_part(refs: &[RefItem]) -> String {
 /// and how many secrets the two hid. The panel's lines on what a call sends count with this
 /// call too (#964), so it cannot count the screen another way than it is sent.
 pub fn redact_screen(cap: &Capture) -> (String, String, usize) {
-    let (screen, n) = redact_clean(&cap.screen);
+    let (screen, n) = redact_rows(&cap.screen);
     let (name, m) = redact_clean(&cap.name);
     (screen, name, n + m)
 }
@@ -326,7 +326,7 @@ fn agent_part(cap: &Capture) -> Option<(String, usize)> {
     let mut body = String::new();
     let mut line = |label: &str, text: &str, cut: usize, tail: &str| {
         if !text.is_empty() {
-            let (t, n) = redact_clean(text);
+            let (t, n) = redact_rows(text);
             hidden += n;
             let t: String = t.chars().take(cut).collect();
             body.push_str(&format!("{label}: {}{tail}\n", esc(&t)));
@@ -376,7 +376,8 @@ fn changes_part(c: &ChangesPart) -> (String, usize) {
 /// Every section of outside text is cleaned as a send is ([`sanitize`], #936)
 /// and escaped last. A redacted section is redacted both before and after the
 /// cleaning ([`redact_clean`]): a direction control can split a key or be the
-/// boundary before one.
+/// boundary before one. What may come from a terminal, the screen, the agent's text and
+/// the turns, is read over its line breaks too ([`redact_rows`]).
 ///
 /// Redacted: the screen, the window's name and the pane's path (#937), the
 /// work folder and Explain's `<agent>` text (#1353, counted in `screen_hidden`), the
@@ -480,7 +481,7 @@ pub fn build_refs(
             .iter()
             .map(|t| {
                 let role = if t.role == Role::User { "user" } else { "assistant" };
-                let (text, n) = redact_clean(&t.text);
+                let (text, n) = redact_rows(&t.text);
                 turns_hidden += n;
                 format!("<turn role=\"{role}\">{}</turn>", esc(&text))
             })

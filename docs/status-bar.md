@@ -31,7 +31,7 @@ happening.
   corner:**
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
     reversed accent block of the same width, so you can see the prefix is on;
-  - the session name, which opens the sessions screen;
+  - the session's [number](#session-numbers) and its name, which opens the sessions screen;
   - `▲ elsewhere` while an agent in another session needs you. If none does
     but one has failed, it shows `✕ elsewhere`.
 - **The active pane's border shows, on the right:**
@@ -60,6 +60,27 @@ The layout is the same on every device. A touch client
 - `‹` and `›` at the ends of the window line;
 - tabs at least 5 cells wide;
 - a padded corner on a pane at least 40 columns wide.
+
+## Session numbers
+
+Each session has a number from 1 to 9 (#3287). It stands before the session's name on the border and in the
+[sessions screen](layouts.md#tm-and-layout-saves). A new session gets the lowest number that is free and keeps it
+until it closes. The first load numbers the sessions that are open, the oldest first. While nine sessions have the
+nine numbers, a tenth has none and shows none. A reload gives it one that is free by then.
+
+`prefix 0`, a session's number and a window's number go there: `prefix 0 2 5` is window 5 of session 2. While
+`prefix 0` waits, the bar lists the sessions with their numbers. The session's number switches at once, so the
+window's may be left out. That wait ends after 2 seconds, and the one for the session's number after 5, so a digit
+typed later is text again. Any other key ends it too: after a session's number it goes to the pane, or does what you
+bound it to in the root table before cockpit loaded, and before one it is dropped, as after `prefix`. A click on the
+bar only ends the wait. A number that is not there moves nothing, and the bar says so.
+
+`prefix 0` is tmux's own key for window 0. So cockpit takes it only where `base-index` is not 0 when it loads,
+where you have not bound it yourself, and where no other key of cockpit's is on it. When you take another key of
+cockpit's off `0`, the second reload gives it to the numbers. `@cockpit_go_key` sets another key, or this one anyway,
+and `off` leaves it to tmux. `prefix 1` to `9` are tmux's, as before.
+
+A bar or a script of your own reads the number from the session's option `@cockpit_num`.
 
 ## Options
 
@@ -95,14 +116,14 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
 | `@thm_sel` | `#3a4252` | `#c8d1df` | the text you mark in the panel and the lines you select in the viewer |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators, and in a small window the fill of a button that is not lit. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
-| `@thm_code_text` | `#cad3f5` | `#4c4f69` | What is none of the others, in code that the viewer and the panel show |
-| `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | A word of the language, as if or return |
-| `@thm_code_string` | `#a6da95` | `#40a02b` | Text in quotes |
-| `@thm_code_number` | `#f5a97f` | `#fe640b` | A number |
-| `@thm_code_comment` | `#6e738d` | `#9ca0b0` | A comment |
+| `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
+| `@thm_code_keyword` | `#c6a0f6` | `#8839ef` | a word of the language, as if or return |
+| `@thm_code_string` | `#a6da95` | `#40a02b` | text in quotes |
+| `@thm_code_number` | `#f5a97f` | `#fe640b` | a number |
+| `@thm_code_comment` | `#6e738d` | `#9ca0b0` | a comment |
 
-The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light, as in
-the review. Some stand out less from the background than cockpit's other text does.
+The five `@thm_code_*` colours are Catppuccin's, Macchiato in the dark and Latte in the light. The review
+takes its colours from the same sets, but may give a word another one of them. Some stand out less from the background than cockpit's other text does.
 
 The light values are the same names with `_light` added, for example
 `@thm_needs_light`.
@@ -127,12 +148,11 @@ own light or dark set:
   never shares yellow with running.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
-  whose key or click opened the popup): light when its terminal reports a
-  light theme (mode 2031 or DSR 996, `#{client_theme}`), dark otherwise.
+  whose key or click opened the popup): the light one when tmux draws that
+  client in it, by the terminal's own report (mode 2031 or DSR 996) or by its
+  answer to a background query (OSC 11), and the dark one otherwise.
   A popup that a hook or a script opens while you type on another client
-  follows that other client. A terminal that only answers a background query
-  (OSC 11) recolours the bar, the tab and the popups' background, but the
-  text in the popups stays the dark set's. A popup whose read of the theme options tmux does not
+  follows that other client. A popup whose read of the theme options tmux does not
   answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so.
 - A light terminal that tmux cannot detect needs `set -g theme light`, or
   `Light or dark` on the settings screen under `tmux` (#3183), and

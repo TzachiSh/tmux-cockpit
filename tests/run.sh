@@ -3430,6 +3430,7 @@ if need_tmux "prefix u's turns"; then :; else
 JI="cockpit-jui-$$"; JO="cockpit-juo-$$"; SOCKS="$SOCKS $JI $JO"
 ji() { "$TMUX_REAL" -L "$JI" "$@" 2>/dev/null; }
 ji -f /dev/null new-session -d -s one -x 100 -y 30 'exec sleep 3600'
+ji set -g @cockpit_go_key 0
 ji run-shell "$DIR/cockpit.tmux"
 JP=()
 for i in 1 2; do JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =one: 'exec -a claude sleep 3600')"); done
@@ -3456,6 +3457,18 @@ JN=$(ju_turns one)
 ji new-session -d -t =one -s view
 is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
    "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+# #3287: the keys in one burst, with two letters after them, and then a session number that is not there
+JC=$(ji new-window -d -P -F '#{pane_id}' -t =two:5 'exec cat')
+ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t =one
+ji new-session -d -s four 'exec sleep 3600'; ji kill-session -t =view; ji new-session -d -s new 'exec sleep 3600'
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2 5 a b C-b 0 9 5 c
+until_cap "$JI" "$JC" '*abc*'
+# a 1 after the wait has ended, with the terminal's focus lost in between
+"$TMUX_REAL" -L "$JO" send-keys -t =o: C-b 0 2; sleep 1.1; "$TMUX_REAL" -L "$JO" send-keys -t =o: -l $'\033[O'; sleep 1.5
+"$TMUX_REAL" -L "$JO" send-keys -t =o: 1; until_cap "$JI" "$JC" '*abc1*'
+is "prefix 0, a session's number, a window's number go there, no digit reaches a pane before the wait ends and each does after it, and a number stays its session's" \
+   "$JC|abc1|one 1,two 2,four 4,new 3," \
+   "$(ju_at)|$(ji capture-pane -p -t "$JC" | head -1)|$(ji list-sessions -O creation -F '#{session_name} #{@cockpit_num}' | tr '\n' ',')"
 ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns
 fi
@@ -3657,15 +3670,15 @@ unset -f kb_click kb_got
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
-echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
-# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
-# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+echo "== R for a session restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on h:2, the row for
+# all of session h in its question, y on the session's question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
 # bash named claude holding a session of its own, its transcript under the account .claude-2 in the
 # block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
 # none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
 # typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
 # claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
-if need_tmux "R on a session header"; then :; else
+if need_tmux "R for a session"; then :; else
 # A socket name of its own: the review-gate block above ends a server on cockpit-rh-<pid>, and
 # run.sh alone runs every block in one shell, so a new server there is a second one (#573).
 RH="cockpit-rhr-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
@@ -3713,15 +3726,20 @@ RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
 until_cap "$RH" "$RHW" '*Board  4 agents*' || bad "the board opens on four claudes" "Board  4 agents" "$(rh_cap)"
-"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
-rhask="R on the header asks about its two idle claudes and counts the busy one"
-if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" 3 R
+until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
+    bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Down Down
+sleep 0.85                    # a new question takes no Enter for 0.75 s
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" Enter
+rhask="R for the session asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart 2 idle agents in session h?*'; then
     case "$(rh_cap)" in
         *'1 busy'*) ok "$rhask" ;;
         *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
     esac
 else
-    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+    bad "$rhask" "Restart 2 idle agents in session h? ..." "$(rh_cap)"
 fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
 POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
@@ -5835,10 +5853,10 @@ ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*● Warn at, 5 hours *▸ Accounts 4 *1 changed*'
-sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
-sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
-is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
-sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
+sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 13*'
+sso send-keys Right; until_cap "$SSO" o '*▾ Keys 13*Menu *'
+is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 13')"
+sso send-keys Left; until_cap "$SSO" o '*▸ Keys 13*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
 is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)

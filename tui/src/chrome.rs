@@ -76,16 +76,20 @@ pub enum Hit {
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
 /// says what is under a tap.
 #[derive(Default)]
-pub struct Drawn(Vec<(Rect, Hit)>);
+pub struct Drawn {
+    parts: Vec<(Rect, Hit)>,
+    /// which rows its list has, those out of sight too, as a hash of their keys. None for a frame with no list.
+    pub list: Option<u64>,
+}
 
 impl Drawn {
     pub fn add(&mut self, at: Rect, hit: Hit) {
-        self.0.push((at, hit));
+        self.parts.push((at, hit));
     }
 
     /// The hints, each with its key.
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
-        self.0.iter().filter_map(|(at, hit)| match hit {
+        self.parts.iter().filter_map(|(at, hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
             Hit::Row(_) | Hit::Answer(_) => None,
         })
@@ -95,7 +99,7 @@ impl Drawn {
     pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
         let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
         let on = |r: &Rect| press && r.contains((m.column, m.row).into());
-        self.0.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
+        self.parts.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
     }
 
     /// Draws a hint in `at`, as much as fits, and says how wide it is.
@@ -162,7 +166,7 @@ pub enum Input {
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
 ///
 /// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
-/// row of a list and no Enter is taken until it is over.
+/// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
@@ -197,7 +201,8 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
-        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        self.asked.list(self.drawn.list, self.ms());
+        let asks = self.drawn.parts.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
         if std::mem::replace(&mut self.asks, asks) != asks {
             let now = self.ms();
             self.asked.start(now);
@@ -713,45 +718,56 @@ pub const NO: Answer = Answer {
     note: "",
 };
 
-/// The question's lines in `body`, no wider than text that reads well.
-fn asked(g: &Glyphs, say: &str, body: Rect) -> Vec<String> {
-    let say = if g.ascii { say.replace('·', g.dot) } else { say.to_string() };
-    wrap(&say, usize::from(body.width.min(86)))
+/// The question's lines in `body`, no wider than text that reads well, each with its part: 0 the question, 1 what a
+/// yes to it loses, 2 what `say` has after its first new line.
+fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> {
+    let (first, rest) = say.split_once('\n').unwrap_or((say, ""));
+    let mut out = Vec::new();
+    for (part, text) in [first, lost, rest].into_iter().enumerate() {
+        let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
+        for l in text.split('\n').filter(|l| !l.is_empty()) {
+            out.extend(wrap(l, usize::from(body.width.min(86))).into_iter().map(|l| (part, l)));
+        }
+    }
+    out
 }
 
 /// #2671: whether the whole question and its `n` rows show in `body`. Where they do not, [`choice`] says so in
 /// place of a cut question, and nothing may say yes.
-pub fn choice_fits(g: &Glyphs, say: &str, n: usize, body: Rect) -> bool {
-    asked(g, say, body).len() + n <= usize::from(body.height)
+pub fn choice_fits(g: &Glyphs, say: &str, lost: &str, n: usize, body: Rect) -> bool {
+    asked(g, say, lost, body).len() + n <= usize::from(body.height)
 }
 
-/// A question with a row for each answer, which show while `lit` says which is lit.
+/// A question with a row for each answer, which show while `lit` says which is lit. What `say` has after its
+/// first new line is dim.
 #[derive(Clone, Copy)]
 pub struct Choice<'a> {
     pub say: &'a str,
+    /// what a yes loses, in the warning color under the question; empty for nothing
+    pub lost: &'a str,
     pub rows: &'a [Answer<'a>],
     pub lit: Option<usize>,
 }
 
 /// Draws `c` in `body`. Each row is [`Hit::Answer`] of its place.
 pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, drawn: &mut Drawn) {
-    let (g, Choice { say, rows, lit }) = (&th.g, *c);
+    let (g, Choice { say, lost, rows, lit }) = (&th.g, *c);
+    let (text, dim) = (Style::new().fg(th.value), Style::new().fg(th.meta));
     let at = with_margin(area, body);
-    let fits = choice_fits(g, say, rows.len(), body);
+    let fits = choice_fits(g, say, lost, rows.len(), body);
     let mut say = if fits {
-        asked(g, say, body)
+        asked(g, say, lost, body)
     } else {
         let taller = "Make the window taller to read the whole question. It takes no yes until then.";
-        wrap(taller, usize::from(body.width))
+        wrap(taller, usize::from(body.width)).into_iter().map(|l| (0, l)).collect()
     };
     if say.len() + 1 + rows.len() <= usize::from(body.height) {
-        say.push(String::new());
+        say.push((0, String::new()));
     }
-    let text = Style::new().fg(th.value);
     let margin = usize::from(body.x - area.x);
     let mut lines: Vec<Line> = say
         .into_iter()
-        .map(|l| Line::styled(format!("{}{l}", " ".repeat(margin)), text))
+        .map(|(part, l)| Line::styled(format!("{}{l}", " ".repeat(margin)), [text, Style::new().fg(th.error), dim][part]))
         .collect();
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
@@ -759,7 +775,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
         let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let says = g.trunc_middle(&says, room);
+        let says = g.trunc(&says, room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),
@@ -767,7 +783,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         if !r.note.is_empty() {
             let gap = wide.saturating_sub(says.width()) + 3;
             let note = g.trunc(r.note, room.saturating_sub(says.width() + gap));
-            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), Style::new().fg(th.meta)));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), dim));
         }
         if let Some(row) = at.rows().nth(lines.len()) {
             drawn.add(row, Hit::Answer(i));
