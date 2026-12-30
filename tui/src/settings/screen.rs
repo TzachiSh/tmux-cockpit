@@ -1749,7 +1749,7 @@ impl Screen {
             body = self.text_at(area, feet.len());
         } else {
             let shell = chrome::Shell {
-                title: Some((&name, fact)),
+                title: Some((&name, chrome::Fact::Name(fact))),
                 hints,
                 count: String::new(),
             };

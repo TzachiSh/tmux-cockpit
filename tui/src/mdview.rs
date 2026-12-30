@@ -843,7 +843,7 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
 fn shell<'a>(s: &Screen, g: &Glyphs, room: usize, name: &'a str) -> chrome::Shell<'a> {
     let total = s.rows.len();
     chrome::Shell {
-        title: Some((name, "")),
+        title: Some((name, chrome::Fact::NONE)),
         hints: hints(s, g),
         count: if total > room {
             format!("{}-{} of {total}", s.top + 1, (s.top + room).min(total))

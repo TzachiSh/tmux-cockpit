@@ -4,7 +4,7 @@
 //! A key that came before the screen could be read answers nothing. It is judged as the panel judges its Enter, by
 //! [`Input`] and [`Wait`], and [`Pace`] tells a paste from a press.
 use crate::buttons::{TAP_GUARD_MS, Wait};
-use crate::chrome::{self, Answer, Drawn, Hit, Shell};
+use crate::chrome::{self, Answer, Drawn, Fact, Hit, Shell};
 use crate::panel::input::Input;
 use crate::panel::view::{Came, Pace};
 use crate::theme::{Glyphs, Theme};
@@ -14,7 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 const USAGE: &str =
-    "usage: cockpit-tui choose <title> <fact> <question> <lost> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
+    "usage: cockpit-tui choose <title> <kind> <fact> <question> <lost> <word for esc> <key> <answer> <note> [<key> <answer> <note>]...";
 /// Under it the question and its rows do not fit.
 pub const LEAST: (u16, u16) = pick::LEAST;
 
@@ -32,6 +32,8 @@ struct Row {
 struct Screen {
     title: String,
     fact: String,
+    /// how a long fact is cut
+    kind: chrome::Kind,
     question: String,
     lost: String,
     esc: String,
@@ -50,8 +52,13 @@ enum Shown {
 }
 
 fn parse(args: &[String]) -> Option<Screen> {
-    let [title, fact, question, lost, esc, rows @ ..] = args else {
+    let [title, kind, fact, question, lost, esc, rows @ ..] = args else {
         return None;
+    };
+    let kind: chrome::Kind = match kind.as_str() {
+        "name" => |s| Fact::Name(s),
+        "place" => |s| Fact::Place(s),
+        _ => return None,
     };
     let (rows, rest) = rows.as_chunks::<3>();
     let rows: Vec<Row> = rows
@@ -68,6 +75,7 @@ fn parse(args: &[String]) -> Option<Screen> {
     (rest.is_empty() && !rows.is_empty()).then(|| Screen {
         title: pick::clean(title),
         fact: pick::clean(fact),
+        kind,
         question: question.split('\n').map(pick::clean).collect::<Vec<_>>().join("\n"),
         lost: pick::clean(lost),
         esc: pick::clean(esc),
@@ -145,7 +153,7 @@ impl Screen {
         }
         let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut drawn = Shell {
-            title: Some((&self.title, &self.fact)),
+            title: Some((&self.title, (self.kind)(&self.fact))),
             hints: if self.yes_no() {
                 let verb = self.rows[1].text.split(' ').next().unwrap_or_default().to_lowercase();
                 crate::board::confirm_hints(&th.g, &verb, &self.esc, Some(self.lit))
