@@ -345,9 +345,9 @@ fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
             out.push((now, &line[from..i]));
             (end, i) = (None, i + n);
             from = i;
-        } else if let Some(c) = code_at(line, i) {
+        } else if let Some((c, sure)) = code_at(line, i) {
             // with no colour the backticks say that it is code
-            if th.sky != Color::Reset {
+            if sure && th.sky != Color::Reset {
                 out.push((now, &line[from..i]));
                 out.push((now.fg(th.sky), &line[c.clone()]));
                 from = c.end + n;
@@ -377,10 +377,11 @@ fn opens(before: &str) -> bool {
     before.chars().next_back().is_none_or(|c| c.is_whitespace() || "([{\"'".contains(c))
 }
 
-/// The code between the backticks at `i` and as many after it.
-fn code_at(line: &str, i: usize) -> Option<Range<usize>> {
+/// What is between the backticks at `i` and as many after it. No mark in there is read. True: it is code for sure,
+/// and its backticks can go.
+fn code_at(line: &str, i: usize) -> Option<(Range<usize>, bool)> {
     let n = marks(line, i);
-    if !line[i..].starts_with('`') || !(opens(&line[..i]) || line[..i].ends_with("**")) {
+    if !line[i..].starts_with('`') {
         return None;
     }
     let mut at = i + n;
@@ -391,7 +392,8 @@ fn code_at(line: &str, i: usize) -> Option<Range<usize>> {
             let code = &line[i + n..to];
             // one backtick and a blank, as in "a ` and a `b`", opens nothing
             let whole = !code.trim().is_empty() && (n > 1 || code.trim() == code);
-            return whole.then_some(i + n..to);
+            let sure = whole && (opens(&line[..i]) || line[..i].ends_with("**"));
+            return Some((i + n..to, sure));
         }
         at = to + m;
     }
@@ -410,7 +412,7 @@ fn bold_at(line: &str, i: usize) -> Option<usize> {
     }
     let mut at = i + 2;
     while at < line.len() {
-        if let Some(c) = code_at(line, at) {
+        if let Some((c, _)) = code_at(line, at) {
             at = c.end + marks(line, at);
         } else if marks(line, at) > 1 && line[at..].starts_with('*') {
             let ends = two(at) && line[..at].ends_with(last) && line[at + 2..].chars().next().is_none_or(after);
