@@ -50,16 +50,18 @@ fn state_of(x: &Facts) -> Option<State> {
     Some(x.state.parse().unwrap_or_default()).filter(|s| *s != State::Unknown)
 }
 
-/// `label value` rows, a long value wrapped under its own column.
-pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
+/// `label value` rows, a long value wrapped under its own column. `script`: in the words of [`text`], which stay as
+/// they are for the scripts that read them, and else in the screen's.
+fn rows(x: &Facts, g: &Glyphs, w: usize, script: bool) -> Vec<(String, String)> {
     let mut r: Vec<(&str, String)> = vec![("pane", format!("{}  {}  ({})", x.id, x.wher, x.cmd)), ("folder", x.cwd.clone())];
     if let Some(d) = &x.dir {
         let note = if x.dir_missing { "@cockpit_dir, missing" } else { "@cockpit_dir" };
         r.push(("set to", format!("{d}  ({note})")));
     }
-    // #1355: the work dir the board uses (#452), named as `workdir --source` names it
+    // #1355: the work dir the board uses (#452), and where it comes from
     if !x.work.is_empty() {
-        r.push(("works in", format!("{}  ({})", crate::pick::clean(&x.work), x.source.said())));
+        let source = if script { x.source.as_str() } else { x.source.said() };
+        r.push(("works in", format!("{}  ({source})", crate::pick::clean(&x.work))));
     }
     r.push(("repo", x.root.clone()));
     if let Some(b) = &x.branch {
@@ -71,6 +73,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         parts.join(&format!("  {} ", g.dot))
     };
     let state = match state_of(x) {
+        _ if script && !x.state.is_empty() => x.state.clone(),
         // the mark stands in the first of the blanks
         Some(s) => format!("  {}", crate::board::state_word(s)),
         None if x.other => crate::board::NO_STATE.into(),
@@ -99,16 +102,17 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         q => format!("queued: {q}"),
     };
     r.push(("review", joined([&x.review, &queued])));
+    let base = if script { "base" } else { "changes" };
     match &x.base {
-        BaseRead::Base(b) => r.push(("changes", format!("{}  ({})", b.label, b.rev.chars().take(10).collect::<String>()))),
-        BaseRead::Failed => r.push(("changes", "git could not read what they are compared with".into())),
-        BaseRead::TimedOut(wait) => r.push(("changes", crate::data::gitsafe::timed_out(*wait))),
-        BaseRead::WaitFailed(why) => r.push(("changes", why.clone())),
+        BaseRead::Base(b) => r.push((base, format!("{}  ({})", b.label, b.rev.chars().take(10).collect::<String>()))),
+        BaseRead::Failed => r.push((base, "git could not read the review base".into())),
+        BaseRead::TimedOut(wait) => r.push((base, crate::data::gitsafe::timed_out(*wait))),
+        BaseRead::WaitFailed(why) => r.push((base, why.clone())),
         BaseRead::Absent => {}
     }
-    r.push(("chat id", x.sid.clone()));
+    r.push((if script { "session" } else { "chat id" }, x.sid.clone()));
     r.push(("title", x.title.clone()));
-    r.push(("cockpit", x.tui.clone()));
+    r.push(("cockpit", x.tui[usize::from(script)].clone()));
     if let Some((d, pinned, delivered)) = &x.rev_dir {
         r.push(("reviews in", d.clone()));
         r.push((
@@ -140,7 +144,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
 }
 
 fn bottom(x: &Facts, g: &Glyphs, at: chrome::Areas) -> usize {
-    rows(x, g, at.cols()).len().saturating_sub(at.rows())
+    rows(x, g, at.cols(), false).len().saturating_sub(at.rows())
 }
 
 fn label(s: &Screen) -> Option<&Label> {
@@ -166,7 +170,7 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
         Err(e) => lines.extend(wrap(e, at.cols()).into_iter().map(|l| Line::styled(l, Style::new().fg(th.needs)))),
         Ok(x) => {
             hints.insert(0, kv("?", "keys"));
-            let all = rows(x, &th.g, at.cols());
+            let all = rows(x, &th.g, at.cols(), false);
             let top = s.top.min(all.len().saturating_sub(at.rows()));
             let last = (top + at.rows()).min(all.len());
             if all.len() > at.rows() {
@@ -219,7 +223,7 @@ pub fn key(s: &mut Screen, th: &Theme, code: KeyCode, area: Rect) -> Out {
 /// value, nothing wrapped. `cockpit-tui info --text %N` prints these, for a
 /// script and for the suite's field checks.
 pub fn text(x: &Facts) -> String {
-    rows(x, &Glyphs::unicode(), 100_000)
+    rows(x, &Glyphs::unicode(), 100_000, true)
         .iter()
         // the shell's continuation line is eleven spaces, not ten
         .map(|(k, v)| {

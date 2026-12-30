@@ -1118,14 +1118,15 @@ the board's `L` in the board's own popup.
                                      │ work:0.0  restore: shell in ~/src
                                      │ ops:0.0  fail: folder ~/gone is not
                                      │   there (shell)
-                                     │ restore 2 of 4 panes, 1 already
-                                     │   there or running, 1 fail
+                                     │ restore 2 of 4 panes, 1 fail, 1
+                                     │   already there or running
  Enter restore  s save now  ↑↓ move  ? keys  esc close           1 of 4
 ```
 
-- **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
+- **A row** is the save's age (`layout list`'s `age`), why there is a save, its panes and its change
   from the save before it: the panes, else the windows, else the sessions, or `same size`. A
-  save that cannot be read says so and has no change.
+  save that cannot be read says so and has no change. The word for why stands for the trigger in the save's file name:
+  `you` for `manual`, `change` for `event`, `timer` for `timer` and `closed` for `exit`. `?` lists the four.
 - **The preview is what Enter would do.** It shows what made the save, its age, counts and change, the file's
   name, which `tm -r` takes, then `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
   turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a

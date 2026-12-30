@@ -36,7 +36,7 @@ impl Source {
     /// What the info screen says of it.
     pub fn said(self) -> &'static str {
         match self {
-            Source::Declared => "you set it",
+            Source::Declared => "set for this pane",
             Source::ActiveIn => "its last commands ran there",
             Source::Session => "Claude's folder",
             Source::PaneCwd => "the pane's folder",

@@ -329,7 +329,7 @@ impl View {
     pub fn help(&self) -> Vec<(String, String)> {
         let r = |k: &str, v: &str| (k.to_string(), v.to_string());
         let g = &self.g;
-        vec![
+        let mut rows = vec![
             r("", "move"),
             r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
             r("PgUp PgDn", "one page"),
@@ -342,7 +342,10 @@ impl View {
             r("", "leave"),
             r("esc  q  ^C", "close"),
             r("?  F1", "this help"),
-        ]
+            r("", "why there is a save"),
+        ];
+        rows.extend(layout::whys().map(|[word, full]| r(word, full)));
+        rows
     }
 
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {

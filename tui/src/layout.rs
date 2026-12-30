@@ -49,6 +49,11 @@ enum Trigger {
     Exit,
 }
 
+/// The [`Trigger::why`] of each kind of save.
+pub fn whys() -> [[&'static str; 2]; 4] {
+    Trigger::ALL.map(Trigger::why)
+}
+
 impl Trigger {
     const ALL: [Trigger; 4] = [Trigger::Manual, Trigger::Event, Trigger::Timer, Trigger::Exit];
 

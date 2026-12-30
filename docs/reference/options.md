@@ -105,7 +105,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_popup_corners` | `round` | **Corners.** The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay. | round or square | after a reload |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
-| `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
+| `@cockpit_review_window` | `off` | **Window, second key.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_md_view` | `on` | **Cockpit's viewer.** Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor. | on or off | at the next click |
 | `@cockpit_editor` | unset | **Editor.** The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR. | a shell command, run as it is written | at the next file |
 
@@ -124,7 +124,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_switch` | `key` | **Switch accounts.** Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit. | key or auto | at the next limit or end of a turn |
-| `@cockpit_pool` | unset | **Accounts to switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
+| `@cockpit_pool` | unset | **Switch to.** The accounts a switch may use, the first one first. Unset, no pane is switched. | names of accounts, with spaces between | at the next switch |
 | `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The accounts, the toolbar and the board warn from this share used of the 5-hour limit. The option holds the share that is left: 10 left is 90% used. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
 | `@cockpit_warn_7d` | `3` | **Warn at, week.** The accounts, the toolbar and the board warn from this share used of the weekly limit. The option holds the share that is left: 3 left is 97% used. | a whole number from 0 to 100 | at the next line of the toolbar, or opening of the board or the accounts |
 

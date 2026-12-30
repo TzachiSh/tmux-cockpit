@@ -76,7 +76,8 @@ pub struct Facts {
     pub base: BaseRead,
     pub sid: String,
     pub title: String,
-    pub tui: String,
+    /// the version that runs, as the screen says it, and as `info --text` does
+    pub tui: [String; 2],
     /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job the poller
     /// bound this viewer pane to; `None` when unbound
     pub job: Option<(String, String)>,
@@ -296,22 +297,24 @@ fn default_refs<'a>(rows: impl IntoIterator<Item = &'a str>) -> ((String, String
     (ohead, main, master)
 }
 
-/// `1.2.3`, the version of the binary that runs. Its path and the version `@cockpit_tui_version` asks
-/// for follow when that is another one. The row reads only those two, so it names
+/// `1.2.3`, the version of the binary that runs, and that with its path. Both have the path and the version
+/// `@cockpit_tui_version` asks for when that is another one. The row reads only those two, so it names
 /// the condition and not the outcome: install.sh installs the pinned version only from a release
 /// build that runs here, or from a source build when tui/Cargo.toml is that version (#2229).
 /// Prefix U fetches only with `@cockpit_tui_fetch on`.
-fn tui_row(want: &str) -> String {
+fn tui_row(want: &str) -> [String; 2] {
     let have = env!("CARGO_PKG_VERSION");
+    let bin = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     let want = clean(want);
     let want = want.trim();
     let want = want.strip_prefix("cockpit-tui-").unwrap_or(want);
     let want = want.strip_prefix('v').unwrap_or(want);
     if !want.is_empty() && want != have {
-        let bin = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        format!("{have}  {bin}  (want {want} -- install.sh installs it only if its release build runs here or tui/ is that version)")
+        let other =
+            format!("{have}  {bin}  (want {want} -- install.sh installs it only if its release build runs here or tui/ is that version)");
+        [other.clone(), other]
     } else {
-        have.to_string()
+        [have.to_string(), format!("{have}  {bin}")]
     }
 }
 

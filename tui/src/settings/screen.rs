@@ -1452,9 +1452,8 @@ impl Screen {
         let room = of_name.saturating_sub(indent);
         // the last cell stays empty, so two long texts don't run together
         let most = room.saturating_sub(1);
-        // the rows of two accounts differ in the end of the name, so a cut leaves that
         let name = match name.width() > most {
-            true => th.g.trunc_middle(&name.replacen(", account ", ", ", 1), most),
+            true => th.g.trunc(&name.replacen(", account ", ", ", 1), most),
             false => name,
         };
         let name = cell(th, &name, room);
@@ -1983,6 +1982,8 @@ fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
         ("wheel", "scroll"),
         ("click again", "change the setting, or read all about it"),
         ("esc", "back, or close"),
+        ("*", "stands before a setting you changed"),
+        ("!", "stands before one with a problem"),
     ]
 }
 
