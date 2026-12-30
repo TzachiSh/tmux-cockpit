@@ -153,8 +153,8 @@ own light or dark set:
   `tmux set -g` the tab's fill changes at once, and the other colours at the next reload.
 - `set -g theme terminal` turns the slots off and uses the terminal's own
   colours.
-- When the environment sets `NO_COLOR`, every slot is set to `default`. The lit row of cockpit's
-  menus is then white on grey, as a menu can show it with nothing but a colour.
+- When the environment sets `NO_COLOR`, every slot is set to `default`. With the bar on, the
+  lit row of cockpit's menus is then white on grey, as a menu can show it with nothing but a colour.
 - With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
   own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: a warning is magenta, so it
