@@ -149,9 +149,9 @@ file and the answer to a private temp file for the paste.
   at the next `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` still acts as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template, it does nothing and the
+  first, on one open change with words you typed, it does nothing and the
   card says `only ^C closes here`.
-- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
+- Some keys ask first, such as `esc` on such a change, and the same key again goes
   on. It must be the very next thing you do: any other key, which then does nothing else, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
 
@@ -450,7 +450,9 @@ Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or un
 ### A place by hand
 
 "Add a place" is on the changes, and in More on a written text, an earlier one and a
-template with no places. From More it starts with no changes, and no model is called.
+template with no places. From More it starts with no changes, or goes on with those you left
+[unfinished](#an-unfinished-form), and no model is called. "Ask Claude" on the changes is the paid call of
+[Reuse it](#reuse-it), and your places stay beside its own.
 
 - The arrows move by word, and `Shift` with an arrow takes more words. With the mouse you click the
   first word and then the last one, and the wheel or a swipe between them only scrolls. The marks around the
@@ -507,11 +509,13 @@ The text changes with each letter, and what you see is what goes out. No model i
 
 `Esc` goes back at once from the answers to a template, from the changes to a saved one, and from the changes that
 make a text reusable. The panel keeps what you typed or paid for there, and its row in the list says `not finished`.
-The button that opened it opens it again as you left it: "Fill it in", "Change" (then the first button), or "Reuse it"
-on the same text, which asks Claude nothing then. A panel that closes keeps it as it keeps the rest.
+The button that opened it opens it again as you left it: "Fill it in", "Change" (then the first button), or on the same
+text "Reuse it", which asks Claude nothing then, and "Add a place", which goes on to the next words. A panel that closes
+keeps it as it keeps the rest.
 
 There is one. When you leave a second one unfinished, or the template's file changes or goes, the words of the first go
-to a tmux buffer, and a note names it.
+to a tmux buffer, and a note names it. Changes to a text go when that text is no longer in the list, as when you delete it.
+None of them goes to a buffer then, as they hold the text, and a note says so.
 
 ### What a template holds
 
@@ -1221,8 +1225,8 @@ card like any other start, and `esc` closes it from the box. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` does what
 it does on the view under the card (Compose closes and keeps its draft).
-No question can be read there, so none is asked or answered: on an Answer and a
-changed template the card says `only ^C closes here`. A question that was open ends
+No question can be read there, so none is asked or answered: on one open change with typed words
+the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
