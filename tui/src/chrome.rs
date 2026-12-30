@@ -14,6 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::{Frame, Terminal};
 use std::io;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
@@ -70,16 +71,20 @@ pub enum Hit {
 /// What a frame drew that takes a tap, and where. Only the code that draws a part adds it here, and nothing else
 /// says what is under a tap.
 #[derive(Default)]
-pub struct Drawn(Vec<(Rect, Hit)>);
+pub struct Drawn {
+    parts: Vec<(Rect, Hit)>,
+    /// which rows its list has, those out of sight too, as a hash of their keys. None for a frame with no list.
+    pub list: Option<u64>,
+}
 
 impl Drawn {
     pub fn add(&mut self, at: Rect, hit: Hit) {
-        self.0.push((at, hit));
+        self.parts.push((at, hit));
     }
 
     /// The hints, each with its key.
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
-        self.0.iter().filter_map(|(at, hit)| match hit {
+        self.parts.iter().filter_map(|(at, hit)| match hit {
             Hit::Key(k) => Some((*at, *k)),
             Hit::Row(_) | Hit::Answer(_) => None,
         })
@@ -89,7 +94,7 @@ impl Drawn {
     pub fn at(&self, m: &MouseEvent) -> Option<Hit> {
         let press = m.kind == MouseEventKind::Down(MouseButton::Left) && m.modifiers.is_empty();
         let on = |r: &Rect| press && r.contains((m.column, m.row).into());
-        self.0.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
+        self.parts.iter().find(|(r, _)| on(r)).map(|(_, hit)| *hit)
     }
 
     /// Draws a hint in `at`, as much as fits, and says how wide it is.
@@ -156,7 +161,7 @@ pub enum Input {
 /// wherever it lands. A row of a list takes both halves of a double tap, which goes there.
 ///
 /// When a question's rows come or go, the rest of a double tap or a double Enter was meant for the screen before: no
-/// row of a list and no Enter is taken until it is over.
+/// row of a list and no Enter is taken until it is over. Rows that became others take no tap for that time either.
 pub struct Taps {
     drawn: Drawn,
     tapped: bool,
@@ -191,7 +196,8 @@ impl Taps {
         self.wait.frame(hints, self.ms(), TAP_GUARD_MS);
         // only taps wait here
         self.wait.end();
-        let asks = self.drawn.0.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
+        self.asked.list(self.drawn.list, self.ms());
+        let asks = self.drawn.parts.iter().any(|(_, hit)| matches!(hit, Hit::Answer(_)));
         if std::mem::replace(&mut self.asks, asks) != asks {
             let now = self.ms();
             self.asked.start(now);
@@ -265,14 +271,67 @@ pub struct Areas {
     pub keys: Rect,
 }
 
-/// Whether the border around this program names its view: a popup's launcher says so (`popup_open`).
+/// Whether the border around the panel names its view, which `cockpit-panel` says.
 pub fn named() -> bool {
     std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
+/// The client whose popup this program runs in, when cockpit opened it (`popup_open`): its border names the view
+/// ([`name_border`]), and no first row says it again.
+pub fn popup() -> Option<String> {
+    std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
+}
+
+/// Names the open view in the border of the popup around this program, `area` its inside. tmux changes the popup
+/// that is open. It reads the width only for a new one (tmux 3.8, `cmd_display_popup_exec`), so 0 makes that an
+/// error, and this opens none. tmux next-3.9 has a popup in a pane, and its border says that pane's title.
+/// A script calls it by [`border`].
+pub fn name_border(g: &Glyphs, area: Rect, name: &str, fact: &str) {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    let Some(client) = popup() else { return };
+    let said = if fact.is_empty() {
+        name.into()
+    } else {
+        format!("{name} {} {fact}", g.dot)
+    };
+    // the border's line and a space stand at each end
+    let title = g.trunc_middle(&crate::pick::clean(&said), usize::from(area.width).saturating_sub(4));
+    let mut last = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last != title {
+        let t = format!(" {} ", title.replace('#', "##"));
+        crate::data::tmux_set(&["display-popup", "-c", &client, "-w", "0", "-T", &t]);
+        // in a popup of 3.8 TMUX_PANE is unset, or another pane's from where the server was started
+        if let Ok(pane) = std::env::var("TMUX_PANE")
+            && crate::data::tmux(&["display-message", "-p", "-t", &pane, "#{E:@cockpit_own}"]).is_some_and(|own| own.trim() == "1")
+        {
+            crate::data::tmux_set(&["select-pane", "-t", &pane, "-T", &t]);
+        }
+        *last = title;
+    }
+}
+
+/// `cockpit-tui border <name>`: [`name_border`] for a script whose program names no view, as revdiff. Outside such a
+/// popup it does nothing.
+pub fn border(args: &[String]) -> i32 {
+    let [name] = args else {
+        crate::out::err_line("usage: cockpit-tui border <name>");
+        return 2;
+    };
+    match crossterm::terminal::size() {
+        Ok((w, h)) => {
+            name_border(&Theme::load().g, Rect::new(0, 0, w, h), name, "");
+            0
+        }
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui: border: {e}"));
+            1
+        }
+    }
+}
+
 /// The frame of one screen (#3238): the first row, the text's room and the key line. It draws no border, as tmux
-/// or the terminal has one around it. `title` is the view's name and a short fact, and None when that border
-/// names the view already.
+/// or the terminal has one around it. `title` is the view's name and a short fact, which a popup's border says. None
+/// is no name and no first row, and an empty name leaves the first row to the screen.
 pub struct Shell<'a> {
     pub title: Option<(&'a str, &'a str)>,
     /// the keys, in the order Enter, other actions, move, help, esc
@@ -306,6 +365,11 @@ pub fn areas_with(area: Rect, titled: bool, roomy: bool) -> Areas {
     Areas { first, body, keys }
 }
 
+/// The parts of `area` for a screen whose [`Shell`] has a name: a popup's border says it, so no first row does.
+pub fn room(area: Rect) -> Areas {
+    areas(area, popup().is_none())
+}
+
 /// The rows of a frame with `body` rows in it and no empty ones.
 pub fn rows_for(body: usize, titled: bool) -> usize {
     body + 1 + usize::from(titled)
@@ -332,14 +396,21 @@ impl Shell<'_> {
 
     /// Clears `area`, and draws the first row and the key line.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) -> Drawn {
-        self.draw_at(f, area, &areas(area, self.title.is_some()), th)
+        let own = self.title.is_some_and(|(name, _)| name.is_empty());
+        let titled = own || self.title.is_some() && popup().is_none();
+        self.draw_at(f, area, &areas(area, titled), th)
     }
 
     /// [`Shell::draw`] with the parts of `area` as `at` has them.
     pub fn draw_at(&self, f: &mut Frame, area: Rect, at: &Areas, th: &Theme) -> Drawn {
+        let named = self.title.filter(|(name, _)| !name.is_empty());
+        let row = named.filter(|_| popup().is_none());
         f.render_widget(Clear, area);
         let dim = Style::new().fg(th.meta);
-        if let Some((name, fact)) = self.title {
+        if let Some((name, fact)) = named {
+            name_border(&th.g, area, name, fact);
+        }
+        if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
             let name = th.g.trunc_middle(name, w);
             let fact = th.g.trunc(fact, w.saturating_sub(name.width() + 1));
@@ -483,15 +554,15 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
 /// Where [`help`] draws its rows.
 pub fn help_text(area: Rect) -> Rect {
     Rect {
-        y: area.y + 1,
+        y: area.y + u16::from(popup().is_none()),
         height: help_room(area) as u16,
-        ..areas(area, true).body
+        ..room(area).body
     }
 }
 
-/// The rows of [`help`]: all but the first and the key line, however high the window is.
+/// The rows of [`help`]: all but the name's and the key line, however high the window is.
 pub fn help_room(area: Rect) -> usize {
-    usize::from(area.height).saturating_sub(2)
+    usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
 }
 
 /// The one card drawn under a screen's floor: what is wrong, then the way out.

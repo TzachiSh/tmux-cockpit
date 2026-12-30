@@ -346,10 +346,9 @@ impl View {
             KeyCode::Char('x') if ctrl => return self.arm(),
             KeyCode::F(2) => return self.rename(),
             KeyCode::Char(c @ '1'..='9') if self.pick.query.is_empty() && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
-                // the digit shown is the frozen position, and the list is whole while the search is empty
-                return match self.sess.get(c as usize - '1' as usize) {
+                return match self.sess.iter().find(|s| s.num == Some(c)) {
                     Some(s) => Self::switch(s),
-                    None => Step::Continue,
+                    None => self.refuse(&format!("no session here has the number {c}")),
                 };
             }
             _ => {}
@@ -542,7 +541,7 @@ impl View {
             r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
-            r("1-9", "switch to that row while the search is empty"),
+            r("1-9", "switch to the session with that number, while the search is empty"),
             r("click", "select a row; click it again to switch"),
             r("", "act"),
             r("Enter", "switch to the row; with no match, create the typed name"),
@@ -563,7 +562,7 @@ impl View {
             Some(st) => th.glyph(st),
             None => (" ", th.meta),
         };
-        let digit = if i < 9 { (i + 1).to_string() } else { " ".into() };
+        let digit = s.num.unwrap_or(' ');
         let others = s.attached.saturating_sub(usize::from(here));
         let att = if others > 0 { if th.g.ascii { "@" } else { "◉" } } else { " " };
         // #225: a waiting session's age is how long it has waited, not since it was used
@@ -840,6 +839,7 @@ mod tests {
             let one = |i| Sess {
                 id: format!("${i}"),
                 name: format!("s{i}"),
+                num: None,
                 attached: 1,
                 last: 0,
                 wins: vec![],

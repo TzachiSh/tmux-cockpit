@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -161,12 +161,13 @@ bar_was=$(bar_opts)
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's), and the current
+# tab's fill is a slot. tmux expands
 # each set's option name as a format, and a stall can cut it to "": a plain set then fails and
 # drops the rest of the call, so the later slots kept their colour until the next load (#2774).
 # Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$bar" != off ]; then
-    set --
+    set -- set-option -gq @cockpit_tab_bg themedarkgrey ';' set-option -gq @cockpit_tab_bg themedarkgrey ';'
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
         for th in dark light; do
             set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
@@ -414,6 +415,7 @@ mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 brk=$(key @cockpit_branch_key b)
+gk=$(key @cockpit_go_key 0)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
@@ -426,6 +428,17 @@ brk=$(key @cockpit_branch_key b)
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
      review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak"
      branch "$brk")
+# 0 is tmux's window 0, so with no option set cockpit takes it only where no window has that number, no other key of
+# cockpit's is on it, and it is free.
+if [ -z "$(keyopt @cockpit_go_key)" ]; then
+    gk=""
+    for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
+    if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
+    elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
+    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it goes to no session; the next load tries again"
+    fi
+fi
+now+=(go "$gk")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -544,7 +557,7 @@ fi
 # The tap on the branch and the menu's row press this b too, so they work with any prefix key or none.
 tmux bind-key -T cockpit b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
     run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
-' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
+' Branches · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 [ -z "$brk" ] || ckey branch "$brk" switch-client -T cockpit '\;' send-keys -K b || brk=""
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -567,7 +580,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 # scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
-'#{client_width}' '#{client_height}' ' info ' \
+'#{client_width}' '#{client_height}' ' Info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
@@ -581,10 +594,10 @@ case "$pmode" in
 esac
 # The menu's Skills and MCP servers… row (#3238).
 tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
+'#{client_height}' ' Skills and MCP servers ' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -609,6 +622,74 @@ for h in window-unlinked pane-exited after-kill-pane session-closed; do
 set-option -pq -t #{@cockpit_for} @cockpit_panel \"#{@cockpit_panel_is}\" ;,}}}} #{?pid,#},}'"
 done
 
+# Session numbers (#3287). The hook gives a new session its number inside the server, with no program between the read
+# and the write, so no two sessions get the same one. A load gives one to each session that has none, the oldest first.
+free='' list=''
+for d in 9 8 7 6 5 4 3 2 1; do
+    free="#{?#{m:*<$d>*,#{S:<#{@cockpit_num}>}},$free,$d}"
+    list="#{S:#{?#{==:#{@cockpit_num},$d},#{E:@cockpit_go_name},}}$list"
+done
+tmux set-option -g @cockpit_num_free "$free"
+tmux set-hook -g 'session-created[13]' \
+    'run-shell -C "set-option -F -t \"#{hook_session}\" @cockpit_num \"##{E:@cockpit_num_free}\""'
+tmux run-shell -C "#{S/i:#{?#{@cockpit_num},,set-option -F -t '#{session_id}' @cockpit_num '##{E:@cockpit_num_free#}' ;}}"
+
+# prefix 0, a session's number, a window's number. The session's switches at once, and the window's may be left out.
+# Each wait is a key table that ends by itself, so a digit typed later is text again. Any other key goes to the pane,
+# and one of the root table, such as an Alt+arrow of yours, does what it is bound to. That takes send-keys -K, which
+# loses the mouse and the start mark of a paste, so only the keys that are bound there when cockpit loads get it.
+# go_wait goes into a binding. Each wait takes the next number and leaves it for its client, and its end asks for that
+# number alone. The client's activity won't do: a focus event moves it and leaves the table as it is.
+go_wait() {                   # <seconds>
+    cat <<EOF
+set-option -gF @cockpit_wait_n '#{e|+:#{@cockpit_wait_n},1}'
+    set-option -gF '@cockpit_wait_#{client_pid}' '#{@cockpit_wait_n}'
+    run-shell -b -d $1 -C "if-shell -F '##{==:##{@cockpit_wait_#{client_pid}},#{@cockpit_wait_n}}' {
+        set-option -gu @cockpit_wait_#{client_pid}
+        if-shell -F '##{m:cockpit-go*,##{client_key_table}}' 'switch-client -T root'
+    }"
+EOF
+}
+if [ -n "$gk" ]; then
+    skey go "$gk" <<EOF || gk=""
+bind-key -N "$(cockpit_key_note go)" -- $(shq "$gk") {
+    switch-client -T cockpit-go
+    display-message -C -d 5000 "#[fill=themeblack]$list"
+    $(go_wait 5)
+}
+EOF
+fi
+for t in window none; do tmux unbind-key -a -q -T "cockpit-go-$t"; done   # a key you bind no more
+no_num='display-message "cockpit: no session has that number"'
+{
+    for d in 1 2 3 4 5 6 7 8 9; do cat <<EOF
+bind-key -T cockpit-go $d if-shell -F '#{S:#{?#{==:#{@cockpit_num},$d},1,}}' {
+    run-shell -C "switch-client -t '#{S:#{?#{==:#{@cockpit_num},$d},#{session_id},}}'"
+    switch-client -T cockpit-go-window
+    $(go_wait 2)
+} {
+    switch-client -T cockpit-go-none
+    $no_num
+    $(go_wait 2)
+}
+bind-key -T cockpit-go-window $d if-shell -F '#{W:#{?#{==:#{window_index},$d},1,}}' {
+    select-window -t :=$d
+} {
+    display-message "cockpit: no window $d in #{session_name}"
+}
+bind-key -T cockpit-go-none $d $no_num
+EOF
+    done
+    roots=$(tmux -N list-keys -T root -F '#{key_string}' 2>/dev/null)
+    for t in window none; do
+        echo "bind-key -T cockpit-go-$t Any if-shell -F '#{!=:#{mouse_x},}' 'send-keys -M' 'send-keys'"
+        while IFS= read -r k; do
+            case $k in ''|Any|[1-9]|Mouse*|Wheel*|SecondClick*|DoubleClick*|TripleClick*) continue ;; esac
+            echo "bind-key -T cockpit-go-$t -- $(shq "$k") send-keys -K"
+        done <<< "$roots"
+    done
+} | tmux source-file -
+
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
 # The board's jump moves the pressing client, not the most recently active one
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:
@@ -622,7 +703,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' ' Board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".

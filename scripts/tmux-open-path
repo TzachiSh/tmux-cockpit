@@ -203,10 +203,9 @@ md_view() {
     tui_err
     # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
     # adds to the basket of the pane the file came from (#365 child 5);
-    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close;
-    # COCKPIT_NAMED=1 only in a popup of its own, whose border has the file's name
+    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
     out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
-        COCKPIT_NAMED=$VIEW COCKPIT_CLIENT="$client" \
+        COCKPIT_CLIENT="$client" \
         "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
     [ ! -s "$err" ] || cat "$err" >&2
     if tui_stale "$rc" "$err"; then rc=stale; fi
@@ -410,7 +409,7 @@ browse_folder() {
         # run-shell -b drops this job's stderr (#2629). 0, as run-shell would show a non-zero
         # exit over the note.
         client_fit files "$client" "$pane" &&
-            popup_open "$client" "$pane" "$w" "$h" "$(fesc " files · $dirlast ")" -- \
+            popup_open "$client" "$pane" "$w" "$h" "$(fesc " Files · $dirlast ")" -- \
             "$0" --browse "$client" "$pane" || note "cockpit: $REPLY"
         return 0
     fi
@@ -648,7 +647,7 @@ fi
 if [ "$PICK" -eq 0 ]; then
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
     client_fit paths "$client" "$pane" &&
-        popup_open "$client" "$pane" "$w" "$h" "$(fesc " open path · $dirlast ")" -- \
+        popup_open "$client" "$pane" "$w" "$h" "$(fesc " Open path · $dirlast ")" -- \
         "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
     exit 0
 fi
@@ -668,7 +667,7 @@ for i in "${!FILES[@]}"; do
 done
 # Stderr to a file: a cockpit-tui without --copy is told apart from a crash.
 tui_err
-key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title 'Open' \
+key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path · $dirlast" \
       --header 'open which path' 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
 if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
