@@ -29,7 +29,7 @@ use unicode_width::UnicodeWidthStr;
 
 /// The narrowest tile whose two header lines still carry the meaning.
 const MIN_TILE_W: u16 = 48;
-/// The elapsed rail. A 6-column duration loses its leading digit.
+/// The ages of the subagents. A 6-column duration loses its leading digit.
 const RAIL_W: usize = 5;
 
 pub struct View<'a> {
@@ -642,7 +642,7 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
     let panes = ps.iter().map(|p| {
-        let mut e = p.since.map(fmt_dur).unwrap_or_default();
+        let mut e = p.since.map(fmt_age).unwrap_or_default();
         e.extend(
             p.allow
                 .iter()
@@ -715,11 +715,23 @@ fn doing(p: &Pane) -> (&'static str, String) {
     }
 }
 
+/// [`doing`], or the state's word where the agent does nothing or nothing is known of it yet.
+fn row_says(p: &Pane) -> (&'static str, String) {
+    match doing(p) {
+        _ if p.ended || p.state == State::Unknown => ("", pane_word(p).to_string()),
+        ("", text) if text.is_empty() => ("", pane_word(p).to_string()),
+        says => says,
+    }
+}
+
 /// [`doing`] on one line.
 pub(crate) fn does(p: &Pane) -> String {
     let (kind, text) = doing(p);
     words::line(kind, &text)
 }
+
+/// The least rows of its screen with which a tile wraps a long line.
+const WRAP_MIN: u16 = 5;
 
 /// The word an ended agent shows where the doing line goes.
 const ENDED: &str = "ended";
@@ -732,14 +744,18 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
         return;
     }
     let g = &th.g;
-    let needs = needs(p);
     let (gl, gl_c) = glyph(th, p);
-    let (rv, rv_c) = th.review_mark(&p.review);
+    let (rv, rv_c) = if p.review.is_empty() {
+        ("", th.meta)
+    } else {
+        th.review_mark(&p.review)
+    };
 
-    let border_c = if urgent(p) {
-        th.needs
-    } else if focused {
+    // the lit one is told by the color of the lit row, whatever it does (#3281)
+    let border_c = if focused {
         th.accent
+    } else if urgent(p) {
+        th.needs
     } else {
         th.meta
     };
@@ -750,9 +766,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     let panel = panel_mark(p, th);
     let panel_w = panel.as_ref().map_or(0, |m| m.content.width() + 1);
     let fixed = 1 + n.width() + 1 + gl.width() + rv.width() + 1 + panel_w;
-    let wher = g.trunc_middle(&p.wher, inner_w.saturating_sub(fixed + 1));
-    let sep = format!(" {} ", g.dot);
-    let title_w = inner_w.saturating_sub(fixed + wher.width() + sep.width() + 1);
+    let title_w = inner_w.saturating_sub(fixed + 1);
 
     let title_c = if dimmed(p) { th.meta } else { th.value };
     let mut top = vec![
@@ -764,16 +778,14 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
             gl,
             Style::new()
                 .fg(gl_c)
-                .add_modifier(if needs { Modifier::BOLD } else { Modifier::empty() }),
+                .add_modifier(if urgent(p) { Modifier::BOLD } else { Modifier::empty() }),
         ),
         Span::styled(rv, Style::new().fg(rv_c)),
         Span::raw(" "),
     ];
     top.extend(panel.into_iter().flat_map(|m| [m, Span::raw(" ")]));
-    top.push(Span::styled(wher, Style::new().fg(th.meta)));
     if title_w > 0 {
-        top.push(Span::styled(sep, Style::new().fg(th.faint)));
-        top.extend(label_spans(shown_label(p, g, title_w), focused, Style::new().fg(title_c), th));
+        top.extend(label_spans(row_label(p, g, title_w), focused, Style::new().fg(title_c), th));
         top.push(Span::raw(" "));
     }
 
@@ -797,15 +809,22 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
 
     let hdr = (if full { 2u16 } else { 1 }).min(inner.height);
     let [hd, body] = Layout::vertical([Constraint::Length(hdr), Constraint::Min(0)]).areas(inner);
-    f.render_widget(Paragraph::new(head_lines(p, inner.width as usize, hdr as usize, needs, th)), hd);
+    f.render_widget(Paragraph::new(head_lines(p, inner.width as usize, hdr as usize, th)), hd);
 
     // the screen rules (#354, #284): the newest rows, the last on
-    // the bottom row, and a line cut at the edge marked. A failed capture says
+    // the bottom row, and a long line wrapped, but cut in few rows and on an agent that waits,
+    // so that the choices of its question keep their first one. A failed capture says
     // so, never a blank body, or a gone pane and a quiet one look the same.
     if pv.is_none() {
         return;
     }
-    let screen = screen_lines(pv, body.height as usize, body.width as usize, false, th);
+    let screen = screen_lines(
+        pv,
+        body.height as usize,
+        body.width as usize,
+        body.height >= WRAP_MIN && p.state != State::NeedsInput,
+        th,
+    );
     let mut para = Paragraph::new(screen);
     if dimmed(p) {
         // expressed twice: a terminal that ignores DIM still gets the meta title
@@ -972,44 +991,27 @@ pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
     parts
 }
 
-fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<Line<'static>> {
+/// The kind and the text as in the list, and how long it has been so. What a waiting or failed agent says takes both
+/// `rows`.
+fn head_lines(p: &Pane, iw: usize, rows: usize, th: &Theme) -> Vec<Line<'static>> {
     let g = &th.g;
-    // one column of air before the rail, or a title that fills its budget
-    // runs straight into the elapsed time
-    let text_w = iw.saturating_sub(RAIL_W + 1);
-    let age = p.since.map(fmt_dur).unwrap_or_default();
-    // {:>w} is a minimum, not a maximum: a duration past 9999d would take six
-    // columns and render an age with its unit clipped off
-    let rail = Span::styled(format!(" {:>RAIL_W$}", g.trunc(&age, RAIL_W)), Style::new().fg(th.meta));
-
-    let mut out = Vec::new();
-    if needs {
-        let parts = fold(&does(p), text_w, iw, rows, g);
-        out.push(Line::from(vec![
-            Span::styled(pad(parts[0].clone(), text_w), Style::new().fg(th.needs)),
-            rail,
-        ]));
-        for extra in &parts[1..] {
-            out.push(Line::from(Span::styled(extra.clone(), Style::new().fg(th.needs))));
-        }
-    } else {
-        // never the word "unknown": a pane with no transcript reads as a dash
-        let doing = if p.ended {
-            g.trunc(ENDED, text_w)
-        } else if p.other {
-            g.trunc(NO_STATE, text_w)
-        } else if does(p).is_empty() {
-            g.trunc(g.dash, text_w)
-        } else {
-            g.trunc(&does(p), text_w)
-        };
-        out.push(Line::from(vec![
-            Span::styled(pad(doing, text_w), Style::new().fg(if dimmed(p) { th.meta } else { th.value })),
-            rail,
-        ]));
-        if rows > 1 && !p.said.is_empty() && p.state != State::Done {
-            out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
-        }
+    let urgent = urgent(p);
+    // idle has no age worth reading, as in the list
+    let age = p.since.filter(|_| p.state != State::Unknown).map(fmt_age).unwrap_or_default();
+    let rail = Span::styled(format!(" {age}"), Style::new().fg(th.meta));
+    let (kind, text) = row_says(p);
+    let kind = if kind.is_empty() { String::new() } else { format!("{kind}  ") };
+    let first_w = iw.saturating_sub(rail.width() + kind.width());
+    let parts = fold(&text, first_w, iw, if urgent { rows } else { 1 }, g);
+    let c = Style::new().fg(if dimmed(p) { th.meta } else { th.value });
+    let mut out = vec![Line::from(vec![
+        Span::styled(kind, Style::new().fg(th.meta)),
+        Span::styled(pad(parts[0].clone(), first_w), c),
+        rail,
+    ])];
+    out.extend(parts[1..].iter().map(|l| Line::styled(l.clone(), c)));
+    if !urgent && rows > 1 && !p.said.is_empty() && p.state != State::Done {
+        out.push(Line::from(Span::styled(g.trunc(&p.said, iw), Style::new().fg(th.quote))));
     }
     out
 }
@@ -2805,69 +2807,6 @@ fn place_of(p: &Pane) -> (String, String) {
     }
 }
 
-/// The pane as the board names it, in `w` cells (#3064): `name · project/folder · description`,
-/// for the tile and the live side. With no description, the
-/// title of [`Pane::full_label`] stands there, unless it says only the name, the folder or
-/// the project again, or that there is none.
-///
-/// When it is too wide, a pane with a name has the description cut first, then it goes, then the
-/// folder, then the project. The name stays to the last, and is cut in its middle, so that two
-/// names that differ only at the end stay apart. In a pane with none the title tells it from the
-/// others of its project, so the project goes first, then the folder, and the title is cut last.
-/// With no title either, the folder stays to the last.
-///
-/// #460: a viewer pane bound to a background job has `→ <job>` right after its name and no
-/// description, so a bind to the wrong job is plain to see.
-fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> String {
-    let sep = format!(" {} ", g.dot);
-    let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(&sep);
-    let job = if p.job.is_empty() {
-        String::new()
-    } else {
-        format!("{} {}", g.arrow, p.job)
-    };
-    let name = join(&[&p.role, &job]);
-    let (project, folder) = place_of(p);
-    let title = p.full_label().title;
-    let known = title == p.role || !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
-    let desc = if job.is_empty() && !known { title } else { String::new() };
-    let whole = if folder.is_empty() {
-        project.clone()
-    } else {
-        format!("{project}/{folder}")
-    };
-    if name.is_empty() {
-        let near = if folder.is_empty() { &project } else { &folder };
-        return [join(&[&whole, &desc]), join(&[near, &desc])]
-            .into_iter()
-            .find(|s| s.width() <= w)
-            .unwrap_or_else(|| match desc.is_empty() {
-                true => g.trunc_middle(near, w),
-                false => g.trunc(&desc, w),
-            });
-    }
-    let head = join(&[&name, &whole]);
-    let room = w.saturating_sub(head.width() + sep.width());
-    // a cut keeps at least one character beside the ellipsis
-    let desc = if desc.width() <= room || room > g.ellipsis.width() {
-        g.trunc(&desc, room)
-    } else {
-        String::new()
-    };
-    [join(&[&head, &desc]), join(&[&name, &project])]
-        .into_iter()
-        .find(|s| s.width() <= w)
-        .unwrap_or_else(|| {
-            // the job is cut at its end, as a title is, while the pane's own name fits beside it
-            let room = w.saturating_sub(if p.role.is_empty() { 0 } else { p.role.width() + sep.width() });
-            if !job.is_empty() && room > g.arrow.width() + 1 + g.ellipsis.width() {
-                join(&[&p.role, &g.trunc(&job, room)])
-            } else {
-                g.trunc_middle(&name, w)
-            }
-        })
-}
-
 /// The agent as its row names it (#3281), in `w` cells: its name and the session it works in. The session is cut
 /// first, and goes where it has no room.
 fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
@@ -2878,8 +2817,8 @@ fn row_label(p: &Pane, g: &Glyphs, w: usize) -> String {
         return whole;
     }
     match w.saturating_sub(head.width()) {
-        SESSION_MIN.. => format!("{head}{}", g.trunc_middle(session(p), w - head.width())),
-        _ => g.trunc_middle(&name, w),
+        SESSION_MIN.. => format!("{head}{}", g.trunc(session(p), w - head.width())),
+        _ => g.trunc(&name, w),
     }
 }
 
@@ -2997,16 +2936,7 @@ fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, 
 /// What the agent does, in `w` cells after two of air: its kind in a column of `kind_w`, or none, and the text, cut
 /// at its end.
 fn text_spans(p: &Pane, kind_w: usize, w: usize, th: &Theme) -> [Span<'static>; 2] {
-    let (kind, text) = match p.state {
-        _ if p.ended || p.state == State::Unknown => ("", pane_word(p).to_string()),
-        _ => doing(p),
-    };
-    // an agent that nothing is known of yet still says its state
-    let text = if kind.is_empty() && text.is_empty() {
-        pane_word(p).to_string()
-    } else {
-        text
-    };
+    let (kind, text) = row_says(p);
     let kind = if kind_w == 0 {
         String::new()
     } else {
@@ -3502,7 +3432,7 @@ fn who_line(p: &Pane, word: String, w: usize, style: Style, th: &Theme) -> Line<
     let (name, wher) = (row_name(p, g), crate::pick::clean(&p.wher));
     let left = room.saturating_sub(name.width() + 3);
     let wher = match left >= SESSION_MIN.min(wher.width()) {
-        true => format!(" {} {}", g.dot, g.trunc_middle(&wher, left)),
+        true => format!(" {} {}", g.dot, g.trunc(&wher, left)),
         false => String::new(),
     };
     let name = g.trunc(&name, room.saturating_sub(wher.width()));

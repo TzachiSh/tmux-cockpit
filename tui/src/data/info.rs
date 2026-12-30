@@ -59,6 +59,9 @@ pub struct Facts {
     /// which candidate `work` is, as `cockpit-tui workdir --source` names it
     pub source: Source,
     pub root: String,
+    /// the name of the project, as the board's find has it, when `root` does not end in it: a worktree's
+    /// own folder does not name its repo
+    pub project: Option<String>,
     /// the branch `work` is on ([`branch_at`](super::fleet::branch_at)), none on a detached HEAD
     pub branch: Option<String>,
     pub state: String,
@@ -78,6 +81,8 @@ pub struct Facts {
     pub base: BaseRead,
     pub sid: String,
     pub title: String,
+    /// `@cockpit_desc`
+    pub desc: String,
     /// the version that runs, as the screen says it, and as `info --text` does
     pub tui: [String; 2],
     /// #460: (`@cockpit_job_name`, `@cockpit_job`), the background job the poller
@@ -329,7 +334,7 @@ const SEP: char = '\u{1f}';
 /// How many fields `gather`'s own `display-message` format has: tmux prints every one for a
 /// pane that is there, so a row with fewer is no row of it (#1396). The format's parts are
 /// an array of this length, so a part added or dropped does not compile until this changes.
-pub const FORMAT_N: usize = 16;
+pub const FORMAT_N: usize = 17;
 
 /// Every fact for `pane`, in one tmux read. `Err` names a pane that is not
 /// there: display-message exits 0 and expands to nothing for a missing id, so
@@ -359,6 +364,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         format!("#{{s/\n/ /:{}}}", q("#{@cockpit_job_name}")),
         // #1267: 15, the bound job's session: the session of a pane that has none
         q("#{@cockpit_job_session}"),
+        q("#{@cockpit_desc}"),
     ];
     let fmt = parts.join(&SEP.to_string());
     let out = super::tmux(&["display-message", "-p", "-t", pane, &fmt]).unwrap_or_default();
@@ -388,6 +394,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             s => s,
         },
         title: clean(f[10]),
+        desc: clean(f[16]),
         agent: matches!(row, Ok(Some(_))),
         tui: tui_row(f[12]),
         job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
@@ -404,7 +411,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     {
         x.other = true;
         (x.state, x.msg) = (p.state.as_str().into(), clean(&p.msg));
-        (x.sid, x.title) = (clean(&p.sess), String::new());
+        (x.sid, x.title, x.desc) = (clean(&p.sess), String::new(), String::new());
     }
     if !f[4].is_empty() {
         x.dir = Some(clean(f[4]));
@@ -460,6 +467,8 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // a folder in no repo has no `repo` row
     if !no_repo {
         x.root = clean(&root);
+        let name = crate::panel::project::name;
+        x.project = super::fleet::project_at(&x.work).map(|p| name(&p)).filter(|p| *p != name(&root));
     }
     x.branch = super::fleet::branch_at(&x.work).map(|b| clean(&b));
     let sess = session_dir(&x.id, &root);

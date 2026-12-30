@@ -146,17 +146,12 @@ claude lends it no state, text, title, session, subagents or account (#2976). On
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
 the pane you came from. The selection is
-`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of a session, a branch and
-a worktree that has no room is cut in its middle, as two of them often differ only at the end.
+`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of an agent or a
+session that has no room is cut at its end, with `…`. A branch is cut in its middle, as two of them often differ only at the end.
 
-**How a pane is named.** A row of the list has the name and the session, `Builder · shop`. The tile and the live
-side say more, `Builder · shop/web · Draws the shop page`: its name, its project and
-folder, and its description (#3064). The project is the repo, one name for all its worktrees, as in
-the panel's Saved prompts, and outside a repo it is the folder. A folder with the project's name is not said twice. With no
-description the title stands there, unless it only says the folder again. When the room is short, a pane with a name has its description cut first,
-then the folder goes, then the project. The name stays to the last, and is cut in its middle, so `Builder1` and
-`Builder2` stay apart. In a pane with no name the title tells it from the others of its project: the project
-goes first, then the folder, and the title is cut last. With no title either, the folder stays.
+**How a pane is named.** A row and a tile have the name and the session, `Builder · shop`, and the live side the name and the
+window, `Builder · shop:0`. A pane with no name shows its title there. The description, the project and the folder stand in [the info screen](#the-info-screen),
+and find reads them.
 In the list the name's column is as wide as the widest name and session, up to two fifths of the row, or half of it
 where a done agent has one line in a narrow list. The session is cut first, to 6 cells, then it goes, and the name is
 cut last.
@@ -446,8 +441,8 @@ A line too long for the side goes on in the next row (`data::wrap_row`), which c
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
 A border, from a frame line to a frame line, is always one row, also with a title in it.
-A tile's preview (`v`) does not wrap (#354): a line cut at the tile's edge ends in `›` (`>` in ascii), measured per
-grapheme as it is drawn, and a preview taller than the tile keeps its newest rows, the last on the
+A tile's preview (`v`) wraps in the same way with five rows or more for the screen. With fewer, or on an agent that waits for you, a long line is
+cut and ends in `›` (`>` in ascii), measured per grapheme as it is drawn, so that the first choices stay in it. One taller than the tile keeps its newest rows, the last on the
 tile's bottom row.
 A done, idle or ended agent's screen is dim, as its tile is. A capture that
 failed says `capture failed` in the error role, which is a gone pane. A blank
@@ -475,45 +470,40 @@ area, not the terminal's.
 ```
  Board  1 waiting for you · 2 running
 
-┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
-│Ask  to run: sudo openvpn --config                   4m12s│┃Run  shellcheck cockpit.tmux tests/run.sh             32s┃
-│/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log)  │┃While the suite and rig run: shellcheck on the two script…┃
+┌ 1 ▲ Setup · vpn ─────────────────────────────────────────┐┏▎2 ●◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
+│Ask  to run: sudo openvpn --config                      4m│┃Run  shellcheck cockpit.tmux tests/run.sh              32s┃
+│/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log   │┃While the suite runs: shellcheck on the two scripts.      ┃
 │Bash command                                              │┃$ make check                                              ┃
 │sudo openvpn --config /etc/openvpn/work.conf --daemon     │┃1001 assertions, 0 failures                               ┃
 │Do you want to proceed?                                   │┃$ shellcheck cockpit.tmux tests/run.sh                    ┃
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
-│                                                          │┃                                                          ┃
-└──────────────────────────────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-┌ 3 ●  work:2 · tmux-cockpit · Fleet gate review ──────────┐┌ 4 ✓↵ work:4 · tmux-cockpit · Left click issue ───────────┐
-│Agent: whole-branch review of phase 1                4m12s││idle · handover pending                                12m│
-│Dispatched the review agent; waiting on its report before…││Pushed PR #28 and left the branch on master.              │
-│⏺ Agent (fleet-gate-review)                               ││  ✓ pushed to origin/fix/left-click                       │
-│  Read tests/fleet.sh, 214 lines                          ││  PR #28 opened                                           │
-│  Read scripts/agent-state, 412 lines                     ││❯                                                         │
+└─────────────────────────────────────── main · opus · 46k ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ main · opus · 84k ┛
+┌ 3 ● Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
+│Helper  Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
+│The review agent runs. I wait for its report.             ││  ✓ pushed to origin/fix/left-click                       │
+│⏺ Agent (fleet-gate-review)                               ││❯                                                         │
+│  Read tests/fleet.sh, 214 lines                          ││                                                          │
+│  Read scripts/agent-state, 412 lines                     ││                                                          │
 │                                                          ││                                                          │
-│                                                          ││                                                          │
-│                                                          ││                                                          │
-└──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
-┌ 5 ○  work:5 · tmux-cockpit ──────────────────────────────┐
-│—                                                         │
-│                                                          │
+└─────────────────────────────────────── work · opus · 61k ┘└─────────────────────────────────────── work · opus · 30k ┘
+┌ 5 ○ Notes · work ────────────────────────────────────────┐
+│idle                                                      │
 │❯                                                         │
 │                                                          │
 │                                                          │
 │                                                          │
 │                                                          │
-└──────────────────────────────────────────────────────────┘
+└──────────────────────────────────────── work · opus · 9k ┘
 
   Enter open  a answer  f panel  i info  ? keys  esc close                                                      2 of 5
 ```
 
-Tile 1 is blocked: red border and the question in place of the doing line;
-the footer says `a answer` while it is selected. Tile 2 is the selection: the
-thick border, `▎` and its name in bold, both blue, so it still shows under
-`NO_COLOR`. It is also tmux's active pane, the `◂` (`@` in the ascii tier) at
-its top-right end. The `◆` after its state glyph is a pending review. The right
-rail is exactly 5 columns of elapsed duration. A 6-column duration would be
-clipped by the rail and lose its leading digit.
+A tile says what a row of the list says, in the same form: the number, the mark, the name and the session in its
+border, then the kind, the text and the age. Tile 1 waits, so its border is red, as it is on an
+agent that failed; the footer says `a answer` while it is selected. Tile 2 is the selection: the thick border, `▎`
+and its name in bold, all blue, also on an agent that waits, so it still shows under
+`NO_COLOR`. It is also the pane you came from, the `◂` (`@` in the ascii tier) at
+its top-right end. The `◆` after its state glyph is a pending review.
 
 The tiles have the list's order and its digits, so who waits for you is on page 1 when the board opens, and no tile
 moves while it is open.
@@ -988,10 +978,10 @@ no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 screen) and `data::info` (the facts). Both are in the module table, in
 [docs/contributing/tui-code.md, "Modules"](contributing/tui-code.md#modules).
 
-It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
+It shows, in this order, and leaves out what is not there: `pane`, `description` (`@cockpit_desc`, whole, when it is not the title), `folder` (the pane's cwd),
 `set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
 as `<dir>  (<source>)`, the work dir (#452) and in words where it comes from, `set for this pane`, `its last commands ran
-there`, `Claude's folder` or `the pane's folder` (#1355), `repo` (the git root), `branch` when HEAD is on one,
+there`, `Claude's folder` or `the pane's folder` (#1355), `project` (the repo's name, when the git root's folder has another, as in a worktree), `repo` (the git root), `branch` when HEAD is on one,
 `state` with its mark and `@panestate_msg` or the whole question, `choices` of that question, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
