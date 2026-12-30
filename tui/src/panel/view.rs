@@ -1436,15 +1436,17 @@ pub(super) fn title(app: &App, th: &Theme) -> (String, String) {
     (name, fact)
 }
 
-/// The pane by its label, never its id (#1407).
-fn pane(app: &App, th: &Theme) -> String {
+/// The pane by its name alone, or by its title when it has none.
+fn pane(app: &App) -> &str {
     let label = app.cap.label.as_ref();
-    label.map_or("this pane".into(), |l| crate::data::role_title(&l.role, &l.title, th.g.dot))
+    label.map_or("this pane", |l| if l.role.is_empty() { &l.title } else { &l.role })
 }
 
+/// The pane by its label, never its id (#1407).
 fn whom(app: &App, th: &Theme) -> String {
+    let pane = app.cap.label.as_ref().map(|l| crate::data::role_title(&l.role, &l.title, th.g.dot));
     let runs = if app.on_claude() { "Claude" } else { &app.cap.cmd };
-    format!("for {} ({runs})", pane(app, th))
+    format!("for {} ({runs})", pane.as_deref().unwrap_or("this pane"))
 }
 
 /// A view's name and its fact, None for the pane.
@@ -1979,7 +1981,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         page = measure(app, th, w, tick, tall, most);
         (left, keep) = page.leaves(app, th, w, room);
     }
-    let (last_rows, last_at) = app.last.draw(th, &pane(app, th), w, left);
+    let (last_rows, last_at) = app.last.draw(th, pane(app), w, left);
     let last_n = last_rows.len();
     let text = if last_n > 0 { keep } else { page.text() };
     let (mut acts, act_at) = page.under(app, th, w, text, room - last_n);

@@ -145,7 +145,7 @@ impl Last {
         let value = Style::new().fg(th.value);
         let name = |mark: &str, room: usize| {
             let lead = format!("{mark} Last lines of ");
-            let of = th.g.trunc_middle(of, room.saturating_sub(lead.width()));
+            let of = th.g.trunc(of, room.saturating_sub(lead.width()));
             format!("{lead}{of}")
         };
         if self.size == Size::Closed {
