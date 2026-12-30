@@ -62,7 +62,7 @@ the cockpit table's `o` and a tap on the path on the pane border open `cockpit-t
 popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes
 into it, `←` (or `⌫` on an empty filter) goes up, and `.` on an empty filter shows
 or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
-`.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
+`.ignore` and git's global excludes hide (shown entries are drawn dim, but for the lit one; `.git` is
 never listed). The key line names both keys, and the header says `+dotfiles` and `+ignored` while they show. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut in
 the middle when it is long, and browsing above the repo root is allowed. A popup tmux refuses

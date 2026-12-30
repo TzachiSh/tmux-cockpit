@@ -501,7 +501,7 @@ Inside the board, the list (the default layout):
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
-| `esc` | the first that applies: dismiss a `✕` note, close the info screen or the ask popup, close the find field (clearing it), clear a kept filter, close the board |
+| `esc` | the first that applies: dismiss a `✕` note, close the info screen or the question window, close the find field (clearing it), clear a kept filter, close the board |
 | `^C` | close the board from anywhere, the find field included |
 
 In the find field every printable key is text, `q`, `?` and the act and
@@ -535,7 +535,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
+| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
@@ -544,7 +544,7 @@ In the tiles (`v`):
 | `v` | the list |
 | `^L` | sort again, off a new read |
 | `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session, and esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
-| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the ask popup open, `q` and `esc` close only that, and `^C` still closes the board |
+| `q` `esc` `^C` | close the board. With `?` open, any key only closes the help. With a `✕` note up, `esc` only dismisses it. With the info screen or the question window open, `q` and `esc` close only that, and `^C` still closes the board |
 
 The help and the footer are generated
 from the same table the dispatch reads, so a renamed key cannot go stale in one
@@ -870,53 +870,47 @@ to its pane, and reserves the action line `deliver %N`. Its design is on
 [#61](https://github.com/TzachiSh/tmux-cockpit/issues/61), in the research
 lane's `ux.md` §2.
 
-## The ask popup
+## The question window
 
-`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread draws
-that ask over the board (#1506). The board's transcript fold reads the ask each tick, so the
-popup reads no transcript and starts no process. It is read-only: its first row says
-`Ask read-only, answer in the pane`, and the answer is given in the pane.
+`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread shows that
+question in place of the board (#1506). It is to read: the answer is given in the pane, which
+`↵` opens. The board's transcript fold reads the question each tick, so the window reads no
+transcript and starts no process.
 
-The line under it lists each question's header, then `check`. The one on screen is marked by `▎`
-(`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
-"question k of N" when there are several, and its options as the panel draws them, each
-option's description wrapped in full under its label. The option under the cursor also shows
-the preview its agent gave it, if any, under its description after a `│` gutter (`|` in
-ascii): at most half the popup's rows, from 2 to 12, each line cut to the width by `…`, then
-`… N more lines` for the rest. A tab in it shows as one space. Each option has a mark: `[ ]`
-on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is
-picked when it opens. The picks stay in the popup only and fill the check step, which lists
-every question by its digit with its picks, or `— not answered`.
+The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
+questions the first row has the header of each, and the one on screen is blue and bold. Below
+it are the question, `You can choose several.` where that is so, and the answers, each with its
+description in full. The answer you are on has its mark `▎` (`>` in ascii), its number and its
+name in blue and bold. It also shows the preview its agent gave it, if any, under its
+description after a `│` gutter (`|` in ascii): at most half the window's rows, from 2 to 12, each
+line cut to the width by `…`, then `… N more lines` for the rest. A tab in it shows as one space.
 
-An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. Under its description
-a dim line reads `risk: <level> · can't be undone` (or `can be undone`), each part only when its
-tag is there, and the next reads `agent suggests: <reason>` for a `rec` tag. `★ recommended`
-follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk: high` or
-`undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
-starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
-A question whose options carry any of these, or whose text has an action tag (the same section
-of ask.md), has one line under its text, `tags are the agent's own, not checked`. The action
-tag gives one dim line under that, `agent says this is: merge PR <n>`, `clean up lane <branch>`
-or `continue the queue`. When the options' quantities compare, each option
-has a bar line under those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)), and the qty
-leaves the text. A tag that is not well formed, an action tag included, and a qty that does not
-compare, stay in the text.
+An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. `Recommended` stands at
+the right of an answer with a `rec` tag, but not of one tagged `risk: high` or `undo: no`, nor of
+one whose text keeps a `[risk:` or `[undo:` that is not well formed. A high risk, and that an
+answer can't be undone, always show in the warning colour under its name, as
+`⚠ high risk · can't be undone`. The name and that line stay in sight while you scroll through a long
+answer, and where such an answer is below the last row, that row says so, as `… 14 more: ⚠ high risk`.
+`i` shows the rest for each answer: its risk, whether it can be undone and why the agent suggests
+it, under a line that says that the agent wrote this and nothing checks it. An action tag at the
+end of the question gives a line there too, `The agent says this is: merge PR <n>`, `clean up
+lane <branch>` or `continue the queue`. When the answers' quantities compare, each has a bar
+line, as `size ███▊ 3mb`, and the qty leaves the text. A tag that is not well formed, an action
+tag included, and a qty that does not compare, stay in the text.
 
 | key | does |
 |-----|------|
-| `↑` `↓` `j` `k` | move between the options. An option taller than the popup scrolls a line at a time before the cursor leaves it, and `↑` on the first option scrolls up to the question. On the check step they scroll it |
-| `space` | pick the option: a multi-select question toggles it, another replaces its pick |
-| `←` `→` `⇥` `⇧⇥` | the previous / next question. `→` past the last is the check step |
-| `c` | the check step |
-| `1`-`9` | on the check step, back to that question |
-| `↵` | jump to the pane and close the board, as `↵` on its row does |
-| `esc` `q` | close the popup |
+| `↵` | open the pane and close the board, as `↵` on its row does |
+| `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
+| `←` `→` `⇥` `⇧⇥` | the previous / next question |
+| `i` | the risks of the answers, and back |
+| `esc` `q` | back to the answers, or to the board |
 | `?` | the keys |
 
-When a new read finds the pane's ask gone (answered or dismissed in the pane, or the pane
-closed), the popup closes with the note `the question is no longer open`; when it finds
-another ask in its place, with `a newer ask replaced it`. A board too
-small for the popup shows `Make the window larger or rotate`, and any key closes it.
+When a new read finds the pane's question gone (answered or dismissed in the pane, or the pane
+closed), the window closes with the note `the question is no longer open`; when it finds
+another one in its place, with `a newer ask replaced it`. A board too
+small for the window shows `Make the window larger or rotate`, and any key closes it.
 
 ## The info screen
 

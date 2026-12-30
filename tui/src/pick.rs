@@ -544,6 +544,8 @@ pub struct Look<'a> {
     pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
     pub empty: Option<String>,
+    /// whether the header says what happened, so that a mark at its start gives its colour
+    pub note: bool,
     /// how many agents are in each state, after the header
     pub counts: Vec<(State, usize)>,
 }
@@ -575,7 +577,17 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
     let mut header = p
         .header
         .lines()
-        .map(|l| Line::styled(th.g.trunc(l, w), chrome::said(th, l, th.meta)))
+        .map(|l| {
+            (
+                l,
+                if look.note {
+                    chrome::said(th, l, th.meta)
+                } else {
+                    Style::new().fg(th.meta)
+                },
+            )
+        })
+        .map(|(l, st)| Line::styled(th.g.trunc(l, w), st))
         .collect::<Vec<_>>();
     if let Some(line) = header.last_mut() {
         for (state, n) in &look.counts {
