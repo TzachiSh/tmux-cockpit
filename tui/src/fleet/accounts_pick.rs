@@ -446,12 +446,12 @@ fn hints(g: &Glyphs) -> Vec<(String, String)> {
         h("1-9", "start"),
         h("a", "add"),
         h(g.key_updown, "move"),
-        h("?", "keys"),
+        h("F1", "keys"),
         h("esc", "close"),
     ]
 }
 
-/// The `?` help.
+/// The `F1` help.
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let r = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
@@ -466,7 +466,7 @@ pub fn help(g: &Glyphs) -> Vec<(String, String)> {
         r("a", "add an account: log claude in under a new folder"),
         r("", "leave"),
         r("esc  q  ^C", "close"),
-        r("?  F1", "this help"),
+        r("F1", "this help"),
     ]
 }
 
