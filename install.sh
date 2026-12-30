@@ -607,8 +607,8 @@ set*\ @catppuccin_window_current_text\ *)
     # @cockpit_poll_err. Only the poller's failed reads are said, once, in a message, so after that
     # a broken poller looks like a quiet one. While it is set the row warns with it: the board and
     # the hooks still work. One fix line for every message, the docs that say what each means and
-    # what clears it, as a fix per message here would be a second copy of its writer's. -q as
-    # popup-border's: only a failed connection fails.
+    # what clears it, as a fix per message here would be a second copy of its writer's. With -q
+    # only a failed connection fails.
     pfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     pfix="$pfix and what clears it"
     if ! ask_tmux show -gqv @cockpit_poll_err; then row skip poller "$NO_SRV"
