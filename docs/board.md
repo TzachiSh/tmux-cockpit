@@ -968,7 +968,7 @@ there`, `Claude's folder` or `the pane's folder` (#1355), `repo` (the git root),
 `state` with its mark and `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
-`changes`, what they are compared with and 10 letters of its commit, `chat id`, the Claude Code session, `title`, `cockpit` (the version and the binary) and `reviews in`, the review dir, with its pinned and
+`changes`, what they are compared with and 10 letters of its commit, `chat id`, the Claude Code session, `title`, `cockpit` (the version, and the binary's path when the plugin asks for another version) and `reviews in`, the review dir, with its pinned and
 delivered counts. The git root and the review base are Rust, on the `gitsafe`
 flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. The shell's
