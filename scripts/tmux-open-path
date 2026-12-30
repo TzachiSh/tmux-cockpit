@@ -189,7 +189,7 @@ md_view() {
         # -d and -T expand formats, the command does not (#289). A refusal is said on the
         # client, as browse_folder's is (#2629). 0: the file is handled, and no editor opens in
         # its place.
-        popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc " $title ")" \
+        popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc "$title")" '' \
             -x P -y P -d "$(fesc "$dir")" -- "$0" --view "$client" "$pane" "$file" "$ln" ||
             note "cockpit: $REPLY"
         return 0
@@ -409,7 +409,7 @@ browse_folder() {
         # run-shell -b drops this job's stderr (#2629). 0, as run-shell would show a non-zero
         # exit over the note.
         client_fit files "$client" "$pane" &&
-            popup_open "$client" "$pane" "$w" "$h" "$(fesc " Files · $dirlast ")" -- \
+            popup_open "$client" "$pane" "$w" "$h" Files "$(fesc "$dirlast")" -- \
             "$0" --browse "$client" "$pane" || note "cockpit: $REPLY"
         return 0
     fi
@@ -647,7 +647,7 @@ fi
 if [ "$PICK" -eq 0 ]; then
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
     client_fit paths "$client" "$pane" &&
-        popup_open "$client" "$pane" "$w" "$h" "$(fesc " Open path · $dirlast ")" -- \
+        popup_open "$client" "$pane" "$w" "$h" "Open path" "$(fesc "$dirlast")" -- \
         "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
     exit 0
 fi
@@ -667,7 +667,7 @@ for i in "${!FILES[@]}"; do
 done
 # Stderr to a file: a cockpit-tui without --copy is told apart from a crash.
 tui_err
-key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path · $dirlast" \
+key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path" --fact "$dirlast" \
       --header 'open which path' 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
 if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
