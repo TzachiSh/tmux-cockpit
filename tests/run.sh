@@ -5855,7 +5855,7 @@ ss_start() {
 ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*● Warn at, 5 hours *▸ Accounts 4 *1 changed*'
+sso send-keys s; until_cap "$SSO" o '*▾ Changed by you 2*\* Warn at, 5 hours *▸ Accounts 4 *1 changed*'
 sso send-keys Down Down Down; until_cap "$SSO" o '*▎  ▸ Keys 13*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 13*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 13')"
@@ -5863,7 +5863,7 @@ sso send-keys Left; until_cap "$SSO" o '*▸ Keys 13*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
 is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
-    grep -cE '● Warn at, 5 hours +80% used' <<<"$ss_c"; grep -c 'Now       80% used (from tmux.conf)' <<<"$ss_c"
+    grep -cE '\* Warn at, 5 hours +80% used' <<<"$ss_c"; grep -c 'Now       80% used (from tmux.conf)' <<<"$ss_c"
     grep -c 'Default   90% used' <<<"$ss_c"; grep -c 'Allowed   a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1

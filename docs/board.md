@@ -982,7 +982,7 @@ refuses or cannot read, a folder that is gone, a crash or a git that never start
 `git could not read the repo at <dir>` (#2572). A folder in no repo and a repo with no
 commit yet have no `changes` row (#2660). When git fails to read HEAD (any answer but a sha
 or `rev-parse`'s exit 1, #2277) or any read of the base fails, the row reads `git could
-not read the review base` (#2572); `merge-base` finding no merge base is an answer, and
+not read what they are compared with` (#2572); `merge-base` finding no merge base is an answer, and
 the base is uncommitted.
 Each read has a limit: the root's and HEAD's `rev-parse` 2 s each, and the base's reads
 20 s together. A git past it is killed with its process group, and the row reads
