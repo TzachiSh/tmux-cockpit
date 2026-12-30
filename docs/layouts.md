@@ -246,7 +246,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
  3 ● web                  1a 1w   ◉ 1m05s │       Run rm -rf build/ before the
  4   docs                 - 2w      4m12s │       tests?
  5 ✓ tmux-cockpit (here)  1a 1w           │  1   shell no agent
- Enter switch  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close          1 of 5
+ Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` needs
