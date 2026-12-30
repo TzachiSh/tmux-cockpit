@@ -831,7 +831,11 @@ pub fn render(src: &str, w: usize, o: Opts) -> Vec<Row> {
         table: None,
     };
     for (ev, r) in Parser::new_ext(src, opts).into_offset_iter() {
-        b.event(ev, r.start);
+        match ev {
+            // `__init__` is a name in code far more often than bold text, so its marks stay
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) if src[r.start..].starts_with("__") => b.text("__"),
+            ev => b.event(ev, r.start),
+        }
     }
     b.flush();
     b.code();

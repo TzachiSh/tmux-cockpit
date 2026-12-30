@@ -671,8 +671,9 @@ tree-sitter were turned down for the binary's size.
   instead (see **The flow renderer**).
 - **An answer's marks.** The Answer view draws the text as the viewer draws markdown
   (`mdview::drawn`): bold, inline code, lists, tables and code blocks without their marks. Each line
-  that Claude wrote stays a line. Only the eye sees this: Copy and the buttons that put or send a text
-  use it as Claude wrote it. A drag copies the rows as they are on the screen.
+  that Claude wrote stays a line. A name such as `__init__` keeps its underscores, here and in the
+  viewer. A drag copies what is on the screen, and Copy gives the text with its marks, as the buttons
+  that put or send it do.
 - **An answer that is one block.** A reply fenced whole is read from inside
   its fence: the first line opens it, the last line is a bare closer of at
   least as many backticks, and a tagged block inside is paired with its own
