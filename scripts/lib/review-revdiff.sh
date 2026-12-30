@@ -256,6 +256,7 @@ review_loop() {
     # The round of a review that was just cut off takes its comments in (below): a wait of 12 s at
     # most, longer than that takes, and a mark still there then is one whose script was killed.
     local i
+    [ ! -e "$store.cut" ] || echo "Waiting for the review that was cut off to save its comments, 12 s at most."
     for ((i = 0; i < 120; i++)); do [ -e "$store.cut" ] || break; sleep 0.1; done
     rm -f -- "$store.cut"
     check_drivers
@@ -319,7 +320,7 @@ review_loop() {
     }
 
     local rc n some key choice to msg note got hrc errf="${store%/*}/revdiff.err"
-    local HID_N HID_ALL UNSAVED="" cut="" rd h hist="${store%/*}/history/$$"
+    local HID_N HID_ALL UNSAVED="" cut="" int="" rd h hist="${store%/*}/history/$$"
     local -A HID_AT
     name_history "$store"
     local -a args rdx COLOURS
@@ -377,9 +378,12 @@ review_loop() {
             # one is enough for each, and a second one would end revdiff while it writes, since it
             # then has back the action it was started with, and the commands that take the file in.
             trap 'trap "" HUP TERM; cut=1; : > "$store.cut"' HUP TERM
+            # Ctrl-C in a command of an editor opened from revdiff reaches this script too, and is
+            # not for it: wait goes on. A command and no "", which that editor would inherit.
+            trap 'int=1' INT
             (trap '' HUP; cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
                 exec env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf") <&0 & rd=$!
-            wait "$rd"; rc=$?
+            while int="" && wait "$rd"; rc=$?; [ -n "$int" ] && [ -z "$cut" ]; do :; done
             for ((i = 0; i < 100; i++)); do
                 [ -n "$cut" ] && [ -n "$(jobs -rp)" ] || break
                 sleep 0.1
@@ -423,7 +427,7 @@ review_loop() {
             rm -f -- "$errf"
             rm -f -- "$store.rdout" "$store.rdin"
             [ -z "$cut" ] || break
-            trap - HUP TERM
+            trap - HUP TERM INT
         fi
         if [ -n "$note" ]; then :
         elif [ "$HID_N" -gt 0 ] && [ -n "$HID_ALL" ]; then

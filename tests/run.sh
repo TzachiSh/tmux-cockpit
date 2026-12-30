@@ -2415,6 +2415,7 @@ def end(*_):
                                  " ## Diff\n\n---\n\n## Diff\n\n+D4\n")
     os._exit(0)
 signal.signal(signal.SIGHUP, end); signal.signal(signal.SIGTERM, end)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
 open(os.environ["FAKE_RD_DIR"] + "/up", "w").close()
 time.sleep(120)
 CUTRD
@@ -2424,6 +2425,7 @@ KCW=$("$TMUX_REAL" -L "$KC" new-window -d -t t: -P -F '#{pane_id}' 'exec bash');
 "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
 XDG_STATE_HOME=$(printf '%q' "$KCT/s") '$DIR/scripts/tmux-review' -p $KCP -c kcc" Enter
 until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
+"$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
 "$TMUX_REAL" -L "$KC" kill-pane -t "$KCW"
 until_file "$KCS/comments.md" '*typed*'
 is "a review whose terminal closes keeps what was typed in it, and what the user deleted in it goes" \
