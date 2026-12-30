@@ -221,7 +221,7 @@ pub static ALL: [Setting; 88] = [
     row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
     row(MOUSE, "Mouse", "Taps and clicks on cockpit's bar, on a pane's border and on a path. In a popup they work without it, and the keys always do. A session with a value of its own keeps it.", ON_OFF, "on", When::Now).of(TMUX),
-    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents that need you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
+    row(STATUS, "tmux's bar", "The status bar that cockpit draws in, with the count of agents waiting for you. A number is how many lines it has. A session with a value of its own keeps it, as one in full screen does.", Allowed::OneOf(&[("on", ""), ("off", ""), ("2", ""), ("3", ""), ("4", ""), ("5", "")], |v| ["on", "off", "2", "3", "4", "5"].contains(&v), ""), "on", When::Now).of(TMUX),
     row(RENAME, "Windows named by their pane", "A window shows the name of its active pane. One that you named by hand keeps its name.", ON_OFF, "on", When::Now).of(TMUX),
     row(THEME, "Light or dark", "Which of the two sets of colours cockpit and tmux use. Detect asks the terminal. Choose light for a light terminal that gets the dark colours, as tmux can't detect each one.", Allowed::OneOf(&[("detect", ""), ("light", ""), ("dark", ""), ("terminal", "the terminal's own colours, and the dark set on the screens")], |v| ["detect", "light", "dark", "terminal"].contains(&v), ""), "detect", When::Drawn).of(TMUX),
 
@@ -245,8 +245,8 @@ pub static ALL: [Setting; 88] = [
     colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen.", "#6cb6ff", When::Drawn),
-    colour("@thm_needs", "Needs you", "An agent that waits for you, or that failed, and any error.", "#ff5f6d", When::Drawn),
-    colour("@thm_error", "Warning", "A limit or a context that runs low, and a line that warns. What failed has the colour of Needs you.", "#ff9e3d", When::Drawn),
+    colour("@thm_needs", "Waiting for you", "An agent that waits, or that failed, and any error.", "#ff5f6d", When::Drawn),
+    colour("@thm_error", "Warning", "A limit or a context that runs low, and a line that warns. What failed has the colour of Waiting for you.", "#ff9e3d", When::Drawn),
     colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
     colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
     colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
@@ -263,7 +263,7 @@ pub static ALL: [Setting; 88] = [
     colour("@thm_window_light", "Windows, light", "The same on a light terminal. Unset, they have your own colour of Raised, light, or #f7f7f5 when you set none.", "", When::Now),
     colour("@thm_dim_light", "Quiet text, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
-    colour("@thm_needs_light", "Needs you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
+    colour("@thm_needs_light", "Waiting for you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
     colour("@thm_error_light", "Warning, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
     colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
     colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
@@ -948,7 +948,7 @@ fn wrong(set: &[(String, String)], share: &str) -> Vec<Found> {
         (MOUSE, taps, true),
         (
             STATUS,
-            "is off, so cockpit's bar is not shown, nor its count of agents that need you",
+            "is off, so cockpit's bar is not shown, nor its count of agents waiting for you",
             bar,
         ),
         (RENAME, "is off, so a window does not get the name of its pane", names),

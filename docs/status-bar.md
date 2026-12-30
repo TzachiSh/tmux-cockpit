@@ -15,7 +15,7 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `▲` needs you, `✕` error, `●` running, `✓` done,
+  window's worst agent state: `▲` waiting for you, `✕` error, `●` running, `✓` done,
   `○` idle. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
 - **`◔NN%` on a tab** once the window's agent has filled 80% of its context
@@ -25,14 +25,14 @@ happening.
   front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
 - **`<` or `>` at an end of the row** where it is wider than the screen. A red `▲` beside it says that an
-  agent in a window on that side needs you, and if none does, `✕` says that one has failed (#3101). On
+  agent in a window on that side is waiting for you, and if none does, `✕` says that one has failed (#3101). On
   touch the mark stands beside `‹` or `›`. It can stand beside a tab that shows the same mark.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
   corner:**
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
     reversed accent block of the same width, so you can see the prefix is on;
   - the session's [number](#session-numbers) and its name, which opens the sessions screen;
-  - `▲ elsewhere` while an agent in another session needs you. If none does
+  - `▲ elsewhere` while an agent in another session is waiting for you. If none does
     but one has failed, it shows `✕ elsewhere`.
 - **The active pane's border shows, on the right:**
   - the path;

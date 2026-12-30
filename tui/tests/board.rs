@@ -1,4 +1,4 @@
-//! The board's contracts: who needs you on top with no row that moves, and the strict read of
+//! The board's contracts: who waits for you on top with no row that moves, and the strict read of
 //! its state file. No tmux, no clock, no env: every fixture is
 //! a literal.
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
@@ -148,10 +148,10 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
     p.state = state.into();
 }
 
-/// Claim 7, #3281: who needs you stands on top when the board opens. While it is open no row changes its
+/// Claim 7, #3281: who waits for you stands on top when the board opens. While it is open no row changes its
 /// place or its digit, and one under the done line that starts to wait comes in above that line.
 #[test]
-fn who_needs_you_is_on_top_and_no_row_moves() {
+fn who_waits_is_on_top_and_no_row_moves() {
     let mut last = None;
     let mut ps = board::arrange(&[], fleet(), &mut last);
     let opened = [
