@@ -390,16 +390,18 @@ a M`) opens it too. The row replays the key, so it follows `@cockpit_move_key`.
 
 ### prefix + a: the menu
 
-One menu for the cockpit and the window: `prefix + a` opens it centred, and
-tapping `≡` at the top left of the border (or right-clicking `‹` or `›`)
-opens it where you tapped. Every row has its letter on screen: the board `w`
-and `t`, the panel `f`, browse folder `o` (the pane's folder
-in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
-`M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, the skills and MCP servers its session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload
-`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
-does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
-and kill session ask first.
+One menu for the cockpit and the window: `prefix + a` opens it centred, and tapping `≡` at the
+top left of the border opens it where you tapped. A tap or a click on a row of the tapped menu
+does what the row says. The menu of `prefix + a` has its first row lit instead, for `↵` and the
+arrows, and takes no mouse: tmux gives a menu one or the other. The move menu does as the menu
+it was opened from. Every row has its letter on screen: the board `w` and `t`, the panel `f`,
+browse folder `o` (the pane's folder in the editor), switch branch `b`, new window `c`, split
+right `\` and down `-`, move window `M`, rename window `,`, name this pane `n`, kill pane (close
+window on a single pane) `x`, full screen `e`, pane info `i`, the skills and MCP servers its
+session used `u`, rename session `$`, the layout saves `l`, detach `d`, reload `R`, kill session
+`Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r` does at a terminal
+(see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window and kill session ask
+first.
 
 The lit row of this menu and of the move menu has the accent colour. It comes with the menu, so
 tmux's own `menu-selected-style` is not changed, and your other menus keep theirs.
