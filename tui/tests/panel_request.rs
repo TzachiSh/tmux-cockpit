@@ -404,11 +404,17 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     write(&mut b, " x");
     let mut b = again(&b);
     press(&mut b, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
-    assert!(
-        b.view == View::Change && b.again().is_some(),
-        "Take back drops no typed word unasked"
-    );
-    press(&mut b, &[KeyCode::Char('n'), KeyCode::Tab]);
+    // #3238: "Take back" acts at once, and ^Z opens the change with the words, in the next panel too
+    let mut b = again(&b);
+    assert!(matches!(b.view, View::Reuse { .. }) && b.again().is_none(), "{:?}", b.view);
+    assert_eq!(b.lit, 1, "Enter opens the change that is not finished");
+    b.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    assert!(b.view == View::Change && held(&b).text().contains("Place: check command x"));
+    assert_eq!(b.lit, 0, "Enter does not take it back again");
+    // Esc leaves them too, and Enter opens the change again
+    press(&mut b, &[KeyCode::Esc]);
+    assert!(matches!(b.view, View::Reuse { .. }) && b.again().is_none(), "{:?}", b.view);
+    press(&mut b, &[KeyCode::Enter]);
     assert!(b.view == View::Change && held(&b).text().contains("Place: check command x"));
     press(&mut b, &[KeyCode::Backspace, KeyCode::Char('2'), KeyCode::Enter]);
     let kept = kept.replace("check command", "check command 2");

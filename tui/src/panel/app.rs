@@ -1294,6 +1294,7 @@ impl App {
             r.of.get_or_insert_with(|| of.clone());
         }
         self.kept = h.kept;
+        self.lit = self.first_lit();
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
         self.first_guard = RESUME_GUARD_MS;
@@ -2271,6 +2272,8 @@ impl App {
     fn first_lit(&self) -> usize {
         match self.view {
             View::Busy | View::Error { cure: Cure::Words, .. } => 1,
+            // the button that opens the words left in the picked change
+            View::Reuse { sel, .. } => usize::from(self.left_in(sel)),
             _ => self.boxes().map_or(0, Boxes::lit),
         }
     }
@@ -2290,14 +2293,6 @@ impl App {
         self.note = None;
         self.asks += 1;
         self.again = Some(Again::new(about, words, &self.view));
-    }
-
-    /// Esc here only asks first: the "too small" card cannot say that it goes back.
-    pub fn esc_asks(&self) -> bool {
-        match self.view {
-            View::Change => self.boxes().is_some_and(Boxes::touched),
-            _ => false,
-        }
     }
 
     /// The question on screen, which the next key answers.
@@ -2330,7 +2325,7 @@ impl App {
             self.help = self.scrolled(k.code, top);
             return;
         }
-        // esc acts as on the view under the card, so nothing is lost unasked;
+        // esc acts as on the view under the card, and loses nothing;
         // a key whose effect nobody can see is dropped
         if self.tiny && k.code != KeyCode::Esc {
             return;
@@ -2376,6 +2371,7 @@ impl App {
             View::Basket { sel } => self.basket_key(k, *sel),
             View::Saved => self.saved_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
+            View::Reuse { sel, .. } if ctrl && k.code == KeyCode::Char('z') => self.reopen_change(*sel),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
             View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
             View::Words { from, to, .. } => self.words_key(k, *from, *to),
@@ -2432,11 +2428,9 @@ impl App {
     /// A yes to what was asked.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Leave if self.view == View::Change => self.back_to_changes(),
-            About::TakeBack => self.close_change(false),
             About::Static | About::Secret if self.view == View::Name => self.save_named(Some(&about)),
             // each of these is asked on one screen alone
-            About::Leave | About::Static | About::Secret | About::Replace(_) => {}
+            About::Static | About::Secret | About::Replace(_) => {}
         }
     }
 
@@ -3100,10 +3094,17 @@ impl App {
     /// The reply: its changes on a screen, or a line on the text it came from that says why not.
     fn reuse_reply(&mut self, a: Result<String, Fail>) {
         let why = match a {
-            Ok(out) => match self.reuse.as_mut().map(|r| r.take(out)) {
-                Some(Err(why)) => Some(format!("{why}. The lit button tries again.")),
-                _ => None,
-            },
+            Ok(out) => {
+                // the new changes are in place of the ones these words were typed in
+                let typed = self.reuse.as_ref().map(|r| r.typed(|e| !e.mine)).unwrap_or_default();
+                match self.reuse.as_mut().map(|r| r.take(out)) {
+                    Some(Err(why)) => Some(format!("{why}. The lit button tries again.")),
+                    _ => {
+                        self.let_out(typed);
+                        None
+                    }
+                }
+            }
             Err(f) => {
                 let line = self.failed(&f);
                 // its own limit is not @cockpit_panel_timeout, which a timeout's advice names
@@ -3118,6 +3119,7 @@ impl App {
             View::Reuse { sel: 0, scroll: Some(0) }
         };
         self.reuse_over();
+        self.lit = self.first_lit();
         if let Some(why) = why {
             // the next Enter tries again, and does not put the text in the pane
             let retry = |b: &Button<Do>| matches!(b.act, Do::Reuse | Do::Again);
@@ -3150,6 +3152,22 @@ impl App {
                     self.view = View::Reuse { sel, scroll: Some(top) };
                 }
             }
+        }
+    }
+
+    /// The change `sel` has words that nobody kept.
+    fn left_in(&self, sel: usize) -> bool {
+        let plan = self.reuse.as_ref().and_then(Reuse::plan);
+        plan.and_then(|p| p.edits.get(sel)).is_some_and(|e| e.typed.is_some())
+    }
+
+    /// `^Z` on the change `sel`: the words that "Take back" or Esc left in it.
+    fn reopen_change(&mut self, sel: usize) {
+        self.note = None;
+        if self.left_in(sel) {
+            self.act_on(Do::Correct, self.view.clone());
+        } else {
+            self.say(Level::Info, "nothing typed was left in this change");
         }
     }
 
@@ -3204,16 +3222,12 @@ impl App {
 
     fn box_key(&mut self, k: KeyEvent, ctrl: bool) {
         self.note = None;
-        let (n, whom, asks) = (self.buttons(&self.view).len(), self.on_whom(), self.esc_asks());
+        let (n, whom) = (self.buttons(&self.view).len(), self.on_whom());
         let fills = self.view == View::Fill;
         let Some(b) = self.boxes_mut() else {
             return self.leave_reuse();
         };
         match k.code {
-            KeyCode::Esc if asks => {
-                let how = "go back again to drop it, anything else keeps it";
-                self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
-            }
             KeyCode::Esc if fills => self.leave_fill(),
             KeyCode::Esc => self.back_to_changes(),
             KeyCode::Enter => self.row_key(k.code, self.view.clone()),
@@ -3313,25 +3327,30 @@ impl App {
         let Some(r) = &mut self.reuse else { return };
         let sel = r.one.as_ref().map_or(0, |o| o.at);
         let words = r.edit().map_or(0, |e| e.start());
-        let gone = !keep && r.one.as_ref().is_some_and(|o| o.fresh);
+        let gone = !keep && r.one.as_ref().is_some_and(|o| o.fresh && !o.boxes.touched());
         match r.close(keep) {
             Ok(()) if gone => self.pick_words(words),
-            Ok(()) => (self.view, self.lit) = (View::Reuse { sel, scroll: None }, 0),
+            Ok(()) => self.view = View::Reuse { sel, scroll: None },
             Err(why) => self.say(Level::Warn, why),
         }
     }
 
     /// Back to the changes, on the one that was open.
     fn back_to_changes(&mut self) {
+        let Some(r) = &mut self.reuse else { return };
+        let Some(one) = &r.one else {
+            self.view = View::Reuse { sel: 0, scroll: Some(0) };
+            return;
+        };
+        let sel = one.at;
         // words that were just picked go back too, to be picked anew
-        if self.reuse.as_ref().and_then(|r| r.one.as_ref()).is_some_and(|o| o.fresh) {
+        if one.fresh && !one.boxes.touched() {
             return self.close_change(false);
         }
-        let one = self.reuse.as_mut().and_then(|r| r.one.take());
-        self.view = match one {
-            Some(o) => View::Reuse { sel: o.at, scroll: None },
-            None => View::Reuse { sel: 0, scroll: Some(0) },
-        };
+        match r.leave() {
+            Ok(()) => self.view = View::Reuse { sel, scroll: None },
+            Err(why) => self.say(Level::Warn, why),
+        }
     }
 
     /// The new template is for every project, or only for this pane's.
@@ -3408,6 +3427,8 @@ impl App {
     /// The changes are in the template `id`: back to the text, or to the list when that was a template too.
     fn left_saved(&mut self, id: &Id, said: String) {
         let edited = self.reuse.as_ref().is_some_and(|r| r.from.is_some());
+        let typed = self.reuse.as_ref().map(|r| r.typed(|_| true)).unwrap_or_default();
+        self.let_out(typed);
         self.leave_reuse();
         if edited || self.fixed().is_some() {
             self.fill = None;
@@ -3906,6 +3927,7 @@ impl App {
                 let sel = if let View::Reuse { sel, .. } = view { *sel } else { 0 };
                 let edit = self.reuse.as_ref().and_then(Reuse::plan).and_then(|p| p.edits.get(sel));
                 let line = match edit {
+                    Some(e) if e.typed.is_some() => "Opens it with the words you left there.".into(),
                     Some(e) if e.kind == reuse::Kind::Hidden => format!("Opens \"{}\": its name and its question.", spaced(&e.new)),
                     Some(e) if e.kind == reuse::Kind::Place => {
                         format!("Opens \"{}\": its name and its question, or take it back.", spaced(&e.new))
@@ -3927,13 +3949,18 @@ impl App {
                 let name = if edit.is_none_or(|e| e.on) { "Keep" } else { "Put back in" };
                 (name, line.into())
             }
-            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_some_and(|e| e.saved.is_some() && e.on) => {
-                ("Take back", "What it starts with stays there as text.".into())
+            Do::Drop => {
+                let edit = self.reuse.as_ref().and_then(Reuse::edit);
+                let name = if edit.is_none_or(|e| e.on) { "Take back" } else { "Leave it out" };
+                let stays = if edit.is_some_and(|e| e.saved.is_some() && e.on) {
+                    "What it starts with stays there as text."
+                } else {
+                    "Your own words stay there."
+                };
+                let typed = self.boxes().is_some_and(Boxes::touched);
+                let back = if typed { " ^Z brings back what you typed." } else { "" };
+                (name, format!("{stays}{back}"))
             }
-            Do::Drop if self.reuse.as_ref().and_then(Reuse::edit).is_none_or(|e| e.on) => {
-                ("Take back", "Your own words stay there.".into())
-            }
-            Do::Drop => ("Leave it out", "Your own words stay there.".into()),
             Do::Both => {
                 let free = if let View::Taken { free, .. } = view {
                     free.name.as_str()
@@ -4424,10 +4451,6 @@ impl App {
                 } else {
                     self.say(Level::Info, "this was left out, so there is nothing to correct");
                 }
-            }
-            Do::Drop if self.boxes().is_some_and(Boxes::touched) => {
-                let how = "press or click the button again to drop it, anything else stays";
-                self.ask_first(About::TakeBack, format!("what you typed is not kept yet: {how}"));
             }
             Do::Keep | Do::Drop => self.close_change(act == Do::Keep),
             Do::Name => self.view = View::Name,
@@ -5266,7 +5289,6 @@ impl App {
         self.req = None;
         self.started = None;
         if self.asks_reuse() {
-            self.lit = 0;
             return self.reuse_reply(a);
         }
         self.replied(a);

@@ -934,7 +934,7 @@ pub(super) fn num(v: Value) -> Result<usize, String> {
     v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("not a count".into())
 }
 
-fn list(v: Value) -> Result<Vec<Value>, String> {
+pub(super) fn list(v: Value) -> Result<Vec<Value>, String> {
     match v {
         Value::Array(a) => Ok(a),
         _ => Err("not a list".into()),
