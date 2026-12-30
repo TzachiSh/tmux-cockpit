@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
+use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer, plural};
 use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -49,6 +49,11 @@ enum Trigger {
     Exit,
 }
 
+/// The [`Trigger::why`] of each kind of save.
+pub fn whys() -> [[&'static str; 2]; 4] {
+    Trigger::ALL.map(Trigger::why)
+}
+
 impl Trigger {
     const ALL: [Trigger; 4] = [Trigger::Manual, Trigger::Event, Trigger::Timer, Trigger::Exit];
 
@@ -58,6 +63,16 @@ impl Trigger {
             Trigger::Event => "event",
             Trigger::Timer => "timer",
             Trigger::Exit => "exit",
+        }
+    }
+
+    /// Why there is such a save, for a person: in one word, and in full.
+    fn why(self) -> [&'static str; 2] {
+        match self {
+            Trigger::Manual => ["you", "saved by you"],
+            Trigger::Event => ["change", "saved after a change"],
+            Trigger::Timer => ["timer", "saved by the timer"],
+            Trigger::Exit => ["closed", "saved after a pane closed"],
         }
     }
 
@@ -305,6 +320,8 @@ impl World for Serverless<'_> {
 pub struct Listed {
     pub name: String,
     pub trigger: String,
+    /// [`Trigger::why`]
+    pub why: [&'static str; 2],
     /// When it was made, in ms since the epoch.
     pub ms: u64,
     /// Its sessions, windows, panes, Claude panes and ssh panes; `Err` says why it cannot be
@@ -337,8 +354,15 @@ pub fn last_report() -> Result<Option<Report>, String> {
 
 /// A save's counts as `layout list` says them.
 pub fn summary_of(n: &[usize; 5]) -> String {
-    let [s, w, p, c, h] = n;
-    format!("{s} sessions, {w} windows, {p} panes ({c} claude, {h} ssh)")
+    let [s, w, p, c, h] = *n;
+    let runs = [(c, "claude"), (h, "ssh")].into_iter().filter(|(n, _)| *n > 0);
+    let runs: Vec<String> = runs.map(|(n, what)| format!("{n} {what}")).collect();
+    let runs = if runs.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", runs.join(", "))
+    };
+    format!("{}, {}, {}{runs}", plural(s, "session"), plural(w, "window"), plural(p, "pane"))
 }
 
 /// Every save, newest first, and the time now in ms. Under the folder's shared lock, as a save
@@ -356,7 +380,8 @@ fn listed_in(w: &dyn World) -> Result<(Vec<Listed>, u64), String> {
         let counts = read_save(&dir.join(name)).map(|v| counts(&v["sessions"]));
         out.push(Listed {
             name: name.clone(),
-            trigger: trigger.to_string(),
+            trigger: trigger.word().to_string(),
+            why: trigger.why(),
             ms,
             counts,
         });
@@ -529,11 +554,9 @@ fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
 
 /// A save's file name: its time in ms since the epoch, 13 digits so names sort by time, and
 /// its trigger. `None` for any other name in the folder.
-fn save_name(name: &str) -> Option<(u64, &str)> {
+fn save_name(name: &str) -> Option<(u64, Trigger)> {
     let (ms, rest) = stamped(name)?;
-    let trigger = rest.strip_suffix(".json")?;
-    Trigger::named(trigger)?;
-    Some((ms, trigger))
+    Some((ms, Trigger::named(rest.strip_suffix(".json")?)?))
 }
 
 /// The saves in `dir`, oldest first.
@@ -1450,7 +1473,7 @@ fn pinned<'a>(dir: &Path, names: &'a [String], start: u64) -> Result<Option<(&'a
         if !before(ms, start) {
             continue;
         }
-        if trigger == Trigger::Exit.word() && i > 0 {
+        if trigger == Trigger::Exit && i > 0 {
             let panes = |n: &str| {
                 let read = read_save(&dir.join(n)).map(|v| counts(&v["sessions"])[2]);
                 read.map_err(|why| format!("cannot tell whether exit save {name} lost panes: {n} cannot be read: {why}"))
@@ -1459,7 +1482,7 @@ fn pinned<'a>(dir: &Path, names: &'a [String], start: u64) -> Result<Option<(&'a
                 continue;
             }
         }
-        return Ok(Some((name, ms, trigger)));
+        return Ok(Some((name, ms, trigger.word())));
     }
     Ok(None)
 }
