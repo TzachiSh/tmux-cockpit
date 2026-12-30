@@ -368,9 +368,19 @@ impl Shell<'_> {
 /// The mark of the lit row, or a blank. It stands in the column left of the text, and the row's name is bold.
 pub fn lit(th: &Theme, on: bool) -> Span<'static> {
     if on {
-        Span::styled(th.g.active, Style::new().fg(th.accent))
+        Span::styled(th.g.active, name(th, true))
     } else {
         Span::raw(" ")
+    }
+}
+
+/// The name of a row, an answer or a word to choose: blue and bold when it is the lit one. What stands beside it
+/// looks the same on every row.
+pub fn name(th: &Theme, lit: bool) -> Style {
+    if lit {
+        Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(th.value)
     }
 }
 
@@ -565,11 +575,7 @@ pub fn lead(th: &Theme, sel: bool, n: usize, mark: &str) -> String {
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
 /// a description only where it fits whole or ends in an ellipsis.
 pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str, w: usize) -> Vec<Line<'static>> {
-    let st = if sel {
-        Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(th.value)
-    };
+    let st = name(th, sel);
     let lead = lead(th, sel, n, mark);
     let pad = " ".repeat(lead.width());
     // the description is a gloss on the name: under 50 columns it would be cut to nothing useful
@@ -688,19 +694,18 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
     let wide = rows.iter().map(|r| r.text.width()).max().unwrap_or(0);
     for (i, r) in rows.iter().enumerate().filter(|_| fits && lit.is_some()) {
         let lit = lit == Some(i);
-        let bold = |s: Style| if lit { text.add_modifier(Modifier::BOLD) } else { s };
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
-        let name = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let name = g.trunc_middle(&name, room);
+        let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
+        let says = g.trunc_middle(&says, room);
         let mut row = vec![
             self::lit(th, lit),
-            Span::styled(format!("{}{key}{name}", " ".repeat(margin.saturating_sub(1))), bold(text)),
+            Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),
         ];
         if !r.note.is_empty() {
-            let gap = wide.saturating_sub(name.width()) + 3;
-            let note = g.trunc(r.note, room.saturating_sub(name.width() + gap));
-            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), bold(Style::new().fg(th.meta))));
+            let gap = wide.saturating_sub(says.width()) + 3;
+            let note = g.trunc(r.note, room.saturating_sub(says.width() + gap));
+            row.push(Span::styled(format!("{}{note}", " ".repeat(gap)), Style::new().fg(th.meta)));
         }
         if let Some(row) = at.rows().nth(lines.len()) {
             drawn.add(row, Hit::Answer(i));

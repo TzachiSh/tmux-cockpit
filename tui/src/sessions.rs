@@ -17,7 +17,7 @@ use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -574,7 +574,7 @@ impl View {
     fn line(&self, i: usize, sel: bool, w: usize, th: &Theme) -> Line<'static> {
         let s = &self.sess[i];
         let here = self.mine(s);
-        let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
+        let meta = Style::new().fg(th.meta);
         let (glyph, gc) = match s.state() {
             Some(st) => th.glyph(st),
             None => (" ", th.meta),
@@ -617,12 +617,11 @@ impl View {
         let name = th.g.trunc_middle(&pick::clean(&s.name), room.saturating_sub(tag.len()).max(1));
         let used = LEAD + name.width() + tag.len();
         let pad = w.saturating_sub(used + right.width());
-        let name_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
         Line::from(vec![
             Span::styled(format!("{digit} "), meta),
             Span::styled(glyph, Style::new().fg(gc)),
             Span::raw(" "),
-            Span::styled(name, name_style),
+            Span::styled(name, chrome::name(th, sel)),
             Span::styled(tag, meta),
             Span::raw(" ".repeat(pad)),
             Span::styled(right, meta),
