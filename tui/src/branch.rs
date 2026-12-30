@@ -129,7 +129,7 @@ impl Ui {
             tx,
             failed: false,
         };
-        u.pick.help_len = help(g).len();
+        u.pick.keys = help(g);
         u.pick.list_pct = 50;
         u.pick.fact = u.folder.clone();
         u.sync();
@@ -491,18 +491,19 @@ fn hints(g: &Glyphs) -> Vec<(String, String)> {
     ])
 }
 
-/// pick's F1 help with the one key this screen adds, under "choose".
+/// pick's F1 help with the one key this screen adds, under Enter.
 pub fn help(g: &Glyphs) -> Vec<(String, String)> {
     let mut rows = pick::help_rows(g);
     let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
-    // Enter acts here (#228); pick's own row says it prints the row's key
-    if at > 0 && rows[at - 1].0 == "Enter" {
-        rows[at - 1].1 = "switch to it, or open its worktree".to_string();
+    // Enter acts here (#228); pick's own row says it opens a path
+    for (k, v) in &mut rows {
+        match k.as_str() {
+            "Enter" => *v = "switch to it, or open its worktree".into(),
+            "click" => *v = "choose a branch; a second click switches to it".into(),
+            _ => {}
+        }
     }
-    rows.insert(
-        at,
-        ("alt-Enter".to_string(), "create a branch named by the search text".to_string()),
-    );
+    rows.insert(at, ("alt-Enter".to_string(), "create a branch with the name you typed".to_string()));
     rows
 }
 
@@ -510,7 +511,6 @@ pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Ui, th: &Theme) -> chrome::D
     let row = |i: usize, sel: bool, w: usize| line(&u.branches[i], sel, w, th);
     let look = pick::Look {
         hints: Some(hints(&th.g)),
-        help: Some(help(&th.g)),
         row: Some(&row),
         empty: Some(if u.pick.query.is_empty() {
             "No branches yet. Type a name, and alt-Enter creates it.".into()

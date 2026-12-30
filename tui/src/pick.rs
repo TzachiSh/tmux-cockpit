@@ -78,9 +78,8 @@ pub struct Pick {
     /// The rows of the preview that say what failed.
     pub failed: Range<usize>,
     pub copy: bool,
-    /// Rows in the help this picker shows, to bound its scroll. A caller that
-    /// brings its own `Look::help` sets it.
-    pub help_len: usize,
+    /// The rows of its help ([`chrome::help`]). A caller with keys of its own sets them.
+    pub keys: Vec<(String, String)>,
     /// What the search line asks for in place of "Find", and the text typed for it.
     pub entry: Option<(&'static str, String)>,
     /// The list's share of the width when a preview sits beside it.
@@ -329,7 +328,7 @@ impl Pick {
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
-            help_len: help_rows_for(&Glyphs::unicode(), o.copy).len(),
+            keys: help_rows_for(&Glyphs::unicode(), o.copy),
             entry: None,
             list_pct: 40,
             filter: true,
@@ -427,8 +426,7 @@ impl Pick {
         }
         if let Some(t) = self.help {
             // any key but a scroll key closes it, and never acts
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(k.code, t, self.help_len.saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(k.code, t, &self.keys, area);
             return Outcome::Continue;
         }
         let last = self.shown.len().saturating_sub(1);
@@ -507,24 +505,24 @@ pub fn help_rows_for(g: &Glyphs, copy: bool) -> Vec<(String, String)> {
     let r = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut rows = vec![
         r("", "type"),
-        r("any key", "adds to the search, j k q ? included"),
-        r("⌫  ^U", "delete a letter / clear the search"),
+        r("any key", "adds to the search, also j k q and ?"),
+        r("⌫  ^U", "delete a letter, clear the search"),
         r("", "move"),
         r(&format!("{}  ^N ^P", g.key_updown), "one row"),
         r("PgUp PgDn", "a page"),
-        r("Home End", "first / last"),
-        r("click", "select a row; click it again to choose it"),
+        r("Home End", "the first, the last"),
+        r("click", "choose a row; a second click opens it"),
         r("wheel", "scroll"),
-        r("", "choose"),
-        r("Enter", "print this row's key, exit"),
+        r("", "act"),
+        r("Enter", "open it"),
         r("", "leave"),
-        r("esc  ^C", "close, print nothing"),
+        r("esc  ^C", "close"),
         r("F1", "this help"),
     ];
     if copy {
-        // Under the choose key, found by its key so a new row cannot shift it.
+        // Under Enter, found by its key so a new row cannot shift it.
         let at = rows.iter().position(|(k, _)| k == "Enter").map_or(rows.len(), |i| i + 1);
-        rows.insert(at, r("alt-c", "copy: print this row's key, exit 10"));
+        rows.insert(at, r("alt-c", "copy its path"));
     }
     rows
 }
@@ -547,7 +545,6 @@ pub type RowFn<'a> = &'a dyn Fn(usize, bool, usize) -> Line<'static>;
 #[derive(Default)]
 pub struct Look<'a> {
     pub hints: Option<Vec<(String, String)>>,
-    pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
     pub empty: Option<String>,
     /// whether the header says what happened, so that a mark at its start gives its colour
@@ -565,8 +562,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         return card;
     }
     if let Some(top) = p.help {
-        let own = || help_rows_for(&th.g, p.copy);
-        return chrome::help(f, area, th, &look.help.clone().unwrap_or_else(own), top).2;
+        return chrome::help(f, area, th, &p.keys, top).2;
     }
     let shell = Shell {
         title: p.titled(),
@@ -745,6 +741,7 @@ pub fn main(args: &[String]) -> i32 {
     }
     let th = Theme::load();
     let mut p = Pick::new(rows, &o, preview);
+    p.keys = help_rows_for(&th.g, o.copy);
     if cut {
         let note = format!("(first {} rows)", p.rows.len());
         p.header = if p.header.is_empty() {
