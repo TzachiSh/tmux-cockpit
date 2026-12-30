@@ -81,39 +81,91 @@ revdiff_colours() {
     return 0
 }
 
-# revdiff's output into the store. Its records carry no fragment: each keeps the
-# quote the store had for that anchor, else the line as it is now. A file that
-# does not parse changes nothing.
-ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
-    local dir=$1 store=$2 out=$3 rev=$4 i k frag
-    declare -A STORE=() OLDF=(); STORE_N=0
-    parse_store "$store"
+# Which of the store's comments revdiff could not show, as it loads one only on a line that is in
+# the diff (#3363): HID_AT has the place of each and HID_N their number. It names each on stderr.
+# A line there that is none of those (another version's words), or a store that revdiff did not
+# get, leaves open which they are: HID_ALL is then 1, and a comment that did not come back is kept.
+hidden_comments() {           # <store> <revdiff's stderr> <1 when revdiff got the store>
+    local i q line
+    declare -A STORE=() said=(); STORE_N=0
+    HID_AT=(); HID_N=0; HID_ALL=
+    [ "$3" = 1 ] || HID_ALL=1
+    parse_store "$1"
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -z "$line" ] || said["$line"]=1
+    done 2>/dev/null < "$2"
+    local -A known=()
     for ((i = 0; i < STORE_N; i++)); do
+        q=${STORE[$i.path]//\\/\\\\}; q=${q//\"/\\\"}
+        for line in "warning: --annotations: file \"$q\" not in diff, dropping annotation" \
+            "warning: --annotations: ${STORE[$i.path]}:${STORE[$i.line]:-} (${STORE[$i.side]}) not in diff, dropping"; do
+            [ -n "${said[$line]+x}" ] || continue
+            known["$line"]=1
+            HID_AT["${STORE[$i.path]}:${STORE[$i.line]:-}:${STORE[$i.side]}"]=1; HID_N=$((HID_N+1))
+            break
+        done
+    done
+    [ "${#known[@]}" -eq "${#said[@]}" ] || HID_ALL=1
+    [ -z "$HID_ALL" ] || HID_N=$STORE_N
+}
+
+# revdiff's output into the store, with the comments hidden_comments says it could not show; HID_N
+# is then how many of those there are. revdiff's records carry no fragment: each keeps the quote
+# the store had for that anchor, else the line as it is now. A file that does not parse, or a store
+# that cannot be written, changes nothing, and the output stays under a name of its own.
+ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
+    local dir=$1 store=$2 out=$3 rev=$4 i j k f frag
+    declare -A STORE=() OLDF=() OLD=() BACK=(); STORE_N=0
+    parse_store "$store"
+    local oldn=$STORE_N
+    for ((i = 0; i < STORE_N; i++)); do
+        for f in path line end side frag body; do
+            [ -z "${STORE[$i.$f]+x}" ] || OLD[$i.$f]=${STORE[$i.$f]}
+        done
         [ -n "${STORE[$i.frag]+x}" ] || continue
         OLDF["${STORE[$i.path]}:${STORE[$i.line]:-}:${STORE[$i.side]}"]=${STORE[$i.frag]}
     done
     STORE=(); STORE_N=0
     parse_store_revdiff "$out"
     if [ -n "$STORE_BAK" ]; then
-        rm -f -- "$STORE_BAK"
-        say_to "$REVIEW_CLIENT" \
-            "cockpit: revdiff wrote something unreadable, the store is unchanged"
+        keep_answer "$STORE_BAK" "$store" "revdiff wrote something unreadable"
         return 1
     fi
     for ((i = 0; i < STORE_N; i++)); do
+        k="${STORE[$i.path]}:${STORE[$i.line]:-}:${STORE[$i.side]}"
+        BACK["$k"]=1
         [ "${STORE[$i.side]}" != file-level ] || continue
-        k="${STORE[$i.path]}:${STORE[$i.line]}:${STORE[$i.side]}"
         if [ -n "${OLDF[$k]+x}" ]; then frag=${OLDF[$k]}
         else frag=$(read_line "$dir" "${STORE[$i.path]}" "${STORE[$i.line]}" \
                               "${STORE[$i.side]}" "$rev")
         fi
         STORE[$i.frag]=$frag
     done
-    [ ! -L "$store" ] || {
-        say_to "$REVIEW_CLIENT" "cockpit: ${store##*/} is a symlink, refusing to write"
-        return 1
-    }
-    format_store "$store"
+    HID_N=0
+    for ((j = 0; j < oldn; j++)); do
+        k="${OLD[$j.path]}:${OLD[$j.line]:-}:${OLD[$j.side]}"
+        [ -z "${BACK[$k]+x}" ] && [ -n "$HID_ALL${HID_AT[$k]+x}" ] || continue
+        for f in path line end side frag body; do
+            [ -z "${OLD[$j.$f]+x}" ] || STORE[$STORE_N.$f]=${OLD[$j.$f]}
+        done
+        STORE_N=$((STORE_N+1)); HID_N=$((HID_N+1))
+    done
+    if [ -L "$store" ]; then
+        keep_answer "$out" "$store" "${store##*/} is a symlink, refusing to write"; return 1
+    fi
+    format_store "$store" || {
+        keep_answer "$out" "$store" "could not save the comments"; return 1; }
+}
+
+# revdiff's output that did not get into the store, which may be the only copy of what was typed:
+# out of the scratch's name, which the next revdiff takes, and named to the client.
+keep_answer() {               # <file> <store> <why>
+    local i=1 to
+    [ -s "$1" ] || return 0
+    while to="$2.unsaved.$i"; [ -e "$to" ] || [ -L "$to" ]; do i=$((i+1)); done
+    mv -- "$1" "$to" 2>/dev/null || to=$1
+    UNSAVED=$to
+    say_to "$REVIEW_CLIENT" "cockpit: $3. What you wrote is in $to"
 }
 
 # The store as revdiff's --annotations wants it: the same records, no quote
@@ -217,7 +269,7 @@ review_loop() {
         printf 'could not read the diff in %s\n' "$dir" > "${store%/*}/revdiff.err"
         exit 124
     fi
-    if [ -z "$tdo" ]; then
+    if [ -z "$tdo" ] && [ ! -s "$store" ]; then
         say_to "$REVIEW_CLIENT" "cockpit: no uncommitted changes in $dir"
         drop_store "$store"
         exit 0
@@ -226,7 +278,18 @@ review_loop() {
         say_to "$REVIEW_CLIENT" "cockpit: $(some_comments "$(grep -c '^## ' -- "$store")") from your last review, not sent yet"
     fi
 
-    local rc n some key choice to msg hrc errf="${store%/*}/revdiff.err"
+    # The diff again, before another look at it. One that cannot be read is no diff without changes.
+    read_again() {
+        if ! tdo=$(tree_diff "$dir" --numstat); then
+            tdo=unread; say_to "$REVIEW_CLIENT" "cockpit: could not read the diff against $label"
+        elif [ -z "$tdo" ]; then
+            say_to "$REVIEW_CLIENT" "cockpit: nothing to review against $label"
+        fi
+    }
+
+    local rc n some key choice to msg note got hrc errf="${store%/*}/revdiff.err"
+    local HID_N HID_ALL UNSAVED
+    local -A HID_AT
     local -a args rdx COLOURS
     # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
     # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
@@ -244,58 +307,76 @@ review_loop() {
     revdiff_colours
     while :; do
         "$COCKPIT_TUI_BIN" border Review "${REVIEW_FACT:-$(folder_title "$dir")}" || :   # revdiff can't
-        # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
-        # Its 2 starts no revdiff: 124, never 0, which --request reads as a
-        # review. The reason goes where --request prints it, the scratch as l's.
-        # A ref base hands revdiff the branch's commits too: their big files (#708).
-        local why="" rrev="" rfc=0
-        [ "$mode" = uncommitted ] || rrev=$rev
-        revdiff_files "$dir" "$rrev" || rfc=$?
-        case $rfc in
-            1) why="untracked files hidden: a big file's name starts or ends with whitespace" ;;
-            2|3) case $rfc in
-                   2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
-                   3) why="no review: git could not list the big files" ;;   # #2572
-               esac
-               say_to "$REVIEW_CLIENT" "cockpit: $why"
-               printf 'cockpit: %s\n' "$why" > "$errf"
-               if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
-               exit 124 ;;
-        esac
-        [ -z "$why" ] || say_to "$REVIEW_CLIENT" "cockpit: $why"
-        # The default view is the uncommitted one; any other base is a ref.
-        args=(${rdx[@]+"${rdx[@]}"} --exit-code-on-annotations -o "$store.rdout"
-              --history-dir "${store%/*}/history")
-        write_preload "$store" "$store.rdin" && args+=(--annotations "$store.rdin")
-        [ "$mode" = uncommitted ] || args+=("$rev")
-        rm -f -- "$store.rdout"
-        (cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
-            env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf")
-        rc=$?
-        case "$rc" in
-            10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
-                    ingest_revdiff "$dir" "$store" "$store.rdout" "$rev"
-                fi ;;
-            # revdiff exits 0 and writes no -o both when every kept comment it
-            # loaded was deleted and on Q, so ask which: y deletes, n keeps
-            # them. Untouched ones come back with 10. Nothing loaded:
-            # nothing to ask.
-            0)  if [ -s "$store.rdin" ] && [ ! -L "$store.rdin" ]; then
-                    n=$(grep -c '^## ' -- "$store.rdin")
-                    some=$(some_comments "$n")
-                    choice=$(ask_key "No comments came back" name "" \
-                        "You deleted them, or left with Q. Keep the $some you had?" "" keep \
-                        n Keep "as before" y Delete "$some")
-                    [ "$choice" = y ] && rm -f -- "$store"
-                fi ;;
-            *)  # Kept, for --request to print once the popup is gone.
-                [ -z "$REVIEW_CLIENT" ] ||   # stderr has it below
-                    say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
-                printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
-                drop_scratch "$store"; exit 126 ;;
-        esac
-        rm -f -- "$errf"
-        rm -f -- "$store.rdout" "$store.rdin"
+        note="" HID_N=0 UNSAVED=""
+        if [ -z "$tdo" ] && [ -s "$store" ]; then
+            note="There are no changes now."      # nothing for revdiff to show the comments on (#3363)
+        else
+            # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
+            # Its 2 starts no revdiff: 124, never 0, which --request reads as a
+            # review. The reason goes where --request prints it, the scratch as l's.
+            # A ref base hands revdiff the branch's commits too: their big files (#708).
+            local why="" rrev="" rfc=0
+            [ "$mode" = uncommitted ] || rrev=$rev
+            revdiff_files "$dir" "$rrev" || rfc=$?
+            case $rfc in
+                1) why="untracked files hidden: a big file's name starts or ends with whitespace" ;;
+                2|3) case $rfc in
+                       2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
+                       3) why="no review: git could not list the big files" ;;   # #2572
+                   esac
+                   say_to "$REVIEW_CLIENT" "cockpit: $why"
+                   printf 'cockpit: %s\n' "$why" > "$errf"
+                   if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
+                   exit 124 ;;
+            esac
+            [ -z "$why" ] || say_to "$REVIEW_CLIENT" "cockpit: $why"
+            # The default view is the uncommitted one; any other base is a ref.
+            args=(${rdx[@]+"${rdx[@]}"} --exit-code-on-annotations -o "$store.rdout"
+                  --history-dir "${store%/*}/history")
+            got=0
+            write_preload "$store" "$store.rdin" && { got=1; args+=(--annotations "$store.rdin"); }
+            [ "$mode" = uncommitted ] || args+=("$rev")
+            rm -f -- "$store.rdout"
+            (cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
+                env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf")
+            rc=$?
+            hidden_comments "$store" "$errf" "$got"
+            case "$rc" in
+                10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
+                        ingest_revdiff "$dir" "$store" "$store.rdout" "$rev"
+                    fi ;;
+                # revdiff exits 0 and writes no -o both when every kept comment it
+                # loaded was deleted and on Q, so ask which: y deletes, n keeps
+                # them. Untouched ones come back with 10. None shown: nothing to ask.
+                0)  n=0; [ -s "$store" ] && n=$(($(grep -c '^## ' -- "$store") - HID_N))
+                    if [ "$n" -gt 0 ]; then
+                        some=$(some_comments "$n")
+                        choice=$(ask_key "No comments came back" name "" \
+                            "You deleted them, or left with Q. Keep the $some you had?" "" keep \
+                            n Keep "as before" y Delete "$some")
+                        [ "$choice" != y ] || ingest_revdiff "$dir" "$store" /dev/null "$rev" ||
+                            note="Could not delete the $some, so nothing was deleted."
+                        [ -s "$store" ] || rm -f -- "$store"
+                    fi ;;
+                *)  # Kept, for --request to print once the popup is gone.
+                    [ -z "$REVIEW_CLIENT" ] ||   # stderr has it below
+                        say_to "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
+                    printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
+                    keep_answer "$store.rdout" "$store" "revdiff exited $rc"
+                    drop_scratch "$store"; exit 126 ;;
+            esac
+            rm -f -- "$errf"
+            rm -f -- "$store.rdout" "$store.rdin"
+        fi
+        if [ -n "$note" ]; then :
+        elif [ "$HID_N" -gt 0 ] && [ -n "$HID_ALL" ]; then
+            note="$(some_comments "$HID_N") did not come back from revdiff. Nothing was deleted."
+        elif [ "$HID_N" = 1 ]; then
+            note="1 of them wasn't shown: its place has no changes now."
+        elif [ "$HID_N" -gt 0 ]; then
+            note="$HID_N of them weren't shown: their places have no changes now."
+        fi
+        [ -z "$UNSAVED" ] || note="What you wrote now isn't in the list. It is in ${UNSAVED##*/}, in the review's folder."
 
         while :; do
             n=0; [ -s "$store" ] && n=$(grep -c '^## ' -- "$store")
@@ -308,21 +389,22 @@ review_loop() {
                 args+=("kept for next time" d Deliver "to $to")
             else
                 msg="You left no comments. What now?"
+                [ -z "$UNSAVED" ] || msg="Your comments could not be read or saved. What now?"
                 args+=("nothing changes")
             fi
-            args+=(r "Look again" "opens the changes again")
+            args+=(r "Look again" "looks for changes again")
             case $nxt in
                 since-review) args+=(b "Other base" "since the last review") ;;
                 branch)       args+=(b "Other base" "the whole branch") ;;
                 uncommitted)  args+=(b "Other base" "not committed yet") ;;
             esac
             if [ "$n" -gt 0 ]; then args+=(x "Discard…" "$some")
-            else args+=(a Approve "marks it as reviewed"); fi
-            key=$(ask_key "After the review" place "$label" "$msg" "" close "${args[@]}")
+            elif [ -z "$UNSAVED" ]; then args+=(a Approve "marks it as reviewed"); fi
+            key=$(ask_key "After the review" place "$label" "$msg${note:+$'\n'$note}" "" close "${args[@]}")
             case "$key" in
                 d) [ "$n" -gt 0 ] || continue
                    drop_scratch "$store"; exit 20 ;;
-                a) [ "$n" -eq 0 ] || continue
+                a) [ "$n" -eq 0 ] && [ -z "$UNSAVED" ] || continue
                    # Only 1 is no HEAD; a 2 is no answer, said as a failed approve (#2572).
                    hrc=0
                    head_state "$dir" || hrc=$?
@@ -335,18 +417,13 @@ review_loop() {
                    say_to "$REVIEW_CLIENT" \
                        "cockpit: could not mark the branch reviewed"
                    continue ;;
-                r) check_drivers; break ;;
+                r) check_drivers; read_again; break ;;
                 b) [ -n "$nxt" ] || continue
                    printf '%s\n' "$nxt" > "$store.base"
                    COCKPIT_REVIEW_BASE=$nxt; export COCKPIT_REVIEW_BASE
                    check_drivers
                    set_base_line
-                   if ! tdo=$(tree_diff "$dir" --numstat); then
-                       msg="cockpit: could not read the diff against $label"
-                       say_to "$REVIEW_CLIENT" "$msg"
-                   elif [ -z "$tdo" ]; then
-                       say_to "$REVIEW_CLIENT" "cockpit: nothing to review against $label"
-                   fi
+                   read_again
                    break ;;
                 x) [ "$n" -gt 0 ] || continue
                    choice=$(ask_key "Discard the comments" name "" "Discard $some?" "This can't be undone." back \
