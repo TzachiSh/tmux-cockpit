@@ -55,6 +55,9 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         r.push(("works in", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
     }
     r.push(("repo", x.root.clone()));
+    if let Some(b) = &x.branch {
+        r.push(("branch", b.clone()));
+    }
     // what is not there has no row
     let joined = |parts: [&str; 2]| {
         let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();

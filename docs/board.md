@@ -33,7 +33,7 @@ status line says its outcome. `f` ends the board: it opens the pane, and the pan
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
-board back once to show it (#2583). The last selection, whether the done agents show, and a kept filter are kept in
+board back once to show it (#2583). The last selection, whether the done agents show, whether the live side does, and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -52,9 +52,8 @@ The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
 
-The list alone, as a board under 96 columns draws it, shown here 100 columns
-wide: 13 agents, the first `▲` selected. At 96 columns and over the list shares the body with the
-[right pane](#the-right-pane).
+The list, shown here 100 columns
+wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-side) beside it at 96 columns and over.
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
@@ -101,7 +100,7 @@ A row is the selection mark, its digit, the state glyph, the pane's name and its
 kind and a text, what is special about it, the review mark and its age. The digit, the session, the kind and the age
 are dim. The age is in one unit, `22s`, `4m`, `6h` or `2d`, on a waiting agent too.
 
-**Two lines.** A list under 72 columns, as on a phone or beside the right pane, has two lines for an agent: the name
+**Two lines.** A list under 72 columns, as on a phone or beside the live side, has two lines for an agent: the name
 with all that stands at the end of a row, then the kind and the text. Both are one target for a click. An agent under
 the done line has one line there too, without its kind:
 
@@ -360,76 +359,62 @@ No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`
 only, so `Enter` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
 top of the list is never a tree line or an agent's second line: the viewport moves down to the next row.
 
-## The right pane
+## The live side
 
-At 96 columns and over (D1) the list takes the left of the body,
-`clamp(w/3 + 8, 40, 64)` wide: 40 at 96, 41 at 100, 48 at 120 and 64 at 180,
-which leaves the pane 116. The selected agent fills the right, at 100 columns:
+`w`, or a click on `w show live` in the key line, shows the selected agent's screen beside the list. `w` again, or a
+click on `Hide`, puts it away, and the list has the whole width. It is hidden at first, and what you chose is kept for
+the next board. It needs a window of 96 columns (D1). In a narrower one the key line does not offer `w`, and the key
+says why.
+
+The list then takes the left of the body, `clamp(w/3 + 8, 40, 64)` wide: 40 at 96, 41 at 100, 48 at 120 and 64 at 180,
+which leaves the live side 116. At 100 columns:
 
 ```
 ┌─ Board ──────────────────────────────────────────────────────────────────────────────────────────┐
 │  6 agents, 2 needs you, 1 error                                                                  │
-│                                                                                                  │
-│ Needs you                              │ ▲◆ api:0 · api · server               needs you · 4m12s │
-│▎1 ▲ server · api               ◆ 4m    │ /src/api · ⑂feat/rate-limit   ◆ review pending          │
-│     Ask  Do you want to run npm test?  │ asked  add a token-bucket rate limiter to the router    │
-│ 2 ▲ docs · web                  38s    │ said   I added the token-bucket limiter and wired it i… │
-│     Ask  plan ready: approve?          │ needs  Do you want to run npm test?                     │
+│ Needs you                              │ ▲◆ server · api:0 · needs you                        4m │
+│▎1 ▲ server · api               ◆ 4m    │ Live                                               Hide │
+│     Ask  Do you want to run npm test?  │ ─────────────────────────────────────────────────────── │
+│ 2 ▲ docs · web                  38s    │ ⏺ I added the token-bucket limiter and wired it into    │
+│     Ask  plan ready: approve?          │   the router.                                           │
 │ 3 ✕ terraform · infra            6m    │                                                         │
-│     Failed  terraform plan: state l…   │ ── live · 13 lines ──────────────────────────────────── │
-│ Running                                │ ⏺ I added the token-bucket limiter and wired it into t› │
-│ 4 ● tests · api                  1m◂   │                                                         │
-│     Run  cargo test --workspace        │ ⏺ Bash(npm test -- --runInBand)                         │
-│ 5 ● migrate · api               22s    │                                                         │
-│     Edit  migrate.rs                   │ Bash command                                            │
-│   1 ended                      Hide    │                                                         │
-│   ◌ ui · web    ended                  │ npm test -- --runInBand                                 │
-│                                        │ Run the API test suite serially                         │
-│                                        │                                                         │
+│     Failed  terraform plan: state l…   │ ⏺ Bash(npm test -- --runInBand)                         │
+│ Running                                │                                                         │
+│ 4 ● tests · api                  1m◂   │ Bash command                                            │
+│     Run  cargo test --workspace        │                                                         │
+│ 5 ● migrate · api               22s    │ npm test -- --runInBand                                 │
+│     Edit  migrate.rs                   │ Run the API test suite serially                         │
+│   1 ended                      Show    │                                                         │
 │                                        │ Do you want to proceed?                                 │
 │                                        │ ❯ 1. Yes                                                │
-│                                        │ 2. Yes, and don't ask again for npm test commands i›    │
+│                                        │ 2. Yes, and don't ask again for npm test commands in    │
+│                                        │    this folder                                          │
 │                                        │ 3. No, and tell Claude what to do differently (esc)     │
 │                                        │                                                         │
-│                                        │                                                         │
-│                                        │                                                         │
-│                                        │                                                         │
-│                                                                                                  │
-│  Enter open  a answer  r review  f panel  i info  / find  x kill  ? keys  esc close    1 of 6    │
+│  Enter open  a answer  w hide live  d show done  f panel  i info  ? keys  esc close       1 of 5 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-One line parts it from the list. Its first row is the list row's glyph and review mark, `session:window`
-and how the pane is named, cut in the middle. The right end holds the state, `needs you` on a `▲`, `ended` on an
-ended agent, and the age, which an idle agent does not have. Then five rows:
+One line parts it from the list. Its first row is the list row's glyph and review mark, the agent's name,
+`session:window` and the state, `needs you` on a `▲` and `ended` on an ended agent. The right end holds the age, which
+an idle agent does not have. The second row is `Live` with `Hide`, and a click anywhere on it hides the side. A rule
+follows. The path, what was asked and what the agent said stand in [the info screen](#the-info-screen), `i`.
 
-- where it runs: the path and `⑂branch`, then `◆ review pending` or `↵ review
-  sent`. The path is cut in its middle and goes first. No pane id: the info
-  screen's first row and the log keep it (#1409).
-- `asked`, the newest human prompt; `said`, the agent's last text; `doing`, its
-  last step in the row's words. On a `▲` the third row is `needs` and the question, in the needs role.
-  On a `✕` it is `error` and the error, and on an ended agent `doing ended`. Nothing to
-  show reads `—`.
-- a blank row, then the rule `── live · N lines ──`.
-
-The pane shows as many screen rows as the frame leaves the list, less seven for the rows above the
-screen. The worker captures that many.
+It shows as many screen rows as the frame leaves the list, less those three. The worker captures that many, and none
+while the side is hidden.
 
 The rest is the pane's screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
-kept, nothing wraps, and it is capped at 64 KB. The used part of the screen
+kept, and it is capped at 64 KB. The used part of the screen
 runs to the cursor's row or the last row with text, whichever is lower. Rows
 past it are never content, and a row of colour only counts as blank. A used
 part that fits the pane is drawn whole from the top, as the pane itself looks
 (a cleared terminal, a short shell). A taller one:
 
-- with the cursor shown (vim, less, a shell): tmux's third-down rule, clamped
-  to the used rows. tmux's `choose-tree` preview (`screen_write_preview` in
-  `screen-write.c`) puts the view's top at `cursor_y - rows / 3`, so the cursor
-  sits a third of the way down, and clamps it to the screen's height. Here it
-  is clamped to `[0, used - rows]`. tmux's horizontal pan is not taken: a long
-  line is clipped instead.
+- with the cursor shown (vim, less, a shell): the cursor sits a third of the way down, as in tmux's
+  `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
+  before the rows do.
 - with the cursor hidden (Claude Code, htop): the view ends at the last row
   with text, which keeps Claude Code's input box and the newest output in view.
 
@@ -442,29 +427,29 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
-A line cut at the pane's edge ends in `›` (`>` in ascii), measured per
-grapheme as it is drawn. Blanks a TUI pads its lines with are not a cut. A
-wide TUI still shows its left part only, marked. A tile's preview (`v`) is
-drawn by the same code (#354): a line cut at the tile's edge ends in the same
-mark, and a preview taller than the tile keeps its newest rows, the last on the
+A line too long for the side goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
+breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
+lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
+A border, from a frame line to a frame line, is always one row, also with a title in it.
+A tile's preview (`v`) does not wrap (#354): a line cut at the tile's edge ends in `›` (`>` in ascii), measured per
+grapheme as it is drawn, and a preview taller than the tile keeps its newest rows, the last on the
 tile's bottom row.
 A done, idle or ended agent's screen is dim, as its tile is. A capture that
 failed says `capture failed` in the error role, which is a gone pane. A blank
-screen is `live · blank`, and before the first capture of a newly selected
+screen says `The screen is empty.`, and before the first capture of a newly selected
 agent it is `reading the screen …`.
 
-Under a find with no match, the pane reads `The agent you pick shows here.`
+Under a find with no match, the live side reads `The agent you pick shows here.`
 
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
-thread, never at 95 columns or under. A new selection
+thread, and only while the live side shows. A new selection
 asks the worker at once rather than waiting for the next second.
 
 The list column draws what a board of its width would draw: a subagent tree
 (#313) and an ended row (#301) narrow by the list's
-width, not the board's. Under 96 columns the board is the list alone, byte for
-byte what it was.
+width, not the board's.
 
-Not built here: the panel docked in the right pane at 164 columns and over
+Not built here: the panel docked in the live side at 164 columns and over
 (D10); `f` still opens it full-area.
 
 ## The tiles (`v`)
@@ -543,6 +528,7 @@ Inside the board, the list (the default layout):
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
+| `w` | show or hide the [live side](#the-live-side), in a window of 96 columns or more |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -599,7 +585,8 @@ and not the other.
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `esc` always stay. On an agent: `Enter open`, `a answer` or `a ask`,
-`r review`, `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
+`r review`, `w show live` or `w hide live` in a window of 96 columns or more,
+`d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
@@ -847,9 +834,9 @@ else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
 the head `cockpit-board-state 1`, then known `key value` lines: `sel %N` at
-most once, then `done show` when the done agents show, then at most one `filter <text>` line, the kept
+most once, then `done show` when the done agents show, then `live show` when the live side does, then at most one `filter <text>` line, the kept
 find filter: at most 200 bytes, more than spaces, no control character. The
-head is required, and each of the `sel`, `done` and `filter` lines is
+head is required, and each of the `sel`, `done`, `live` and `filter` lines is
 optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
 saved still loads. Anything else is a fresh board
 and a 5 s note
@@ -864,7 +851,7 @@ filter test
 
 The design's first frame drawn from `board.state` before the first fetch is
 not built: it would need the fleet's rows in the file, and the file keeps the
-selection, the choice for the done agents and the filter only. The reopened board shows the loading card for its first fetch.
+selection, the choices for the done agents and the live side, and the filter only. The reopened board shows the loading card for its first fetch.
 
 ## The help
 
@@ -977,7 +964,7 @@ screen) and `data::info` (the facts). Both are in the module table, in
 It shows, in this order, and leaves out what is not there: `pane`, `folder` (the pane's cwd),
 `set to` (`@cockpit_dir`, and `missing` when the directory is gone), `works in`
 as `<dir>  (<source>)`, the work dir (#452) and its source as
-`workdir --source` names them (#1355), `repo` (the git root),
+`workdir --source` names them (#1355), `repo` (the git root), `branch` when HEAD is on one,
 `state` with `@panestate_msg`, `job` with `@cockpit_job` for a viewer pane
 bound to a background job (#460), the `doing` / `said` / `asked` rows with their
 ages and the `/btw` pointer for an agent pane, `review` with the queued review's buffer,
