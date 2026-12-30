@@ -838,8 +838,15 @@ fi
 tmux set-option -g @cockpit_popup_frame "$popup_frame"
 # In the border the name is bold in the text's colour, and the fact dim. On a border colour that is not cockpit's
 # both have that one.
-title_style() { case $1 in *-S*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;; *) name='#[bold]' fact='' ;; esac; }
-title_style "$(frame popup)"
+title_style() {               # <the frame's flags>
+    case $1 in
+        *"-S bg=theme"*) name='#[fg=themewhite]#[bold]' fact='#[fg=themelightgrey]' ;;
+        *-S*) name='#[fg=#{E:@cockpit_look_fg}]#[bold]'
+              fact='#[fg=#{?#{E:@cockpit_look_plain},themelightgrey,#{?#{E:@cockpit_look_light},#{@thm_dim_light},#{@thm_dim}}}]' ;;
+        *) name='#[bold]' fact='' ;;
+    esac
+}
+title_style "$popup_frame"
 tmux set-option -g @cockpit_popup_name "$name"
 tmux set-option -g @cockpit_popup_fact "$fact"
 read -ra menu_frame <<< "$(frame menu)"

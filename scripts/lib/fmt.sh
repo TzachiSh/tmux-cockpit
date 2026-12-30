@@ -338,7 +338,7 @@ esc_close() {                 # [text]
 # (name_border in tui/src/chrome.rs), and draws no title of its own (#3238). A script names
 # its own with cockpit-tui border.
 # NAME and FACT are tmux formats. The border shows them as `title` in chrome.rs does: the name bold, the fact
-# dim. Its look is @cockpit_popup_frame, a format of the client, _name and _fact, which the load writes. The title ends in a space,
+# dim. Its look is @cockpit_popup_frame, _name and _fact, formats of the client that the load writes. The title ends in a space,
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
 # escaped here unless fesc did it.
@@ -347,7 +347,7 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said who look
   local -a frame=()
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -e "COCKPIT_POPUP_CLIENT=$1"
-    -T " #{@cockpit_popup_name}$name#[nobold]${fact:+  #{@cockpit_popup_fact\}$fact} ")
+    -T " #{E:@cockpit_popup_name}$name#[nobold]${fact:+  #{E:@cockpit_popup_fact\}$fact} ")
   # from the client's own row: a format read for a client can answer for another one
   while IFS=$'\t' read -r who look; do
     [ "$who" != "$1" ] || read -ra frame <<< "$look"
