@@ -10,7 +10,7 @@
 use crate::board::{self, Answer};
 use crate::chrome::{self, Input, Shell, Taps};
 use crate::data::sessions::{self, Ends, Sess};
-use crate::data::{State, fmt_dur, plural};
+use crate::data::{State, WAITS_FOR_YOU, fmt_dur, plural};
 use crate::kill::{self, Ask};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -422,7 +422,7 @@ impl View {
         }
     }
 
-    /// The agents that need you, failed or run. None beside a note.
+    /// The agents that wait for you, failed or run. None beside a note.
     fn counts(&self) -> Vec<(State, usize)> {
         let many = |s| self.sess.iter().filter(|x| x.state() == Some(s)).count();
         let all = [State::NeedsInput, State::Error, State::Running].map(|s| (s, many(s)));
@@ -437,8 +437,8 @@ impl View {
         let n = plural(self.sess.len(), "session");
         let dot = self.g.dot;
         let says = match (self.needs, self.only) {
-            (true, true) => "needs you".to_string(),
-            (true, false) => format!("nothing needs you {dot} {n}"),
+            (true, true) => WAITS_FOR_YOU.to_string(),
+            (true, false) => format!("nothing is {WAITS_FOR_YOU} {dot} {n}"),
             _ => n,
         };
         if self.counts().is_empty() { says } else { format!("{says} {dot}") }
@@ -490,16 +490,9 @@ impl View {
             let (glyph, word) = if w.agents == 0 {
                 (" ", "no agent".to_string())
             } else {
-                let word = match w.state {
-                    State::NeedsInput => "needs you",
-                    State::Error => "error",
-                    State::Running => "running",
-                    State::Done => "done",
-                    State::Unknown => "idle",
-                };
                 let (glyph, c) = th.glyph(w.state);
                 marks.push((out.len() as u16, idx.width() as u16 + 2, c));
-                (glyph, word.to_string())
+                (glyph, board::state_word(w.state).to_string())
             };
             let current = if w.active { " (current)" } else { "" };
             out.push(format!(" {idx} {glyph} {}{current} {word}", pick::clean(&w.name)));
@@ -540,19 +533,19 @@ impl View {
         let g = &self.g;
         vec![
             r("", "type"),
-            r("any key", "adds to the search, j k q ? included"),
-            r(&format!("{}  ^U", g.key_bksp), "delete a letter / clear the search"),
+            r("any key", "adds to the search, also j k q and ?"),
+            r(&format!("{}  ^U", g.key_bksp), "delete a letter, clear the search"),
             r("", "move"),
             r(&format!("{}  ^N ^P", g.key_updown), "one row"),
             r("1-9", "open the session with that number, while the search is empty"),
-            r("click", "select a row; click it again to open it"),
+            r("click", "choose a session; a second click opens it"),
             r("", "act"),
-            r("Enter", "open the session; with no match, create the typed name"),
-            r("alt-Enter", "create the typed name even when a row matches"),
-            r("^X", "kill the row; it asks first"),
-            r("F2", "rename the row; Enter confirms, esc goes back"),
+            r("Enter", "open the session; with none found, create one with the name you typed"),
+            r("alt-Enter", "create a session with the name you typed, also when one is found"),
+            r("^X", "kill the session; it asks first"),
+            r("F2", "rename the session; Enter keeps the new name, esc goes back"),
             r("", "leave"),
-            r("esc  ^C", "close, print nothing"),
+            r("esc  ^C", "close"),
             r("F1", "this help"),
         ]
     }
@@ -620,7 +613,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
-    v.pick.help_len = v.help().len();
+    v.pick.keys = v.help();
     if let Some(a) = v.question().filter(|_| v.pick.help.is_none()) {
         let title = a.title();
         let shell = Shell {
@@ -652,7 +645,6 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, th);
     let look = Look {
         hints: Some(v.hints(area)),
-        help: Some(v.help()),
         row: Some(&row),
         note: v.note.is_some(),
         counts: v.counts(),

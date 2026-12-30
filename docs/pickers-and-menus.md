@@ -292,13 +292,13 @@ command. Ctrl and Alt chords are not letters.
 | key | does |
 |-----|------|
 | letters | add to the search |
-| `⌫` `^U` | delete a letter / clear the search |
+| `⌫` `^U` | delete a letter, clear the search |
 | `↑` `↓` `^P` `^N` `PgUp` `PgDn` | move the selection (`chrome::scroll`) |
 | `Home` `End` | first / last row |
 | `Enter` | print the selected row's key, exit 0 |
 | click | on a row: select it, and on the selected row: choose it. On a hint of the key line: that key |
 | wheel | scroll the window three rows, the selection stays inside it |
-| `F1` | the keys, and any key but a scroll key closes it. `?` too where nothing is typed. A narrow key line shows four keys at most, and the others stand here |
+| `F1` | the keys, and any key but a scroll key closes it. A text too long for the window goes on in the next line. `?` too where nothing is typed. A narrow key line shows four keys at most, and the others stand here |
 | `esc` `^C` | close |
 
 The key is bytes: rows are split on `\n` and the first tab as bytes and the key is
@@ -328,8 +328,8 @@ stdout is empty and the exit is 1.
 **Reusing it.** `sessions` (and the branch picker) build on the same `Pick`:
 `Pick::set_rows` swaps the rows of an open list and keeps the query and the
 selection on the row with the same key; `Look` swaps the
-key line's hints, the `F1` help, each row's line and the empty-list text without
-redrawing the screen; `Pick::entry` borrows the search line to ask for something
+key line's hints, each row's line and the empty-list text without
+redrawing the screen; `Pick::keys` has the rows of the `F1` help; `Pick::entry` borrows the search line to ask for something
 else; `Pick::list_pct` moves the divider when a preview sits beside the list;
 `open_screen` and `screen` are the tty setup both pickers share.
 
@@ -424,7 +424,7 @@ tmux's own `menu-selected-style` is not changed, and your other menus keep their
 
 The question says what closes, what still runs there and what is lost, the ones stopped with `^Z` or
 running in the background too: `Kill server?` with what it does now, or `Kill session api?` with
-`3 agents close, ▲ 1 needs you, ● 1 is running, 1 is stopped`
+`3 agents close, ▲ 1 waiting for you, ● 1 is running, 1 is stopped`
 ([What a kill ends](board.md#keys)). A popup asks it, with a row for each answer:
 `No, go back`, which is lit, and `Kill server`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on
 the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for

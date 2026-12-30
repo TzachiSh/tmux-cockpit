@@ -117,8 +117,7 @@ impl Screen {
             return back.then_some(0);
         }
         if let Some(top) = self.help {
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(k.code, top, self.help_rows(g).len().saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(k.code, top, &self.help_rows(g), area);
             return None;
         }
         match k.code {

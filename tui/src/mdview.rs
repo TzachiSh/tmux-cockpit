@@ -583,8 +583,7 @@ impl Screen {
         let at = self.areas(area);
         let room = at.rows();
         if let Some(t) = self.help {
-            let rows = chrome::help_room(area);
-            self.help = chrome::scroll(k.code, t, help_for(self.opts.ascii, self.mode).len().saturating_sub(rows), rows);
+            self.help = chrome::help_scroll(k.code, t, &help_for(self.opts.ascii, self.mode), area);
             return Out::Stay;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
@@ -737,12 +736,12 @@ pub fn help_rows(ascii: bool) -> Vec<(String, String)> {
         kv("v", "select lines; v again ends it"),
         kv(&format!("{ud} n N"), "while selecting: move its end"),
         kv("tap tap", "tap a line, tap another; or drag"),
-        kv("c", "ask Claude about the selection or top line"),
-        kv("a", "add the selection or file to the basket"),
-        kv("y", "copy its reference: path:lines"),
+        kv("c", "ask Claude about the selection, or the top line"),
+        kv("a", "add the selection, or the file, to your next prompt from the panel"),
+        kv("y", "copy the path, with the lines you selected"),
         kv("esc", "clear the selection, then the matches"),
         kv("", "the file"),
-        kv("e", "close; edit at the top or selected line"),
+        kv("e", "edit the file, at the line you selected or the top one"),
         kv("u", "show or hide link addresses"),
         kv("? F1", "this help"),
         kv("q esc ^C", "close"),

@@ -7,7 +7,7 @@ use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
 use crate::data::transcript::Notes;
-use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
+use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -468,7 +468,7 @@ impl Tick {
                 a.extend(["set-option", "-pu", "-t", p, "@cockpit_fg"]);
                 tmux_set(&a);
             }
-            asked &= self.state(st, p, Some(format!("{} needs you", b.name).as_str()));
+            asked &= self.state(st, p, Some(format!("{} is {WAITS_FOR_YOU}", b.name).as_str()));
         }
         let now = |id: &&String| !j.binds.iter().any(|b| b.pane == **id);
         for id in s.bound.iter().filter(now) {
@@ -478,7 +478,7 @@ impl Tick {
         }
         let st = job_state(j.worst);
         for id in s.live.iter().filter(now) {
-            asked &= self.state(st, id, Some(format!("{} needs you", j.wname).as_str()));
+            asked &= self.state(st, id, Some(format!("{} is {WAITS_FOR_YOU}", j.wname).as_str()));
         }
         self.err(if asked { "" } else { E_ASK });
     }
