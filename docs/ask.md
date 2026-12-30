@@ -57,14 +57,16 @@ spaces:
 - The last copy of a tag given twice counts. The parse stops at the one before it, which stays
   text. A `[qty: ...]` group never stops the parse: the last well-formed one counts.
 - There is no tag for the easiest option. The agent can say so in the `rec` reason.
-- The forms are strict. Names are in lower case, with exactly one space after the colon. Each
+- The forms are strict, with exactly one space after the colon. Names are in lower case, but
+  `rec`, `risk`, `undo` and the values of the last two are read with capitals too, so that
+  `[risk: High]` is not lost. Each
   tag follows a space or a line break, or starts the description. A `qty` is
   `<name> <number><unit>`, with one space and no space before the unit. Anything else is shown
   as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit, and two options or more, not all 0. Each option then gets a line under its
   text: the name, a bar in the label's colour, and the number and unit as written, as in
-  `size ███▊ 3mb`. The bar takes no accent, since the accent marks the agent's advice. The
+  `size ███▊ 3mb`. The bar takes no accent, since the longest bar may be on the riskiest option. The
   largest bar is 10 cells and the others scale to it in eighths of a cell, and every option's
   bar starts at one column: where the name and the largest bar do not fit on one line, each bar
   starts the line under its name.
@@ -209,24 +211,24 @@ AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`
 board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
 "Modules"), so no module is added:
 
-- `chrome::Row { label: String, note: String, mark: String, badge: Option<String>, meta:
-  Vec<Vec<Span<'static>>>, bar: Vec<Span<'static>> }`, one option as drawn. The mark goes
-  before the label, and a wrapped label pads under it. The badge follows the label, or goes
-  under it when it does not fit. Each set of meta parts starts its own line under the note and
-  wraps like it, its parts joined by a dot, and the bar parts come last, joined by a space. The
-  panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank, and
-  no badge or parts.
-- `chrome::question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, inset: usize) ->
-  (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines (the text, a blank line) and
-  each option's lines, drawn by `chrome::tile` with each note wrapped in full under its label.
-  The text wraps at `w` and each option at `w - inset`, the room inside the caller's box around
-  it. Each option comes back on its own, since a box changes its line count.
+- `chrome::Row { label: String, note: String, mark: String, badge: Option<String>, fact:
+  Option<&'static str>, warning: Option<Span<'static>>, bar: Vec<Span<'static>>, bar_full: usize }`,
+  one option as drawn. The mark goes before the label, and a wrapped label pads under it. The badge
+  follows the label, or goes under it when it does not fit. The fact stands at the right end of a
+  label of one line, or else on a row under it. The warning comes next, then the note, and the bar
+  parts come last, joined by a space. The panel passes a blank mark, and `(Claude suggests this)`
+  as the badge of a recommended answer.
+- `chrome::question(th: &Theme, text: &str, rows: &[Row], sel: usize, w: usize, tw: usize) ->
+  (Vec<Line<'static>>, Vec<Tile>)`: the head's lines (the text, a blank line) and each option's,
+  drawn by `chrome::tile` with each note wrapped in full under its label. The text wraps at `w` and
+  each option at `tw`, the room inside the caller's box around it. Each option comes back on its
+  own, since a box changes its line count, as a `Tile { lines, head }`: the first `head` lines are
+  its name and its warning.
 
-The panel passes the columns its tablet box takes as `inset`, and keeps its taps, boxing, rounds
-line and footer. The question window passes no mark, as nothing is picked there: a pick goes in
-`mark`. It passes the description's text without its tags as `note`, a high risk and no undo as
-`meta`, and the qty's name, bar and number as `bar`. It puts `Recommended` at the right end of
-the label's row itself.
+The panel keeps its taps, boxing, rounds line and footer. The question window passes no mark, as
+nothing is picked there: a pick goes in `mark`. It passes the description's text without its tags as
+`note`, `Recommended` as `fact`, a high risk and no undo as `warning`, and the qty's name, bar and
+number as `bar`.
 
 ## Defaults
 

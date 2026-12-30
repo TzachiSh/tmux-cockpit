@@ -15,7 +15,7 @@ Never put them in the label. Copy the forms exactly: lower case, one space after
   unit are lower case, and the unit is letters or `%`. The question window then draws bars.
 
 Tag only what you know and leave out the rest. A `rec` option that is `[risk: high]` or
-`[undo: no]` gets no star, so never soften those two to win one. Give each tag once. There is no
+`[undo: no]` is not shown as recommended, so never soften those two for it. Give each tag once. There is no
 tag for the easiest option: say it in the `rec` reason. A tag in any other form is shown as text.
 
     description: "Keep the old table and copy rows in batches [rec: no downtime] [risk: low] [undo: yes] [qty: time 40min]"
