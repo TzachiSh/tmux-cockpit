@@ -7,6 +7,7 @@ use super::app::{
 };
 use super::envelope::{Flow, OutType};
 use super::input::Input;
+use super::last::Size;
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::saved::{Key, List, NAME_MAX};
@@ -808,7 +809,11 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
             }
             let at;
             // with another button lit the keys are not in the box
-            let cursor = if app.lit == 0 { cursor_style(th) } else { meta };
+            let cursor = if app.lit == 0 && app.last.lit.is_none() {
+                cursor_style(th)
+            } else {
+                meta
+            };
             if app.draft.is_empty() {
                 // drawn, never typed: the draft stays empty
                 let hint = th.g.trunc(&format!("type what you want{}", g.ellipsis), w.saturating_sub(1));
@@ -930,11 +935,13 @@ fn body(app: &App, th: &Theme, w: usize, most: usize, tick: u64, tall: bool) -> 
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile
-            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, *sel, w, w - tw);
+            // while the keys are on the pane's last lines no answer is lit
+            let lit = if app.last.lit.is_some() { usize::MAX } else { *sel };
+            let (head, options) = crate::chrome::question(th, &r.question, (1, 1), &rows, lit, w, w - tw);
             // in the body, not the head: a long question must not push the options off
             b.lines.extend(head);
             for (i, rows) in options.into_iter().enumerate() {
-                let t = push_entry(&mut b, th, tall, i == *sel, rows, w, Tap::Pick(i));
+                let t = push_entry(&mut b, th, tall, i == lit, rows, w, Tap::Pick(i));
                 if i == *sel {
                     b.sel = Some(t);
                 }
@@ -1782,6 +1789,11 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
 
 fn help_rows(app: &App, th: &Theme) -> Vec<(String, String)> {
     let mut all = keys(app, &th.g);
+    if !app.last.at.get().is_empty() {
+        let f2 = "the last lines: show, larger, close";
+        all.push(("F2".into(), f2.into()));
+        all.push(("PgUp PgDn".into(), "scroll them, with their row lit".into()));
+    }
     all.push(("Shift+drag".into(), "the terminal's own marks, to copy a part of a row".into()));
     all
 }
@@ -1800,12 +1812,17 @@ struct Page {
 /// `tall` and `most` are [`body`]'s.
 fn measure(app: &App, th: &Theme, w: usize, tick: u64, tall: bool, most: usize) -> Page {
     let body = body(app, th, w, most, tick, tall);
-    let buttons = app.buttons(&app.view);
+    let mut buttons = app.buttons(&app.view);
     let bold = Style::new().add_modifier(Modifier::BOLD);
+    let row = buttons::measure(th, &buttons, w, app.tablet);
+    // with no button lit the line under them is the first one's
+    if let (Some(line), Some(b)) = (app.last.line(), buttons.first_mut()) {
+        (b.line, b.short, b.twice) = (line.into(), line.into(), false);
+    }
     Page {
         chips: if app.tablet { chips(th, &body, w) } else { (vec![], vec![]) },
         asks: app.question().map_or(vec![], |q| many(&q, w, "", bold)),
-        row: buttons::measure(th, &buttons, w, app.tablet),
+        row,
         buttons,
         body,
     }
@@ -1817,13 +1834,20 @@ impl Page {
         bigs(th, &self.body, w, self.chips.0.len() + 3 <= all / 2)
     }
 
-    /// What stands under the text, in `room` rows for both: the question with its buttons, or what the picked
-    /// answer does.
-    fn under(&self, app: &App, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
-        let text = self.body.head.len() + self.body.lines.len();
+    /// The rows of the text.
+    fn text(&self) -> usize {
+        self.body.head.len() + self.body.lines.len()
+    }
+
+    /// What stands under the text of `text` rows, in `room` rows for both: the question with its buttons, or what
+    /// the picked answer does.
+    fn under(&self, app: &App, th: &Theme, w: usize, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
         // More and the kinds say it beside each row
         if let View::Question { .. } | View::ExplainAsk { .. } = app.view {
-            let on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel));
+            let mut on = app.rows().and_then(|(sel, all)| all.into_iter().nth(sel));
+            if let (Some(line), Some(b)) = (app.last.line(), &mut on) {
+                (b.line, b.short) = (line.into(), line.into());
+            }
             return (on.map(|b| buttons::under(th, &b, w, text, room)).unwrap_or_default(), vec![]);
         }
         // the question stays right over its buttons, however long the text is, and leaves the text a row
@@ -1839,15 +1863,41 @@ impl Page {
             asks.insert(0, plain(""));
         }
         let n = asks.len();
-        let (rows, mut at) = buttons::place(th, &self.buttons, app.lit, &self.row, text, room.saturating_sub(n));
+        let (rows, mut at) = buttons::place(
+            th,
+            &self.buttons,
+            if app.last.lit.is_some() { usize::MAX } else { app.lit },
+            &self.row,
+            text,
+            room.saturating_sub(n),
+        );
         asks.extend(rows);
         at.iter_mut().for_each(|(r, _)| r.y += n as u16);
         (asks, at)
+    }
+
+    /// The rows of `room` that are left for the pane's last lines, and the rows of the text that stay over them.
+    /// The box and the buttons with their line come first.
+    fn leaves(&self, app: &App, th: &Theme, w: usize, room: usize) -> (usize, usize) {
+        let text = self.text();
+        let least = self.row.least();
+        let (keep, under) = match (&app.view, app.last.size) {
+            (View::Question { .. }, _) => (text, self.under(app, th, w, text, room).0.len()),
+            (_, Size::Large) => (text.min(3), least),
+            (_, Size::Open) => (text.min(buttons::TEXT), least),
+            // closed, it takes no button its box
+            (_, Size::Closed) => {
+                let (keep, whole) = (text.min(buttons::TEXT), self.row.rows().unwrap_or(least));
+                (keep, if room > keep + whole { whole } else { least })
+            }
+        };
+        (room.saturating_sub(keep + under).min(app.last_wants(w)), keep)
     }
 }
 
 /// The rows that hold all of the view on a panel `w` wide, the help card too while it is open.
 fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
+    app.last.hides.set(false);
     // more than any window has, so nothing gives way
     const ALL: usize = 1000;
     let cols = crate::chrome::areas(Rect::new(0, 0, w, 1), false).cols();
@@ -1861,8 +1911,8 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
         let room = BOX_ROWS.0 + typed.saturating_sub(BOX_ROWS.0).div_ceil(BOX_ROWS.1) * BOX_ROWS.1;
         lines += room - typed;
     }
-    let text = page.body.head.len() + lines;
-    let mut under = page.under(app, th, cols, ALL).0.len();
+    let text = page.body.head.len() + lines + app.last_wants(cols);
+    let mut under = page.under(app, th, cols, page.text(), ALL).0.len();
     if let Some(rows) = page.row.rows().filter(|_| !page.buttons.is_empty()) {
         // the question over the buttons has an empty row before it
         let asks = page.asks.len() + usize::from(!page.asks.is_empty());
@@ -1886,6 +1936,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         small(f, area, app, th);
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
+        app.last.at.set(Rect::ZERO);
         return (0, 0, vec![]);
     }
     let (name, fact) = title(app, th);
@@ -1904,21 +1955,35 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut up = page.top(th, w, all);
     let mut pads = up.0.len() + page.chips.0.len();
     // tall tiles only while every row of the view fits: never a scroll they caused
-    let text = page.body.head.len() + page.body.lines.len();
+    let text = page.text();
     let line = match app.view {
-        View::Question { .. } | View::ExplainAsk { .. } => page.under(app, th, w, all.saturating_sub(pads)).0.len(),
+        View::Question { .. } | View::ExplainAsk { .. } => page.under(app, th, w, text, all.saturating_sub(pads)).0.len(),
         _ => 0,
     };
-    if app.tablet && text + line + pads > all {
+    // open, the pane's last lines come before them too
+    let last = if app.last.size == Size::Closed { 0 } else { app.last_wants(w) };
+    let tall = app.tablet && text + last + line + pads <= all;
+    if app.tablet && !tall {
         page = measure(app, th, w, tick, false, most);
         up = page.top(th, w, all);
         pads = up.0.len() + page.chips.0.len();
     }
-    let (mut acts, act_at) = page.under(app, th, w, all.saturating_sub(pads));
+    let room = all.saturating_sub(pads);
+    let (mut left, mut keep) = page.leaves(app, th, w, room);
+    let on_row = page.buttons.get(app.lit).is_some_and(|b| b.act.starts());
+    if app.last.size != Size::Closed && left < app.last_wants(w) && !on_row {
+        app.last.hides.set(true);
+        page = measure(app, th, w, tick, tall, most);
+        (left, keep) = page.leaves(app, th, w, room);
+    }
+    let (last_rows, last_at) = app.last.draw(th, w, left, !app.tablet);
+    let last_n = last_rows.len();
+    let text = if last_n > 0 { keep } else { page.text() };
+    let (mut acts, act_at) = page.under(app, th, w, text, room - last_n);
     let Page {
         body: mut b, chips: btn, ..
     } = page;
-    let rows = all.saturating_sub(pads + acts.len());
+    let rows = all.saturating_sub(pads + last_n + acts.len());
     // short of a body row: the head's spacer goes, then the head scrolls with the body
     if b.head.len() >= rows && b.head.last().is_some_and(|l| l.width() == 0) {
         b.head.pop();
@@ -2044,9 +2109,18 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         lines.push(crate::chrome::more(th, total - last));
     }
     // at the lower edge, where they stay while the text grows
-    if !acts.is_empty() {
+    if !acts.is_empty() || last_n > 0 {
         lines.resize(rows, plain(""));
     }
+    let last_y = inner.y + lines.len() as u16;
+    app.last.at.set(Rect {
+        y: last_y,
+        height: last_n as u16,
+        ..inner
+    });
+    // the empty row over it is there or not
+    let last_row = last_y + last_rows.iter().take_while(|l| l.width() == 0).count() as u16;
+    lines.extend(last_rows);
     let act_y = inner.y + lines.len() as u16;
     lines.append(&mut acts);
     let (pads, pad_hits) = btn;
@@ -2119,6 +2193,18 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             tap: Tap::Button(i),
         }
     }));
+    hits.extend(last_at.into_iter().enumerate().map(|(i, (x, wide))| {
+        // closed, all of the row opens it
+        let (x, wide) = if app.last.size == Size::Closed {
+            (0, inner.width)
+        } else {
+            (x, wide)
+        };
+        Hit {
+            at: Rect::new(inner.x + x, last_row, wide, 1).intersection(inner),
+            tap: Tap::Last(i),
+        }
+    }));
     let place = |hs: Vec<Hit>, r: Rect| {
         hs.into_iter().map(move |h| Hit {
             at: Rect {
@@ -2183,8 +2269,8 @@ pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
         }
         MouseEventKind::Drag(MouseButton::Left) => app.dragged((m.column, m.row)),
         MouseEventKind::Up(MouseButton::Left) => app.released(now),
-        MouseEventKind::ScrollUp if !app.quit => app.wheel(true),
-        MouseEventKind::ScrollDown if !app.quit => app.wheel(false),
+        MouseEventKind::ScrollUp if !app.quit => app.wheel_at((m.column, m.row), true),
+        MouseEventKind::ScrollDown if !app.quit => app.wheel_at((m.column, m.row), false),
         _ => {}
     }
 }

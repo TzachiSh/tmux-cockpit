@@ -56,6 +56,15 @@ file and the answer to a private temp file for the paste.
   - "Saved prompts" is [one list](#saved-prompts) of your templates and of what the panel wrote
     before. The row says how many of each there are, once they are counted.
   - "Ask about this screen" is Explain.
+- **This pane's last lines** are one closed row over the buttons, each time a panel opens. `F2` or a click on the row
+  opens the last 6 lines of the pane. `F2` again or "Larger" shows as many as fit, and once more or "Close" closes them.
+  `Tab` reaches the words in the row after the last button, and `Enter` does the lit one. The wheel over the lines
+  scrolls them, as do `PgUp` and `PgDn` while a word of the row is lit.
+  - The first box, "Ask more", "Change it", Claude's questions and a result have the row.
+  - The lines are the text a call would send, wrapped, with its secrets hidden. Empty lines and Claude Code's own input
+    box are left out. A pane with no text has no row.
+  - The box and the buttons keep their place in a low window. The rows to start from give theirs to the open lines, and
+    where not even the row fits it is left out.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.

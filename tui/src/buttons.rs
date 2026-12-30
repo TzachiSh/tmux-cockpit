@@ -235,6 +235,12 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize, touch: bool) -> Row {
 }
 
 impl Row {
+    /// The fewest rows that hold all buttons and the whole line: each button one row high, an empty row before them.
+    pub fn least(&self) -> usize {
+        let cols = columns(&self.names, 4, 2, self.w).0.len();
+        self.names.len().div_ceil(cols) + self.long + 1
+    }
+
     /// The rows the buttons take with room for all, whichever of them is lit. None when a name is cut at this width.
     pub fn rows(&self) -> Option<usize> {
         self.listed.as_ref().or(self.whole.as_ref()).map(|b| b.rows)
