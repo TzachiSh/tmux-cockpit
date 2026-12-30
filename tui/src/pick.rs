@@ -580,6 +580,14 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         find_line(f, g.find, p, th);
     }
     let w = usize::from(g.header.width);
+    let counts = look.counts.iter().map(|(state, n)| {
+        let (mark, colour) = th.glyph(*state);
+        Span::styled(format!(" {mark}{n}"), Style::new().fg(colour))
+    });
+    let counts: Vec<Span> = counts.collect();
+    // the counts stand after the last line, whose text gives way to them
+    let left = w.saturating_sub(counts.iter().map(Span::width).sum());
+    let last = p.header.lines().count().saturating_sub(1);
     let mut header = p
         .header
         .lines()
@@ -593,13 +601,11 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
                 },
             )
         })
-        .map(|(l, st)| Line::styled(th.g.trunc(l, w), st))
+        .enumerate()
+        .map(|(i, (l, st))| Line::styled(th.g.trunc(l, if i == last { left } else { w }), st))
         .collect::<Vec<_>>();
     if let Some(line) = header.last_mut() {
-        for (state, n) in &look.counts {
-            let (mark, colour) = th.glyph(*state);
-            line.push_span(Span::styled(format!(" {mark}{n}"), Style::new().fg(colour)));
-        }
+        line.spans.extend(counts);
     }
     f.render_widget(Paragraph::new(header), g.header);
     list(f, g.list, p, th, look, &mut drawn);

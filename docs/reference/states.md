@@ -490,11 +490,11 @@ rows. Better than a row that lies about which agent it names. It draws the card 
 of cockpit's screens share: `Make the window larger or rotate`, and `esc close`. Under it
 only `q`, `esc` and `^L` act. Any other key is dropped, since nobody can see what it would do.
 
-**`a` on a tile that is not waiting on you:** one line in the footer row for
+**`a` on a tile that is not waiting for you:** one line in the footer row for
 2 s, replacing the key hints.
 
 ```
- work:2 is not waiting on you — Enter opens it, /btw asks it while it works
+ work:2 is not waiting for you — Enter opens it, /btw asks it while it works
 ```
 
 **No binary, or a non-zero exit:** one `display-message`, exit 0, never a broken
@@ -818,7 +818,7 @@ of the goal hook's block (2.1.246: the Stop handler returns on a hook's
 can concede:
 
 ```
-review-gate --concede "push denied by the permission classifier; needs you"
+review-gate --concede "push denied by the permission classifier; it is your turn"
 ```
 
 ends its next turn with that line as the stop reason, whatever the count, while the concession is
@@ -858,7 +858,7 @@ What the poller is, and why a background job needs one, is in
 [how-it-works.md](../how-it-works.md#background-jobs-and-the-poller).
 
 A worker's hook exits 0. A job's
-`state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
+`state` maps `blocked` to `needs-input` (the ask is `<name> is waiting for you`), `failed` to
 `error`, `working` to `running`, `done` to `done`. Anything else is idle.
 
 **The worker's wake (#2255).** A job's start, each of its prompts and each turn's end run the

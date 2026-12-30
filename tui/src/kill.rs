@@ -3,7 +3,7 @@
 //! resumed. What the yes is about is [`Ask::seen`]: each caller reads the target again at the yes, and kills only
 //! while that is the same (#2978).
 use crate::data::sessions::{Ends, Sess};
-use crate::data::{self, Behind, State, plural};
+use crate::data::{self, Behind, State, WAITS_FOR_YOU, plural};
 use crate::pick;
 use crate::theme::Theme;
 
@@ -166,8 +166,7 @@ pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
     let running = usize::from(front && lives.is_some_and(|p| p.state == State::Running));
     match lives {
         Some(p) if agents == 1 && front => {
-            let needs = p.state == State::NeedsInput;
-            let word = if needs { "needs you" } else { crate::board::pane_word(p) };
+            let word = crate::board::pane_word(p);
             let does = Some(pick::clean(&crate::board::does(p))).filter(|d| !d.is_empty());
             a.does = format!("{} {}", th.glyph(p.state).0, does.unwrap_or_else(|| word.into()));
         }
@@ -231,7 +230,7 @@ pub fn session(s: &Sess, e: &Ends, elsewhere: bool) -> Ask {
     let of = |n: fn(&crate::data::sessions::Win) -> usize| s.wins.iter().filter(|w| !w.kept).map(n).sum::<usize>().min(e.agents);
     let running = of(|w| w.running);
     let states = [
-        (State::NeedsInput, of(|w| w.waiting), ["needs you", "need you"]),
+        (State::NeedsInput, of(|w| w.waiting), [WAITS_FOR_YOU; 2]),
         (State::Running, running, RUNNING),
     ];
     let how = [(e.stopped, "stopped"), (e.background, "in the background")];
