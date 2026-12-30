@@ -538,7 +538,8 @@ impl Glyphs {
         format!("{}{}", self.ellipsis, tail(s, w - e))
     }
 
-    /// Middle truncation for a name or a branch, whose start and end both tell it from the others.
+    /// Middle truncation for a branch, a model or a path, whose end tells it from the others. Any other name is
+    /// cut at its end by [`Glyphs::trunc`].
     pub fn trunc_middle(&self, s: &str, w: usize) -> String {
         let s = collapse_ws(s);
         if s.width() <= w {

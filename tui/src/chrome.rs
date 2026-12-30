@@ -304,9 +304,10 @@ pub fn popup() -> Option<String> {
     std::env::var("COCKPIT_POPUP_CLIENT").ok().filter(|c| !c.is_empty())
 }
 
-/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells.
+/// `name` in bold and then `fact`, dim, as the title of a popup's border, in `w` cells. The fact may be a folder,
+/// so it keeps both ends.
 pub fn title(g: &Glyphs, w: usize, name: &str, fact: &str) -> String {
-    let name = g.trunc_middle(&crate::pick::clean(name), w);
+    let name = g.trunc(&crate::pick::clean(name), w);
     let fact = g.trunc_middle(&crate::pick::clean(fact), w.saturating_sub(name.width() + FACT_GAP.len()));
     let mut t = format!(" #{{E:@cockpit_popup_name}}{}#[nobold]", name.replace('#', "##"));
     if !fact.is_empty() {
@@ -463,8 +464,8 @@ impl Shell<'_> {
         }
         if let Some((name, fact)) = row {
             let w = usize::from(at.first.width);
-            let name = th.g.trunc_middle(name, w);
-            let fact = th.g.trunc(fact, w.saturating_sub(name.width() + FACT_GAP.len()));
+            let name = th.g.trunc(name, w);
+            let fact = th.g.trunc_middle(fact, w.saturating_sub(name.width() + FACT_GAP.len()));
             f.render_widget(
                 Line::from(vec![Span::styled(name, heading(th)), Span::raw(FACT_GAP), Span::styled(fact, dim)]),
                 at.first,

@@ -1658,7 +1658,7 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **Lines.** Each row carries the source line of its block (a code row, its
   own line), which `e` and `--line` use. A resize keeps the top row's line on
   top.
-- **The name** is in the popup's border, also in the files' popup and the path picker's. A name too long for it
+- **The name** is in the popup's border, also in the files' popup and the path picker's. A file's name too long for it
   is cut in the middle. In a window it is the first row.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
