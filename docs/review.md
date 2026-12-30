@@ -17,9 +17,7 @@ the selected file together. A role that you set to a colour's name, not to `#rrg
 revdiff. A role that is empty or has a space in it leaves all nine colours of frames, list and status line to revdiff.
 
 The board lists every agent pane, on every session, blocked ones first. Each row
-shows its diff stat (`+a -d`, `clean`, `no repo`, `unresolved`, `git slow`,
-`git timed out`, `git wait failed`,
-`?N new`, or blank while a folder's first scan is under 1 s old) and branch, so
+says when its changes wait for a review (`◆`), and a done one with changes that are not committed says `dirty`, so
 "which of my agents needs my eyes" is answered without visiting each pane.
 
 The tree a row diffs is the pane option `@cockpit_dir` when it names a

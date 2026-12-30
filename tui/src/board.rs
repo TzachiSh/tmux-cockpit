@@ -2555,7 +2555,9 @@ fn agent_row(p: &Pane, sel: bool, active: bool, two: bool, lw: usize, w: usize, 
         apart,
     );
     let flex = flex.saturating_sub(width(&extra));
-    let name_w = if alone { flex } else { lw.min(flex / 2) };
+    // the same in each row that has a text beside the name, whatever stands at its end
+    let share = if two { w / 2 } else { w * 2 / 5 };
+    let name_w = if alone { flex } else { lw.min(share).min(flex) };
     // #301: the whole row, the name too; DIM besides the colour (D17)
     let (name_c, dim) = if p.ended {
         (th.quote, Modifier::DIM)
