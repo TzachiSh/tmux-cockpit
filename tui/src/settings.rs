@@ -188,7 +188,7 @@ pub static ALL: [Setting; 76] = [
 
     row("@cockpit_popup_width", "Popup width", "The most columns a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("columns"),
     row("@cockpit_popup_height", "Popup height", "The most rows a popup takes. Each fits its screen, and none is made too small to use.", SIZE, "", OPEN).of(WINDOWS).unit("rows"),
-    row("@cockpit_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
+    row("@cockpit_popup_corners", "Corners", "The corners of popups and menus. Square is for a font without the round signs. Lines you set in tmux stay.", Allowed::Words(&["round", "square"]), "round", When::Reload).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -1253,6 +1253,8 @@ mod tests {
         held.push("@cockpit_agents");
         // tmux's own: run.sh's block of the check has a server with no config, which gives no line
         held.extend([MOUSE, STATUS, RENAME, THEME]);
+        assert!(load.contains("[ \"$corners\" = square ] ||") && default("@cockpit_popup_corners") == "round");
+        held.push("@cockpit_popup_corners");
         // the board's own: an unset option and the default read the same
         let mut same = |o: &'static str, read: &dyn Fn(&str) -> String| {
             assert_eq!(read(""), read(default(o)), "{o}");

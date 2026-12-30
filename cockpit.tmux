@@ -798,14 +798,16 @@ is_stock() {
 }
 # The frame of cockpit's own popups and menus: blue, with round corners. Its flags go with each window, so a popup
 # or a menu of the user's own keeps its look. popup_open, kill-menu and the move menu read them from an option.
-corners=$(tmux show-option -gqv @cockpit_corners)
-for w in popup menu; do
-    look=""
-    [ "$corners" = square ] || ! is_stock "$w-border-lines" single || look="-b rounded"
-    ! is_stock "$w-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
-    tmux set-option -g "@cockpit_${w}_frame" "$look"
-done
-read -ra menu_frame <<< "$look"
+corners=$(tmux show-option -gqv @cockpit_popup_corners)
+frame() {                     # <popup or menu>
+    local look=""
+    [ "$corners" = square ] || ! is_stock "$1-border-lines" single || look="-b rounded"
+    ! is_stock "$1-border-style" bg=themedarkgrey,fg=themelightgrey || look="$look -S bg=themedarkgrey,fg=themeblue"
+    printf '%s' "${look# }"
+}
+tmux set-option -g @cockpit_popup_frame "$(frame popup)"
+read -ra menu_frame <<< "$(frame menu)"
+tmux set-option -g @cockpit_menu_frame "${menu_frame[*]-}"
 
 # switch-client first: moving the last window out of the client's session would
 # destroy it and detach the client. The source is pinned by id (#{S:} shadows it).

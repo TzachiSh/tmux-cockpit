@@ -369,6 +369,16 @@ With `@cockpit_statusbar off`, mark your own segments with the same ranges. See
 [status-bar.md](status-bar.md#a-bar-of-your-own). A control range has a key of
 its own, so it never takes over the click that selects a window.
 
+## The frame of popups and menus
+
+Cockpit's popups and menus have a blue border with round corners (#3238). It says the name of the open view in bold,
+and after it a dim fact, such as the folder. `@cockpit_popup_corners square` makes the corners square. On tmux
+next-3.9 a popup is a pane, whose corners tmux draws square.
+
+What you set in tmux stays: a `popup-border-style`, `popup-border-lines`, `menu-border-style` or `menu-border-lines`
+other than tmux's own counts for cockpit's windows too. A popup or menu of your own keeps its look. Cockpit reads
+these when it loads.
+
 ## The menus
 
 ### prefix + M: move a window between sessions
