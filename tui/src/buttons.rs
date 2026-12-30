@@ -389,7 +389,7 @@ pub fn under<A>(th: &Theme, on: &Button<A>, w: usize, text: usize, room: usize) 
 /// One button `w` wide at the end of `rows`: three rows make a box, for a finger. Only the lit one
 /// is filled, and marked where no colour can show it. The mark has its room in each, so no width changes
 /// with the light.
-fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
+pub fn cell(th: &Theme, rows: &mut [Line<'static>], name: &str, w: usize, lit: bool) {
     let mark = if lit { th.lit_mark() } else { " " };
     if let [top, mid, low] = rows {
         let (g, inner) = (&th.g.round, w - 2);

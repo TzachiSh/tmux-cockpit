@@ -7,7 +7,7 @@ use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::fill::{Fill, Here};
 use super::history::{self, Wrote};
-use super::last::Last;
+use super::last::{Last, Size};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::project::{self, Project};
@@ -679,7 +679,7 @@ pub struct Seen {
     /// More's row flips it.
     tablet: bool,
     /// The buttons move with it.
-    last: super::last::Size,
+    last: Size,
 }
 
 /// Keys that came closer than a person types, and what was picked before the first of them.
@@ -714,6 +714,8 @@ pub struct App {
     /// The lit button of the view's row.
     pub lit: usize,
     pub last: Last,
+    /// The screen that the pane's last lines were opened on ([`App::last_here`]).
+    last_on: Option<(std::mem::Discriminant<View>, usize, u64)>,
     pub draft: String,
     /// The draft's cursor, as [`View::Input`]'s `cur`.
     pub cur: usize,
@@ -917,6 +919,7 @@ impl App {
             view: View::Compose,
             lit: 0,
             last: Last::default(),
+            last_on: None,
             draft: String::new(),
             cur: 0,
             model: 0,
@@ -1351,11 +1354,11 @@ impl App {
             Tap::Last(i) => {
                 if self.help.is_none() && self.again.take().is_none() {
                     self.last.lit = None;
-                    self.last.press(i);
-                    // the keys go back to the box, or stay on the button or the answer that was lit
-                    if matches!(self.view, View::Compose | View::Input { .. }) {
+                    // after a word the keys go back to the box, or stay on the button or the answer that was lit
+                    if !self.last.words().is_empty() && matches!(self.view, View::Compose | View::Input { .. }) {
                         self.lit = 0;
                     }
+                    self.press_last(Some(i));
                     self.wait.guard_taps(now);
                 }
                 return;
@@ -1483,7 +1486,8 @@ impl App {
         }
         // only Tabs before an Enter are a person's on their way to a button, also beside a box, and so is
         // an Enter with no text on a list
-        let into_box = self.types().is_some() && (text || self.lit == 0 && self.view != View::Saved);
+        let alone = self.last.size() == Size::Alone;
+        let into_box = !alone && self.types().is_some() && (text || self.lit == 0 && self.view != View::Saved);
         if near && !self.quit && self.presses(k) && !into_box {
             self.again = None;
             self.unmoved();
@@ -1679,7 +1683,7 @@ impl App {
             help: self.help.is_some(),
             tiny: self.tiny,
             tablet: self.tablet,
-            last: self.last.size,
+            last: self.last.size(),
         }
     }
 
@@ -1757,19 +1761,80 @@ impl App {
     /// The rows that the pane's last lines take at the width `w` with room for all. None on the screens that have
     /// no text of yours to finish.
     pub fn last_wants(&self, w: usize) -> usize {
-        match self.view {
-            View::Compose | View::Input { .. } | View::Question { .. } | View::Result { .. } => {
-                self.last.read(&self.cap.screen, self.session.is_some(), w);
-                self.last.wants()
-            }
-            _ => 0,
+        if !self.has_last() {
+            return 0;
         }
+        self.last.read(&self.cap.screen, self.session.is_some(), w);
+        self.last.wants()
+    }
+
+    fn has_last(&self) -> bool {
+        matches!(
+            self.view,
+            View::Compose | View::Input { .. } | View::Question { .. } | View::Result { .. }
+        )
+    }
+
+    /// What the button under the lines alone goes back to.
+    pub fn last_back(&self) -> &'static str {
+        match self.view {
+            View::Question { .. } => "Back to the question",
+            View::Result { .. } => "Back to the prompt",
+            _ => "Back to my text",
+        }
+    }
+
+    /// Word `i` of the row is pressed. None: ^O.
+    fn press_last(&mut self, i: Option<usize>) {
+        match i {
+            Some(i) => self.last.press(i),
+            None => self.last.flip(),
+        }
+        self.last_on = Some(self.last_here());
+    }
+
+    /// The screen, and what was said on it.
+    fn last_here(&self) -> (std::mem::Discriminant<View>, usize, u64) {
+        let asked = self.run.as_ref().map_or(0, |r| r.qstack.len());
+        (std::mem::discriminant(&self.view), asked, self.said)
+    }
+
+    /// Before a frame: the pane's lines give the screen back when there is something new on it.
+    pub fn uncover(&mut self) {
+        if self.last.covers() && self.last_on != Some(self.last_here()) {
+            self.last.close();
+        }
+    }
+
+    /// A key while the pane's lines have the screen. Nothing there pays or sends. False: it is for the view, which
+    /// is back.
+    fn alone_key(&mut self, k: KeyEvent) -> bool {
+        let ctrl = k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match k.code {
+            KeyCode::Char('c') if ctrl => return false,
+            KeyCode::Enter | KeyCode::Esc => self.last.close(),
+            KeyCode::Char('o') if ctrl => self.last.close(),
+            // a letter goes on with the text
+            KeyCode::Char(_) if !ctrl && self.boxed() => {
+                self.last.close();
+                return false;
+            }
+            KeyCode::Up | KeyCode::Down => self.last.scroll(k.code == KeyCode::Up, 1),
+            KeyCode::PageUp | KeyCode::PageDown => self.last.scroll(k.code == KeyCode::PageUp, self.last.page()),
+            _ => {}
+        }
+        true
     }
 
     /// A key for the row of the pane's last lines: ^O on every screen that has it, and those that go to its
     /// words, which come after the last button. False: it is for the view.
     fn last_key(&mut self, k: KeyEvent) -> bool {
-        if self.last.at.get().is_empty() {
+        if self.last.size() == Size::Alone {
+            return self.alone_key(k);
+        }
+        // for a finger the lines open also where the row has no room
+        let o = k.code == KeyCode::Char('o') && k.modifiers.contains(KeyModifiers::CONTROL);
+        if self.last.at.get().is_empty() && !(o && self.tablet && self.has_last() && self.last.total() > 0) {
             self.last.lit = None;
             return false;
         }
@@ -1779,9 +1844,8 @@ impl App {
             View::Question { .. } => 1,
             _ => self.buttons(&self.view).len().max(1),
         };
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match (self.last.lit, k.code) {
-            (_, KeyCode::Char('o')) if ctrl => self.last.flip(),
+            _ if o => self.press_last(None),
             (None, KeyCode::Tab | KeyCode::BackTab) if words == 0 => return false,
             // the first button is the lit one again when the row goes
             (None, KeyCode::Tab) if self.lit + 1 >= stops => (self.lit, self.last.lit) = (0, Some(0)),
@@ -1790,7 +1854,7 @@ impl App {
             (Some(_), KeyCode::Tab | KeyCode::Right) => self.last.lit = None,
             (Some(0), KeyCode::BackTab | KeyCode::Left) => (self.lit, self.last.lit) = (stops - 1, None),
             (Some(i), KeyCode::BackTab | KeyCode::Left) => self.last.lit = Some(i - 1),
-            (Some(i), KeyCode::Enter) if k.modifiers.is_empty() => self.last.press(i),
+            (Some(i), KeyCode::Enter) if k.modifiers.is_empty() => self.press_last(Some(i)),
             (Some(_), KeyCode::PageUp | KeyCode::PageDown) => self.last.scroll(k.code == KeyCode::PageUp, self.last.page()),
             // [`App::lights`] asks whether a word was lit
             (Some(_), KeyCode::Char('1'..='9')) if matches!(self.view, View::Question { .. }) => return false,
@@ -1885,14 +1949,14 @@ impl App {
             self.view,
             View::Compose | View::Input { .. } | View::Fill | View::Change | View::Name
         );
-        if self.help.is_some() || typed || self.last.lit.is_some() {
+        if self.help.is_some() || typed || self.last.lit.is_some() || self.last.size() == Size::Alone {
             return false;
         }
         match (&self.view, k.code) {
             // these move, go back or read
             (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab) => false,
             (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
-            (_, KeyCode::Char('c')) if ctrl => false,
+            (_, KeyCode::Char('c' | 'o')) if ctrl => false,
             // all else is for the search. Elsewhere a digit names its own row
             (View::Saved, c) => c == KeyCode::Enter,
             (_, KeyCode::Char('j' | 'k' | '?' | '1'..='9')) if !ctrl => false,
@@ -2416,6 +2480,9 @@ impl App {
             self.cut_marked(r);
         }
         (self.mark, self.last.lit) = (None, None);
+        if self.last.size() == Size::Alone {
+            self.last.close();
+        }
         let Some(dropped) = self.in_box(|text, cur, multi, _| put(text, cur, &pasted(s, multi))) else {
             return;
         };
