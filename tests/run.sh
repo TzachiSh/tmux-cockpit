@@ -5861,16 +5861,16 @@ sso send-keys Left; until_cap "$SSO" o '*▸ Keys 13*'
 sso send-keys 5h; until_cap "$SSO" o '*Find: 5h*1 of 1*'
 is "the row found shows its value, and the lines below where it comes from, its default and what it takes" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
-    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now       20% (from tmux.conf)' <<<"$ss_c"
-    grep -c 'Default   10%' <<<"$ss_c"; grep -c 'Allowed   a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+    grep -cE '● Warn at, 5 hours +80% used' <<<"$ss_c"; grep -c 'Now       80% used (from tmux.conf)' <<<"$ss_c"
+    grep -c 'Default   90% used' <<<"$ss_c"; grep -c 'Allowed   a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 # the first Enter opens the box, and the ones held after it change nothing
 sleep 1
 for _ in 1 2 3 4 5 6 7 8; do sso send-keys Enter; sleep 0.1; done
 until_cap "$SSO" o '*▸ Save *Cancel*'; sleep 1
 is "a held Enter opens the box and saves nothing" "none" "$(cat "$SSD/.config/tmux-cockpit/settings.json" 2>/dev/null || echo none)"
-sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35%*'
+sso send-keys C-u 35 Enter; until_cap "$SSO" o '*Warn at, 5 hours: 35% used*'
 ss_start
-is "a value changed on the screen is there after a restart" 35 "$(sst show -gqv @cockpit_warn_5h)"
+is "a value changed on the screen is there after a restart, and the 35% used typed there is 65% left in the option" 65 "$(sst show -gqv @cockpit_warn_5h)"
 HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket_path},#{pid},0')" \
     "$COCKPIT_TUI_BIN" settings set @cockpit_warn_7d 25 >/dev/null 2>&1
 "$TMUX_REAL" -L "$SSO" kill-server 2>/dev/null; SSO=$SSP
@@ -5890,7 +5890,7 @@ sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Go on*'; sleep 1
-sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 3% to 25%*▸ No, go back*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 97% used to 75% used*▸ No, go back*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Changed by you 3*'
 is "More exports the changed settings and imports them again after a reset of all" 25 "$(sst show -gqv @cockpit_warn_7d)"
 sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1

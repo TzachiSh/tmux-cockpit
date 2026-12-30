@@ -7,9 +7,7 @@ use crate::chrome::{self, Drawn, Hit, Input, Shell, Taps, wrap};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::words;
-use crate::data::{
-    Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
-};
+use crate::data::{Allowance, Asker, Draft, Fleet, Pane, Part, Parts, ReadFail, State, Verdict, Yes, fmt_dur, hash_rows, list_fleet, log};
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
 use ansi_to_tui::IntoText;
@@ -545,7 +543,12 @@ pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
     let panes = ps.iter().map(|p| {
         let mut e = p.since.map(fmt_dur).unwrap_or_default();
-        e.extend(p.allow.iter().flat_map(allow_parts).map(|(s, warn)| format!("{s}{warn}")));
+        e.extend(
+            p.allow
+                .iter()
+                .flat_map(|a| allow_parts(a, Limits::All))
+                .map(|(s, tone)| format!("{s}{tone:?}")),
+        );
         e
     });
     let mut out = String::new();
@@ -707,44 +710,70 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, pv: Option<Option<&str>>, focused: 
     f.render_widget(para, body);
 }
 
-/// The card's bottom border: the account and its allowance, then the model and the context,
-/// else the account and its allowance alone, else the context alone, each whole in `w` or not
-/// at all (#1330 A2, #1600, #1601). A window at its warning line is drawn in the warning
+/// The card's bottom border: the account and its allowance, then the model and the context, each whole in `w` or
+/// not at all (#1330 A2, #1600, #1601). What does not fit goes in this order: when a limit that is not low
+/// resets, the model and the context, that limit, the less full one of two low ones and the word `ahead`, the end of the account's
+/// name. With no low limit the context alone is last. A low window is drawn in the warning
 /// colour, and the rest in the meta one (#1602). #2673: a tile that shows the spent notice
 /// ([`spent_shown`]) tries the account and the notice without the allowance, then the notice
 /// alone, before the context alone.
 fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let g = &th.g;
     let sep = format!(" {} ", g.dot);
-    let acct = acct_parts(p, g);
-    let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
-    let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
-    let spent = spent_shown(p).then(|| vec![(spent_tile(g), true)]);
+    let ctx = ctx_text(p, g).map(|c| vec![(c, Tone::Calm)]);
+    let with_ctx = |say| acct_parts(p, g, say).zip(ctx.clone()).map(|(a, c)| [a, c].concat());
+    let cells = |ps: &Vec<(String, Tone)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2;
+    let fits = |ps: &Vec<(String, Tone)>| cells(ps) <= w;
+    let low = p.allow.is_some_and(|a| [a.five, a.week].into_iter().flatten().any(|w| w.low()));
+    // the last step before the limits go: the name gives its cells, and then itself
+    let fullest = acct_parts(p, g, Limits::Fullest).filter(|_| low).map(|mut ps| {
+        let over = cells(&ps).saturating_sub(w);
+        if let Some(name) = p.account.as_ref().filter(|_| over > 0) {
+            match name.width().checked_sub(over).filter(|&n| n >= 3) {
+                Some(n) => ps[0].0 = g.trunc(name, n),
+                None => drop(ps.remove(0)),
+            }
+        }
+        ps
+    });
+    let accts = [
+        with_ctx(Limits::All),
+        with_ctx(Limits::CalmNoTime),
+        acct_parts(p, g, Limits::All),
+        acct_parts(p, g, Limits::CalmNoTime),
+        acct_parts(p, g, Limits::Low).filter(|_| low),
+    ];
+    let spent = spent_shown(p).then(|| vec![(spent_tile(g), Tone::Low)]);
     let named = spent
         .clone()
-        .map(|s| p.account.iter().map(|n| (n.clone(), false)).chain(s).collect::<Vec<_>>());
-    let fits =
-        |ps: &Vec<(String, bool)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2 <= w;
-    let parts = [both, acct, named, spent, ctx].into_iter().flatten().find(fits)?;
+        .map(|s| p.account.iter().map(|n| (n.clone(), Tone::Calm)).chain(s).collect::<Vec<_>>());
+    let parts = accts.into_iter().chain([named, fullest, spent, ctx]).flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
-    for (i, (s, warn)) in parts.into_iter().enumerate() {
+    for (i, (s, tone)) in parts.into_iter().enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep.clone(), meta));
         }
-        spans.push(Span::styled(s, if warn { Style::new().fg(th.error) } else { meta }));
+        spans.push(Span::styled(
+            s,
+            match tone {
+                Tone::Calm => meta,
+                Tone::Low => Style::new().fg(th.limit(0, true)),
+                Tone::UsedUp => Style::new().fg(th.limit(100, true)),
+            },
+        ));
     }
     spans.push(Span::styled(" ", meta));
     Some(Line::from(spans))
 }
 
 /// #1601: the pane's account name, then the spent notice while auto mode leaves the pane there
-/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with whether
-/// it is at its warning line (#1602), the notice drawn as one; `None` with neither.
-fn acct_parts(p: &Pane, g: &Glyphs) -> Option<Vec<(String, bool)>> {
-    let name = p.account.iter().map(|n| (n.clone(), false));
-    let spent = spent_shown(p).then(|| (spent_tile(g), true));
-    let parts: Vec<(String, bool)> = name.chain(spent).chain(p.allow.iter().flat_map(allow_parts)).collect();
+/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with its tone,
+/// the notice's the one of a low limit; `None` with neither.
+fn acct_parts(p: &Pane, g: &Glyphs, say: Limits) -> Option<Vec<(String, Tone)>> {
+    let name = p.account.iter().map(|n| (n.clone(), Tone::Calm));
+    let spent = spent_shown(p).then(|| (spent_tile(g), Tone::Low));
+    let parts: Vec<(String, Tone)> = name.chain(spent).chain(p.allow.iter().flat_map(|a| allow_parts(a, say))).collect();
     (!parts.is_empty()).then_some(parts)
 }
 
@@ -782,17 +811,59 @@ fn ctx_text(p: &Pane, g: &Glyphs) -> Option<String> {
 /// answer, so an older reading is a quiet agent's, and its account may have moved since.
 pub(crate) const AGED: u64 = 5 * 60;
 
-/// #1600: `5h 58% 2h10m` and `7d 82% 3d`, what is left of each open window and the time to
-/// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
-/// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
-/// warning line (#1602).
-pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
-    let win =
-        |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
-    let mark = if a.ahead { " ahead" } else { "" };
-    let mut parts: Vec<(String, bool)> = [win("5h", a.five, ""), win("7d", a.week, mark)].into_iter().flatten().collect();
-    if a.age >= AGED {
-        parts.push((format!("{} ago", fmt_dur(a.age)), false));
+/// How a part of the bottom border is drawn: a limit as [`Theme::limit`] has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tone {
+    Calm,
+    Low,
+    UsedUp,
+}
+
+/// How much [`allow_parts`] says, the most first. A limit that is low ([`Window::low`](crate::data::Window::low))
+/// always has its reset.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Limits {
+    All,
+    /// not when a limit resets that is not low
+    CalmNoTime,
+    /// the low ones alone, and not how old the reading is
+    Low,
+    /// of the low ones the fullest, and not that it is ahead
+    Fullest,
+}
+
+/// #1600: `5h 92% used, resets in 48m` and `7d 55%, resets in 3d`, what is used of each open window and when it
+/// resets, with "used" once, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
+/// `12m ago` last once the reading is [`AGED`] old. Each part has its tone.
+pub(crate) fn allow_parts(a: &Allowance, say: Limits) -> Vec<(String, Tone)> {
+    let mut used = " used";
+    let mut parts = vec![];
+    let some = matches!(say, Limits::Low | Limits::Fullest);
+    let mut windows = vec![("5h", a.five), ("7d", a.week)];
+    windows.retain(|(_, w)| w.is_some_and(|w| w.low() || !some));
+    if say == Limits::Fullest {
+        let most = windows.iter().filter_map(|(_, w)| w.map(|w| (w.used, w.left))).max();
+        windows.retain(|(_, w)| w.map(|w| (w.used, w.left)) == most);
+        windows.truncate(1);
+    }
+    for (label, w) in windows {
+        let Some(w) = w else { continue };
+        let mut s = format!("{label} {}%{}", w.used, std::mem::take(&mut used));
+        if label == "7d" && w.out.is_some() && say != Limits::Fullest {
+            s += ", ahead";
+        }
+        if w.low() || say == Limits::All {
+            s += &format!(", resets in {}", fmt_dur(w.left));
+        }
+        let tone = match w.low() {
+            true if w.used == 100 => Tone::UsedUp,
+            true => Tone::Low,
+            false => Tone::Calm,
+        };
+        parts.push((s, tone));
+    }
+    if a.age >= AGED && !some {
+        parts.push((format!("{} ago", fmt_dur(a.age)), Tone::Calm));
     }
     parts
 }

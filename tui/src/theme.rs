@@ -227,6 +227,15 @@ impl Theme {
         if self.accent == Color::Reset { self.g.lit } else { " " }
     }
 
+    /// The colour of a context or a limit with `used` percent used, and of its number.
+    pub fn limit(&self, used: u8, low: bool) -> Color {
+        match (used, low) {
+            (100.., _) => self.needs,
+            (_, true) => self.error,
+            _ => self.done,
+        }
+    }
+
     /// Per-state glyph and colour, on an urgency ramp.
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
         match state {
@@ -285,8 +294,8 @@ pub struct Glyphs {
     pub warn: &'static str,
     pub arrow: &'static str,
     pub ndash: &'static str,
-    /// An allowance bar's cells (the accounts picker): a whole cell of what is left, a half one,
-    /// and the track, as claude-swap draws its bar (tui/widgets.py).
+    /// The cells of [`Glyphs::bar`]: a whole cell of what is used, a half one, and the track, as
+    /// claude-swap draws its bar (tui/widgets.py).
     pub bar_fill: &'static str,
     pub bar_half: &'static str,
     pub bar_track: &'static str,
@@ -351,6 +360,17 @@ const ASCII_THICK: border::Set = border::Set {
 };
 
 impl Glyphs {
+    /// The bar of a context or a limit in `n` cells: the part for the `used` percent, down to half a cell, and
+    /// the free part. So it is full at 100 alone.
+    pub fn bar(&self, used: u8, n: usize) -> (String, String) {
+        let halves = usize::from(used.min(100)) * n * 2 / 100;
+        let half = if halves % 2 == 1 { self.bar_half } else { "" };
+        (
+            self.bar_fill.repeat(halves / 2) + half,
+            self.bar_track.repeat(n - halves.div_ceil(2)),
+        )
+    }
+
     pub fn from_env() -> Self {
         Self::of(&std::env::var("COCKPIT_GLYPHS").unwrap_or_default())
     }

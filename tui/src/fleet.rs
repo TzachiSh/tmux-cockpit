@@ -2851,7 +2851,9 @@ fn account_lines(accounts: &[(&str, &str)], said: impl Fn(&str) -> crate::data::
             let text = match said(n) {
                 Said::Open(Some(open), closed) => {
                     let closed = closed.map(|s| format!("closed {}", fmt_dur(s)));
-                    let parts = crate::board::allow_parts(&open).into_iter().map(|(s, _)| s);
+                    let parts = crate::board::allow_parts(&open, crate::board::Limits::All)
+                        .into_iter()
+                        .map(|(s, _)| s);
                     closed.into_iter().chain(parts).collect::<Vec<String>>().join(" · ")
                 }
                 s => s.words().unwrap_or_default(),
