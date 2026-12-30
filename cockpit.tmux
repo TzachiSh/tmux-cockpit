@@ -537,7 +537,7 @@ tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_na
 # Any other tab click begins with a press, and MouseDown1Status below then ends what an earlier drag left.
 # In copy mode the release would be keys, so the panel gets none there, and the window stays all the same.
 drag_on="if-shell -F -t '{active}' '#{!:#{pane_in_mode}}' { send-keys -t '{active}' -H 1b 5b 3c 30 3b 31 3b 31 6d }"
-drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
+drag_out=(set-option -gu @cockpit_press '\;' if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
   "send-keys -t '{active}' MouseDragEnd1Pane")
 drag_to='#{&&:#{@cockpit_for},#{mouse_sgr_flag}}'
 drag_in="if-shell -F -t '{active}' '$drag_to' \"$drag_on\""
@@ -550,6 +550,19 @@ drag_out+=("$drag_in")
 for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
   tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
 done
+# [z] and [u] (8) and [x] (9) act at the release, and only at one whose press was on the same button of the same
+# pane, by the same client: a press may change what is under the mouse, and its release is then for none of it
+# (#3359). A drag's end elsewhere ends the press. One here is the release of a press that moved on the button,
+# or else it may be a press that tmux took for a drag's end, which its own release then follows.
+who='#{client_name} #{pane_id}'
+border_tap() {                # <8 or 9> <what a tap does>
+    local act="set-option -gu @cockpit_press ; $2"
+    # without drag_out's first command, which ends the press
+    tmux bind-key -n "MouseDragEnd1Control$1" if-shell -F "#{==:$1 $who,#{@cockpit_press}}" "$act" \
+        "set-option -gF @cockpit_press 'lost $1 $who'" '\;' "${drag_out[@]:4}"
+    tmux bind-key -N "$(cockpit_key_note clicks)" -n "MouseUp1Control$1" \
+        if-shell -F "#{==:$1 $who,#{s/^lost //:@cockpit_press}}" "$act"
+}
 # The same lost press on a pane or a border (#53) is caught on its release. While the flag
 # is set, tmux 3.8's server-client.c turns the press into a drag end, which stock forwards
 # unbound, and its release then arrives as MouseUp1Pane or MouseUp1Border. A real drag's
@@ -581,6 +594,13 @@ if err='' && read_keys clicks root; then
     done
     ! free_key MouseDown1Status ||
         tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Status "set-option -gu @cockpit_drag_end${REPLY:+ ; $REPLY}"
+    # with your own on the press or the release, [z] is all yours
+    if free_key MouseUp1Control8; then
+        if free_key MouseDown1Control8; then
+            tmux bind-key -N "$(cockpit_key_note clicks)" -n MouseDown1Control8 set-option -gF @cockpit_press "8 $who"
+            border_tap 8 'resize-pane -Z'
+        else tmux unbind-key -q -n MouseUp1Control8; fi
+    fi
     tmux set-option -g @cockpit_links "$links"
 else
     dmsg "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
@@ -1242,15 +1262,14 @@ done
 
 # Taps act on release: a menu opened on the press is closed by its own release.
 # The border's corner, path and branch are control ranges 0-3 (4-6 stay yours);
-# stock binds 7 ([f]) and 8 ([z]). The window line's ‹ › are user ranges.
+# stock binds 7 ([f]), and 8 is [z], bound above. The window line's ‹ › are user ranges.
 # 9 is [x] (#3011). Stock asks in a menu that names nothing of what the kill ends, so kill-menu takes
 # it, for the pane under the mouse, whichever is active. run-shell's -t = gives that pane's id, and an
 # id that tmux cut to "" is a bad argument to kill-menu, which then kills nothing.
 tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2 \; \
-    unbind-key -q -n MouseDown1Control9
+    bind-key -n MouseDown1Control9 set-option -gF @cockpit_press "9 $who"
 if [ -n "$kill_ok" ]; then
-    tmux bind-key -n MouseUp1Control9 run-shell -b -t = \
-        "#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'"
+    border_tap 9 "run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
 else
     tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
         "tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
