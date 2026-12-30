@@ -339,11 +339,13 @@ fn command(th: &Theme, cmd: &str, lang: &str, w: usize, indent: &str, st: Style)
 
 pub(crate) fn role_style(th: &Theme, r: Role, st: Style) -> Style {
     match r {
-        Role::Plain => st,
-        Role::Keyword => st.fg(th.accent),
-        Role::Str => st.fg(th.done),
-        Role::Comment | Role::Fence => st.fg(th.meta),
-        Role::Number => st.fg(th.running),
+        Role::Prose => st,
+        Role::Fence => st.fg(th.meta),
+        Role::Plain => st.fg(th.code.text),
+        Role::Keyword => st.fg(th.code.keyword),
+        Role::Str => st.fg(th.code.string),
+        Role::Number => st.fg(th.code.number),
+        Role::Comment => st.fg(th.code.comment),
     }
 }
 
@@ -2069,7 +2071,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             for (i, (_, col)) in stops.iter().enumerate().filter(|(_, s)| m.contains(&s.0)) {
                 let to = stops.get(i + 1).map_or(col + 1, |s| s.1.max(col + 1));
                 let cell = Rect::new(at.x + *col as u16, y, (to - col) as u16, 1);
-                f.buffer_mut().set_style(cell.intersection(at), marks(th));
+                marked(f.buffer_mut(), cell.intersection(at), th);
             }
         }
     }
@@ -2143,11 +2145,18 @@ pub fn hit(hits: &[Hit], x: u16, y: u16) -> Option<Tap> {
     hits.iter().find(|h| h.at.contains(p)).map(|h| h.tap)
 }
 
-/// How marked text looks.
-fn marks(th: &Theme) -> Style {
-    match th.sel {
-        Color::Reset => Style::new().add_modifier(Modifier::REVERSED),
-        sel => Style::new().bg(sel),
+/// Draws the cells of `at` as marked text. A comment in code has the colour of the text there: its own can't be
+/// read on that of the mark.
+pub(crate) fn marked(buf: &mut Buffer, at: Rect, th: &Theme) {
+    if th.sel == Color::Reset {
+        return buf.set_style(at, Style::new().add_modifier(Modifier::REVERSED));
+    }
+    for p in at.intersection(buf.area).positions() {
+        let cell = &mut buf[p];
+        cell.set_bg(th.sel);
+        if cell.fg == th.code.comment {
+            cell.set_fg(th.value);
+        }
     }
 }
 
@@ -2166,7 +2175,7 @@ fn mark(buf: &mut Buffer, area: Rect, rows: std::ops::RangeInclusive<u16>, th: &
             x += s.width().max(1) as u16;
         }
         text.push(line.trim_end().to_string());
-        buf.set_style(Rect::new(area.x, y, area.width, 1), marks(th));
+        marked(buf, Rect::new(area.x, y, area.width, 1), th);
     }
     text.join("\n").trim_matches('\n').to_string()
 }
