@@ -134,6 +134,11 @@ impl Plugin for PaneState {
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
             Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name, Task::Same),
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
+            // its turn is over, and no SubagentStop may follow
+            Body::StopFailure(e) => match &e.caller {
+                Caller::Agent(id) => Req::AgentEnded(id.clone()),
+                _ => return Ok(Effects::default()),
+            },
             Body::Stop(e) => match subs::held(e, &rest) {
                 h if h.record.is_empty() => Req::Stopped,
                 h => Req::Behind(h.subs, h.record),

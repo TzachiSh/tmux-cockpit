@@ -70,7 +70,8 @@ fn pane_fmt(slot: &str) -> String {
 /// subagents', whose files are looked at only while the lead's own is still. None before that, and for a pane with no
 /// transcript to go by.
 fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64, steps: &mut Steps) -> Option<u64> {
-    let start = crate::behind::turn(turn)?.0;
+    // a start that no hook saw leaves the transcript alone to go by
+    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
     let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
     // most turns end before this, so their transcripts are not read here
     if !old(start) {
@@ -364,6 +365,7 @@ impl Tick {
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                panestate::oldest();
                 crate::name::window_looks(id);
                 r.pstate.clear();
             }

@@ -67,9 +67,9 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 // window: needs-input, error, running, quiet, behind, done, then idle for an agent with no state.
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*quiet*,#{P:%P%}},quiet,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}}";
 const SHOWN: &str = "#{?%O%,#{?#{&&:#{==:#{@panestate},running},#{@cockpit_quiet}},quiet,#{@panestate}},} ";
-// The oldest known start of what still runs behind the window's panes, for its tab's circle, by a format of
-// scripts/lib/statusbar.conf: it is too long to go with each call.
-const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{E:@cockpit_since_win},}";
+// The start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is the
+// window's state. [`oldest`] leaves the oldest one.
+const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{==:#{@panestate},behind},%O%},#{s/^[|]?[a-z]+ ([0-9-]+) .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -186,6 +186,40 @@ pub fn tail(pane: &str) -> String {
     b += &fleet_sums(pane);
     b += " ; run-shell -C '#{@cockpit_board_wake}'";
     quoted(&b)
+}
+
+/// Each window's `@cockpit_win_since` that holds more than one start ([`SINCE`]) set to the oldest, as no tmux format
+/// finds the lowest of a list. A list that another write changed meanwhile stays, and that write's own call follows.
+pub(crate) fn oldest() {
+    let Ok(rows) = tmux_said(&["list-windows", "-a", "-F", "#{window_id} #{@cockpit_win_since}"]) else {
+        return;
+    };
+    let mut c: Vec<String> = Vec::new();
+    for (w, list) in rows.lines().filter_map(|l| l.split_once(' ')) {
+        let Some(first) = list
+            .split_whitespace()
+            .filter_map(|t| t.parse::<u64>().ok())
+            .min()
+            .filter(|_| list.split_whitespace().count() > 1)
+        else {
+            continue;
+        };
+        if !c.is_empty() {
+            c.push(";".into());
+        }
+        let same = format!("#{{==:#{{@cockpit_win_since}},{list}}}");
+        let set = format!("set-option -wq -t {w} @cockpit_win_since {first}");
+        c.extend(["if-shell", "-F", "-t", w, &same, &set].map(String::from));
+    }
+    if !c.is_empty() {
+        tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+}
+
+/// Whether `r` may leave its window in `behind`, so [`oldest`] follows it. A working, waiting or failed pane is
+/// ahead of that state.
+fn may_leave_behind(r: &Req) -> bool {
+    !matches!(sets(r), Some(["running" | "needs-input" | "error"]))
 }
 
 /// The window's sums on target `t`: its worst state and its review mark.
@@ -1348,6 +1382,7 @@ pub fn end_held(pane: &str, call: &[String]) -> Result<(), String> {
         Err(e @ WriteError::Late(_)) => Some(e.to_string()),
         Err(e) => return Err(e.to_string()),
     };
+    oldest();
     both(late, auto_cmd(&o).map_or(Ok(()), |cmd| auto_start(cmd, pane, false)))
 }
 
@@ -1532,6 +1567,7 @@ pub fn send_with(
 ) -> Result<Report, WriteError> {
     // Left's call has no tail, so the state after it goes in the same call, never seen half done
     let after_left = matches!(rs[..], [Req::Left(_), _]);
+    let behind = rs.iter().any(may_leave_behind);
     let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(|r| !after_left && alone(r));
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
@@ -1570,6 +1606,9 @@ pub fn send_with(
         if let Some(why) = settle(pane, &r, now, &said, 0) {
             report = report.or(Some(why));
         }
+    }
+    if behind {
+        oldest();
     }
     Ok(report)
 }
@@ -1895,6 +1934,7 @@ pub fn sweep(seq: Option<&str>) -> Swept {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
     }
+    oldest();
     if refused.is_empty() {
         Swept::Walked
     } else {

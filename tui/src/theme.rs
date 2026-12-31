@@ -65,11 +65,11 @@ const ROLES: [&str; 18] = [
     "@thm_behind", // behind
 ];
 
-/// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 /// The seconds after which the circle of what still runs fills a step: 30 minutes, 1, 3 and 5 hours.
 /// scripts/lib/statusbar.conf has the same for the tabs and borders.
 pub const SINCE: [u64; 4] = [30 * 60, 3600, 3 * 3600, 5 * 3600];
 
+/// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 const LIGHT: &str = "light=#{E:@cockpit_light}";
 
 fn no_colour() -> bool {

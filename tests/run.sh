@@ -1099,9 +1099,33 @@ until_cap "$MO" o '*#(touch $MIMK)*'; mimenu=$?
 sleep 1
 is "the move menu lists a session named #(touch ...) as written, and opening it runs nothing" "0|no" \
     "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
+# A shell runs on after the turn: the circle in the drawn tab fills with its age. The start is set back, as nobody
+# waits 5 hours. Then a second agent in the window, whose shell is the older one.
+"$TMUX_REAL" -L "$MO" send-keys -t o q
+MIP=(); MIP[1]=$("$TMUX_REAL" -L "$MI" new-window -d -P -F '#{pane_id}' -t t: 'exec -a claude sleep 300')
+mih() {                       # <pane> <verb> <payload>: one hook of that pane
+    printf '%s\n' "$3" | HOME="$MIDIR" XDG_STATE_HOME="$MIDIR/state" CLAUDE_CONFIG_DIR="$MIDIR/claude" \
+        TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="$1" "$DIR/scripts/agent-state" "$2" >/dev/null 2>&1; }
+mileft() {                    # <pane> <age>: a turn of it ends with a shell left that began <age> seconds ago
+    mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - $2)) b1 "
+    mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'; }
+mitab() { "$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1 | grep -o '[○◔◑◕●]' | tr -d '\n'; }
+for min in 1 2; do
+    [ "$min" = 1 ] || { MIP[2]=$("$TMUX_REAL" -L "$MI" split-window -d -P -F '#{pane_id}' -t "${MIP[1]}" 'exec -a claude sleep 300')
+        mileft "${MIP[1]}" 5; }
+    until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
+    migot=''
+    for mistep in 0:○ 1805:◔ 3605:◑ 10805:◕ 18005:●; do
+        mileft "${MIP[min]}" "${mistep%%:*}"
+        until_out "${mistep#*:}" mitab >/dev/null
+        migot+=$(mitab)
+    done
+    is "a tab's circle fills after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '○◔◑◕●' "$migot"
+done
+"$TMUX_REAL" -L "$MI" kill-window -t "${MIP[1]}" >/dev/null 2>&1; unset -f mih mileft mitab
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
-"$TMUX_REAL" -L "$MO" send-keys -t o q
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
 for _ in 1 2 3 4; do "$TMUX_REAL" -L "$MI" new-window -d -t t: 'exec sleep 300' >/dev/null 2>&1; done
 "$TMUX_REAL" -L "$MI" select-window -t 't:^' \; set -w -t 't:$' @cockpit_win_state needs-input >/dev/null 2>&1
@@ -1190,7 +1214,7 @@ sxs() {                       # the pane's state, idle when it has none
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
 # with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
 # after the turn lifts no pane to running. Then an idle teammate, which Claude Code lists for the life of its
-# team, holds no pane, and neither does a subagent that ended beside it. Esc ends the agent the turn waits for and
+# team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
 # leaves a shell running.
 sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw <&3; do
@@ -1228,6 +1252,13 @@ session user-prompt running
 sub-start teammate-start running
 sub-reconcile stop-teammate-listed behind
 sub-stop teammate-stop done
+session user-prompt running
+sub-start teammate-start running
+sub-reconcile stop-teammate-listed behind
+error teammate-failed done
+sub-reconcile stop-teammate-listed done
+sub-idle teammate-idle running
+sub-reconcile stop-teammate-listed done
 session user-prompt running
 sub-start subagent-start running
 interrupted - idle
