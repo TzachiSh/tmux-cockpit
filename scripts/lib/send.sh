@@ -87,20 +87,22 @@ send_check() {                # <pane> <claude, or ''> <command> <folder>
     key="old|$now|$nrc|$nwd"
 }
 
-# Before a send with an Enter, after send_check: whether words that nobody sent stand in the box of the claude in
-# <pane>, as the Enter would send them along. It adds to what send_check set, and sets the caller's `typed`.
+# Before a send with an Enter, after send_check: whether <pane> runs a claude whose box holds words that nobody sent, as
+# the Enter would send them along. It adds to what send_check set, and sets the caller's `typed`.
 # shellcheck disable=SC2034  # the caller reads them
-send_typed() {                # <pane> <claude, or ''>
-    local rc
-    [ "${#reasons[@]}" -eq 0 ] || return 0
-    [ -n "$2" ] || [ "${front##*/}" = claude ] || return 0
+send_typed() {                # <pane>
+    local rc why
+    [ -z "$paneless" ] || return 0
     bound "$PANEL_CLAUDE_BOUND" "$COCKPIT_TUI_BIN" panel-typed "$1" </dev/null 2>/dev/null; rc=$?
     case $rc in
         0) return 0 ;;
-        1) typed=1 reasons+=("Claude's box already has text in it") ;;
-        *) reasons+=("$(claude_no "$rc")") ;;
+        1) typed=1 why="Claude's box already has text in it" ;;
+        *) [ "$rc" -ne 4 ] || paneless=1
+           why=$(claude_no "$rc") ;;
     esac
-    logs+=("${reasons[0]}") key="$key|$rc"
+    key="$key|$rc"
+    # a tmux that is silent was a reason before
+    [ -z "$typed" ] && [ "${#reasons[@]}" -gt 0 ] || { reasons+=("$why") logs+=("$why"); }
     [ -n "$front" ] || front=$(tmux display -p -t "$1" '#{pane_current_command}' 2>/dev/null)
 }
 

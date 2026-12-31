@@ -109,9 +109,9 @@ pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
     })
 }
 
-/// What `pane` shows now, with its color codes.
+/// What `pane` shows now, with its color codes and without its links, at which the color parser loses a line's rest.
 pub fn colored(pane: &str) -> Option<String> {
-    tmux(&["capture-pane", "-p", "-e", "-t", pane])
+    tmux(&["capture-pane", "-p", "-e", "-t", pane]).map(|s| crate::data::strip_osc(&s))
 }
 
 impl Capture {

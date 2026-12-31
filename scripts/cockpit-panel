@@ -395,7 +395,7 @@ act() {
     # reads as the box said: the same status, program in front and folder (key).
     [ -n "$ocid" ] || read -r want 2>/dev/null < "$f.cmd"
     send_check "$target" "$ocid" "$want" "$owd"
-    [ "$verb" != send ] || send_typed "$target" "$ocid"
+    [ "$verb" != send ] || send_typed "$target"
     if [ "${#reasons[@]}" -gt 0 ]; then
         if [ -n "$anyway" ] && [ "$key" = "$kept_key" ]; then
             log "send $target: the pane reads as the box said, so it is sent anyway"
@@ -511,7 +511,7 @@ box() {
         reasons=()
     elif [ -z "$front" ]; then
         l="tmux did not answer, so cockpit can not tell what the pane runs now."
-    elif [ -n "$ocid" ] && [ -z "$typed" ] && [ "$front" != claude ]; then
+    elif [ -n "$ocid" ] && [ "${#reasons[@]}" -gt "${typed:-0}" ] && [ "$front" != claude ]; then
         l="The pane has $front in front now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
