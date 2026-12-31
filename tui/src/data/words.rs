@@ -4,6 +4,7 @@
 
 use crate::ask::model::Ask;
 use crate::panel::redact::{HIDDEN, redact_clean};
+use crate::panel::view::unmark;
 use crate::pick::clean;
 use serde_json::Value;
 use std::cell::LazyCell;
@@ -45,6 +46,12 @@ pub(crate) fn whole(text: &str) -> String {
     cut(flat(text))
 }
 
+/// [`flat`], without the marks around bold words and code, [`cut`]: what an agent said, for one line. The marks go after
+/// the secrets are hidden, as they may be what tells where a secret ends.
+pub(crate) fn spoken(text: &str) -> String {
+    cut(unmark(&flat(text)))
+}
+
 /// What an agent wrote, as it is, until it is first shown: then it becomes the words `T`, once, and the raw text is
 /// gone. So of all that a transcript holds only the newest is hidden, which costs far more than to read it. The raw
 /// text has no other way out than [`Raw::shown`]: this type can't be drawn, printed or written.
@@ -69,7 +76,7 @@ impl<T> Clone for Raw<T> {
 impl Raw<String> {
     pub(super) fn text(text: &str) -> Self {
         let text = text.to_string();
-        Raw::new(move || whole(&text))
+        Raw::new(move || spoken(&text))
     }
 }
 
@@ -101,8 +108,8 @@ impl Asked {
     pub(super) fn of(a: &Ask) -> Option<Asked> {
         let q = a.questions.first()?;
         Some(Asked {
-            text: whole(&q.text),
-            choices: q.options.iter().map(|o| whole(&o.label)).collect(),
+            text: spoken(&q.text),
+            choices: q.options.iter().map(|o| spoken(&o.label)).collect(),
             of: a.questions.len(),
         })
     }

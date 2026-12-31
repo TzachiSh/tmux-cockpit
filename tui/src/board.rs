@@ -2540,10 +2540,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let rests = p.ended || p.state >= State::Behind;
     let mut spans = vec![chrome::lit(th, sel)];
     spans.push(Span::raw(" ".repeat(look.lead.saturating_sub(1))));
-    spans.push(Span::styled(
-        pad(sign.into(), SIGN_W),
-        Style::new().fg(sign_c).add_modifier(if urgent(p) { Modifier::BOLD } else { dim }),
-    ));
+    spans.push(Span::styled(pad(sign.into(), SIGN_W), Style::new().fg(sign_c).add_modifier(dim)));
     let label = pad(g.trunc(&row_label(p, look.ps, g), name_w.saturating_sub(1)), name_w);
     let name_c = if p.ended { th.quote } else { th.value };
     spans.extend(label_spans(label, sel, Style::new().fg(name_c).add_modifier(dim), th));

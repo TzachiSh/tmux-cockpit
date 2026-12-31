@@ -6,6 +6,7 @@
 
 use super::{Facts, State, activein, first_line, rfc3339, transcript, words};
 use crate::ask::model::Ask;
+use crate::panel::view::unmark;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -164,7 +165,7 @@ impl Fold {
                         }
                         Some("text") => {
                             let all = b["text"].as_str().unwrap_or("");
-                            let t = first_line(all);
+                            let t = unmark(&first_line(all));
                             if !t.is_empty() {
                                 let all = words::Raw::text(all);
                                 if failed {
