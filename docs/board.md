@@ -127,8 +127,8 @@ shrinks to one line. Only after that does the list scroll. The popup is as high 
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and
-the part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit. The
+part over the list has it there too, unless the text in the frame needs all its four rows. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -268,17 +268,17 @@ between turns `waits:`. The ones that are done are counted in one row.
 `w` shows the screen of the agent you are on, and `w` again, or a click on `w hide live` in the key line, hides it. What you
 chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
-- From 150 columns it is at the right, behind a line. The details and the list stay where they are. The commits leave the
-  rows of the list, and the agent's newest one stands under its changes, unless the text in
-  the frame needs all its four rows.
+- From 150 columns it is at the right, behind a line. The details and the list stay where they are. Only the commits leave the
+  rows of the list. The newest one of the agent you are on still stands under its changes.
 - In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
-  screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, as with the keyboard up, the list
-  keeps three rows and the screen gets the rest. The agent you are on stays in view, and `w` again puts the list back as it
-  was.
+  screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, one under 30 rows as with the keyboard
+  up, the list keeps three rows and the screen gets the rest. The rows of the find field and of the line above the list come
+  from the screen there. The agent you are on stays in view, and `w` again puts the list back as it was.
 
-The place of the line over the list, with `w` on and off, is worked out when the board opens, on `w` and `d`, and when the
-window changes its size. The same goes for the empty rows between the parts of the list, which a filter works out again too. An
-agent that comes or goes changes neither: a list that gets too long scrolls.
+The place of the line over the list, with `w` on and off, comes from the window and from how many rows the list asked for when
+the board opened. So do the empty rows between the parts of the list. An agent that comes or goes changes neither: a list that
+gets too long scrolls. `d` counts the rows again when it shows the agents that are done. A window that was low for a while and
+a filter that you clear leave the list as it was.
 
 One empty row always stays under the top border. The first row of the screen is the agent's sign and name, with `Live` at the
 right end, or in a narrow window the branch. The worker captures as many rows as fit under it, and none while the screen is
@@ -451,7 +451,7 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
+shrinks. `w` on the list, then `esc`, `?` and `Enter` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
 `r changes`, `w live` or `w hide live`, `? signs and keys` and `esc close`. On the tiles: `Enter open`, then the key that fits
 the agent, `a answer` on a `!` and `r review` on a `◆`. On any other agent that place is empty, so no key after it moves.
 `a` and `r` still work there, and stand under `?`. Then `f panel` and `i info`, then `x kill`, `o resume` on an ended agent

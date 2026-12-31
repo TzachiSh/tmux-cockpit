@@ -163,7 +163,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     // coming back to a done one shows them on this board, and the choice for the next one stays
     let mut nav = board::Nav::new(String::new());
     nav.reveal(&ps, "%9".into());
-    nav.settle(&ps, board::Room { rows: 30 });
+    nav.settle(&ps, board::Room { rows: 30, lends: false });
     assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
     // the tiles draw the digits, and the done ones get theirs there, but not while a sort is due
     let tiles = |ps: &[Pane]| -> Vec<(u8, String)> { ps.iter().map(|p| (p.num, p.id.clone())).collect() };
@@ -177,7 +177,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     // on the list a digit goes to the agent on that row
     let pick = |ps: &[Pane], n: u8| {
         let mut nav = board::Nav::new(String::new());
-        nav.act(board::Act::Tile(n), ps, board::Room { rows: 30 });
+        nav.act(board::Act::Tile(n), ps, board::Room { rows: 30, lends: false });
         nav.sel
     };
     let rows: Vec<String> = (1..=8).map(|n| pick(&ps, n)).collect();
@@ -200,9 +200,9 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!((1..=8).map(|n| pick(&ps, n)).collect::<Vec<_>>(), rows);
     // a wheel shows the last row and then the first one again, however little of the list fits
     for done in [true, false] {
-        let all = board::Room { rows: 99 };
+        let all = board::Room { rows: 99, lends: false };
         for rows in 4..=30 {
-            let room = board::Room { rows };
+            let room = board::Room { rows, lends: false };
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
             nav.settle(&ps, all);
@@ -232,7 +232,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
         }
     }
     // `d` in a low window shows the first of the done ones and leaves the selection, and a key goes back to it
-    let room = board::Room { rows: 12 };
+    let room = board::Room { rows: 12, lends: false };
     let mut nav = board::Nav::new(ps[0].id.clone());
     nav.settle(&ps, room);
     nav.toggle_done(&ps, room);
@@ -244,7 +244,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!(nav.sel, ps[0].id);
     // scrolled into the done ones, a new agent above moves no row in sight, and when the selected one goes, the first in
     // sight is selected
-    let low = board::Room { rows: 5 };
+    let low = board::Room { rows: 5, lends: false };
     let seen = |nav: &board::Nav, ps: &[Pane]| {
         let rows = nav.rows(ps);
         let at = nav.view(&rows, nav.find(&rows, ps), low.rows);
@@ -275,7 +275,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     nav.act(board::Act::Down, &ps, room);
     assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
     // a digit picks the row that stands there, counted from the first one in sight
-    let room = board::Room { rows: 30 };
+    let room = board::Room { rows: 30, lends: false };
     nav.act(board::Act::Tile(4), &ps, room);
     assert_eq!(nav.sel, ps[3].id);
     // ^L sorts again, and only then a digit goes to another agent
@@ -342,7 +342,6 @@ fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
         let ps = &many[..n];
         let mut nav = board::Nav::new(ps[n - 1].id.clone());
         nav.done = n > 3;
-        nav.set_place(ps, area);
         let room = nav.list_room(ps, area);
         nav.settle(ps, room);
         let was = nav.clone();
@@ -353,7 +352,7 @@ fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
         let at = nav.view(&rows, r, less.rows);
         assert!((at.top..at.last).contains(&r.unwrap()), "{area}: {at:?}");
         if area.width > 150 || n == 3 {
-            assert_eq!(less, room, "{area}");
+            assert_eq!(less.rows, room.rows, "{area}");
         } else {
             assert!((3..room.rows.max(4)).contains(&less.rows), "{area}: {less:?} of {room:?}");
         }
@@ -363,7 +362,8 @@ fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
 }
 
 /// While the board is open, an agent that comes or goes moves neither the line over the list nor a row above it, with `w` on
-/// and off. A list that gets too long scrolls.
+/// and off. A list that gets too long scrolls. After agents came, `w` twice, a window that is low for a while and a filter
+/// that finds nothing leave the list as it was, and at the right of a wide board `w` moves nothing at the left.
 #[test]
 fn the_list_never_moves_by_itself() {
     let agent = |n: usize| {
@@ -374,14 +374,14 @@ fn the_list_never_moves_by_itself() {
             if n < 3 { "needs-input" } else { "running" },
         )
     };
-    for (n, live) in (3..=12).flat_map(|n| [(n, true), (n, false)]) {
+    for (n, live, w) in (3..=12).flat_map(|n| [(n, true, 95), (n, false, 95), (n, true, 199), (n, false, 199)]) {
         // as high as the popup is that opens for these, and as a window that is too low for it
         for h in [12 + n as u16 + 4, 22] {
-            let area = Rect::new(0, 0, 95, h);
+            let area = Rect::new(0, 0, w, h);
             let mut num = None;
             let ps = board::arrange(&[], (1..=n).map(agent).collect(), &mut num);
             let mut nav = board::Nav::new("%1".into());
-            nav.set_place(&ps, area);
+            nav.popup = Some((h + 2, 47));
             nav.settle(&ps, nav.list_room(&ps, area));
             if live {
                 nav.toggle_live(&ps, area);
@@ -389,12 +389,45 @@ fn the_list_never_moves_by_itself() {
             let (room, rows) = (nav.list_room(&ps, area), nav.rows(&ps));
             for more in [n + 1, n + 6, n] {
                 let now = board::arrange(&ps, (1..=more).map(agent).collect(), &mut num);
-                nav.set_place(&now, area);
                 nav.settle(&now, nav.list_room(&now, area));
-                let at = format!("{n} agents, then {more}, w {live}, {h} rows");
+                let at = format!("{n} agents, then {more}, w {live}, {w}x{h}");
                 assert_eq!((nav.list_room(&now, area), nav.top), (room, 0), "{at}");
                 assert_eq!(nav.rows(&now)[..rows.len()], rows, "{at}");
+                let was = (nav.list_room(&now, area), nav.top, nav.rows(&now));
+                let stands = |nav: &board::Nav| (nav.list_room(&now, area), nav.top, nav.rows(&now));
+                nav.toggle_live(&now, area);
+                if w == 199 {
+                    assert_eq!(stands(&nav), was, "{at}, w");
+                } else if !live {
+                    assert!(nav.list_room(&now, area).rows >= 5.min(room.rows), "{at}: {nav:?}");
+                }
+                nav.toggle_live(&now, area);
+                assert_eq!(stands(&nav), was, "{at}, w twice");
+                let low = Rect { height: 15, ..area };
+                nav.settle(&now, nav.list_room(&now, low));
+                nav.settle(&now, nav.list_room(&now, area));
+                assert_eq!(stands(&nav), was, "{at}, low for a while");
+                nav.open_find(&now, nav.list_room(&now, area));
+                nav.find_act(board::FindKey::Type('~'), &now, nav.list_room(&now, area));
+                assert_eq!(nav.pane(&now).map(|p| &p.id), None, "{at}");
+                nav.settle(&now, nav.list_room(&now, area));
+                nav.find_act(board::FindKey::Cancel, &now, nav.list_room(&now, area));
+                assert_eq!(stands(&nav), was, "{at}, no hit");
             }
         }
     }
+    // in a low window the list keeps three rows, those of the find field not counted
+    let ps: Vec<Pane> = (1..=12).map(agent).collect();
+    let mut nav = board::Nav::new("%1".into());
+    let area = Rect::new(0, 0, 95, 23);
+    nav.popup = Some((25, 25));
+    nav.live = true;
+    nav.settle(&ps, nav.list_room(&ps, area));
+    assert_eq!(nav.fit(nav.list_room(&ps, area)).rows, 3);
+    nav.open_find(&ps, nav.list_room(&ps, area));
+    assert_eq!(nav.fit(nav.list_room(&ps, area)).rows, 3);
+    // nor the row that the line over the list takes there
+    nav.field = false;
+    let under = Rect { y: 1, height: 22, ..area };
+    assert_eq!(nav.fit(nav.list_room(&ps, under)).rows, 3);
 }

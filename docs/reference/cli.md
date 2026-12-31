@@ -240,6 +240,8 @@ say `back` instead of `close`.
 A program that `popup_open` starts in a popup gets the client's name as `COCKPIT_POPUP_CLIENT`. Each screen then
 writes the name of its open view into the popup's border, the name bold and a fact dim, as `Settings` or `Board  2 waiting for you`, and draws no
 first row with it (#3238).
+The board also gets `COCKPIT_BOARD_ROWS`, as `<popup>/<window>`: the popup's rows and the window's when it opened. A window under 30
+rows is a low one, where the live screen leaves the list three rows (#3281).
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the

@@ -27,7 +27,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod live;
 mod top;
-use live::{Back, Place, Shot, screen_lines};
+use live::{Back, Shot, Wants, screen_lines};
 
 /// The narrowest tile whose two header lines still carry the meaning.
 const MIN_TILE_W: u16 = 48;
@@ -2054,11 +2054,16 @@ pub struct Nav {
     pub clock: u64,
     /// the list's room at the last placement, net of the field
     room: Room,
-    /// what stands over the list. Only the window and the person's own keys change it ([`Nav::set_place`])
-    place: Option<Place>,
-    /// whether the list has empty rows between its parts, which go where not all of it fits. It is worked out when `room`
-    /// or what is listed changes by a key, so that an agent that comes moves no row. None when it is to be worked out
-    gaps: Option<bool>,
+    /// the rows that the list asked for when the board opened ([`Nav::over`])
+    wants: Option<Wants>,
+    /// the popup's rows at its opening, and those of the window around it. None outside a popup of the board's key
+    pub popup: Option<(u16, u16)>,
+    /// whether the list has the empty rows between its parts: where all of what it asked for fits
+    gaps: bool,
+    /// the same for what the filter finds, worked out when the filter or the room changes. None when it is to be worked out
+    found: Option<bool>,
+    /// how the list stood when the find field opened
+    before: Option<Back>,
 }
 
 /// A wheel notch on the list, in rows.
@@ -2068,6 +2073,8 @@ const WHEEL: usize = 3;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     pub rows: usize,
+    /// the live screen stands over it, which has rows to give
+    pub lends: bool,
 }
 
 /// `n` steps along `ks` (sorted rows) from `r`, wrapping; `None` when empty.
@@ -2096,8 +2103,11 @@ impl Nav {
             held: None,
             clock: 0,
             room: Room::default(),
-            place: None,
-            gaps: None,
+            wants: None,
+            popup: None,
+            gaps: true,
+            found: None,
+            before: None,
         }
     }
 
@@ -2106,32 +2116,57 @@ impl Nav {
         let body = chrome::room(area).rows();
         Room {
             rows: body.saturating_sub(usize::from(self.head(ps, area).1)),
+            lends: self.live && live::split(screen(area), true).1.is_none(),
         }
     }
 
     /// The rows of the list: those the filter keeps, with the gaps where they fit.
     pub fn rows(&self, ps: &[Pane]) -> Vec<Row> {
         let mut rows = self::rows(ps, &self.filter, self.open());
-        if !self.gaps.unwrap_or(rows.len() <= self.room.rows) {
+        let gaps = if self.filtering() {
+            self.found.unwrap_or(rows.len() <= self.room.rows)
+        } else {
+            self.gaps
+        };
+        if !gaps {
             rows.retain(|r| *r != Row::Gap);
         }
         rows
     }
 
-    /// The list has `room` from now on, net of the field.
+    /// The list has `room` from now on, the field counted.
     fn set_room(&mut self, ps: &[Pane], room: Room) {
-        if room != self.room || !self.placed {
-            self.gaps = None;
+        if !ps.is_empty() {
+            self.wants.get_or_insert_with(|| Wants::of(ps));
+        }
+        self.gaps = usize::from(self.asks(ps)) <= room.rows;
+        let room = self.fit(room);
+        if room != self.room {
+            self.found = None;
         }
         self.room = room;
-        let rows = self::rows(ps, &self.filter, self.open()).len();
-        self.gaps.get_or_insert(rows <= room.rows);
+        if self.filtering() {
+            let rows = self::rows(ps, &self.filter, true).len();
+            self.found.get_or_insert(rows <= room.rows);
+        }
     }
 
-    /// The rows the list shows in `room`: the open field and the empty row under it take two.
+    /// The rows the list shows in `room`: the open field and the empty row under it take two. The live screen gives some of
+    /// them back where the list would have too few.
     pub fn fit(&self, room: Room) -> Room {
         Room {
-            rows: room.rows.saturating_sub(if self.field { 2 } else { 0 }),
+            rows: (room.rows + self.lent(room)).saturating_sub(if self.field { 2 } else { 0 }),
+            ..room
+        }
+    }
+
+    /// The rows that the live screen over the list gives while the field is open, so that the list keeps [`live::LIST_LOW`].
+    fn lent(&self, room: Room) -> usize {
+        let least = usize::from(live::LIST_LOW) + 2;
+        if self.field && room.lends {
+            least.saturating_sub(room.rows)
+        } else {
+            0
         }
     }
 
@@ -2143,17 +2178,22 @@ impl Nav {
     /// `/`: open the field on the filter there is, so a kept one is edited. The page of `i` closes, as it hides the field.
     pub fn open_find(&mut self, ps: &[Pane], room: Room) {
         self.page = None;
+        if !self.field && !self.filtering() {
+            self.before = Some(self.stands());
+        }
         self.field = true;
         self.settle(ps, room);
     }
 
     /// `esc` on a kept filter, or the field's `esc`: no filter, no field. The
-    /// selection stays on the agent it was on.
+    /// selection stays on the agent it was on, and where it did not move the list stands as it did before the filter.
     pub fn clear_find(&mut self, ps: &[Pane], room: Room) {
         self.filter.clear();
         self.field = false;
         self.reveal(ps, self.sel.clone());
-        self.gaps = None;
+        if let Some(before) = self.before.take().filter(|b| b.sel == self.sel) {
+            self.stand(before, ps, room);
+        }
         self.settle(ps, room);
     }
 
@@ -2200,7 +2240,7 @@ impl Nav {
             _ => return,
         }
         self.held = None;
-        self.gaps = None;
+        self.found = None;
         self.settle(ps, room);
     }
 
@@ -2239,12 +2279,8 @@ impl Nav {
     /// Re-place the selection after the rows changed under it: by identity, on the screen row it had where that fits, so the
     /// viewport moves and the cursor does not (D5).
     pub fn settle(&mut self, ps: &[Pane], room: Room) {
-        self.settle_in(ps, self.fit(room));
-    }
-
-    /// `settle` with `room` already net of the field.
-    fn settle_in(&mut self, ps: &[Pane], room: Room) {
         self.set_room(ps, room);
+        let room = self.room;
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
         if let Some((id, above)) = self.held.take() {
@@ -2275,15 +2311,12 @@ impl Nav {
         if self.filtering() {
             return;
         }
-        let over = |nav: &Nav| nav.place.as_ref().map_or(0, |p| usize::from(p.rows));
-        let was = over(self);
         self.done = !self.open();
         self.now = false;
-        self.gaps = None;
-        self.place_again(ps);
-        let room = Room {
-            rows: (room.rows + was).saturating_sub(over(self)),
-        };
+        if let Some(wants) = &mut self.wants {
+            wants.open = Wants::of(ps).open;
+        }
+        self.gaps = usize::from(self.asks(ps)) <= room.rows;
         let rows = self.rows(ps);
         if !self.done && ps.iter().any(|p| p.id == self.sel && p.part == Part::Done) {
             self.put(&rows, ps, self.row);
@@ -2326,7 +2359,7 @@ impl Nav {
     /// line does nothing, and the line that says what is out of sight scrolls there and leaves the selection. True when
     /// it was selected already.
     pub fn tap(&mut self, i: usize, ps: &[Pane], room: Room) -> bool {
-        self.set_room(ps, self.fit(room));
+        self.set_room(ps, room);
         let rows = self.rows(ps);
         if i >= ABOVE {
             let room = self.room.rows.max(1);
@@ -2357,7 +2390,7 @@ impl Nav {
 
     /// A wheel notch scrolls the list, and the selection stays on screen.
     pub fn wheel(&mut self, down: bool, ps: &[Pane], room: Room) {
-        self.set_room(ps, self.fit(room));
+        self.set_room(ps, room);
         let (rows, room) = (self.rows(ps), self.room.rows.max(1));
         let Some(r) = self.find(&rows, ps) else { return };
         let at = self.view(&rows, Some(r), room);
@@ -2377,7 +2410,7 @@ impl Nav {
 
     /// One key on the list, `room` rows on screen (D4, D6).
     pub fn act(&mut self, a: Act, ps: &[Pane], room: Room) {
-        self.set_room(ps, self.fit(room));
+        self.set_room(ps, room);
         let rows = self.rows(ps);
         // with no agent listed there is none to move to
         let Some(r) = self.find(&rows, ps) else { return };
@@ -2712,7 +2745,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
     } else {
         keys_on(v, nav.pane(v.panes))
     };
-    let (plan, head) = nav.head(v.panes, area);
+    let (plan, _) = nav.head(v.panes, area);
+    let head = nav.over(v.panes, area);
     let whole = area;
     let (area, side) = live::split(area, nav.live);
     let mut drawn = frame(f, area, v, hints, count);
@@ -2974,6 +3008,12 @@ pub struct Opts {
 pub enum Handed {
     Said(PathBuf),
     Failed(PathBuf),
+}
+
+/// The popup's rows at its opening and the window's, as scripts/key-popup hands them over: `<popup>/<window>`.
+fn popup_rows(v: Option<&str>) -> Option<(u16, u16)> {
+    let (popup, window) = v?.split_once('/')?;
+    Some((popup.parse().ok()?, window.parse().ok()?))
 }
 
 /// A tmux pane id as `#{pane_id}` prints it: `%` and digits.
@@ -5005,6 +5045,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     nav.filter = saved.filter.unwrap_or_default();
     nav.done = saved.done;
     nav.live = saved.live;
+    nav.popup = popup_rows(std::env::var("COCKPIT_BOARD_ROWS").ok().as_deref());
     let push = Push::start();
     // no text box to paste into
     let mut term = match crate::backend::init(false, true) {
@@ -5113,9 +5154,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // #2876: subagent reads that landed fill their panes
         let (landed, unread) = subs.poll(Instant::now());
         if landed && subs.fill(&mut panes) {
-            let here = here!();
-            nav.set_place(&panes, here);
-            nav.settle(&panes, nav.list_room(&panes, here));
+            nav.settle(&panes, nav.list_room(&panes, here!()));
             dirty = true;
         }
         dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
@@ -5182,7 +5221,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 subs.fill(&mut panes);
                 nav.clock = crate::data::sessions::now();
                 let read = nav.page.map(|_| nav.sel.clone());
-                nav.set_place(&panes, here);
                 nav.settle(&panes, nav.list_room(&panes, here));
                 // the page of `i` never turns to another agent by itself
                 if let Some(id) = read.filter(|id| nav.pane(&panes).is_none_or(|p| p.id != *id)) {
@@ -5340,7 +5378,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // second and never a hang; a resize to a new size recaptures now
         let resize = matches!(got, Some(Input::Nothing)).then(|| here!());
         if let Some(here) = resize {
-            nav.set_place(&panes, here);
             nav.settle(&panes, nav.list_room(&panes, here));
         }
         let t = turn(push.pending(), resize, &mut sized);
