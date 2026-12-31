@@ -176,15 +176,12 @@ on a session then, and otherwise it is the next server's start. The automatic sa
 the decision: until it is made, each one writes no save and records `skipped: the restore is
 not decided yet` ([Layout saves](#layout-saves) below).
 
-A refused `layout pinned` shows the binary's line in its place, such as `tmux-cockpit:
-cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a save 0.8.0 wrote
-in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
-line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
-`tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
-characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`. A `layout
-pinned` that gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `tmux-cockpit: no
-answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload
-skips it` ([Installing](install.md) says more, #2666).
+A refused `layout pinned` shows `cockpit: the last layout can't be read. Choose another one with tm
+-r` in its place, as for a save 0.8.0 wrote in schema 1, which `tm -r` would refuse too. An answer
+with exit 0 that is not a save line, one line of `layout list`'s four tab-separated fields with none
+empty, is refused the same way (#1827). `tm` prints why after `cockpit:`. A `layout pinned` that
+gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `cockpit: layouts aren't saved now,
+their folder doesn't answer. Later: tm -r restores` ([Installing](install.md) says more, #2666).
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
@@ -222,8 +219,7 @@ function holds the list: `claude_unset_session` in `scripts/lib/claudeenv.sh`. Y
 variables, such as `CLAUDE_CONFIG_DIR`, still reach each of them.
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
-screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"
-and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
+screen sessions` (#276). `tm` then says "cockpit-tui is too old" and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
 verb, and tui-fetch keeps one that meets it (#1987). Exit 2 without that line
 keeps the plain "exited 2".
 
@@ -302,10 +298,9 @@ cancel (nothing written), 2 for a bad argument, no terminal or tmux, 3 when the
 action could not be written.
 
 `scripts/tm` re-checks all of it before it acts: the id against the pattern, the
-name against `tmux display-message -p -t $N '#{session_name}'`, and refuses with a
-`✕` note (on stderr, and on the client's status line when in a popup) if the
-session is gone, was renamed between the print and the act
-(`session $3 is now called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
+name against `tmux display-message -p -t $N '#{session_name}'`, and refuses with a note (on stderr
+after a `✕`, and on the client's status line when in a popup) if the session is closed, was renamed
+between the print and the act (`that session has another name now: x. Open the list again`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_icons
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there.
@@ -1202,8 +1197,8 @@ refuses a session that runs in another pane too. See the
   '<claude>' --resume '<id>'`, each value quoted by `msg::sh_quote`, `<none>` the state folder's
   empty `tmux-cockpit/anthropic-none` (#2612).
   `/bin/sh` enters the folder first. When it
-  can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
-  is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
+  can't, claude does not start, and each attached client shows `cockpit: not resumed, its folder is
+  gone: <folder>. Make it again, then resume` until a key is pressed. That needs `tmux` on the pane's PATH.
   The line then exits 1, and the board's `o` keeps its pane until a key closes it (#1737).
   The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
@@ -1249,7 +1244,7 @@ The split runs the line that `command` prints for that folder, so the new pane e
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
 that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
 pane there whatever `-c` says. Then claude does not start, and the line's message shows:
-`cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no note of its own
+`cockpit: not resumed, its folder is gone: <folder>. Make it again, then resume`. `o` writes no note of its own
 for it.
 
 The split keeps a pane whose program fails (#1737): claude's exit, or the line's own when it
@@ -1282,8 +1277,8 @@ split's exit for each of the last three.
 
 `scripts/cockpit-board`'s `resume)` reads the pane's session and start folder first, again when
 tmux cuts the answer. After three cuts the note is `✕ cockpit: nothing resumed: tmux cut its answer
-about the pane three times, try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
-pane` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
+about the pane three times. Try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
+pane. Try again` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
 it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
 already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When

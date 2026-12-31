@@ -16,7 +16,7 @@
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
 //! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, session's
-//! (#2672) and statusline's, shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! (#2672) and statusline's, logs its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
 //! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number, the line a plugin plans ([`dispatch::sub`]) and the status line.
 //!
@@ -96,10 +96,8 @@ pub enum Exit {
     /// `@cockpit_trace` and the plugins' switches in a tmux pane failed or found a value that names
     /// no mode or no switch (#2119), or whose clock is before 1970 (#2112), or whose state call
     /// tmux refused or did not answer, after its files and its line are written (#2112), and
-    /// `statusline` with a clock before 1970 (#2351), and `statusline` at a
-    /// closing edge whose `@cockpit_switch`
-    /// [`is_auto`](crate::data::accounts::is_auto) refuses or tmux does not answer, whose
-    /// `run-shell` tmux refuses, or whose start did not come (#1604, #2952), once for each edge.
+    /// `statusline` with a clock before 1970 (#2351). What the hook tells the client itself, as a review
+    /// not handed over or a start of auto mode that did not come, is no failure.
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -458,21 +456,21 @@ fn keep(env: &env::Env, pane: &str, rl: &str, time: Option<Duration>) -> Result<
         }
         Ok(vec![n.op])
     })?;
-    edge.map_or(Ok(()), |(root, name, mine)| auto_edge(&root, &name, mine))
+    if let Some((root, name, mine)) = edge {
+        auto_edge(&root, &name, mine);
+    }
+    Ok(())
 }
 
 /// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`
-/// ([`due`], #2952). A try that fails is said once for each edge, as the verb's error, which
-/// hook_run shows, and the edge stays for a later reading ([`plan::note`]).
-fn auto_edge(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String> {
-    let Err(why) = auto_start(root, name) else {
-        return Ok(());
-    };
-    if mine.told {
-        return Ok(());
+/// ([`due`], #2952). A try that fails is said once for each edge, with why in the log, and the edge
+/// stays for a later reading ([`plan::note`]).
+fn auto_edge(root: &std::path::Path, name: &str, mine: Due) {
+    let Err(why) = auto_start(root, name) else { return };
+    if !mine.told {
+        due::tell(root, name, mine);
+        crate::data::say_why(&format!("auto mode didn't start for account {name} yet"), &why);
     }
-    due::tell(root, name, mine);
-    Err(why)
 }
 
 /// One try of the edge `mine`. With `@cockpit_switch auto`

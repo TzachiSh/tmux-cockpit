@@ -24,20 +24,16 @@ pane=${2:-} client=${1:-}
 # in the pressed pane's view mode, "returned 1", and that mode takes the user's keys until q
 # (#493, #2765). Only a missing lib/fmt.sh exits 1: there is no say_to to say it with.
 say() { say_to -e "$client" "$1"; }     # each is an error
+# A binding of cockpit's calls this in one way, so any other call is a fault that a reload mends.
+broke() { say "cockpit: the window didn't open, something broke in cockpit. Press prefix R, then try again"; exit 0; }
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" ||   # is_pane, pane_refusal
-    { say "cockpit: key-popup cannot load lib/pane.sh, so no popup opened"; exit 0; }
+    broke
 # shellcheck source=lib/tui.sh
 . "$d/lib/tui.sh" ||    # popup_fit
-    { say "cockpit: key-popup cannot load lib/tui.sh, so no popup opened"; exit 0; }
+    broke
 # The pane and the client are required, checked as tmux-jump checks its own (#2591, #2590).
-is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; exit 0; }
-[ -n "$client" ] ||
-    { say "cockpit: key-popup needs the client the key was pressed in, so no popup opened"; exit 0; }
-[ $# -ge 7 ] || {
-    say "cockpit: key-popup needs the client's size, a name, a fact and a script"
-    exit 0
-}
+is_pane "$pane" && [ -n "$client" ] && [ $# -ge 7 ] || broke
 cw=$3 ch=$4 name=$5 fact=$6 script=$7
 shift 7
 # Each script's words are built here, the one place that builds them. cockpit-board takes the
@@ -49,9 +45,7 @@ case ${script##*/} in
     tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
     cockpit-info | cockpit-used) words=("$script" -p "$pane") ;;
     cockpit-settings) words=("$script") ;;
-    *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info,\
- cockpit-used or cockpit-settings, not $script"
-       exit 0 ;;
+    *) broke ;;
 esac
 popup_fit "${script##*-}" "$pane" "$cw" "$ch" || { say "cockpit: $REPLY"; exit 0; }
 tenv=()

@@ -57,7 +57,7 @@ fn a_switch_whose_filter_config_read_fails_refuses_and_runs_no_filter() {
     unsafe { fake::set_var(&held, "PATH", &p) };
     let got = branch::act(d.to_str().unwrap(), b"switch conf");
     unsafe { fake::set_var(&held, "PATH", &path) };
-    let want = "cockpit: refusing this repo: git config could not read the repo's config (no exit code)";
+    let want = "cockpit: the branch stays: git can't read this repo's settings. Run git config -l to see why";
     assert_eq!(got, Err(want.to_string()));
     assert!(!marker.exists(), "the planted driver ran");
     assert_eq!(branches::current(d.to_str().unwrap()).unwrap(), "main");

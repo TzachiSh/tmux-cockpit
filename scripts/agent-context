@@ -27,7 +27,7 @@ ctx_fault() {
     local lost="the context gauge, the allowance and the title are not read"
     [ "$pass" = 1 ] || lost="$lost, and the status line is empty"
     # shellcheck source=lib/fmt.sh
-    . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault agent-context "$1" "$lost"
+    . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault agent-context "$1" "$lost" "an agent's numbers may be old"
 }
 # Without lib/hook.sh no read runs, so under --pass cat hands the user's line its stdin.
 # shellcheck source=lib/hook.sh

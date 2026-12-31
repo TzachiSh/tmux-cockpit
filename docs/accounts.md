@@ -191,7 +191,7 @@ three reads), the start copies nothing. Nor does it when
 file, or the write fails. The popup shows why until `Esc`, `q` or a tap. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
 When that folder is gone by then, or can't be entered, claude does not start, the window closes,
-and tmux shows `cockpit: claude for <name> did not start: <dir> is gone or can't be entered` until
+and tmux shows `cockpit: Claude for <name> didn't start, this folder is gone: <dir>` until
 a key is pressed.
 
 With no account at all the key lists none, so start `claude` once to make `~/.claude` first.

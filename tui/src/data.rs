@@ -1082,17 +1082,23 @@ pub(crate) fn roll(f: File, path: &std::path::Path, cap: u64, open: impl FnOnce(
 /// mode as `mkdir -p` makes it, since lib/xdg.sh's tui_log only spells the path (#2699). Any
 /// failure writes nothing and is not said.
 pub fn log(s: &str) {
-    let Ok(p) = std::env::var("COCKPIT_LOG") else { return };
-    let open = || OpenOptions::new().append(true).create(true).open(&p);
+    if let Ok(p) = std::env::var("COCKPIT_LOG") {
+        log_to(std::path::Path::new(&p), s);
+    }
+}
+
+/// [`log`]'s line, in the log `p`.
+fn log_to(p: &std::path::Path, s: &str) {
+    let open = || OpenOptions::new().append(true).create(true).open(p);
     let f = match open() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = std::path::Path::new(&p).parent().map(std::fs::create_dir_all);
+            let _ = p.parent().map(std::fs::create_dir_all);
             open()
         }
         f => f,
     };
     let Ok(f) = f else { return };
-    let mut f = roll(f, std::path::Path::new(&p), LOG_CAP, open);
+    let mut f = roll(f, p, LOG_CAP, open);
     let us = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1101,6 +1107,45 @@ pub fn log(s: &str) {
     // escaped as restore::escaped escapes it, so a path or a reason that breaks a line stays on its
     // event's line (#2024).
     let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
+}
+
+/// An error on the client's message line, as `cockpit: <said>`, until a key when `held`, else for tmux's
+/// `display-time`.
+pub(crate) fn say(said: &str, held: bool) {
+    let shown = crate::pick::shown_error(&format!("cockpit: {said}"));
+    let hold: &[&str] = if held { &["-d", "0"] } else { &[] };
+    tmux_set(&[&["display-message"], hold, &["-l", &shown]].concat());
+}
+
+/// [`say`] of a hook, with `why` in the log the hook names, or beside it when it names none (hook_log in
+/// scripts/lib/hook.sh).
+pub(crate) fn say_why(said: &str, why: &str) {
+    match std::env::var("COCKPIT_LOG").ok().filter(|p| !p.is_empty()) {
+        Some(p) => say_logged(said, why, std::path::Path::new(&p), true),
+        None => say(&format!("{said}: {why}"), true),
+    }
+}
+
+fn say_logged(said: &str, why: &str, log: &std::path::Path, held: bool) {
+    log_to(log, why);
+    say(
+        &format!("{said}. Why: {}", crate::store::home_path(&log.display().to_string())),
+        held,
+    );
+}
+
+/// Tells the client that the agents' states may be old, with `why` in the log: COCKPIT_LOG, or the one that
+/// `tui_log` in scripts/lib/xdg.sh names, as a tmux hook sets none. state_old in lib/fmt.sh is the hooks' own.
+pub(crate) fn say_state_old(why: &str, held: bool) {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let log = var("COCKPIT_LOG")
+        .map(std::path::PathBuf::from)
+        .or_else(|| crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join("tui.log")));
+    let said = "agents may show an old state. Press prefix R";
+    match log {
+        Some(p) => say_logged(said, why, &p, held),
+        None => say(&format!("{said}: {why}"), held),
+    }
 }
 
 /// #2544: the one line a list read logs ([`log`]) for the `n` rows it dropped because a tmux id

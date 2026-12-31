@@ -305,6 +305,17 @@ pub fn shown(p: &Path) -> String {
     crate::pick::clean(&p.display().to_string())
 }
 
+/// A path as a message shows it: the home folder, itself or at the start of a path under it, as `~`. The shell's is
+/// `home_path` in scripts/lib/fmt.sh.
+pub fn home_path(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
 /// The user this runs as, who owns every private folder ([`own_dir`]).
 pub fn euid() -> u32 {
     // SAFETY: geteuid takes no argument and cannot fail.

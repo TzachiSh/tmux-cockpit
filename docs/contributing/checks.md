@@ -82,7 +82,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A hostile session id is never run by the resume command | `the_command_resumes_a_session_id_and_nothing_else` | tui/src/resume.rs (inline) |
 | 4 | The review popup title shows a # as written | `tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)` | tests/run.sh, the #289 format block |
 | 4 | A name in the delivery notice runs nothing | `tmux-review --deliver: the notice shows a hostile agent name as written, and nothing in it runs` | tests/run.sh, the concurrent deliveries block |
-| 4 | A name typed into Rename window or Name this pane, and its message, runs nothing | `a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)` | tests/run.sh, the #289 format block |
+| 4 | A name typed into Rename window or Name this pane, and its message, runs nothing | `a name typed into Rename window or Name this pane shows as written, and neither it nor its message runs anything (#1096)` | tests/run.sh, the #289 format block |
 | 4 | A name typed into tm's new or rename runs nothing | `a name typed into tm's new or rename is kept as it is and runs nothing` | tests/run.sh, the tm re-checks block |
 | 4 | A session name in the move menu is data | `the move menu lists a session named #(touch ...) as written, and opening it runs nothing` | tests/run.sh, the menu block |
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
