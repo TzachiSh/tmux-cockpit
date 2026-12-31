@@ -587,41 +587,11 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
     r
 }
 
-fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
-    Rect::new(x as u16, y as u16, w as u16, h as u16)
-}
-
-/// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
-/// bottom rows. Hits are relative to the rows' top left.
+/// The footer's [`crate::chrome::chips`], for the bottom rows.
 fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
-    let (mut lines, mut hits) = (vec![], vec![]);
-    let mut row: Vec<Span<'static>> = vec![];
-    let mut x = 0;
-    for (k, v) in &b.footer {
-        // a digit's answer and what Enter does have a place of their own to tap
-        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
-        let Some(tap) = key.map(Tap::Key) else { continue };
-        let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
-        let cw = chip.width();
-        if x > 0 && x + 1 + cw > w {
-            lines.push(Line::from(std::mem::take(&mut row)));
-            x = 0;
-        }
-        if x > 0 {
-            row.push(Span::raw(" "));
-            x += 1;
-        }
-        hits.push(Hit {
-            at: rect(x, lines.len(), cw, 1),
-            tap,
-        });
-        row.push(Span::styled(chip, Style::new().fg(th.accent)));
-        x += cw;
-    }
-    if !row.is_empty() {
-        lines.push(Line::from(row));
-    }
-    (lines, hits)
+    let (rows, taps) = crate::chrome::chips(th, &b.footer, w);
+    let hit = |(at, key)| Hit { at, tap: Tap::Key(key) };
+    (rows, taps.into_iter().map(hit).collect())
 }
 
 /// The key that deletes what is marked, clears the box with the cursor, which holds `text`, or brings back
