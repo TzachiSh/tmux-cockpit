@@ -88,23 +88,22 @@ impl Nav {
         let commit = !commits_in_rows(at.width);
         let mut plan = Plan::of(at.height, len(self.open()), air, commit);
         let (left, side) = split(area, self.live);
+        let rows = plan.rows();
         if side.is_some() {
-            // the commits leave the rows, and the agent's own takes a row of the frame, so that the list stays
-            if !plan.commit && plan.whole() && !commits_in_rows(chrome::room(left).body.width) {
-                (plan.commit, plan.text) = (true, plan.text - 1);
-            }
+            // the commits leave the rows, and the agent's own takes a row that the frame leaves free, so that the list stays
+            plan.commit |= plan.whole() && !commits_in_rows(chrome::room(left).body.width);
         } else if self.live {
             // the agents under the done line don't count, or the list would get shorter when they come
             let list = len(false);
             let closed = Plan::of(at.height, list, air, commit);
-            let rows = match closed.whole() && closed.commit == commit {
+            let room = match closed.whole() && closed.commit == commit {
                 true if list <= LIST => closed.rows(),
                 false if air => at.height.saturating_sub(LIST_LOW),
                 _ => (ROWS + u16::from(air)).min(at.height.saturating_sub(LIST)),
             };
-            return (plan, rows.max(plan.rows()));
+            return (plan, room.max(rows));
         }
-        (plan, plan.rows())
+        (plan, rows)
     }
 
     /// Where the agent's screen stands on a board of `area`, with the agent's own row. None while it is hidden.

@@ -269,7 +269,8 @@ between turns `waits:`. The ones that are done are counted in one row.
 chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
 - From 150 columns it is at the right, behind a line. The details and the list stay where they are. The commits leave the
-  rows of the list, and the agent's newest one stands under its changes. It takes one of the four rows of the frame.
+  rows of the list, and the agent's newest one stands under its changes, unless the text in
+  the frame needs all its four rows.
 - In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
   screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, as with the keyboard up, the list
   keeps three rows and the screen gets the rest. The agent you are on stays in view, and `w` again puts the list back as it

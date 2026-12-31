@@ -261,9 +261,9 @@ fn names(c: &Changes, w: usize) -> String {
     fits
 }
 
-/// Draws the top for agent `p` in `at`, as high as `plan` says. `line` is `at` with the window's margins, for the line
+/// Draws the top for agent `p` in `at`, with the parts of `plan`. `line` is `at` with the window's margins, for the line
 /// under it, and `now` is the clock in epoch seconds.
-pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, now: u64, th: &Theme) {
+pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Plan, now: u64, th: &Theme) {
     let row = |y: u16, h: u16| Rect { y, height: h, ..at };
     let end = at.bottom();
     let inside = |r: Rect| Rect {
@@ -271,12 +271,6 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
         width: r.width.saturating_sub(IN),
         ..r
     };
-    let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
-    // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
-    let reads = p.work.is_none() && !p.root.is_empty();
-    let facts_h = if reads { plan.facts() } else { rows.len() as u16 };
-    f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
-
     let mut s = says(p, now, th);
     let w = usize::from(inside(at).width).saturating_sub(4);
     let most = usize::from(plan.text);
@@ -286,8 +280,17 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
         s.more.clear();
     }
     let text = rows_of(&s, most, w, th);
-    // the frame stands on the facts and grows upward
     let h = text.len() as u16 + 2;
+    // beside the live screen `at` has one row for the commit and the last row of the text, which goes before it
+    let taken = u16::from(plan.air) + 1 + h + plan.facts();
+    plan.commit &= taken <= at.height;
+    let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
+    // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
+    let reads = p.work.is_none() && !p.root.is_empty();
+    let facts_h = if reads { plan.facts() } else { rows.len() as u16 };
+    f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
+
+    // the frame stands on the facts and grows upward
     let frame = inside(row(end - facts_h - h, h));
     let color = Style::new().fg(s.color);
     let time_c = if s.color == th.needs { s.color } else { th.meta };
