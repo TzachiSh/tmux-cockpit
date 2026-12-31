@@ -428,11 +428,10 @@ fn unfolded(text: &str) -> &str {
 
 /// Whether the transcript `path` has `text` as a message of the unix second `since` or later. Measured on 2.1.358: a
 /// message to a claude that rests is a row of type `user` with the text as its content, and one to a claude that works is
-/// a `queue-operation` `enqueue` with it.
+/// a `queue-operation` `enqueue` with it. The words are compared without the blanks: claude makes spaces of a tab.
 pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
-    let lines = |s: &str| s.lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
-    let sent = lines(text);
-    let same = |s: &str| lines(s) == sent || lines(unfolded(s)) == sent;
+    let is = |s: &str| s.split_whitespace().eq(text.split_whitespace());
+    let same = |s: &str| is(s) || is(unfolded(s));
     let of = |l: &str| {
         let v: Value = serde_json::from_str(l).ok()?;
         let said = |c: &Value| match c {

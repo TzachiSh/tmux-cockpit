@@ -349,7 +349,7 @@ have the whole board until `esc`. A tap on the list leaves the box and does noth
 The message goes to the agent that the box names, whatever happens to the list, and only while it is the same Claude in
 the same conversation as at your first letter. When that changed, the box says so, and one more `Enter` sends it there.
 `scripts/cockpit-send` sends it, with the checks and the paste of the panel ([Panel](panel.md)), as a job of the tmux
-server: it goes on when you close the board. Nothing is sent to an agent that is gone, that asks something, or that has text
+server: it goes on when you close the board. After 20 seconds without a paste, as when tmux stood still, it sends nothing. Nothing is sent to an agent that is gone, that asks something, or that has text
 in its own box. The box says why, and your words stay.
 
 After a send the box says what is known: `Sending`, then `Sent. Not seen by the agent yet`, and `It arrived` only once the
@@ -358,7 +358,10 @@ the box says so and keeps your words. A line that starts with `/` or `!`, and a 
 transcript shows those.
 
 Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.message`, one file for each agent, from the first letter until
-they arrived, or for a day. When the agent's pane closes while its box is on the screen, they go to tmux's paste list.
+they arrived. The next board that opens removes those that nobody touched for a day. Two boards, as on a computer and a phone, show and
+change the same words: each key reads the file, changes it and writes it under one lock. When the other board changed them
+while you write, the box says so. When it did so just ahead of your `Enter`, nothing is sent until one more. When the
+agent's pane closes, your words go to tmux's paste list, and the board's note says it, at the next open if no board was open.
 
 ## The tiles (`v`)
 

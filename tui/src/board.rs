@@ -5312,6 +5312,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if loaded && list {
             let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
+            if let Some(said) = nav.msg.note() {
+                note = Some(Note::failed(said, Instant::now()));
+            }
         }
         // #284: a new selection needs its screen now, not at the next second
         if dirty {

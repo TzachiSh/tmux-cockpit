@@ -3723,9 +3723,10 @@ for i in 1 2; do
         set -p -t "$p" @cockpit_session "$MBS$i" \; \
         set -p -t "$p" @cockpit_claude_pid "$q:$(cut -d' ' -f22 "/proc/$q/stat")" >/dev/null 2>&1
 done
+# As the key opens it: no COCKPIT_TUI_BIN is set then, and each part of cockpit finds the board by itself.
 mb_open() {                   # -> MBW, the board with the box of the first agent
     MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" \
-        "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") $(tq "$COCKPIT_TUI_BIN") board --select ${MBP[0]}")
+        "env -u COCKPIT_TUI_BIN $(tq "$DIR/scripts/cockpit-board")")
     until_cap "$MB" "$MBW" '*Board  2 working*'
     [ -n "${1:-}" ] || mb send-keys -t "$MBW" w
     until_cap "$MB" "$MBW" '*Message to agent1*'
@@ -3748,6 +3749,8 @@ until_cap "$MB" "$MBW" '*words for a closed one*'
 mb kill-pane -t "${MBP[0]}"
 until_cap "$MB" "$MBW" '*agent1 is gone*'
 mb send-keys -t "$MBW" Enter; sleep 0.5
+mb send-keys -t "$MBW" Escape
+until_cap "$MB" "$MBW" '*paste list*'
 is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
     "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
 mb kill-server >/dev/null 2>&1

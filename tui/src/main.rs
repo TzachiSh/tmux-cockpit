@@ -213,8 +213,9 @@ fn main() {
         Some("panes") => std::process::exit(cockpit_tui::panes::main(&args[1..])),
         // #2875: whether the pane still runs the claude the panel opened on
         Some("panel-claude") => std::process::exit(cockpit_tui::panel::claude_main(&args[1..])),
-        // whether words that nobody sent stand in the box of the pane's claude
+        // whether the pane's claude has a message in its transcript
         Some("message-arrived") => std::process::exit(cockpit_tui::board::message::arrived_main(&args[1..])),
+        // whether words that nobody sent stand in the box of the pane's claude
         Some("panel-typed") => std::process::exit(cockpit_tui::panel::typed_main(&args[1..])),
         Some("panel") => {
             panel(&args[1..]);

@@ -384,7 +384,9 @@ At the open, a read tmux did not answer, or a board without `panel-claude` (told
 for `workdir`), keeps the panel from opening. A pane with no such claude, and a panel hidden
 before #2875, keep the checks of the command and the folder. Before Send now to a claude,
 `cockpit-tui panel-typed %N` exits 1 when its box holds text that is not Claude's own dim suggestion, and the send
-is refused. Each send writes one line to the
+is refused. After a message from the board, `cockpit-tui message-arrived %N <ms>` reads that message on stdin and looks for it in
+the transcript of the pane's claude, among the rows since that time. It exits 0 when it is a turn there, 1 when it waits
+for the end of one, 4 when neither came in 10 s, and 2 on a usage error. Each send writes one line to the
 log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok` or why, never
 the text, with control characters written as escapes.
 
