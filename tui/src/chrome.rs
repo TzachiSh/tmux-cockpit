@@ -929,7 +929,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let lit = lit == Some(i);
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
-        let says = g.trunc(&g.words(&r.text), room);
+        let says = g.trunc(&g.words(r.text), room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),
