@@ -435,7 +435,7 @@ const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"]
 /// read that failed is (#320).
 ///
 /// Claude Code lists a teammate for the life of its team, idle or not (#403). So one works only while `was` holds
-/// an agent that is no subagent of the list: it started and did not stop.
+/// a teammate: it started and did not stop.
 pub fn held(e: &Stop, was: &str) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks
@@ -468,9 +468,7 @@ pub fn held(e: &Stop, was: &str) -> Held {
         };
         all.push(Behind { kind, start, id, words });
     }
-    let agent = |b: &Behind| matches!(b.kind, Kind::Agent | Kind::Teammate);
-    let mates = was.into_iter().rev().filter(agent).take(mates);
-    all.extend(mates.map(|b| Behind { kind: Kind::Teammate, ..b }));
+    all.extend(was.into_iter().filter(|b| b.kind == Kind::Teammate).take(mates));
     Held {
         subs,
         record: behind::record(all),
@@ -486,6 +484,18 @@ pub fn shell(e: &PostToolUse, now: u64) -> Option<Behind> {
         id: id.to_string(),
         words: String::new(),
     })
+}
+
+/// The agent that an Agent call left running, a teammate or a subagent in the background, off its PostToolUse.
+/// No other hook says which of the two it is.
+pub fn agent(e: &PostToolUse) -> Option<(String, Kind)> {
+    let r = e.tool_response.as_ref()?;
+    let kind = match r.status? {
+        "teammate_spawned" => Kind::Teammate,
+        "async_launched" => Kind::Agent,
+        _ => return None,
+    };
+    Some((r.agent_id?.to_string(), kind))
 }
 
 /// The longest program name [`program`] gives.

@@ -116,7 +116,7 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_running` | `#5fd38d` | `#1d7439` | `▶`, the used part of a limit's bar, and what was added or went well |
 | `@thm_behind` | `#e6c84f` | `#806200` | `‖` and the circles |
 | `@thm_done` | `#9097a3` | `#5c626c` | `✓` |
-| `@thm_review` | `#5fd3d3` | `#00737a` | tmux's marked pane |
+| `@thm_review` | `#5fd3d3` | `#00737a` | tmux's marked pane, and code inside a line of an answer in the panel |
 | `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 | `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |

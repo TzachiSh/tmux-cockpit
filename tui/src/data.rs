@@ -4643,7 +4643,12 @@ pub(crate) const SPENT: &str = "@cockpit_spent";
 pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// What the hooks and the poller keep of a claude's turns ([`crate::behind`]).
-const TURN_RECORD: [&str; 3] = [crate::behind::TURN, crate::behind::BEHIND, crate::behind::QUIET];
+const TURN_RECORD: [&str; 4] = [
+    crate::behind::TURN,
+    crate::behind::BEHIND,
+    crate::behind::MATES,
+    crate::behind::QUIET,
+];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
 /// restart forgets them ([`CLAUDE_RECORD`]) and so does a SessionEnd but a clear's or a resume's

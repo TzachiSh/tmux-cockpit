@@ -698,7 +698,7 @@ pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
     let what = match first.kind {
         _ if !first.words.is_empty() && first.kind != Kind::More => first.words.clone(),
         Kind::Shell => "a command".into(),
-        Kind::Agent => "a subagent".into(),
+        Kind::Agent | Kind::Call => "a subagent".into(),
         Kind::Teammate => "a teammate".into(),
         Kind::Monitor => "a monitor".into(),
         Kind::Workflow => "a workflow".into(),

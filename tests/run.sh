@@ -1170,7 +1170,7 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
 # needs-input, error and done. A Stop that lists a shell, a monitor or a subagent leaves the pane
 # behind (#1561), and the idle prompt that follows it 60 s later leaves it as it is.
-# stop-watched-page and pre-tool-of-subagent are made after recorded ones.
+# stop-watched-page, pre-tool-of-subagent and those of a teammate and a subagent are made after recorded ones and transcripts.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
@@ -1180,20 +1180,25 @@ SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
 SXP=$("$TMUX_REAL" -L "$SX" list-panes -t t -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_current_command}' \
     >/dev/null
-sxh() {                       # <verb> <fixture>: one hook, its recorded payload on stdin, from its pane
+sxh() {                       # <verb>...: one hook from its pane, its payload on stdin
     HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" \
-        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$1" \
-        < "$SXF/$2.json" >/dev/null 2>&1; }
+        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
     printf %s "${s:-idle}"; }
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
 # with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
-# after the turn lifts no pane to running.
-sxh session session-start; sxn=0
+# after the turn lifts no pane to running. Then an idle teammate, which Claude Code lists for the life of its
+# team, holds no pane, and neither does a subagent that ended beside it. Esc ends the agent the turn waits for and
+# leaves a shell running.
+sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw <&3; do
-    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    sxn=$((sxn + 1))
+    case $sxv in
+        interrupted) sxh request interrupted "$SXP" < /dev/null ;;    # Esc, as cockpit's mod sends it
+        *) sxh "$sxv" < "$SXF/$sxf.json" ;;
+    esac
     is "the background shell run, step $sxn $sxf" "$sxw" "$(sxs)"
 done 3<<'EOT'
 session user-prompt running
@@ -1209,6 +1214,28 @@ sub-reconcile stop-watched-page done
 session user-prompt running
 sub-reconcile stop-subagent-running behind
 pre-tool pre-tool-of-subagent behind
+session user-prompt running
+sub-start teammate-start running
+post-tool teammate-spawned running
+sub-stop teammate-stop running
+sub-start subagent-start running
+post-tool subagent-launched running
+sub-reconcile stop-teammate-and-subagent behind
+sub-stop subagent-stop behind
+session wake-shell-finished running
+sub-reconcile stop-teammate-listed done
+session user-prompt running
+sub-start teammate-start running
+sub-reconcile stop-teammate-listed behind
+sub-stop teammate-stop done
+session user-prompt running
+sub-start subagent-start running
+interrupted - idle
+session user-prompt running
+sub-reconcile stop-teammate-listed done
+session user-prompt running
+post-tool post-tool-bash-background running
+interrupted - behind
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
 unset -f sxh sxs

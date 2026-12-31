@@ -256,7 +256,7 @@ pub static ALL: [Setting; 90] = [
         When::Drawn,
     ),
     colour("@thm_done", "Done", "An agent that is done.", "#9097a3", When::Drawn),
-    colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
+    colour("@thm_review", "Review", "Code inside a line of an answer in the panel, and the border of the pane you marked in tmux.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists.", "#2f5d8f", When::Drawn),
     colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
@@ -1203,7 +1203,7 @@ mod tests {
         for s in ALL {
             let (o, d) = (s.option, s.default);
             let written = match s.group {
-                KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
+                KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") mates menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
                 // unset, the bar has a rule of its own for it, which `about` says
                 COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),

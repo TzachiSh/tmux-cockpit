@@ -72,7 +72,7 @@ Taps on the bar act on release.
 | gesture | does |
 |---------|------|
 | tap `≡` (top left of the border) | the menu; a tap on a row does what its letter does |
-| tap the session name, or `▲ elsewhere` beside it | sessions screen, waiting sessions first |
+| tap the session name, or `! elsewhere` beside it | sessions screen, waiting sessions first |
 | tap the path on the border | browse the pane's working directory (`Enter` views a file, `alt-e` edits it, `alt-a` adds it to the pane's prompt basket) |
 | tap the branch on the border | the branch popup |
 | tap `[z]` / `[u]` (split windows) | zoom / unzoom the pane |

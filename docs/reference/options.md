@@ -181,7 +181,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_running` | `#5fd38d` | **Running.** An agent that works. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_behind` | `#e6c84f` | **Still runs.** Something still runs after the turn, or a turn is quiet. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_done` | `#9097a3` | **Done.** An agent that is done. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_review` | `#5fd3d3` | **Review.** Code inside a line of an answer in the panel, and the border of the pane you marked in tmux. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_sel` | `#2f5d8f` | **Marked text.** Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
 | `@thm_code_text` | `#cad3f5` | **Code: text.** What is none of the others, in code that the viewer and the panel show. | #rrggbb | at the next opening of a screen |

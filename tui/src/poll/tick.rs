@@ -6,7 +6,7 @@ use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, i
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
-use crate::data::transcript::Notes;
+use crate::data::transcript::{Notes, Steps};
 use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -69,18 +69,18 @@ fn pane_fmt(slot: &str) -> String {
 /// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest step in its transcript, or in one of its
 /// subagents', whose files are looked at only while the lead's own is still. None before that, and for a pane with no
 /// transcript to go by.
-fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64) -> Option<u64> {
+fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64, steps: &mut Steps) -> Option<u64> {
     let start = crate::behind::turn(turn)?.0;
     let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
     // most turns end before this, so their transcripts are not read here
     if !old(start) {
         return None;
     }
-    let last = start.max(crate::data::transcript::stepped(roots, transcript)?);
+    let last = start.max(crate::data::transcript::stepped(roots, transcript, steps)?);
     if !old(last) {
         return None;
     }
-    let agents = crate::data::subagents::stepped(roots, transcript).unwrap_or(0);
+    let agents = crate::data::subagents::stepped(roots, transcript, steps).unwrap_or(0);
     Some(last.max(agents)).filter(|t| old(*t))
 }
 
@@ -152,6 +152,8 @@ pub(super) struct Tick {
     lastodd: Vec<String>,
     /// The last scan's [`Scan::notes`]: a transcript unchanged since is not read again (#1565).
     notes: HashMap<String, Notes>,
+    /// The newest step of each transcript that a scan asked for.
+    steps: std::cell::RefCell<Steps>,
 }
 
 impl Tick {
@@ -168,6 +170,7 @@ impl Tick {
             idle: 0,
             lastodd: Vec::new(),
             notes: HashMap::new(),
+            steps: Default::default(),
         }
     }
 
@@ -261,6 +264,7 @@ impl Tick {
                 }
                 self.lastodd = s.odd.clone();
                 self.notes = std::mem::take(&mut s.notes);
+                self.steps.get_mut().next();
                 Ok(s)
             }
             Err(e) => {
@@ -366,7 +370,7 @@ impl Tick {
             if r.pstate == State::Running.word() {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
                 let since = agent
-                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now()))
+                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now(), &mut self.steps.borrow_mut()))
                     .flatten();
                 if quiet != since.map_or(String::new(), |t| t.to_string()) {
                     panestate::quiet(id, since);
@@ -639,7 +643,13 @@ mod tests {
         let at = |m: u32| format!(",\"timestamp\":\"2026-12-31T08:{m:02}:00.000Z\"");
         let quiet = |rows: &str, now: u64| {
             std::fs::write(&t, rows).unwrap();
-            quiet_since(std::slice::from_ref(&dir), t.to_str().unwrap(), "1798704000 -", now)
+            quiet_since(
+                std::slice::from_ref(&dir),
+                t.to_str().unwrap(),
+                "1798704000 -",
+                now,
+                &mut Steps::default(),
+            )
         };
         // 08:01:00, and 08:14:00
         let (began, now) = (1_798_704_060, 1_798_704_840);
