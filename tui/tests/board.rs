@@ -9,6 +9,7 @@ use cockpit_tui::board::{self, Row};
 use cockpit_tui::data::Pane;
 
 use fake::Scratch;
+use ratatui::layout::Rect;
 
 fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     Pane {
@@ -324,4 +325,76 @@ fn who_waits_is_on_top_and_no_row_moves() {
     let ps = board::arrange(&[], read, &mut None);
     nav.settle(&ps, room);
     assert_eq!(on(&nav, &ps), Some("%2".into()));
+}
+
+/// `w` moves no row where the screen stands beside the list or has the place of the details. A longer list gives rows to it,
+/// keeps three and the agent you are on, and `w` again puts it back.
+#[test]
+fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
+    let many = board::arrange(&[], fleet(), &mut None);
+    for (n, area) in [
+        (many.len(), Rect::new(0, 0, 199, 26)),
+        (3, Rect::new(0, 0, 95, 19)),
+        (many.len(), Rect::new(0, 0, 95, 44)),
+        (many.len(), Rect::new(0, 0, 95, 24)),
+        (many.len(), Rect::new(0, 0, 95, 12)),
+    ] {
+        let ps = &many[..n];
+        let mut nav = board::Nav::new(ps[n - 1].id.clone());
+        nav.done = n > 3;
+        nav.set_place(ps, area);
+        let room = nav.list_room(ps, area);
+        nav.settle(ps, room);
+        let was = nav.clone();
+        nav.toggle_live(ps, area);
+        let less = nav.list_room(ps, area);
+        let rows = nav.rows(ps);
+        let r = nav.find(&rows, ps);
+        let at = nav.view(&rows, r, less.rows);
+        assert!((at.top..at.last).contains(&r.unwrap()), "{area}: {at:?}");
+        if area.width > 150 || n == 3 {
+            assert_eq!(less, room, "{area}");
+        } else {
+            assert!((3..room.rows.max(4)).contains(&less.rows), "{area}: {less:?} of {room:?}");
+        }
+        nav.toggle_live(ps, area);
+        assert_eq!(nav, was, "{area}");
+    }
+}
+
+/// While the board is open, an agent that comes or goes moves neither the line over the list nor a row above it, with `w` on
+/// and off. A list that gets too long scrolls.
+#[test]
+fn the_list_never_moves_by_itself() {
+    let agent = |n: usize| {
+        pane(
+            &format!("%{n}"),
+            &format!("s:{n}"),
+            "",
+            if n < 3 { "needs-input" } else { "running" },
+        )
+    };
+    for (n, live) in (3..=12).flat_map(|n| [(n, true), (n, false)]) {
+        // as high as the popup is that opens for these, and as a window that is too low for it
+        for h in [12 + n as u16 + 4, 22] {
+            let area = Rect::new(0, 0, 95, h);
+            let mut num = None;
+            let ps = board::arrange(&[], (1..=n).map(agent).collect(), &mut num);
+            let mut nav = board::Nav::new("%1".into());
+            nav.set_place(&ps, area);
+            nav.settle(&ps, nav.list_room(&ps, area));
+            if live {
+                nav.toggle_live(&ps, area);
+            }
+            let (room, rows) = (nav.list_room(&ps, area), nav.rows(&ps));
+            for more in [n + 1, n + 6, n] {
+                let now = board::arrange(&ps, (1..=more).map(agent).collect(), &mut num);
+                nav.set_place(&now, area);
+                nav.settle(&now, nav.list_room(&now, area));
+                let at = format!("{n} agents, then {more}, w {live}, {h} rows");
+                assert_eq!((nav.list_room(&now, area), nav.top), (room, 0), "{at}");
+                assert_eq!(nav.rows(&now)[..rows.len()], rows, "{at}");
+            }
+        }
+    }
 }
