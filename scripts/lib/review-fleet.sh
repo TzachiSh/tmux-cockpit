@@ -24,11 +24,11 @@ $(shq "$3"); then $(shq "$SELF") --done $(shq "$store"); fi; } >/dev/null 2>&1 &
         said=$(tmux run-shell "$(fesc "$job")" 2>/dev/null); rc=$?
         [ "$said" != started ] || return 0
         [ "$rc" -eq 0 ] || {
-            say_to "$REVIEW_CLIENT" "cockpit: tmux failed as it started the delivery, so the \
+            say_to -e "$REVIEW_CLIENT" "cockpit: tmux failed as it started the delivery, so the \
 review may already be in the pane: look there before sending it again$(keep_hint "$pane" "$store")"
             return 0; }
     done
-    say_to "$REVIEW_CLIENT" \
+    say_to -e "$REVIEW_CLIENT" \
         "cockpit: the review was not sent: tmux did not start it$(keep_hint "$pane" "$store")"
 }
 
@@ -36,12 +36,12 @@ review may already be in the pane: look there before sending it again$(keep_hint
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
-    review_name --open "$pane" "$dir" || { say_to "$REVIEW_CLIENT" "cockpit: $REPLY"; return 1; }
+    review_name --open "$pane" "$dir" || { say_to -e "$REVIEW_CLIENT" "cockpit: $REPLY"; return 1; }
     sess=$REPLY store="$REPLY/comments.md"
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
-        say_to "$REVIEW_CLIENT" "cockpit: could not create $sess"
+        say_to -e "$REVIEW_CLIENT" "cockpit: could not create $sess"
         return 1
     }
     REVIEW_PANE_ID=$pane REVIEW_CLIENT=$REVIEW_CLIENT "$SELF" --loop "$dir" "$store"
@@ -164,13 +164,13 @@ main_entry() {
     local pane=$REVIEW_PANE_ID dir rc root
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
-    case $rc in 4|5) say_to "$REVIEW_CLIENT" "cockpit: $(pane_no_dir "$rc" "$pane")"; return 0 ;; esac
+    case $rc in 4|5) say_to -e "$REVIEW_CLIENT" "cockpit: $(pane_no_dir "$rc" "$pane")"; return 0 ;; esac
     if [ -z "$dir" ]; then
-        say_to "$REVIEW_CLIENT" "cockpit: the pane is gone"
+        say_to -e "$REVIEW_CLIENT" "cockpit: the pane is gone"
         return 0
     fi
     root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
-        say_to "$REVIEW_CLIENT" "cockpit: git could not read the repo at $dir"
+        say_to -e "$REVIEW_CLIENT" "cockpit: git could not read the repo at $dir"
         return 0
     }
     review_pane "$pane" "$root"
