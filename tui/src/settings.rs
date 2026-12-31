@@ -241,7 +241,7 @@ pub static ALL: [Setting; 88] = [
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
-    colour("@thm_surface", "Raised", "The current tab, tmux's messages and prompts, and the bottom line of a review. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
+    colour("@thm_surface", "Raised", "The current tab, tmux's messages and prompts, and the bottom line of a review, which reads it as it opens and only as #rrggbb. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own.", "#2a2f3a", When::Now),
     colour("@thm_window", "Windows", "Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none.", "", When::Now),
     colour("@thm_dim", "Quiet text", "Other tabs, the path, idle, and quiet text on a screen.", "#9097a3", When::Drawn),
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen.", "#6cb6ff", When::Drawn),

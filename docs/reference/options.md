@@ -172,7 +172,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, tmux's messages and prompts, and the bottom line of a review. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
+| `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, tmux's messages and prompts, and the bottom line of a review, which reads it as it opens and only as #rrggbb. The windows, which are menus, popups and the panel, take this colour too, until you give them one of their own. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_window` | unset | **Windows.** Behind menus, popups and the panel. Unset, they have your own colour of Raised, or #16181d when you set none. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
