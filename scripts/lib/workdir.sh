@@ -75,14 +75,13 @@ pane_workdir() {              # <pane>
 # Why pane_workdir gave no folder, from its status: the reason tm and tmux-branch stop with
 # (#1810). For status 3 it is tui_refusal's line, for 4 cockpit-tui workdir's bound (#2640), and for
 # 5 stale_fix's fix for a board that meets TUI_MIN but answers as an older one (#1987, #2467).
-pane_no_dir() {               # <status> <pane>
+pane_no_dir() {               # <status>
     case $1 in
-        1) printf 'the pane %s is gone' "$2" ;;
-        2) printf 'tmux could not read the pane %s' "$2" ;;
+        1) printf 'that pane is closed. Pick another one' ;;
+        2) printf "tmux didn't answer. Try again" ;;
         3) tui_state; tui_refusal "$TUI_RC" "$TUI_VER"; printf '%s' "$REPLY" ;;
-        4) printf 'cockpit-tui workdir took over %s s for the pane %s' "$WORKDIR_BOUND" "$2" ;;
-        5) stale_fix; printf 'cockpit-tui workdir did not answer as the plugin needs for the pane %s: %s' \
-               "$2" "$REPLY" ;;
-        *) printf 'tmux gives no folder for the pane %s' "$2" ;;
+        4) printf "the pane's folder took too long to read. Is its drive slow? Try again" ;;
+        5) stale_fix; printf '%s' "$REPLY" ;;
+        *) printf 'that pane has no folder. Try it in another pane' ;;
     esac
 }

@@ -66,14 +66,14 @@ pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> R
     };
     if w < LEAST || h < LEAST {
         return Err(format!(
-            "tmux opens no popup under {LEAST} cells, and the window has {w} by {h}: make it larger"
+            "the terminal is {w} by {h}, and it needs {LEAST} by {LEAST}. Make it larger"
         ));
     }
     let least = (u32::from(least.0) + BORDER, u32::from(least.1) + BORDER);
     let side = |size: u32, option: &str, v: &str, whole: u32, least: u32| {
         let most = match v {
             "" => whole,
-            v => cells(v, whole).ok_or(format!("{option} is {v}, not 3 or more, or 3% to 100%"))?,
+            v => cells(v, whole).ok_or(format!("{option} is [{v}]. Correct it in the settings"))?,
         };
         Ok::<_, String>(size.max(least).min(most.max(least)).min(whole))
     };

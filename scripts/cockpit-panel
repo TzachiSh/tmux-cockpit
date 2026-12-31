@@ -92,7 +92,7 @@ if ! tui_state; then
     tell "cockpit: $REPLY"
     exit 0
 fi
-is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exit 0; }
+is_pane "$PANE" || { tell "cockpit: the panel didn't open. Click into a pane, then press the key again"; exit 0; }
 
 # One if-shell, so two presses at once open one panel. The condition names each panel of the server,
 # and its end mark: a format that tmux cut (#3008) opens nothing. The board's client is on
@@ -100,12 +100,12 @@ is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exi
 if [ -n "$open" ]; then
     name=$(marked_read display-message -p -t "$PANE" \
         '#{@cockpit_for}#{?#{==:#{@cockpit_statusbar},off},0,1} #{E:@cockpit_panel_size} #{E:@cockpit_panel_at}|#{@cockpit_role}|#{E:@cockpit_label_under}') || {
-        tell "cockpit: could not read the pane, so no panel opened; try again"; exit 0; }
+        tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
     # a panel on a panel would send its text into the first one
     case $name in
         # with @cockpit_statusbar off the border is the user's own, and the panel names its view itself
         '0 '* | '1 '*) at=${name%%|*} name=${name#*|}; named=${at%% *} at=${at#* } ;;
-        *) tell "cockpit: $PANE is itself a panel, so none opens for it"; exit 0 ;;
+        *) tell "cockpit: this is a panel already. Click into the agent's pane, then press the key"; exit 0 ;;
     esac
     # a pane's style knows no client, and the panel draws its text in one set: both take the one of its opener
     client_look "$CLIENT" @cockpit_panel_look
@@ -120,11 +120,11 @@ set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
         tmux set-option -p -t "$new" @cockpit_for_role "${name%%|*}" \; \
             set-option -p -t "$new" @cockpit_for_name "${name#*|}"
     elif [ -n "$new" ]; then
-        tell "cockpit: tmux opened no panel: $new"; exit 0
+        err_line "$new"; tell "cockpit: the panel didn't open: $REPLY"; exit 0
     else
         new=$(marked_read list-panes -a -f "#{==:#{@cockpit_for},$PANE}" -F '#{pane_id}')
-        is_pane "$new" || { tell "cockpit: could not read tmux, so no panel opened; try again"; exit 0; }
-        [ "${#ask[@]}" -eq 0 ] || tell "cockpit: a panel is already open here; close it, then ask again"
+        is_pane "$new" || { tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
+        [ "${#ask[@]}" -eq 0 ] || tell "cockpit: a panel is open already. Close it, then ask again"
     fi
     tmux switch-client -Z -c "$CLIENT" -t "$new" 2>/dev/null ||
         log "the client $CLIENT did not go to the panel of $PANE"
@@ -149,7 +149,7 @@ unsent_load() {               # <pane> <file>
 # nothing opens (#3008): a new panel would take a hidden one's place, and could not keep its own.
 HDIR=$STATE/tmux-cockpit/panel dropped=''
 spid=$(marked_read display-message -p '#{pid}') || {
-    tell "cockpit: could not read tmux, so no panel opened; try again"; exit 0; }
+    tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
 saved="$HDIR/$spid-${PANE#%}.kept"
 if [ -d "$HDIR" ]; then
     # new.* is one being written, and a text tmux did not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
@@ -279,20 +279,24 @@ panel_rm() {
     done
     # Copy put it in a buffer, and the send after that was refused too
     [ -z "$copied_why" ] || { bufs+=("$kept_buf"); why=$copied_why; }
-    case ${#bufs[@]} in
-        0) ;;
-        1) where="text in tmux buffer ${bufs[0]}" ;;
-        *) where="${#bufs[@]} texts in tmux buffers ${bufs[*]}" ;;
-    esac
-    case ${#keeps[@]} in
-        0) ;;
-        1) where="${where:+$where, }text kept in ${keeps[0]}" ;;
-        *) where="${where:+$where, }${#keeps[@]} texts kept in ${keeps[*]}" ;;
-    esac
+    # tmux's own prefix = lists the buffers, each with the start of its text
+    for x in ${keeps[@]+"${keeps[@]}"}; do home_path "$x"; where="${where:+$where, }$REPLY"; done
+    if [ "${#bufs[@]}" -gt 0 ]; then
+        name=it; [ "${#bufs[@]}" -eq 1 ] || name=them
+        where="pick $name with prefix =${where:+, or look in $where}"
+        x="Your text is kept: $where"
+    else
+        x="Your text: $where"
+    fi
+    [ $((${#bufs[@]} + ${#keeps[@]})) -lt 2 ] || x="Your texts${x#Your text}" x=${x/ is kept/ are kept}
     if [ -n "$where" ]; then
-        x="cockpit: not sent, $where: $why${panel_exit:+; $panel_exit}"
-        [ -z "$sent_ok" ] || x="cockpit: sent; an earlier $where: $why${panel_exit:+; $panel_exit}"
-        [ -z "$pasted" ] || x="cockpit: $why; $where${panel_exit:+; $panel_exit}"
+        why=${why%.}
+        if [ -n "$pasted" ]; then x="cockpit: $why. $x"
+        elif [ -z "$sent_ok" ]; then x="cockpit: not sent: $why. $x"
+        elif [ "${#bufs[@]}" -gt 0 ]; then x="cockpit: sent. An earlier text wasn't: $where"
+        else x="cockpit: sent. An earlier text wasn't, it is in $where"
+        fi
+        x="$x${panel_exit:+. The panel crashed: $panel_exit}"
         [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
         if [ -n "$silent" ]; then
             log "not said, as tmux did not answer: $x"
@@ -300,7 +304,7 @@ panel_rm() {
             said -e -b "$FAULT_BOUND" "$x"
         fi
     elif [ -n "$dline" ]; then
-        dline="$dline${panel_exit:+; $panel_exit}"
+        [ -z "$panel_exit" ] || dline="cockpit: the panel crashed, your text is kept. Open it again: $panel_exit"
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not said: $dline"
         else
@@ -315,7 +319,8 @@ panel_rm() {
     if [ "${#keeps[@]}" -eq 0 ]; then rm -rf "$d"; else rmdir -- "$d" 2>/dev/null || :; fi
 }
 cleanup_traps panel_rm
-own_tmpdir d || { tell "cockpit: no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
+own_tmpdir d || { log "no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
+    tmp_refused; tell "cockpit: $REPLY"
     exit 1; }
 f="$d/act"
 buf="cockpit-panel-$$"
@@ -400,7 +405,7 @@ act() {
         # folder now: a working claude moves its folder with each cd.
         how='same claude'
         why=$(claude_ask "$target" "$ocid"); rc=$?
-        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc")
         if [ "$rc" -ne 0 ]; then
             reasons+=("$why") logs+=("$why")
             [ "$rc" -ne 4 ] || paneless=1
@@ -434,7 +439,7 @@ act() {
         if [ -z "$paneless" ]; then
             nwd=$(pane_workdir "$target"); nrc=$?
             if [ "$nrc" -ne 0 ]; then
-                why=$(pane_no_dir "$nrc" "$target")
+                why=$(pane_no_dir "$nrc")
                 reasons+=("$why") logs+=("$why")
                 [ "$nrc" -ne 1 ] || paneless=1
             elif [ "$nwd" != "$owd" ]; then
@@ -550,16 +555,13 @@ claude_ask() {                # <pane> [<seen>]
     bound "$PANEL_CLAUDE_BOUND" "$BIN" panel-claude "$@" </dev/null 2>/dev/null
 }
 # Why claude_ask gave no answer, from its status: past its bound is a refusal, never a yes.
-claude_no() {                 # <status> <pane>
+claude_no() {                 # <status>
     case $1 in
-        4) printf 'the pane %s is gone' "$2" ;;
-        3) printf 'tmux did not say which claude the pane %s runs' "$2" ;;
-        124) printf 'cockpit-tui panel-claude took over %s s for the pane %s' \
-                 "$PANEL_CLAUDE_BOUND" "$2" ;;
+        4) printf 'that pane is closed' ;;
+        3 | 124) printf "tmux didn't answer" ;;
         # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
         *) stale_fix
-           printf 'cockpit-tui panel-claude did not answer as the plugin needs for the pane %s: %s' \
-               "$2" "$REPLY" ;;
+           printf '%s' "$REPLY" ;;
     esac
 }
 # #2875: act's text went, and an older copy of it went when it was set aside.
@@ -678,9 +680,13 @@ if [ -n "$own" ]; then
     [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
 else
     wd=$(pane_workdir "$PANE"); rc=$?
-    [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc" "$PANE")"; exit 0; }
+    [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc")"; exit 0; }
     cid=$(claude_ask "$PANE"); rc=$?
-    [ "$rc" -eq 0 ] || { tell "cockpit: $(claude_no "$rc" "$PANE")"; exit 0; }
+    case $rc in
+        0) ;;
+        3 | 124) tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0 ;;
+        *) tell "cockpit: $(claude_no "$rc")"; exit 0 ;;
+    esac
 fi
 # the pane keeps one hidden panel: an ask opened beside it is told, so its own text goes to a buffer
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
@@ -737,10 +743,11 @@ while :; do
         # #2875: with a text unsent or a draft kept (#2900), panel_rm's note says this too, as one
         # line overwrites another
         if compgen -G "$d/unsent.*" > /dev/null || [ -s "$f.keep" ] || [ -s "$f.draft" ]; then
-            panel_exit="the panel exited $rc — see $LOG"
-            log "$panel_exit"
+            log "the panel exited $rc"
+            home_path "$LOG"; panel_exit=$REPLY
         else
-            tell "cockpit: the panel exited $rc — see $LOG"
+            log "the panel exited $rc"
+            home_path "$LOG"; tell "cockpit: the panel crashed. Open it again. Why: $REPLY"
         fi
         exit 0
     }

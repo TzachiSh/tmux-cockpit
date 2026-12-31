@@ -348,25 +348,31 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         let mut args = vec!["set-option", "-pu", "-t", pane, ROLE, ";"];
         args.extend(data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]));
-        return data::tmux_write_said(&args)
-            .map(|_| window_looks(pane))
-            .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
+        return data::tmux_write_said(&args).map(|_| window_looks(pane)).map_err(|e| {
+            data::log(&format!("name {pane}: {e}"));
+            "the name stays, tmux didn't answer. Try again".to_string()
+        });
     }
-    if let Some(why) = refused(name) {
-        return Err(format!("a pane name {why}: {name}"));
+    if refused(name).is_some() {
+        return Err(format!(
+            "not renamed. Use up to {MAX} letters, digits, - _ or /, and start with a letter or digit"
+        ));
     }
-    let failed = |why: String| format!("could not name {} {name}: {why}", label(pane));
+    let failed = |why: String| {
+        data::log(&format!("name {pane}: {why}"));
+        format!("not renamed to {name}, tmux didn't answer. Try again")
+    };
     let _held = lock().map_err(failed)?;
     let names = data::pane_names().map_err(failed)?;
     if let Some(p) = beside(&names, pane).find(|p| same(&p.name) == same(name)) {
-        return Err(format!("the name {} is taken by {}", p.name, label(&p.id)));
+        return Err(format!("not renamed, {} is another pane's name. Choose another", p.name));
     }
     // the mark goes first: one left on a typed name would let the agent replace it
     let mut args = data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]);
     args.extend([";", "set-option", "-p", "-t", pane, ROLE, name]);
     data::tmux_write_said(&args)
         .map(|_| window_looks(pane))
-        .map_err(|e| format!("could not name {} {name}: {e}", label(pane)))
+        .map_err(|e| failed(e.to_string()))
 }
 
 /// `want`, or with a number when one of `taken` is the same name: `Builder` gives `Builder2`, and

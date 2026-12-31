@@ -79,7 +79,7 @@ d=''
 board_rm() { rm -rf "$d"; tui_panes_rm; }
 cleanup_traps board_rm
 own_tmpdir d || {
-    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)"; exit 1; }
+    tmp_refused; say "cockpit: $REPLY"; exit 1; }
 # An action's outcome, one line, goes in one of two files, and the file says which kind it is
 # (#2613): the board fades $said_f after 5 s and keeps $failed_f, a failure or a refusal, until a key.
 f="$d/act" said_f="$d/said" failed_f="$d/failed"
@@ -299,7 +299,8 @@ while :; do
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
-        say "cockpit: the board exited $rc — see $LOG"
+        log "the board exited $rc"
+        home_path "$LOG"; say "cockpit: the board crashed. Open it again. Why: $REPLY"
         exit 0
     }
 
@@ -666,8 +667,7 @@ while :; do
         # the plugin's own version (#1739).
         *)
             log "unknown verb [$verb $target]"
-            unk="cockpit: the board sent \"$verb\", which this plugin does not know"
-            say "$unk; run make tui in $DIR"
+            plugin_word; say "cockpit: that key needs the new program. Run make tui in $REPLY"
             exit 0
             ;;
     esac
