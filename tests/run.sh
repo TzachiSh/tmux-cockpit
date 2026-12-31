@@ -1104,7 +1104,7 @@ is "the move menu lists a session named #(touch ...) as written, and opening it 
 "$TMUX_REAL" -L "$MO" send-keys -t o q
 MIP=(); MIP[1]=$("$TMUX_REAL" -L "$MI" new-window -d -P -F '#{pane_id}' -t t: 'exec -a claude sleep 300')
 mih() {                       # <pane> <verb> <payload>: one hook of that pane
-    printf '%s\n' "$3" | HOME="$MIDIR" XDG_STATE_HOME="$MIDIR/state" CLAUDE_CONFIG_DIR="$MIDIR/claude" \
+    feed "$3" env HOME="$MIDIR" XDG_STATE_HOME="$MIDIR/state" CLAUDE_CONFIG_DIR="$MIDIR/claude" \
         TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="$1" "$DIR/scripts/agent-state" "$2" >/dev/null 2>&1; }
 mileft() {                    # <pane> <age>: a turn of it ends with a shell left that began <age> seconds ago
     mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
