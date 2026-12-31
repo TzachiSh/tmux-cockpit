@@ -255,11 +255,11 @@ pub fn grid(area: Rect, n: usize) -> Grid {
 pub const LEAST: (u16, u16) = (40, 8);
 
 /// The rows of a popup `w` wide that shows a list of `list` rows, with four lines of text in the frame over it: its
-/// border, the empty row over and under its body, and the key line are counted.
+/// border, the empty row over the key line, and the key line are counted.
 pub fn height(list: u32, w: u32) -> u32 {
     // the border and the two empty columns at each side
     let body = u16::try_from(w.saturating_sub(6)).unwrap_or(u16::MAX);
-    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 5
+    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 4
 }
 
 /// How many rows the list of a board that opens now has. One that is as high leaves its done agents as the last board had
@@ -2690,8 +2690,14 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         let rule = th.g.plain.horizontal_top.repeat(usize::from(line.width));
         f.render_widget(Line::styled(rule, Style::new().fg(th.faint)), line);
         let over = Rect { height: head - 1, ..text };
+        let air = u16::from(plan.air);
+        let under = Rect {
+            y: over.y + air,
+            height: over.height - air,
+            ..over
+        };
         match on {
-            Some(i) if nav.live => live(f, over, v, nav, i),
+            Some(i) if nav.live => live(f, under, v, nav, i),
             Some(i) => top::draw(f, over, &v.panes[i], v.panes, plan, nav.clock, th),
             None => {}
         }
@@ -2771,10 +2777,10 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
 const WHO: u16 = 2;
 
 /// The rows and cells that the live screen has on a board of `area`, which the worker captures: it stands in the place of
-/// the top part, which has no more than these.
+/// the top part, which has no more than these under its empty row.
 pub fn pane_size(area: Rect) -> (usize, usize) {
     let at = chrome::room(area);
-    let rows = at.rows().min(usize::from(top::MOST - 1));
+    let rows = at.rows().min(usize::from(top::MOST - 2));
     (rows.saturating_sub(usize::from(WHO)), usize::from(at.body.width))
 }
 

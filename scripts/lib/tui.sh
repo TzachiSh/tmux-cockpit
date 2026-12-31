@@ -377,9 +377,12 @@ popup_fit() {
     if ! popup_client_size "$3" "$4"; then REPLY="the popup $REPLY"
     elif ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"
     else
-        pw=$(tmux show-option -gqv @cockpit_popup_width)
-        ph=$(tmux show-option -gqv @cockpit_popup_height)
-        bar=$(tmux show-option -Aqv -t "$2" status)
+        # one call for the three, as each costs the opening 2 ms. An unset option prints no line, so a | ends each.
+        said=$'\n'$(tmux show-option -gqv @cockpit_popup_width \; display-message -p '|' \; \
+            show-option -gqv @cockpit_popup_height \; display-message -p '|' \; show-option -Aqv -t "$2" status)
+        pw=${said%%$'\n|'*} said=${said#*$'\n|'}
+        ph=${said%%$'\n|'*} bar=${said#*$'\n|'}
+        pw=${pw#$'\n'} ph=${ph#$'\n'} bar=${bar#$'\n'}
         case $bar in off) bar=0 ;; [2345]) ;; *) bar=1 ;; esac
         said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$3" $((10#$4 > bar ? 10#$4 - bar : 0)) \
             "$pw" "$ph" ${5:+"$5"} 2>&1)

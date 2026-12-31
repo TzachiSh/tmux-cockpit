@@ -20,7 +20,7 @@ const TEXT: u16 = 4;
 /// The rows it always has: the first line, the frame's two borders and the line over the list.
 const FIXED: u16 = 4;
 /// The most rows of all of it.
-pub const MOST: u16 = FIXED + TEXT + 3;
+pub const MOST: u16 = 1 + FIXED + TEXT + 3;
 /// The columns before the frame and the facts: the sign and a space.
 const IN: u16 = 2;
 /// The column of the facts' names, `Changes` and two of air.
@@ -29,6 +29,8 @@ const NAMES: usize = 9;
 /// The rows of each part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
+    /// the empty row over the first line
+    pub air: bool,
     /// the most rows of text in the frame
     pub text: u16,
     pub folder: bool,
@@ -37,20 +39,22 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the commit goes first, then
-    /// the changes, then the folder, and then the frame down to one row of text. The list gives way only after that.
+    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the empty row goes first, then the
+    /// commit, the changes and the folder, and then the frame down to one row of text. The list gives way only after that.
     /// `commit`: whether the rows of the list don't show it.
     pub fn of(rows: u16, list: u16, commit: bool) -> Plan {
         let mut plan = Plan {
+            air: true,
             text: TEXT,
             folder: true,
             changes: true,
             commit,
         };
         let over = |p: &Plan| p.rows().saturating_add(list) > rows;
-        for part in 0..3 {
+        for part in 0..4 {
             if over(&plan) {
-                *[&mut plan.commit, &mut plan.changes, &mut plan.folder][part] = false;
+                let parts = [&mut plan.air, &mut plan.commit, &mut plan.changes, &mut plan.folder];
+                *parts[part] = false;
             }
         }
         while over(&plan) && plan.text > 1 {
@@ -60,7 +64,11 @@ impl Plan {
     }
 
     pub fn rows(&self) -> u16 {
-        FIXED + self.text + [self.folder, self.changes, self.commit].map(u16::from).iter().sum::<u16>()
+        u16::from(self.air) + FIXED + self.text + self.facts()
+    }
+
+    fn facts(&self) -> u16 {
+        [self.folder, self.changes, self.commit].map(u16::from).iter().sum()
     }
 }
 
@@ -86,6 +94,8 @@ struct Says {
     /// the text and, dimmer, what adds to it
     text: String,
     more: String,
+    /// how many choices `more` names, 0 where it names none
+    choices: usize,
     /// the time at the right of its border
     time: String,
 }
@@ -98,12 +108,16 @@ fn says(p: &Pane, at: u64, th: &Theme) -> Says {
         color,
         text: text.into(),
         more: more.into(),
+        choices: 0,
         time,
     };
     let runs = p.state == State::Running && !p.ended;
     match p.state {
         _ if needs(p) => match &p.question {
-            Some(q) => of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since)),
+            Some(q) => Says {
+                choices: q.choices.len(),
+                ..of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since))
+            },
             None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
         },
         State::Error if !p.ended => of("Failed", th.needs, &p.msg, "", age(p.since)),
@@ -245,16 +259,21 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
         width: r.width.saturating_sub(IN),
         ..r
     };
-    let room = plan.rows() - FIXED - plan.text;
     let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
     // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
     let reads = p.work.is_none() && !p.root.is_empty();
-    let facts_h = if reads { room } else { rows.len() as u16 };
+    let facts_h = if reads { plan.facts() } else { rows.len() as u16 };
     f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
 
-    let s = says(p, now, th);
+    let mut s = says(p, now, th);
     let w = usize::from(inside(at).width).saturating_sub(4);
-    let text = rows_of(&s, usize::from(plan.text), w, th);
+    let most = usize::from(plan.text);
+    // the question comes first, and choices that don't all fit under it are only counted
+    let counted = s.choices > 0 && wrap(&s.text, w).len() + wrap(&s.more, w).len() > most;
+    if counted {
+        s.more.clear();
+    }
+    let text = rows_of(&s, most, w, th);
     // the frame stands on the facts and grows upward
     let h = text.len() as u16 + 2;
     let frame = inside(row(end - facts_h - h, h));
@@ -266,6 +285,14 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
         .title(Line::styled(format!(" {} ", s.word), color.add_modifier(Modifier::BOLD)));
     if !s.time.is_empty() {
         block = block.title(Line::styled(format!(" {} ", s.time), Style::new().fg(time_c)).right_aligned());
+    }
+    if counted {
+        let n = format!(" {} choice{}, ", s.choices, if s.choices == 1 { "" } else { "s" });
+        let said = vec![
+            Span::styled(n, Style::new().fg(th.meta)),
+            Span::styled("i ", Style::new().fg(th.accent)),
+        ];
+        block = block.title_bottom(Line::from(said).right_aligned());
     }
     let inner = block.inner(frame);
     f.render_widget(block, frame);
