@@ -299,10 +299,9 @@ panes. The line above the board's list says it, `✕ agent view cannot poll: <me
 beside `not updated for 12s`, the one part that outlasts it, and the redraw gate takes it, so a change
 to it alone redraws a settled board (#1738).
 
-**`bg`:** `@cockpit_bg` (FIELDS' `Field::Bg`), the tasks that hold the pane's turn at its last
-`Stop`, as a `Count`: `Unset` when empty, `Held` for a count above 0, as the hook writes it, and
-`Bad` with the value as read for anything else. Every row reads it. Only `Pane::busy` uses it
-(#2671).
+**`turn`, `behind`, `quiet_at`:** `@cockpit_turn`, `@cockpit_behind` and `@cockpit_quiet`, read by `tui/src/behind.rs`
+([What still runs](../reference/states.md#what-still-runs)). A row has `behind` only in `State::Behind` and `quiet_at` only in
+`State::Running`. `Pane::sign` gives the sign and colour for all of them, and `Pane::works` whether a turn of its own runs.
 
 ### Signatures and the transcript reader
 

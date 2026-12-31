@@ -1049,7 +1049,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                         rows.push(plain("    "));
                     }
                     let last = rows.last_mut().expect("pushed above");
-                    last.spans.push(Span::styled(mark, Style::new().fg(th.done)));
+                    last.spans.push(Span::styled(mark, Style::new().fg(th.running)));
                 }
                 b.lines.extend(rows);
                 if !s.cmd.is_empty() {
@@ -1389,7 +1389,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             if let Some(p) = &r.ready {
                 b.lines.push(styled("A prompt you can use", heading));
-                b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
+                b.lines.extend(many(p, w, "  ", Style::new().fg(th.running)));
                 b.lines.push(plain(""));
             }
             if let Some(read) = &r.read {

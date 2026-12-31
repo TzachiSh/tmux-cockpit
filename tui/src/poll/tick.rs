@@ -6,7 +6,7 @@ use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, i
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
-use crate::data::transcript::Notes;
+use crate::data::transcript::{Notes, Steps};
 use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -23,10 +23,10 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, 1 when that claude named the pane (#3064), its transcript,
-/// `@cockpit_transcript` (#1565), and its title. A newline left in a row splits it, and
+/// `@cockpit_claude_pid`, what still runs behind its turn, `@cockpit_behind`, 1 when that claude named the pane (#3064), its transcript,
+/// `@cockpit_transcript` (#1565), its turn's times, since when it is quiet, and its title. A newline left in a row splits it, and
 /// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
-/// the dir, the held ids and the transcript turn a newline, a tab and a `\037` into a space, in one
+/// the dir, that record and the transcript turn a newline, a tab and a `\037` into a space, in one
 /// bracket class: tmux keeps an option's value as it was set, and an agent can set the last two.
 /// tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
@@ -55,12 +55,34 @@ fn pane_fmt(slot: &str) -> String {
         "#{@cockpit_agent_cmd}",
         PANE_PID,
         "#{pid}",
-        clean_option!("@cockpit_bg_ids"),
+        clean_option!("@cockpit_behind"),
         crate::name::ITS,
         clean_option!("@cockpit_transcript"),
+        clean_option!("@cockpit_turn"),
+        "#{@cockpit_quiet}",
         "#{pane_title}",
     ]
     .join("\t")
+}
+
+/// The second of the last thing a running turn did, `turn` its times, once that is
+/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest step in its transcript, or in one of its
+/// subagents', whose files are looked at only while the lead's own is still. None before that, and for a pane with no
+/// transcript to go by.
+fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64, steps: &mut Steps) -> Option<u64> {
+    // a start that no hook saw leaves the transcript alone to go by
+    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
+    let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
+    // most turns end before this, so their transcripts are not read here
+    if !old(start) {
+        return None;
+    }
+    let last = start.max(crate::data::transcript::stepped(roots, transcript, steps)?);
+    if !old(last) {
+        return None;
+    }
+    let agents = crate::data::subagents::stepped(roots, transcript, steps).unwrap_or(0);
+    Some(last.max(agents)).filter(|t| old(*t))
 }
 
 /// One pane of this poller's dir, as the scan read it.
@@ -131,6 +153,8 @@ pub(super) struct Tick {
     lastodd: Vec<String>,
     /// The last scan's [`Scan::notes`]: a transcript unchanged since is not read again (#1565).
     notes: HashMap<String, Notes>,
+    /// The newest step of each transcript that a scan asked for.
+    steps: std::cell::RefCell<Steps>,
 }
 
 impl Tick {
@@ -147,6 +171,7 @@ impl Tick {
             idle: 0,
             lastodd: Vec::new(),
             notes: HashMap::new(),
+            steps: Default::default(),
         }
     }
 
@@ -240,6 +265,7 @@ impl Tick {
                 }
                 self.lastodd = s.odd.clone();
                 self.notes = std::mem::take(&mut s.notes);
+                self.steps.get_mut().next();
                 Ok(s)
             }
             Err(e) => {
@@ -266,19 +292,19 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A state or an agent's name whose claude is gone with no SessionEnd, whatever
-    /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
-    /// tasks that were each killed, as its transcript says, leaves running, and a held task of
+    /// pane that runs no claude. A running turn is marked quiet, or no longer ([`quiet_since`]). A state or an agent's name whose claude is gone with no SessionEnd, whatever
+    /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A task behind an ended
+    /// turn that was killed, as its transcript says, leaves the pane's record, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
     /// not start after such an end ([`panestate::end_held`]). The accounts'
-    /// roots are read once per scan, and only for a pane with held ids.
+    /// roots are read once per scan, and only for a pane that runs a turn or has a task behind one.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(20, '\t').collect();
+            let f: Vec<&str> = l.splitn(22, '\t').collect();
             let [
                 id,
                 cmd,
@@ -296,9 +322,11 @@ impl Tick {
                 stored,
                 pane_pid,
                 server,
-                ids,
+                behind,
                 named,
                 transcript,
+                turn,
+                quiet,
                 title,
             ] = f[..]
             else {
@@ -336,14 +364,24 @@ impl Tick {
             if !(r.pstate.is_empty() && named != "1")
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
-                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                panestate::end_gone(&c);
                 crate::name::window_looks(id);
                 r.pstate.clear();
             }
-            if !r.pstate.is_empty() && !ids.is_empty() {
+            if r.pstate == State::Running.word() {
+                let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
+                // the transcript is the claude's that the hooks named: a job, the agent view or another agent has none here
+                let since = (agent && !mark.is_empty() && r.job.is_empty() && !r.marked)
+                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now(), &mut self.steps.borrow_mut()))
+                    .flatten();
+                if quiet != since.map_or(String::new(), |t| t.to_string()) {
+                    panestate::quiet(id, since);
+                }
+            }
+            if r.pstate == "behind" {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
                 if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
-                    let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
+                    let (call, odd) = panestate::held_ended(id, behind, &n.tasks);
                     s.odd.extend(odd);
                     s.odd.extend(call.and_then(|c| panestate::end_held(id, &c).err()));
                     s.notes.insert(transcript.to_string(), n);
@@ -590,4 +628,39 @@ fn list_title(title: &str) -> bool {
 fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
     sig.iter()
         .any(|p| !last.contains(p) && (!p.1.is_empty() || !last.iter().any(|(id, _)| *id == p.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude Code adds rows with no time while a command runs, and the row of a message it queues: neither ends a quiet
+    /// turn (seen with 2.1.358). A row of the turn does.
+    #[test]
+    fn a_turn_stays_quiet_while_only_records_are_written() {
+        let dir = std::env::temp_dir().join(format!("cockpit-quiet-{}", std::process::id()));
+        let t = dir.join("projects/-p/s.jsonl");
+        std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+        let row = |ty: &str, ts: &str| format!("{{\"type\":\"{ty}\"{ts}}}\n");
+        let at = |m: u32| format!(",\"timestamp\":\"2026-12-31T08:{m:02}:00.000Z\"");
+        let quiet = |rows: &str, now: u64| {
+            std::fs::write(&t, rows).unwrap();
+            quiet_since(
+                std::slice::from_ref(&dir),
+                t.to_str().unwrap(),
+                "1798704000 -",
+                now,
+                &mut Steps::default(),
+            )
+        };
+        // 08:01:00, and 08:14:00
+        let (began, now) = (1_798_704_060, 1_798_704_840);
+        let mut rows = row("user", &at(0)) + &row("assistant", &at(1)) + &row("mode", "") + &row("last-prompt", "");
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("queue-operation", &at(13));
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("user", &at(13));
+        assert_eq!(quiet(&rows, now), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

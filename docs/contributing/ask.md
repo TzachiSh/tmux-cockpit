@@ -36,9 +36,9 @@ picked it, and R4 names it. Four measured runs are the evidence:
 
 - The dialog stays in the pane while the hook waits. A `PreToolUse` hook that waits hides
   it, and Code Mode refuses a `PreToolUse` timeout.
-- The cockpit's own `PermissionRequest` hook raises ▲ beside it, so the row that D1 in
+- The cockpit's own `PermissionRequest` hook raises `!` beside it, so the row that D1 in
   [ask.md](../ask.md#defaults) needs exists.
-- A `PermissionRequest` answer fires `PostToolUse`, which clears ▲ the usual way.
+- A `PermissionRequest` answer fires `PostToolUse`, which clears `!` the usual way.
 - An instant answer shows no dialog, so phase 2's promoted rules use the same channel.
 
 The hook entry, `scripts/ask-hook`, the `install.sh` change and their rows land in #1507. The
@@ -126,7 +126,7 @@ The rules that follow:
 
 Two other ends were weighed and dropped:
 
-- ▲ clearing. It races the parallel `agent-state needs-input` at the start, and it never comes
+- `!` clearing. It races the parallel `agent-state needs-input` at the start, and it never comes
   for a subagent's ask.
 - A short hook timeout as the bound. It cuts the popup off, and C3 shows the hook needs no
   bound to let a pane answer through.
@@ -155,9 +155,9 @@ Each child that adds a file under `tui/src/ask/` also adds its `mod` line to `tu
 
 ## Open items
 
-- **#1512, ▲ after an instant answer.** In a run whose hook answered at once, `PostToolUse` came
+- **#1512, `!` after an instant answer.** In a run whose hook answered at once, `PostToolUse` came
   30 ms after `PermissionRequest`. If `agent-state needs-input` lands after that `PostToolUse`'s
-  `running`, ▲ stays, because the guards of `done` and the idle `off` refuse both over
+  `running`, `!` stays, because the guards of `done` and the idle `off` refuse both over
   `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's answers come
   seconds later and do not meet it.
 - **#1510, the evaluator's process.** #1510 says the hook starts the evaluator in the
