@@ -304,7 +304,7 @@ panel_rm() {
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not said: $dline"
         else
-            said -b "$FAULT_BOUND" "$dline"
+            said ${panel_exit:+-e} -b "$FAULT_BOUND" "$dline"
         fi
     fi
     for x in "$d"/* "$d"/.[!.]*; do

@@ -291,9 +291,14 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
     esac
 fi
 # tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for a running agent. They
-# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238).
+# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238), or still as an earlier load
+# set them, so an update's new look is there after a reload.
 if [ "$bar" != off ]; then
-    look() { ! is_stock "$1" "$2" || tmux set-option -g "$1" "$3"; }    # <option> <tmux's value> <cockpit's>
+    look() {                  # <option> <tmux's value> <cockpit's>
+        local ours
+        ours=$(tmux show-option -gqv "@cockpit_bar_set_$1" 2>/dev/null)
+        if is_stock "$1" "$2" || { [ -n "$ours" ] && is_stock "$1" "$ours"; }; then tmux set-option -g "$1" "$3"; fi
+    }
     marked='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_marked},fg=#{E:@cockpit_look_fg}'
     message='#{E:@cockpit_look_attr},#{?#{E:@cockpit_is_error},#{E:@cockpit_look_error},bg=#{E:@cockpit_look_message}#,fg=#{E:@cockpit_look_fg}}'
     lit='#{E:@cockpit_look_attr},bg=themeblue,fg=themeblack'
@@ -1275,7 +1280,7 @@ if [ -n "$kill_ok" ]; then
     border_tap 9 "run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
 else
     tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
-        "tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
+        "${ERR_MARK}tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
 fi
 # From argv a bare ; would end bind-key itself, so a two-command binding passes '\;'.
 # The key is parsed twice, once here and once as bind-key's command, so a key ending in ;
