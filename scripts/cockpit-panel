@@ -152,8 +152,9 @@ spid=$(marked_read display-message -p '#{pid}') || {
     tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
 saved="$HDIR/$spid-${PANE#%}.kept"
 if [ -d "$HDIR" ]; then
-    # new.* is one being written, and a text tmux did not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
-    find "$HDIR" -maxdepth 1 \( -name '*.kept' -o -name 'new.*' -o -name '*.unsent' \) \
+    # new.* is one being written, *.message* are the board's (tui/src/board/message.rs), and a text tmux did
+    # not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
+    find "$HDIR" -maxdepth 1 \( -name '*.kept' -o -name 'new.*' -o -name '*.unsent' -o -name '*.message*' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
 fi

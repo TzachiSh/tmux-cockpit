@@ -122,17 +122,18 @@ send_load() {                 # <file> <buffer>
 # Pastes the buffer into <pane>, with no Enter, and drops it. off_menu's statuses: 0 the text is in, 1 a
 # menu, 2 tmux did not say, 3 tmux failed, its error in REPLY, and 4 the text is in while Claude asks
 # something, so no Enter may follow. That is decided here for the Enter too: the text can move Claude off
-# the menu's rows, to its text field. With `menu` the person wants the text on the menu there.
-send_paste() {                # <pane> <buffer> [menu]
+# the menu's rows, to its text field. With `menu` the person wants the text on the menu there, and with `calm` none
+# goes in while Claude asks something, which is 1 too.
+send_paste() {                # <pane> <buffer> [menu | calm]
     # -p brackets the paste when the program asked for it; -d drops the buffer after. While Claude asks
     # something the text goes in too, with no Enter (#3218), but not with no brackets (#3198), unless
     # the person wants the text there.
     local x="paste-buffer -p -d -b $2 -t $1" rc
-    if [ -n "${3:-}" ]; then
-        REPLY=$(tmux if-shell -F 1 "$(to_program "$1" "$x")" 2>&1) && rc=0 || rc=3
-    else
-        off_menu "$1" "$x" "$x"; rc=$?
-    fi
+    case ${3:-} in
+        menu) REPLY=$(tmux if-shell -F 1 "$(to_program "$1" "$x")" 2>&1) && rc=0 || rc=3 ;;
+        calm) off_menu "$1" "$x"; rc=$? ;;
+        *) off_menu "$1" "$x" "$x"; rc=$? ;;
+    esac
     case $rc in 0 | 4) ;; *) tmux delete-buffer -b "$2" 2>/dev/null ;; esac
     return "$rc"
 }

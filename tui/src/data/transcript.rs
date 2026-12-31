@@ -407,6 +407,40 @@ pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
     ids().unwrap_or_default()
 }
 
+/// How claude took a message ([`took`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// as the next turn
+    Turn,
+    /// it works, and the message waits
+    Queued,
+}
+
+/// Whether the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, has `text` as a message of the
+/// unix second `since` or later. Measured on 2.1.358: a message to a claude that rests is a row of type `user` with the
+/// text as its content, and one to a claude that works is a `queue-operation` `enqueue` with it.
+pub fn took(roots: &[PathBuf], opt: &str, since: u64, text: &str) -> Option<Took> {
+    let same = |s: &str| s.lines().map(str::trim_end).eq(text.lines().map(str::trim_end));
+    let of = |l: &str| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let said = |c: &Value| match c {
+            Value::String(s) => same(s),
+            Value::Array(all) => all.iter().any(|part| part["text"].as_str().is_some_and(same)),
+            _ => false,
+        };
+        match v["type"].as_str()? {
+            "user" if said(&v["message"]["content"]) => Some(Took::Turn),
+            "queue-operation" if v["operation"] == "enqueue" && said(&v["content"]) => Some(Took::Queued),
+            _ => None,
+        }
+    };
+    let rows = last_lines(&roots.iter().find_map(|r| under(r, opt))?)?;
+    rows.lines()
+        .rev()
+        .take_while(|l| row_second(l).is_none_or(|t| t >= since))
+        .find_map(of)
+}
+
 /// The unix second of a transcript row's `timestamp`.
 fn row_second(row: &str) -> Option<u64> {
     let v: Value = serde_json::from_str(row).ok()?;

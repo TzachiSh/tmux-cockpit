@@ -3688,6 +3688,72 @@ ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
 unset -f ji ju_at ju_turns
 fi
 
+echo "== cockpit-board: a message goes from the agent's screen to the agent it names, and is never lost =="
+# The stand-in is a python named claude, as its hooks named it. It asks for brackets, shows what it got, and on an Enter
+# writes the row that Claude Code 2.1.358 writes for a message that it takes at rest.
+if need_tmux "a message from the board"; then :; else
+MB="cockpit-mb-$$"; SOCKS="$SOCKS $MB"; MBD=$(mktmpd); mkdir -p "$MBD/.claude/projects/p" "$MBD/state"
+ln -s "$(command -v python3)" "$MBD/claude"
+cat > "$MBD/agent.py" <<'AGENT'
+import datetime, json, os, sys, tty
+tty.setraw(0)
+text = b''
+os.write(1, b'\x1b[?2004hready\r\n')
+while True:
+    text += os.read(0, 65536)
+    os.write(1, b'\x1b[2J\x1b[H' + text.replace(b'\x1b', b'^'))
+    if text.endswith(b'\r') and b'\x1b[201~' in text:
+        said = text.split(b'\x1b[200~')[1].split(b'\x1b[201~')[0].decode().replace('\r', '\n')
+        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        with open(sys.argv[1], 'a') as f:
+            f.write(json.dumps({'type': 'user', 'timestamp': now, 'message': {'content': said}}) + '\n')
+        text = b''
+AGENT
+mb() { "$TMUX_REAL" -L "$MB" "$@"; }
+HOME=$MBD mb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600' >/dev/null 2>&1
+mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
+MBP=()
+for i in 1 2; do
+    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$i.jsonl")")
+    MBP+=("$p"); echo '{}' > "$MBD/.claude/projects/p/$i.jsonl"
+    until_cap "$MB" "$p" 'ready*'
+    q=$(mb display -p -t "$p" '#{pane_pid}')
+    mb set -p -t "$p" @cockpit_role "agent$i" \; set -p -t "$p" @panestate running \; set -p -t "$p" @cockpit_dir "$MBD" \; \
+        set -p -t "$p" @cockpit_session "0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5$i" \; \
+        set -p -t "$p" @cockpit_transcript "$MBD/.claude/projects/p/$i.jsonl" \; \
+        set -p -t "$p" @cockpit_claude_pid "$q:$(cut -d' ' -f22 "/proc/$q/stat")" >/dev/null 2>&1
+done
+mb_open() {                   # -> MBW, the board with the box of the first agent
+    MBW=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" \
+        "COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") $(tq "$COCKPIT_TUI_BIN") board --select ${MBP[0]}")
+    until_cap "$MB" "$MBW" '*Board  2 working*'
+    [ -n "${1:-}" ] || mb send-keys -t "$MBW" w
+    until_cap "$MB" "$MBW" '*Message to agent1*'
+}
+mb_got() { cat "$MBD"/.claude/projects/p/"$1".jsonl | grep -cF "$2"; }
+mb_open
+mb send-keys -t "$MBW" Tab
+mb send-keys -t "$MBW" -l 'qxsRdwn/?1'
+until_cap "$MB" "$MBW" '*qxsRdwn/[?]1*' || bad "the board's keys are text in the box" "qxsRdwn/?1" "$(mb capture-pane -p -t "$MBW")"
+mb send-keys -t "$MBW" Enter C-c
+until_out 1 mb_got 1 'qxsRdwn/?1'
+mb_open again
+until_cap "$MB" "$MBW" '*to write*'
+MBC="$(mb_got 1 'qxsRdwn/?1')-$(mb_got 2 'qxsRdwn/?1')"
+is "a message goes once, to the agent the box names, also when the board closes right after the Enter, and its keys are text" \
+    "1-0" "$MBC"
+mb send-keys -t "$MBW" Tab
+mb send-keys -t "$MBW" -l 'words for a closed one'
+until_cap "$MB" "$MBW" '*words for a closed one*'
+mb kill-pane -t "${MBP[0]}"
+until_cap "$MB" "$MBW" '*agent1 is gone*'
+mb send-keys -t "$MBW" Enter; sleep 0.5
+is "a message to an agent whose pane closed goes to no other, and tmux keeps the words" "0|words for a closed one" \
+    "$(mb_got 2 closed)|$(mb list-buffers -F '#{buffer_sample}' 2>/dev/null)"
+mb kill-server >/dev/null 2>&1
+unset -f mb mb_open mb_got
+fi
+
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
 # The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it.
 if need_tmux "the board's confirm"; then :; else

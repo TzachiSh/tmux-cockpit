@@ -4,10 +4,11 @@
 
 use super::top::{self, Plan};
 use super::{Nav, View, commits_in_rows, screen};
-use crate::chrome;
+use crate::chrome::{self, Drawn, Hit};
 use crate::data::Pane;
 use crate::theme::Theme;
 use ansi_to_tui::IntoText;
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -69,13 +70,30 @@ pub(super) fn split(area: Rect, live: bool) -> (Rect, Option<Rect>) {
     (Rect { width, ..area }, Some(side))
 }
 
-/// The rows the agent has in `at`, and the text of its screen under it.
-fn parts(at: Rect) -> (Rect, Rect) {
+/// The rows of the screen that a box under it leaves.
+const SCREEN: u16 = 3;
+
+/// The row the agent has in `at`, the text of its screen under it, and under that the box, which asks for `rows`. A box
+/// that nobody writes in goes where it leaves no room for the screen.
+fn parts(at: Rect, rows: u16, writes: bool) -> (Rect, Rect, Rect) {
     let over = (1 + u16::from(at.height >= GAP_FROM)).min(at.height);
+    let under = at.height - over;
+    let rows = match under.saturating_sub(SCREEN) {
+        room if room < 3 && !writes => 0,
+        room => rows.min(room.max(3)).min(under),
+    };
     let text = Rect {
         y: at.y + over,
-        height: at.height - over,
+        height: under - rows,
         ..at
+    };
+    // its border stands in the margin, where that has two columns
+    let out = u16::from(at.width >= 46);
+    let below = Rect {
+        x: at.x.saturating_sub(out),
+        y: text.bottom(),
+        width: at.width + out,
+        height: rows,
     };
     (
         Rect {
@@ -83,6 +101,7 @@ fn parts(at: Rect) -> (Rect, Rect) {
             ..at
         },
         text,
+        below,
     )
 }
 
@@ -146,12 +165,15 @@ impl Nav {
         let area = screen(area);
         let (_, side) = split(area, true);
         let at = chrome::room(side.unwrap_or(area)).body;
-        let (plan, rows) = self.head(ps, area);
+        let (plan, mut rows) = self.head(ps, area);
+        if self.covers(area) {
+            rows = at.height + 1;
+        }
         let air = u16::from(plan.air).min(at.height);
         let height = if side.is_some() {
             at.height
         } else {
-            rows.min(at.height).saturating_sub(1)
+            rows.min(at.height + 1).saturating_sub(1)
         };
         Some(Rect {
             y: at.y + air,
@@ -160,10 +182,36 @@ impl Nav {
         })
     }
 
+    /// Whether the screen and its box have the whole board of `area`, as they do in a low window while a person writes.
+    pub(super) fn covers(&self, area: Rect) -> bool {
+        let low = self.place.as_ref().is_some_and(|p| p.low);
+        self.live && low && self.msg.writes().is_some() && split(screen(area), true).1.is_none()
+    }
+
+    /// The agent whose screen shows: the one a person writes to, else the selected one.
+    pub(super) fn watched<'a>(&self, ps: &'a [Pane]) -> Option<&'a Pane> {
+        match self.msg.writes() {
+            Some(id) => ps.iter().find(|p| p.id == id),
+            None => self.pane(ps),
+        }
+    }
+
+    /// Where the parts of the agent's screen stand on a board of `area`.
+    fn live_parts(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<(Rect, Rect, Rect)> {
+        let at = self.live_at(ps, area)?;
+        let rows = self.msg.rows(at.width, self.watched(ps), th);
+        Some(parts(at, rows, self.msg.writes().is_some()))
+    }
+
+    /// How wide the text of the screen is on a board of `area`, or 0.
+    pub(super) fn live_width(&self, ps: &[Pane], area: Rect) -> u16 {
+        self.live_at(ps, area).map_or(0, |at| at.width)
+    }
+
     /// The screen that a board of `area` shows, none while it is hidden or has no room, or with no agent selected.
-    pub(super) fn shot(&self, ps: &[Pane], area: Rect) -> Option<Shot> {
-        let (_, text) = parts(self.live_at(ps, area)?);
-        let p = self.pane(ps).filter(|_| text.height > 0)?;
+    pub(super) fn shot(&self, ps: &[Pane], area: Rect, th: &Theme) -> Option<Shot> {
+        let (_, text, _) = self.live_parts(ps, area, th)?;
+        let p = self.watched(ps).filter(|_| text.height > 0)?;
         Some(Shot {
             id: p.id.clone(),
             rows: text.height.into(),
@@ -197,10 +245,12 @@ impl Nav {
     }
 }
 
-/// Draws the screen of agent `i` of the panes on a board of `area`, the newest line on the last row, and in a wide window
-/// the line at its left.
-pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, i: Option<usize>) {
-    let Some(at) = nav.live_at(v.panes, area) else { return };
+/// Draws the agent's screen on a board of `area`, the newest line on the last row, with the box for a message under it,
+/// and in a wide window the line at its left. A tap on the box goes in.
+pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, drawn: &mut Drawn) {
+    let Some((who, text, below)) = nav.live_parts(v.panes, area, v.th) else {
+        return;
+    };
     let th = v.th;
     let (_, side) = split(screen(area), true);
     if let Some(side) = side {
@@ -212,11 +262,22 @@ pub(super) fn draw(f: &mut Frame, area: Rect, v: &View, nav: &Nav, i: Option<usi
         };
         f.render_widget(Paragraph::new(line).style(Style::new().fg(th.faint)), edge);
     }
-    let Some(i) = i else { return };
-    let (who, text) = parts(at);
+    let p = nav.watched(v.panes);
+    if below.height > 0 && (p.is_some() || nav.msg.writes().is_some()) {
+        nav.msg.draw(f, below, p, th);
+        if nav.msg.writes().is_none() && !v.lost {
+            drawn.add(below, Hit::Key(KeyCode::Tab.into()));
+        }
+    }
+    let Some(p) = p else { return };
     let word = side.map(|_| "Live");
-    f.render_widget(top::first(&v.panes[i], nav.clock, usize::from(who.width), word, th), who);
-    let pv = v.pvs.get(i).map(|o| o.as_deref());
+    f.render_widget(top::first(p, nav.clock, usize::from(who.width), word, th), who);
+    let pv = v
+        .panes
+        .iter()
+        .position(|o| o.id == p.id)
+        .and_then(|i| v.pvs.get(i))
+        .map(|o| o.as_deref());
     let rows = screen_lines(pv, usize::from(text.height), usize::from(text.width), true, th);
     f.render_widget(Paragraph::new(rows), text);
 }

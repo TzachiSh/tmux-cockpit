@@ -324,6 +324,35 @@ Only the selection is captured: one `capture-pane` per fetch, on the fetch
 thread, and only while the screen shows. A new selection
 asks the worker at once rather than waiting for the next second.
 
+## A message to the agent
+
+At the bottom of the agent's screen is a box, `Message to` and the agent's name (`board/message.rs`). `⇥`, a click or a tap goes in.
+While you write, the key line has the box's keys alone, and every letter is text:
+
+| key | does |
+|-----|------|
+| `Enter` | sends. One that came along with a paste does not |
+| `^J`, `Shift+Enter` | a new line |
+| `esc` | back to the board. Your words stay in the box |
+| `F1` | the help |
+
+The box takes three rows and grows to six as you write. In a low window, as with the keyboard up, the screen and the box
+have the whole board until `esc`. A tap on the list leaves the box and does nothing else than select.
+
+The message goes to the agent that the box names, whatever happens to the list, and only while it is the same Claude in
+the same conversation as at your first letter. When that changed, the box says so, and one more `Enter` sends it there.
+`scripts/cockpit-send` sends it, with the checks and the paste of the panel ([Panel](panel.md)), as a job of the tmux
+server: it goes on when you close the board. Nothing is sent to an agent that is gone, that asks something, or that has text
+in its own box. The box says why, and your words stay.
+
+After a send the box says what is known: `Sending`, then `Sent. Not seen by the agent yet`, and `It arrived` only once the
+message is in the agent's transcript. An agent that works gets it when it can, and the box says that too. After 10 seconds without a sign of it
+the box says so and keeps your words. A line that starts with `/` or `!`, and a message to another agent than Claude, only gets `Sent`, as no
+transcript shows those.
+
+Your words are in `$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.message`, one file for each agent, from the first letter until
+they arrived, or for a day. When the agent's pane closes while its box is on the screen, they go to tmux's paste list.
+
 ## The tiles (`v`)
 
 120 columns, 5 agents, 2 columns, full density. The width is the board's own
@@ -383,7 +412,7 @@ Inside the board, the list (the default layout):
 | key | does |
 |-----|------|
 | `j` `k` `↑` `↓` | next / previous agent |
-| `⇥` `⇧⇥` | next / previous agent, wrapping |
+| `⇥` `⇧⇥` | next / previous agent, wrapping. With the agent's screen open `⇥` goes into the [box for a message](#a-message-to-the-agent) |
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
 | `1`-`9` | the agent on that row, counted from the first one in sight. Selects, does not open it |
 | `g` `G` | first / last row |
