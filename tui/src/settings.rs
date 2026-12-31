@@ -1170,7 +1170,7 @@ mod tests {
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
-        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
+        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
         sandboxed session spent started subs transcript turn";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
@@ -1203,7 +1203,7 @@ mod tests {
         for s in ALL {
             let (o, d) = (s.option, s.default);
             let written = match s.group {
-                KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") mates menuk={d} ;;")),
+                KEYS if o == "@cockpit_menu_key" => load.contains(&format!("\"\") menuk={d} ;;")),
                 KEYS => load.contains(&format!("$(key {o} {d})\n")),
                 // unset, the bar has a rule of its own for it, which `about` says
                 COLOURS if d.is_empty() => bar.contains(&format!("#{{!=:#{{{o}}},}}")),

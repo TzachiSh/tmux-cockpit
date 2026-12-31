@@ -340,7 +340,7 @@ fn agent_part(a: &AgentFacts, work: &WorkDir) -> (String, usize) {
 }
 
 /// Explain's what-changed list as its request carries it (#1633): the heading
-/// and lines the panel draws atop the answer with the secrets the collector hid
+/// and lines the panel draws under the answer with the secrets the collector hid
 /// in them, or `NotIn` when a collect started for this Explain gave no list by
 /// Looks' own limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
