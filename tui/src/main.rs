@@ -43,7 +43,7 @@ fn panel(args: &[String]) {
     };
     // checked before the capture: a bad word is the user's to fix, not a pane problem
     let mode = std::env::var("COCKPIT_PANEL_MODE").ok();
-    let tablet = match cockpit_tui::panel::tablet_mode(mode.as_deref(), cockpit_tui::panel::is_termux()) {
+    let touch = match cockpit_tui::panel::tablet_mode(mode.as_deref(), cockpit_tui::panel::is_termux()) {
         Ok(t) => t,
         Err(e) => {
             out::err_line(format_args!("cockpit-tui: {e}"));
@@ -61,7 +61,7 @@ fn panel(args: &[String]) {
     // Explain's what-changed list (#1000): one collector for the panel's life
     let collector = cockpit_tui::panel::changes::Collector::from_env();
     a.changes = Some(cockpit_tui::panel::look::Looks::new(collector));
-    a.tablet = tablet;
+    a.touch = touch;
     a.templates = cockpit_tui::panel::template::dir();
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();

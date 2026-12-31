@@ -206,7 +206,7 @@ pub static ALL: [Setting; 88] = [
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
     row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Tablet has bigger buttons, for a finger. Auto is tablet where the bar has its touch buttons, and under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. More in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
@@ -1270,7 +1270,7 @@ mod tests {
             ALL.iter().filter(|s| s.group == COLOURS && !s.default.is_empty()).count()
         );
         let mode = "@cockpit_panel_mode";
-        assert!(load.contains(&format!("${{pmode:-{}}}", default(mode))));
+        assert!(bar.contains(&format!("#{{E:@cockpit_is_touch}},tablet,{}}}", default(mode))));
         held.push(mode);
         assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));

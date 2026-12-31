@@ -766,8 +766,6 @@ pub enum Do {
     Model,
     /// On to the prompt basket.
     Refs,
-    /// Tablet mode on or off.
-    Touch,
     /// The settings, over the panel.
     Settings,
     /// The question of Claude's that Esc left open.
@@ -822,7 +820,7 @@ pub struct Seen {
     help: bool,
     /// The card of a window that is too small is drawn in the body's place.
     tiny: bool,
-    /// More's row flips it.
+    /// It goes with the room.
     tablet: bool,
     /// The buttons move with it.
     last: Size,
@@ -975,9 +973,9 @@ pub struct App {
     pub help: Option<usize>,
     /// The last frame was under the panel's floor: only esc and ^C act.
     pub tiny: bool,
-    /// The last frame's columns and rows, once one is drawn.
-    pub size: Option<(u16, u16)>,
-    /// Tablet presentation: tall tiles, tap buttons.
+    /// The panel is for a finger: it has the tablet's form while the window has room for that.
+    pub touch: bool,
+    /// Tablet presentation: tall tiles, tap buttons. [`App::form`] sets it at each draw.
     pub tablet: bool,
     /// Text for the event loop to copy.
     pub copy: Option<String>,
@@ -1144,7 +1142,7 @@ impl App {
             bottom: 0,
             help: None,
             tiny: false,
-            size: None,
+            touch: false,
             tablet: false,
             copy: None,
             termux: false,
@@ -2694,6 +2692,12 @@ impl App {
         }
     }
 
+    /// The form that a window of `w` columns and `h` rows gets. A phone with its keyboard up has no room for the
+    /// tablet's, and the small one works there.
+    pub fn form(&mut self, (w, h): (u16, u16)) {
+        self.tablet = self.touch && w >= TABLET_MIN_W && h >= TABLET_MIN_H;
+    }
+
     /// The last frame's size against the floor. The card hides the overlay, so it
     /// closes: the card's esc must go back, not close what nobody can see. So does a question:
     /// nobody can read it there, and it stays closed when the window grows back.
@@ -2825,19 +2829,6 @@ impl App {
         self.view = back;
         self.action = Some(Action { verb, text });
         self.exit();
-    }
-
-    fn flip_mode(&mut self) {
-        // under the tablet floor the flip would strand the user on the card
-        if !self.tablet && self.size.is_some_and(|(w, h)| w < TABLET_MIN_W || h < TABLET_MIN_H) {
-            return self.say(
-                Level::Warn,
-                format!("the window is too small for tablet mode ({TABLET_MIN_W}x{TABLET_MIN_H})"),
-            );
-        }
-        self.tablet = !self.tablet;
-        let m = if self.tablet { "tablet" } else { "pc" };
-        self.say(Level::Info, format!("{m} mode until the panel closes"));
     }
 
     /// "Put my words in as they are" with refs in the basket (#365 child 5): the draft and its refs as the
@@ -3882,10 +3873,6 @@ impl App {
                 now = self.basket.len().to_string();
                 ("File references", "Opens the list, to see them or take one out.".into())
             }
-            Do::Touch => {
-                now = if self.tablet { "on" } else { "off" }.into();
-                ("Big buttons for touch", "Until this panel closes.".into())
-            }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
             Do::Question => (
@@ -4248,7 +4235,7 @@ impl App {
             Do::Change | Do::More | Do::Correct | Do::Name | Do::Place | Do::Kind | Do::Refs | Do::Settings => false,
             Do::Question | Do::Reopen | Do::Saved | Do::Ask | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
             // these change what the next press takes away again
-            Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::Touch | Do::This(_) => false,
+            Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::This(_) => false,
             Do::No | Do::Stay | Do::Return | Do::Cancel => false,
         }
     }
@@ -4352,7 +4339,6 @@ impl App {
                 Do::Kind,
                 Do::Model,
                 Do::Refs,
-                Do::Touch,
                 Do::Settings,
             ];
             let there = |a: &Do| match a {
@@ -4444,7 +4430,6 @@ impl App {
             match act {
                 Do::Explore => return self.toggle_explore(),
                 Do::Model => return self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
-                Do::Touch => return self.flip_mode(),
                 Do::Settings => {
                     self.popped = true;
                     if let Err(why) = crate::settings::over_this_pane() {
@@ -4636,7 +4621,7 @@ impl App {
             // the box sends its line itself
             Do::Say => {}
             // More does these itself, as it stays open
-            Do::Explore | Do::Model | Do::Touch | Do::Settings => {}
+            Do::Explore | Do::Model | Do::Settings => {}
             Do::More => {
                 self.view = View::More {
                     sel: 0,
