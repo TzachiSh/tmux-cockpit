@@ -4759,14 +4759,17 @@ impl App {
 
     /// What the call for `flow` may use: [`Profile::TEXT`], or for a call that explores a
     /// read-only one on the pane's folder under its [`App::read_caps`], per call; the
-    /// viewer's ask reads its repo and the web under the owner's caps (#365 D7).
+    /// viewer's ask reads its repo and the web under the owner's caps (#365 D7). An Explain
+    /// that reads no files may cost what one at medium effort may (#3317).
     pub fn profile_for(&self, flow: &Flow) -> Profile {
         use super::ask::{BUDGET_USD, TIMEOUT};
-        match (flow, self.read_caps(flow)) {
+        let caps = self.read_caps(flow).and_then(|caps| Some((caps, self.explore_dir().ok()?)));
+        match (flow, caps) {
             (Flow::Ask(a), _) => Profile::read_only(a.repo.clone(), true, BUDGET_USD, TIMEOUT),
-            (_, Some((budget, timeout))) => match self.explore_dir() {
-                Ok(d) => Profile::read_only(d, false, budget, timeout),
-                Err(_) => Profile::TEXT,
+            (_, Some(((budget, timeout), dir))) => Profile::read_only(dir, false, budget, timeout),
+            (Flow::Explain, None) => Profile {
+                budget_usd: Some(EXPLORE_BUDGET_USD),
+                ..Profile::TEXT
             },
             _ => Profile::TEXT,
         }

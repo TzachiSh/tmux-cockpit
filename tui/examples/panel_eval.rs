@@ -10364,11 +10364,11 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"Tap 2.","total_cos
         }
 
         /// #1666: the run's COCKPIT_PANEL_EFFORT picks an Explain case's profile as it picks
-        /// the panel's: low is the text call, high reads its staged repo under the larger caps.
+        /// the panel's: low is the text call with its limit, high reads its staged repo under the larger caps.
         #[test]
         fn a_rig_runs_an_explain_case_at_the_panels_effort() {
             let log = scratch("xp-effort-log");
-            for (level, reads, budget) in [("low", false, None), ("high", true, Some("0.5"))] {
+            for (level, reads, budget) in [("low", false, "0.15"), ("high", true, "0.5")] {
                 let env = [("COCKPIT_PANEL_EFFORT", OsStr::new(level))];
                 let _ = std::fs::remove_file(log.0.join("argv"));
                 let claude = argv_logged(&log.0);
@@ -10379,7 +10379,7 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"Tap 2.","total_cos
                 let at = |flag: &str| argv.iter().position(|x| *x == flag).and_then(|i| argv.get(i + 1).copied());
                 let tools = if reads { "Read,Grep,Glob" } else { "" };
                 let got = (at("--effort"), at("--tools"), argv.contains(&"--add-dir"), at("--max-budget-usd"));
-                assert_eq!(got, (Some(level), Some(tools), reads, budget), "{level}: {argv:?}");
+                assert_eq!(got, (Some(level), Some(tools), reads, Some(budget)), "{level}: {argv:?}");
             }
         }
 
