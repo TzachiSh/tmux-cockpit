@@ -2,6 +2,7 @@
 # Sourced, never run, after pane.sh, tui.sh and workdir.sh. A person's text on its way into an agent's pane:
 # the check that the pane still runs what the text was written for, the paste, and the Enter. The caller
 # keeps the text, and says how it went.
+# It gives a pane id that is_pane took and a buffer name of its own: both go into tmux command text as they are.
 
 # true when tmux lists its panes and the pane given is not among them, false when tmux gives no
 # answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
