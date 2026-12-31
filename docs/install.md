@@ -352,9 +352,11 @@ and the `statusLine` from `examples/claude-hooks.json` by hand.
 
 A load of the plugin reads the `settings.json` of the config dir the tmux
 server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
-`examples/claude-hooks.json` as `install.sh --check` does, and its hint
-names what is missing: no cockpit hooks, the events that lack one, a file it
-cannot read, or no `jq`. It shows only when no other load hint does, and not
+`examples/claude-hooks.json` as `install.sh --check` does. When hooks
+are missing or retired, its hint says that agents won't show their state and
+gives the command `install.sh --hooks`. For a file it cannot read it gives
+`install.sh --check`, and with no `jq` it says to install it. Only
+`install.sh --check` names the events. The hint shows only when no other load hint does, and not
 at all when that config dir is not there. When that config dir gives no hint,
 or is not there, the load reads each account folder the same way (#2062), as
 the board lists them (`cockpit-tui accounts dirs`), in its order, leaving out

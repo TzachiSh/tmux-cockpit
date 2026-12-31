@@ -386,7 +386,7 @@ when tmux answered the release, so a review is handed over once. Each other outc
 the pane's client, held until a key, and its reason is in `tui.log`:
 - `cockpit: your review waits until <pane>'s next turn ends: tmux did not answer in 2 s`: the take
   got no answer. tmux kept the review, under its name or the copy's, and the next Stop hands it
-  over. With `COCKPIT_READONLY is set` as the reason, no call was made.
+  over. With `COCKPIT_READONLY` set, no call is made, so this line is only in `tui.log`.
 - `cockpit: look into <pane>: your review may be missing. prefix i there shows its folder`: the
   release got no answer, and if tmux runs it late the copy is gone. Or the copy was gone when the
   release came: another Stop handed it over, or the session's end deleted it. The review's comments

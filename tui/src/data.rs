@@ -1104,7 +1104,7 @@ fn log_to(p: &std::path::Path, s: &str) {
     let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
 }
 
-/// An error on the client's message line, as "cockpit: <said>", until a key when `held`, else for tmux's
+/// An error on the client's message line, as `cockpit: <said>`, until a key when `held`, else for tmux's
 /// `display-time`.
 pub(crate) fn say(said: &str, held: bool) {
     let shown = crate::pick::shown_error(&format!("cockpit: {said}"));

@@ -1084,8 +1084,8 @@ set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_deci
 fi
 
 # lh_hooks_said: the hooks hint for the settings.json claude_hooks_read has just read, from its
-# ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
-# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line.
+# ch_ globals, in REPLY: one text for an event with no hook and for a line a release retired that is
+# still installed (#2112), as install.sh --check names them. Returns 1, REPLY empty, when it is wired with no retired line.
 lh_hooks_said() {
     REPLY=''
     case $ch_rc in

@@ -76,9 +76,9 @@ An `agent-state` line with no word, or with a word that is no verb of it such as
 or `wake`, does nothing at hook time: it exits 0 once it has loaded `lib/fmt.sh` and before its
 other libs and the launch gate, says nothing, calls no tmux and writes nothing. A line a release
 retired (`agent-state running`, `done` or `off` under any event, `wake` under TeammateIdle,
-`sub-taskstop` under PostToolUse) is named by `install.sh --check`'s hooks row and the config
-load's hooks hint, with the fix `install.sh --hooks`, also for a file that holds only retired
-lines. The hint names a missing event first, and retired lines only when no event is missing.
+`sub-taskstop` under PostToolUse) is named by `install.sh --check`'s hooks row. The config
+load's hooks hint names no event and no line. It gives the fix `install.sh --hooks`, also for a file
+that holds only retired lines.
 
 `hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout, but
 `sub-reconcile`'s and `session`'s, which it hands on to agent-state's stdout and so to Claude
@@ -702,8 +702,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   that names it, and a missing one holds no hooks (#2031). One that does not hold one JSON value,
   an empty file or two values in a row, is a fail row in `hooks` and in `statusline` that says so
   (#2035). A load of the plugin runs the same read
-  where that config dir is there, and its hint names what lacks, or no `jq`, when no other load
-  hint holds the slot (#1740). It reads no account folder (`~/.claude-<name>`). `--hooks` adds the
+  where that config dir is there, and its hint says that agents won't show their state, or that
+  `jq` is missing, when no other load hint holds the slot (#1740). `--check` names the events. It reads no
+  account folder (`~/.claude-<name>`). `--hooks` adds the
   `sub-reconcile` entry beside your own `Stop` hooks, never in place of them. Each of the six is an
   entry of its own, as every other event's handler is, so an upgrade over master's `--hooks` adds
   them beside the old entries and duplicates nothing. The doctor's `reconcile` row warns when a

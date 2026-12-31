@@ -30,7 +30,7 @@ const UNSURE = 'agent-state account-mod: tmux cut the pane listing three times, 
 // what agent-state account-mod says under a nested claude (#2797)
 const NESTED_SAID = 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so held was not written'
 // what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, tui_build)
-const STALE = 'cockpit-tui is too old. Run make tui in ~/tmux-cockpit'
+const STALE = 'agent-state token-kept: cockpit-tui is too old. Run make tui in ~/tmux-cockpit'
 
 type Answer = { status: number; headers?: Record<string, string> }
 type World = {
