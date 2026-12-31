@@ -1,5 +1,5 @@
 //! A pane's subagents (#313): what each one is, off `agent-<id>.meta.json`, and when it
-//! started and its tokens, off `agent-<id>.jsonl`, both in the session's `subagents/` dir.
+//! started and last wrote, off `agent-<id>.jsonl`, both in the session's `subagents/` dir.
 //! Claude Code 2.1.317 writes the meta file (`persistAgentMetadata`) when the agent starts
 //! and sets `finished: true` when its task leaves `running`, whatever the outcome.
 //! Every file is cached on (mtime, len), so a quiet session costs a stat per file.
@@ -82,14 +82,11 @@ pub struct Sub {
     /// #454: a teammate's newest logged `start`, a resume's; the age of a running one.
     /// None for a plain subagent and before any start is logged. Not hashed.
     pub resumed_at: Option<u64>,
-    /// the newest usage row's input, output and cache tokens summed: the figure Claude Code
-    /// reports as `totalTokens`, the context of its last request, not a sum over turns
-    pub tokens: u64,
 }
 
 impl Hash for Sub {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        (self.kind, &self.ty, &self.desc, self.state, self.tokens / 1000).hash(h);
+        (self.kind, &self.ty, &self.desc, self.state).hash(h);
     }
 }
 
@@ -135,7 +132,6 @@ struct Rows {
     started: Option<u64>,
     /// the `timestamp` of the newest tail row that has one
     last: Option<u64>,
-    tokens: u64,
     api_error: bool,
 }
 
@@ -623,12 +619,8 @@ fn row_secs(v: &Value) -> Option<u64> {
     t.duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
-fn n(v: &Value) -> u64 {
-    v.as_u64().unwrap_or(0)
-}
-
 /// The start off the first row (kept from `old` once read whole: it never moves), and
-/// the newest usage row, assistant row and timestamp off the tail ([`newest`]).
+/// the newest assistant row and timestamp off the tail ([`newest`]).
 fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
     let mut r = old.cloned().unwrap_or_default();
     let Some(mut f) = open(p) else { return r };
@@ -641,52 +633,35 @@ fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
         r.head = first.ends_with(b"\n");
         r.started = serde_json::from_slice::<Value>(&first).ok().as_ref().and_then(row_secs);
     }
-    let (usage, assistant, last) = newest(&mut f, len);
+    let (assistant, last) = newest(&mut f, len);
     // Not `last.or(r.last)`: a window with no timestamped row falls back to the mtime, and a
     // warm cache must say what a fresh read says.
     r.last = last;
-    if let Some(t) = usage {
-        r.tokens = t;
-    }
     if let Some(e) = assistant {
         r.api_error = e;
     }
     r
 }
 
-/// The newest usage row's tokens, the newest assistant row's API error flag and the newest
-/// row timestamp, in the first window of [`TAIL_STEPS`] that holds all three, else in the
+/// The newest assistant row's API error flag and the newest
+/// row timestamp, in the first window of [`TAIL_STEPS`] that holds both, else in the
 /// last. A window's whole rows are the newest rows of any larger one, its cut first row
-/// dropped as [`super::tail`] drops it, so a window that holds all three says what
+/// dropped as [`super::tail`] drops it, so a window that holds both says what
 /// `TAIL_MAX` says (#2876).
-fn newest(f: &mut File, len: u64) -> (Option<u64>, Option<bool>, Option<u64>) {
-    let mut found = (None, None, None);
+fn newest(f: &mut File, len: u64) -> (Option<bool>, Option<u64>) {
+    let mut found = (None, None);
     for cap in TAIL_STEPS {
-        found = (None, None, None);
+        found = (None, None);
         for l in super::tail(f, len, cap).iter().rev() {
             let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-            let (usage, assistant, last) = &mut found;
+            let (assistant, last) = &mut found;
             if last.is_none() {
                 *last = row_secs(&v);
-            }
-            if usage.is_none() && v["message"]["usage"].is_object() {
-                let u = &v["message"]["usage"];
-                *usage = Some(
-                    [
-                        "input_tokens",
-                        "output_tokens",
-                        "cache_creation_input_tokens",
-                        "cache_read_input_tokens",
-                    ]
-                    .iter()
-                    .map(|k| n(&u[k]))
-                    .sum(),
-                );
             }
             if assistant.is_none() && v["type"] == "assistant" {
                 *assistant = Some(v["isApiErrorMessage"] == true);
             }
-            if let (Some(_), Some(_), Some(_)) = found {
+            if let (Some(_), Some(_)) = found {
                 return found;
             }
         }
@@ -924,7 +899,6 @@ pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
                 resumed_at: (m.kind == SubKind::Teammate)
                     .then(|| log.ids.get(&id).and_then(|r| r.start).map(|(t, _)| t))
                     .flatten(),
-                tokens: r.tokens,
             });
             kept.insert(id, e);
         }

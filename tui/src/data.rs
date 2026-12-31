@@ -1757,7 +1757,7 @@ impl Hash for Pane {
         (turn, behind, quiet_at).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
-        // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
+        // Sub hashes only what changes its drawing: never `started`.
         subs.hash(h);
         // #2876: drawn as whether it is read, never by where
         subs_unread.is_some().hash(h);

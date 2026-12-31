@@ -476,11 +476,6 @@ fn head_of(loc: &str) -> (&str, &str) {
     }
 }
 
-/// Whether `pm`, a `Pane.pm`, is a diff stat: git answered, and something is not committed.
-pub fn dirty(pm: &str) -> bool {
-    pm.starts_with('+')
-}
-
 /// The branch half of `repo⑂branch`, split at the last mark before any
 /// worktree suffix; empty outside a repo.
 pub fn branch(loc: &str) -> &str {

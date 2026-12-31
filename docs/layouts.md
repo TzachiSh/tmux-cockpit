@@ -308,7 +308,7 @@ session is gone, was renamed between the print and the act
 (`session $3 is now called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_icons
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
-there, its one glyph of its own being the board's subagent badge.
+there.
 
 ## Layout saves
 

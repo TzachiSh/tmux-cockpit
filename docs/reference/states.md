@@ -602,7 +602,7 @@ resolves to a file in the projects tree), else beside the transcript the board
 reads for `@cockpit_session`. `data::subagents` caches each file on (mtime,
 length), and a pane with no such dir costs one failed `opendir`. A transcript
 on a new stamp is read for its first row and its tail: the last 8 KB, read again
-as the last 32 KB and then 256 KB while it lacks the newest usage row, assistant
+as the last 32 KB and then 256 KB while it lacks the newest assistant
 row or row timestamp (#2876).
 
 | field | from |
@@ -613,7 +613,6 @@ row or row timestamp (#2876).
 | `started` | the first transcript row's `timestamp` |
 | `active_at` | the newest of the newest transcript row's `timestamp` (else the transcript's mtime) and the agent's last hook event. The age of an idle or end-unknown agent. Not part of the hash |
 | `finished_at` | none while running, idle or end-unknown, and for a finished agent with no transcript. Else the `timestamp` of the newest transcript row that has one, else the transcript's mtime. Rows win: a copy or restore moves the mtime, not the rows. A stopped agent takes the later of that and the meta file's mtime (the write that set `stoppedByUser`), since a stop during a long tool call comes after the newest row. With no transcript it is the meta file's mtime alone. On a live session the two agree to the second. Not part of the hash |
-| `tokens` | the newest usage row's input, output and cache tokens summed, the figure Claude Code reports as `totalTokens`, not a sum over turns |
 
 Claude Code 2.1.317 sets `finished` when a task leaves `running`, for success and
 failure alike, so a failed run that left no API error row reads as done.

@@ -295,8 +295,6 @@ pub struct Glyphs {
     /// an open panel
     pub panel: &'static str,
     pub review_sent: &'static str,
-    /// #313: the subagent badge on a list row; nerd-font's nf-oct-workflow in the nerd tier
-    pub sub: &'static str,
     pub active: &'static str,
     /// The lit button's mark.
     pub lit: &'static str,
@@ -396,11 +394,10 @@ impl Glyphs {
         Self::of(&std::env::var("COCKPIT_GLYPHS").unwrap_or_default())
     }
 
-    /// The tier `@cockpit_icons` names.
+    /// The tier `@cockpit_icons` names. Its `nerd` is for tmux's own icons, and draws the default here.
     pub fn of(icons: &str) -> Self {
         match icons {
             "ascii" => Self::ascii(),
-            "nerd" => Self::nerd(),
             _ => Self::unicode(),
         }
     }
@@ -419,8 +416,6 @@ impl Glyphs {
             review_pending: "◆",
             review_sent: "↵",
             panel: "▣",
-            // U+2726, one cell, never followed by U+FE0F
-            sub: "\u{2726}",
             active: "▎",
             lit: "▸",
             place: ["‹", "›"],
@@ -468,15 +463,6 @@ impl Glyphs {
         }
     }
 
-    /// The unicode tier with a Nerd Font's glyph where one says more: the subagent
-    /// badge only. Every other mark stays the shape that carries the state.
-    pub const fn nerd() -> Self {
-        Self {
-            sub: "\u{f52e}",
-            ..Self::unicode()
-        }
-    }
-
     pub const fn ascii() -> Self {
         Self {
             ascii: true,
@@ -491,7 +477,6 @@ impl Glyphs {
             review_pending: "*",
             review_sent: "<",
             panel: "P",
-            sub: "&",
             active: ">",
             lit: ">",
             place: ["<", ">"],
