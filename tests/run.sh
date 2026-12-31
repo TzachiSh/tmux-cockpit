@@ -1268,8 +1268,24 @@ session user-prompt running
 post-tool post-tool-bash-background running
 interrupted - behind
 EOT
+# A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
+mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"
+echo '{"type":"user","timestamp":"2026-01-01T00:00:00.000Z"}' > "$SXT"
+sxq() {                       # one tick of the poller, then the pane's quiet mark
+    HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" TMUX="$SOCKDIR/$SX,0,0" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>&1
+    "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}|#{@cockpit_quiet}'; }
+sxi=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_pid}')
+"$TMUX_REAL" -L "$SX" set -p -t "$SXP" @panestate running \; set -p -t "$SXP" @cockpit_transcript "$SXT" \; \
+    set -p -t "$SXP" @cockpit_cfg "$SXH/claude" \; set -pu -t "$SXP" @cockpit_turn \; \
+    set -p -t "$SXP" @cockpit_claude_pid "$sxi:$(pid_start "$sxi")"
+is "a claude with nothing new in its transcript reads quiet" "running|1767225600" "$(sxq)"
+sxh sub-end < "$SXF/session-end.json"
+"$TMUX_REAL" -L "$SX" set -p -t "$SXP" @panestate running \; set -p -t "$SXP" @cockpit_transcript "$SXT" \; \
+    set -p -t "$SXP" @cockpit_job j1
+is "a job in front of an ended claude is not quiet by the old transcript" "running|" "$(sxq)"
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
-unset -f sxh sxs
+unset -f sxh sxs sxq
 fi
 
 

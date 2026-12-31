@@ -571,7 +571,7 @@ under another id, so only a `teammate` entry of `@cockpit_behind` counts as one 
 
 Read it only in `behind`: in a turn it is a note for the next `Stop`.
 
-`@cockpit_quiet` is the unix second of the last thing a running turn did, once that is 12 minutes ago. The poller writes it
+`@cockpit_quiet` is the unix second of the last thing a running turn did, once that is 12 minutes ago. Only a pane whose own claude runs in front has one: not one that shows a job or the agent view, or that runs another agent. The poller writes it
 and unsets it. A new state unsets it too. It goes by the time in the newest `user` or `assistant` row of the pane's transcript and
 its subagents', not by the file's time: Claude Code also writes rows of its own while one command runs.
 

@@ -167,6 +167,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing, one that ended is never taken for an idle teammate at work, a teammate whose turn failed no longer counts, and after Esc a shell that lives on still counts | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | 7 | After Esc, a task whose end the transcript holds does not count as running | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
 | 7 | The circle in a drawn tab fills with the age of what still runs, by the oldest agent of the window | `a tab's circle fills after 30 minutes, 1, 3 and 5 hours` | tests/run.sh |
+| 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
 | 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
 | 7 | A pane does not stay in `behind` after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |

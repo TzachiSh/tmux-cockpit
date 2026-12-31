@@ -67,9 +67,9 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 // window: needs-input, error, running, quiet, behind, done, then idle for an agent with no state.
 const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*quiet*,#{P:%P%}},quiet,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}}";
 const SHOWN: &str = "#{?%O%,#{?#{&&:#{==:#{@panestate},running},#{@cockpit_quiet}},quiet,#{@panestate}},} ";
-// The start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is the
-// window's state. [`oldest`] leaves the oldest one.
-const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{==:#{@panestate},behind},%O%},#{s/^[|]?[a-z]+ ([0-9-]+) .*$/\\1/:@cockpit_behind} ,}},}";
+// The known start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is
+// the window's state. [`summed`] leaves the oldest one.
+const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+) .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -188,9 +188,20 @@ pub fn tail(pane: &str) -> String {
     quoted(&b)
 }
 
+/// Sends `argv`, a call that writes a window's sums ([`win_sums`]), and then sets each tab's start to the oldest. Every
+/// such call goes through here, also one with no answer in time, as it may still land. With `ahead` it can leave its
+/// window in no `behind`, so there is no start to look at.
+fn summed(argv: &[String], ahead: bool) -> Result<String, WriteError> {
+    let said = tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>());
+    if !ahead {
+        oldest();
+    }
+    said
+}
+
 /// Each window's `@cockpit_win_since` that holds more than one start ([`SINCE`]) set to the oldest, as no tmux format
 /// finds the lowest of a list. A list that another write changed meanwhile stays, and that write's own call follows.
-pub(crate) fn oldest() {
+fn oldest() {
     let Ok(rows) = tmux_said(&["list-windows", "-a", "-F", "#{window_id} #{@cockpit_win_since}"]) else {
         return;
     };
@@ -216,10 +227,9 @@ pub(crate) fn oldest() {
     }
 }
 
-/// Whether `r` may leave its window in `behind`, so [`oldest`] follows it. A working, waiting or failed pane is
-/// ahead of that state.
-fn may_leave_behind(r: &Req) -> bool {
-    !matches!(sets(r), Some(["running" | "needs-input" | "error"]))
+/// Whether each of `rs` leaves its pane working, waiting or failed, which its window shows before `behind`.
+fn ahead(rs: &[Req]) -> bool {
+    rs.iter().all(|r| matches!(sets(r), Some(["running" | "needs-input" | "error"])))
 }
 
 /// The window's sums on target `t`: its worst state and its review mark.
@@ -435,7 +445,7 @@ pub fn ask_call(pane: &str, have: &str, ask: &str) -> Option<Vec<String>> {
 /// refuses is dropped, and the next tick writes again.
 pub fn write(pane: &str, st: State) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
-    tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
+    let _ = summed(&poll_call(pane, st, now), false); // best effort: the next tick writes again
 }
 
 /// The recount of `pane`: the guarded call with a test that always reads 1 and as its body the
@@ -450,8 +460,7 @@ pub fn recount_call(pane: &str) -> Vec<String> {
 /// [`recount_call`] sent, with why it failed: tmux refused it or did not answer, or its mark says
 /// the pane is gone ([`pane_gone`]).
 pub fn recount(pane: &str) -> Result<(), String> {
-    let said = tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>())
-        .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
+    let said = summed(&recount_call(pane), false).map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
     if pane_gone(&mark_of(&said, 0, pane)) {
         return Err(crate::data::no_pane(pane));
     }
@@ -1376,13 +1385,12 @@ pub(crate) fn auto_start(cmd: &str, pane: &str, limit: bool) -> Result<(), Strin
 /// leaves the ids for the next tick. Why any of it failed comes back, for the log.
 pub fn end_held(pane: &str, call: &[String]) -> Result<(), String> {
     let o = crate::data::global_options(&AUTO_OPTS)?;
-    let late = match tmux_write_said(&call.iter().map(String::as_str).collect::<Vec<_>>()) {
+    let late = match summed(call, false) {
         Ok(said) if said.lines().next().is_none() => return Ok(()),
         Ok(_) => None,
         Err(e @ WriteError::Late(_)) => Some(e.to_string()),
         Err(e) => return Err(e.to_string()),
     };
-    oldest();
     both(late, auto_cmd(&o).map_or(Ok(()), |cmd| auto_start(cmd, pane, false)))
 }
 
@@ -1567,7 +1575,7 @@ pub fn send_with(
 ) -> Result<Report, WriteError> {
     // Left's call has no tail, so the state after it goes in the same call, never seen half done
     let after_left = matches!(rs[..], [Req::Left(_), _]);
-    let behind = rs.iter().any(may_leave_behind);
+    let shown = ahead(&rs);
     let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(|r| !after_left && alone(r));
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
@@ -1593,7 +1601,7 @@ pub fn send_with(
     }
     let mut report: Report = None;
     if !argv.is_empty() {
-        let said = sent(&argv)?;
+        let said = sent(&argv, shown)?;
         for (at, r) in marked.iter().enumerate() {
             if let Some(why) = settle(pane, r, now, &said, at) {
                 report.get_or_insert(why);
@@ -1602,13 +1610,10 @@ pub fn send_with(
     }
     for r in lone {
         let mark = sets(&r).map(|_| 0);
-        let said = sent(&request_call(pane, r.clone(), now, mark))?;
+        let said = sent(&request_call(pane, r.clone(), now, mark), shown)?;
         if let Some(why) = settle(pane, &r, now, &said, 0) {
             report = report.or(Some(why));
         }
-    }
-    if behind {
-        oldest();
     }
     Ok(report)
 }
@@ -1710,7 +1715,7 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Repor
             held: Some(shown.as_str()),
         });
         // the first call's body already refreshed the own part's @cockpit_fg, so the resend has no more
-        match sent(&call_with(pane, r, now, "", mark)) {
+        match sent(&call_with(pane, r, now, "", mark), ahead(std::slice::from_ref(r))) {
             Ok(said) => seen = mark_of(&said, 0, pane),
             Err(e) => return Some(e.to_string()),
         }
@@ -1738,9 +1743,8 @@ pub fn alone(r: &Req) -> bool {
 /// One tmux call of [`send_with`]'s: what tmux printed, its state writes' marks among it
 /// ([`settle`], #2719), or tmux's words when it refuses the call, and when it does not answer
 /// that the write may still land ([`crate::data::WriteError`]).
-fn sent(argv: &[String]) -> Result<String, WriteError> {
-    tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
-        .map_err(|e| e.map_refused(|said| format!("tmux refused the call: {said}")))
+fn sent(argv: &[String], ahead: bool) -> Result<String, WriteError> {
+    summed(argv, ahead).map_err(|e| e.map_refused(|said| format!("tmux refused the call: {said}")))
 }
 
 /// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and
@@ -1826,6 +1830,11 @@ pub fn gone(pane: &str, row: [&str; 4]) -> Option<Vec<String>> {
     })
 }
 
+/// The poller's send of [`gone`]'s call. A call that fails is dropped, and the next tick finds the pane again.
+pub fn end_gone(call: &[String]) {
+    let _ = summed(call, false);
+}
+
 /// #1565: the call that takes the tasks of `pane` out of [`BEHIND`], its value `record`, that were killed, which
 /// fires no hook, and the lines the poller logs. `notes` is its transcript's task notifications as (task id,
 /// status), which the poller's scan read ([`crate::data::transcript::task_notes`]). Killed says the task ended, not
@@ -1858,8 +1867,7 @@ pub fn quiet(pane: &str, since: Option<u64>) {
         Some(t) => format!("set-option -pq -t {pane} {QUIET} {t}"),
         None => format!("set-option -pqu -t {pane} {QUIET}"),
     };
-    let c = guard(pane, "#{==:#{@panestate},running}", &(set + &tail(pane)));
-    tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+    let _ = summed(&guard(pane, "#{==:#{@panestate},running}", &(set + &tail(pane))), true); // the next tick writes again
 }
 
 /// The heal (#2711): [`gone`]'s call for each pane with a state, or a name or a description its claude set (#3064), and a mark whose claude is gone,
@@ -1878,7 +1886,7 @@ pub fn heal() -> Vec<String> {
     let mut refused = Vec::new();
     for (p, r) in l.lines().filter_map(|r| r.split_once(' ')) {
         let Some(c) = named(r).and_then(|r| gone(p, r)) else { continue };
-        if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
+        if let Err(e) = summed(&c, false) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
         crate::name::window_looks(p);
@@ -1930,11 +1938,10 @@ pub fn sweep(seq: Option<&str>) -> Swept {
     }
     clauses.push(fleet_sums(last));
     for b in batches(&clauses) {
-        if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
+        if let Err(e) = summed(&["if-shell", "-F", "1", &b[" ; ".len()..]].map(String::from), false) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
     }
-    oldest();
     if refused.is_empty() {
         Swept::Walked
     } else {

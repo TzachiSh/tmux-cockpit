@@ -364,14 +364,14 @@ impl Tick {
             if !(r.pstate.is_empty() && named != "1")
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
-                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
-                panestate::oldest();
+                panestate::end_gone(&c);
                 crate::name::window_looks(id);
                 r.pstate.clear();
             }
             if r.pstate == State::Running.word() {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
-                let since = agent
+                // the transcript is the claude's that the hooks named: a job, the agent view or another agent has none here
+                let since = (agent && !mark.is_empty() && r.job.is_empty() && !r.marked)
                     .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now(), &mut self.steps.borrow_mut()))
                     .flatten();
                 if quiet != since.map_or(String::new(), |t| t.to_string()) {
