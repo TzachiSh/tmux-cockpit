@@ -4292,6 +4292,26 @@ pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
+# Claude's box as 2.1.358 draws it, with its own dim suggestion under a drawn cursor and with words that somebody typed. Send now goes
+# out with the first, and asks with the second, as its Enter would send both as one message.
+pn_box() {                    # <what the box holds>  Send now over a claude with that box. Text that went shows twice, as typed and as got
+    pn_menu_send "$pn_line"
+    printf '\n────────────────────\n\033[39m❯\302\240%b\033[0m\n────────────────────\n  manual mode on\n' "$1" \
+        > "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_tty}')"
+    until_cap "$PN" "$PNA" '*manual mode on*' >/dev/null
+    pn_enter
+}
+pn_box '\033[7mr\033[0m\033[2mun the tests too'
+pn_gone "$PNB" || bad "Send now goes out past a suggestion in Claude's box" "sent" "$(pn_cap)"
+PNC=$(pn_texts)
+pn_box 'typed there'
+until_cap "$PN" "$PNB" "*Claude's box already has text in it*Send it anyway*" >/dev/null || PNC="$PNC, no question"
+PNC="$PNC|$(pn_texts)"
+pn_enter Tab Tab
+pn_gone "$PNB" || PNC="$PNC, the panel stays"
+until_cap "$PN" "$PNA" '*got:*' >/dev/null
+is "Send now sends nothing while words are typed in Claude's box, until a yes, and a suggestion there is no such words" \
+    "2-1|0-0|2-1" "$PNC|$(pn_texts)"
 # #3218: a claude that asks for brackets gets the text into its question, as its text field may be lit. This
 # one draws no question any more once text comes, so only the test before the paste can hold the Enter back.
 pn_menu_send "printf '\\033[?2004h'; stty -echo; read -rsn1 l; clear; read -rsn24 l; echo \"\$l\"; $pn_line"

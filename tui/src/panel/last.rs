@@ -3,8 +3,9 @@
 use super::redact::redact_rows;
 use super::view::wrap;
 use crate::theme::Theme;
+use ansi_to_tui::IntoText;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cell::{Cell, RefCell};
 use unicode_width::UnicodeWidthStr;
@@ -261,19 +262,43 @@ fn wrapped(line: &str, w: usize) -> Vec<String> {
     rows.map(|(i, row)| " ".repeat(if i == 0 { first } else { rest }) + &row).collect()
 }
 
-/// The lines over Claude Code's box: a line drawn across, the prompt after `❯` or `>`, a line across, and the
-/// hints under it.
-fn without_box<'a, 'b>(lines: &'b [&'a str]) -> &'b [&'a str] {
+/// Where Claude Code's box is: the rows of the line drawn across over its prompt and of the one under it. The hints
+/// come after that.
+fn box_at(lines: &[&str]) -> Option<(usize, usize)> {
     let across = |l: &&str| l.chars().count() > 9 && l.starts_with('─') && l.ends_with('─');
-    let Some(low) = lines.iter().rposition(across) else {
-        return lines;
+    let low = lines.iter().rposition(across)?;
+    let top = lines[..low].iter().rposition(across)?;
+    let prompt = lines[top + 1..low].first()?;
+    prompt.starts_with(['❯', '>', '!']).then_some((top, low))
+}
+
+/// The lines over Claude Code's box.
+fn without_box<'a, 'b>(lines: &'b [&'a str]) -> &'b [&'a str] {
+    box_at(lines).map_or(lines, |(top, _)| &lines[..top])
+}
+
+/// Whether Claude Code's box holds words that nobody sent, on a `screen` with its color codes. Claude's own suggestion
+/// there is dim, but for its first letter where Claude draws the cursor on it, as one reversed cell.
+pub fn typed(screen: &str) -> bool {
+    let screen = screen.as_bytes().into_text().unwrap_or_default();
+    let text = |dim: bool| -> Vec<String> {
+        let has = |s: &Span, m: Modifier| s.style.add_modifier.contains(m);
+        let grey = |all: &[Span], i: usize| {
+            let cursor = has(&all[i], Modifier::REVERSED) && all[i].content.chars().count() == 1;
+            has(&all[i], Modifier::DIM) || cursor && all.get(i + 1).is_some_and(|s| has(s, Modifier::DIM))
+        };
+        let spans = |l: &Line| -> String {
+            let shown = (0..l.spans.len()).filter(|i| dim || !grey(&l.spans, *i));
+            shown.map(|i| l.spans[i].content.as_ref()).collect()
+        };
+        screen.lines.iter().map(|l| spans(l).trim_end().to_string()).collect()
     };
-    let Some(top) = lines[..low].iter().rposition(across) else {
-        return lines;
+    let (all, own) = (text(true), text(false));
+    let Some((top, low)) = box_at(&all.iter().map(String::as_str).collect::<Vec<_>>()) else {
+        return false;
     };
-    if lines[top + 1..low].first().is_some_and(|l| l.starts_with(['❯', '>'])) {
-        &lines[..top]
-    } else {
-        lines
-    }
+    let first = own[top + 1].trim_start_matches(['❯', '>']);
+    std::iter::once(first)
+        .chain(own[top + 2..low].iter().map(String::as_str))
+        .any(|l| !l.trim().is_empty())
 }
