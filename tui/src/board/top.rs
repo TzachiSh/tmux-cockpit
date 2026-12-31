@@ -281,7 +281,7 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Pla
     }
     let text = rows_of(&s, most, w, th);
     let h = text.len() as u16 + 2;
-    // beside the live screen `at` has one row for the commit and the last row of the text, which goes before it
+    // where the list's rows have the commits, `at` has one row for this one and the last row of the text, which goes before it
     let taken = u16::from(plan.air) + 1 + h + plan.facts();
     plan.commit &= taken <= at.height;
     let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
