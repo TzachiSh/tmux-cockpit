@@ -534,19 +534,14 @@ impl Popup {
         let i = if self.risks.is_some() { "answers" } else { "risks" };
         let mut hints = vec![
             ("Enter", "open"),
+            // before the arrows, as the last ones go first where there is no room
+            ("i", i),
             (updown, "move"),
             (sides, "question"),
-            ("i", i),
             ("?", "keys"),
             ("esc", "back"),
         ];
         hints.retain(|h| (n > 1 || h.0 != sides) && (h.0 != "i" || self.risks.is_some() || self.says_risk()));
-        // the arrows go before `i`, which only this line and the help name
-        for arrow in [updown, sides] {
-            if !chrome::hints_fit(&hints, b.inner.width.into()) {
-                hints.retain(|h| h.0 != arrow);
-            }
-        }
         let last = (b.top + b.rows).min(b.lines.len());
         let shell = chrome::Shell {
             title: Some((&of, chrome::Fact::Name(&from))),

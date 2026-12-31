@@ -206,6 +206,8 @@ pub struct Hidden {
     pub compose_back: Option<View>,
     /// The last answer that the panel went on from, which the box leads back to.
     pub past: Option<Past>,
+    /// The conversation whose question Esc left open ([`App::asked`]).
+    pub asked: Option<Past>,
     /// The form that Esc left ([`App::unfinished`]).
     pub unfinished: Option<Unfinished>,
     /// The words of the one-line boxes that Esc left.
@@ -276,6 +278,7 @@ pub fn held(app: &App) -> Hidden {
         run,
         compose_back,
         past: app.past.clone(),
+        asked: app.asked.clone(),
         unfinished: app.unfinished.clone(),
         asides: app.asides.clone(),
         gone: app.gone.clone(),
@@ -347,6 +350,7 @@ impl Hidden {
             reuse: None,
             compose_back: None,
             past: self.past,
+            asked: self.asked,
             unfinished: self.unfinished,
             asides: self.asides,
             gone: self.gone,
@@ -379,6 +383,7 @@ impl Hidden {
             // the answer is in the run
             compose_back: _,
             past,
+            asked,
             unfinished,
             asides,
             gone,
@@ -424,7 +429,9 @@ impl Hidden {
         let earlier = before.as_ref().filter(|b| !matches!(b.view, View::Input { .. }));
         let talk = run.as_ref().map(|r| ("conversation", conversation(r, shown)));
         let last = past.as_ref().map(|p| ("last answer", conversation(&p.run, &View::Compose)));
-        let led = past.iter().flat_map(|p| &p.asides);
+        let question = View::Question { sel: 0, scroll: None };
+        let open = asked.as_ref().map(|p| ("Claude's question", conversation(&p.run, &question)));
+        let led = past.iter().chain(asked).flat_map(|p| &p.asides);
         let left = asides.iter().chain(led).map(|a| &a.text).chain(gone).map(String::as_str);
         let lines = [typed].into_iter().chain(left);
         let lines: Vec<_> = lines.filter(|t| !t.trim().is_empty()).collect();
@@ -436,6 +443,7 @@ impl Hidden {
             earlier.map(|b| ("earlier text", written(&b.view))),
             talk,
             last,
+            open,
             unfinished.as_ref().map(|f| (f.name(), f.plain())),
         ];
         all.into_iter().flatten().filter(|(_, text)| !text.trim().is_empty()).collect()
@@ -448,11 +456,12 @@ impl Hidden {
         sanitize(&strip_escapes(&all.join("\n\n")))
     }
 
-    /// It holds work for the pane that the panel is for. An answer and the answers to a template have
+    /// It holds work for the pane that the panel is for. An answer, a question left open and the answers to a template have
     /// their own with them ([`Run::of`], [`Fill::of`]), on the screen or left.
     fn for_pane(&self) -> bool {
         let mut own = Self {
             past: None,
+            asked: None,
             unfinished: None,
             ..self.clone()
         };
@@ -509,6 +518,7 @@ impl Hidden {
             reuse,
             compose_back,
             past,
+            asked,
             unfinished,
             asides,
             gone,
@@ -535,8 +545,10 @@ impl Hidden {
         if let Some(b) = before {
             j["before"] = json!([view_out(&b.view)?, run_out(&b.run)]);
         }
-        if let Some(p) = past {
-            j["past"] = json!([run_out(&p.run), asides_out(&p.asides)]);
+        for (key, p) in [("past", past), ("asked", asked)] {
+            if let Some(p) = p {
+                j[key] = json!([run_out(&p.run), asides_out(&p.asides)]);
+            }
         }
         if let Some(f) = unfinished {
             j["unfinished"] = f.state(|v| view_out(&screen(v)))?;
@@ -1212,17 +1224,21 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
     if run.is_none() && asides.iter().any(|a| a.kind != InputKind::Explain) {
         return Err("words for a conversation that is not there".into());
     }
-    let past = match o.0.remove("past") {
-        None => None,
-        Some(v) => {
-            let [run, asides] = tuple(v)?;
-            let (run, asides) = (run_in(run)?, asides_in(list(asides)?)?);
-            if !run.flow.is_qa() || !run.answered() {
-                return Err("a last answer with none".into());
-            }
-            Some(Past { run, asides })
-        }
+    let mut past_in = |key| -> Result<Option<Past>, String> {
+        let Some(v) = o.0.remove(key) else { return Ok(None) };
+        let [run, asides] = tuple(v)?;
+        Ok(Some(Past {
+            run: run_in(run)?,
+            asides: asides_in(list(asides)?)?,
+        }))
     };
+    let (past, asked) = (past_in("past")?, past_in("asked")?);
+    if past.as_ref().is_some_and(|p| !p.run.flow.is_qa() || !p.run.answered()) {
+        return Err("a last answer with none".into());
+    }
+    if asked.as_ref().is_some_and(|p| p.run.qstack.is_empty()) {
+        return Err("an open question with none".into());
+    }
     let unfinished = match o.0.remove("unfinished") {
         None => None,
         Some(v) => Some(Unfinished::restore(v, |v| view_in(v, true)).map_err(|e| format!("its unfinished form: {e}"))?),
@@ -1296,6 +1312,7 @@ fn read_body(body: &str, pane: &str, now: u64) -> Result<Hidden, String> {
         reuse,
         compose_back,
         past,
+        asked,
         unfinished,
         asides,
         gone,
