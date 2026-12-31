@@ -255,11 +255,11 @@ pub fn grid(area: Rect, n: usize) -> Grid {
 pub const LEAST: (u16, u16) = (40, 8);
 
 /// The rows of a popup `w` wide that shows a list of `list` rows, with four lines of text in the frame over it: its
-/// border, the empty row over the key line, and the key line are counted. A short list has room to grow, as the popup has not.
+/// border, the empty row over the key line, and the key line are counted.
 pub fn height(list: u32, w: u32) -> u32 {
     // the border and the two empty columns at each side
     let body = u16::try_from(w.saturating_sub(6)).unwrap_or(u16::MAX);
-    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list.max(live::LIST.into()) + 4
+    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 4
 }
 
 /// The fields of a pane that [`listed`] reads.
@@ -1720,14 +1720,15 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The view of `room` rows from `top`, under the line at its top where it has one. A window lower than [`EDGES_MIN`]
-    /// has no line at either edge.
+    /// The view of `room` rows from `top`, under the line at its top where it has one. A list lower than [`EDGES_MIN`] has one
+    /// line for both ends, at its foot until its last row is in sight, and one of a single row has none.
     fn at(rows: &[Row], top: usize, room: usize) -> Shown {
         let left = rows.len().saturating_sub(top);
         if room < EDGES_MIN {
+            let h = room - usize::from(room > 1 && rows.len() > room);
             return Shown {
                 top,
-                last: top + left.min(room),
+                last: top + left.min(h),
             };
         }
         let h = room - usize::from(top > 0);
@@ -1738,9 +1739,15 @@ impl Shown {
         Shown { top, last }
     }
 
+    /// Whether the list, `len` rows long, has a line at its top and at its foot in `room` rows.
+    fn edges(&self, len: usize, room: usize) -> (bool, bool) {
+        let (up, down) = (self.top > 0, self.last < len);
+        (room > 1 && up && (room >= EDGES_MIN || !down), room > 1 && down)
+    }
+
     /// [`Shown::at`] the row of the list nearest `top`, never past the top that shows the last row.
     fn from(rows: &[Row], top: usize, room: usize) -> Shown {
-        let edge = usize::from(room >= EDGES_MIN);
+        let edge = usize::from(room > 1);
         let end = if rows.len() <= room { 0 } else { rows.len() - (room - edge) };
         let top = top.min(end);
         // the first row takes the room of the line that would say it is there, so it stays unless that shows more
@@ -1790,7 +1797,7 @@ impl Shown {
     }
 }
 
-/// The least rows of a list that can say what is above and below: both lines, and two agents between.
+/// The least rows of a list that can say at each end what is beyond: both lines, and two rows between.
 const EDGES_MIN: usize = 4;
 
 /// The row that a tap on the line at the top or at the foot of the list has: [`Nav::tap`] scrolls there.
@@ -2122,7 +2129,9 @@ impl Nav {
         } else {
             self.gaps
         };
-        if !gaps {
+        // in so few rows a gap could stand alone, with no agent to see
+        let tight = self.room < EDGES_MIN && rows.len() > self.room;
+        if !gaps || tight {
             rows.retain(|r| *r != Row::Gap);
         }
         rows
@@ -2378,8 +2387,13 @@ impl Nav {
         let at = self.view(&rows, Some(r), room);
         // no agent is scrolled past unseen
         let n = WHEEL.min(at.last - at.top).max(1);
-        let top = if down { at.top + n } else { at.top.saturating_sub(n) };
-        self.show(Shown::from(&rows, top, room), &rows, ps, r, room);
+        let on = |top: usize| if down { top + n } else { top.saturating_sub(n) };
+        let mut to = Shown::from(&rows, on(at.top), room);
+        // two rows can hold the done line and no agent
+        if !rows[to.top..to.last].iter().any(|r| matches!(r, Row::Agent(_))) {
+            to = Shown::from(&rows, on(to.top), room);
+        }
+        self.show(to, &rows, ps, r, room);
     }
 
     /// Scrolls to `at`. The selection, on row `r`, only moves to stay in sight.
@@ -2709,7 +2723,8 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
         return page_board(f, area, v, nav, top, &v.panes[i]);
     }
     // the same clamp Nav applies; a resize can land between a key and a draw
-    let Shown { top, last } = nav.view(&rows, r, room);
+    let shown = nav.view(&rows, r, room);
+    let Shown { top, last } = shown;
     let kept: Vec<usize> = (0..v.panes.len()).filter(|&i| find_match(&v.panes[i], &nav.filter)).collect();
     // only a filter says how many it finds; what is out of sight is counted at the list's edges
     let count = if nav.filtering() {
@@ -2784,7 +2799,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
                 }
             })
             .collect();
-        let (more_up, more_down) = (room >= EDGES_MIN && top > 0, room >= EDGES_MIN && last < rows.len());
+        let (more_up, more_down) = shown.edges(rows.len(), room);
         let edge = |on| Constraint::Length(u16::from(on));
         let [above, list, below] = Layout::vertical([edge(more_up), Constraint::Min(0), edge(more_down)]).areas(inner);
         f.render_widget(Paragraph::new(lines), list);
@@ -2795,11 +2810,16 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|&i| &v.panes[i])
             .filter(|p| hidden && p.part == Part::Done)
             .collect();
-        let (up, down) = if th.g.ascii { ("^", "v") } else { ("↑", "↓") };
-        for (on, at, arrow, gone, hit) in [
-            (more_up, above, up, &rows[..top], ABOVE),
-            (more_down, below, down, &rows[last..], BELOW),
-        ] {
+        let (up, down, both) = if th.g.ascii { ("^", "v", "^v") } else { ("↑", "↓", "↕") };
+        // one line alone speaks for both ends
+        let one = more_down && !more_up && top > 0;
+        let foot = if one {
+            [&rows[..top], &rows[last..]].concat()
+        } else {
+            rows[last..].to_vec()
+        };
+        let down = if one { both } else { down };
+        for (on, at, arrow, gone, hit) in [(more_up, above, up, &rows[..top], ABOVE), (more_down, below, down, &foot, BELOW)] {
             if on {
                 f.render_widget(beyond(arrow, gone, v.panes, &rest, w, th), at);
                 if !v.lost {

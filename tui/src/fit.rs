@@ -133,7 +133,7 @@ mod tests {
     fn each_popup_fits_its_screen_and_the_users_size_is_its_most() {
         let at = |screen, size, most, rows| fit(screen, size, most, rows).unwrap();
         for (screen, wide, high) in [
-            ("board", (201, 21), (98, 22)),
+            ("board", (201, 18), (98, 19)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
             ("settings", (152, 24), (92, 34)),

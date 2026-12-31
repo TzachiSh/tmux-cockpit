@@ -207,7 +207,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!((1..=8).map(|n| pick(&ps, n)).collect::<Vec<_>>(), rows);
     // a wheel shows the last row and then the first one again, however little of the list fits
     for done in [true, false] {
-        for rows in 4..=30 {
+        for rows in 2..=30 {
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
             let room = window(&nav, &ps, rows);
@@ -215,19 +215,21 @@ fn who_waits_is_on_top_and_no_row_moves() {
             (0..60).for_each(|_| nav.wheel(true, &ps));
             let all = nav.rows(&ps);
             let r = nav.find(&all, &ps);
-            assert_eq!(nav.view(&all, r, rows).last, all.len(), "{room:?}");
+            // two rows are an agent and the line, which names the done ones
+            let end = all.len() - usize::from(rows == 2 && !done);
+            assert_eq!(nav.view(&all, r, rows).last, end, "{room:?}");
             (0..60).for_each(|_| nav.wheel(false, &ps));
             assert_eq!(nav.top, 0, "{room:?}");
             // the lines at its edges scroll there and back, past no agent, and the selection stays
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
             nav.settle(&ps, room);
-            for (edge, want) in [(board::BELOW, all.len()), (board::ABOVE, 0)] {
-                let mut was = nav.view(&all, Some(1), rows);
+            for (edge, want) in [(board::BELOW, end), (board::ABOVE, 0)] {
+                let mut was = nav.view(&all, Some(0), rows);
                 for _ in 0..60 {
                     nav.tap(edge, &ps);
                     nav.settle(&ps, room);
-                    let at = nav.view(&all, Some(1), rows);
+                    let at = nav.view(&all, Some(0), rows);
                     let gap = if edge == board::BELOW { was.last..at.top } else { at.last..was.top };
                     assert!(!gap.into_iter().any(|k| matches!(all[k], Row::Agent(_))), "{room:?} {was:?} {at:?}");
                     was = at;
@@ -442,14 +444,6 @@ fn the_list_never_moves_by_itself() {
                 }
             }
         }
-    }
-    // a board that opens with one agent has room for those that come
-    let nav = board::Nav::new("%1".into());
-    for w in [95, 199] {
-        let area = Rect::new(0, 0, w, board::height(1, u32::from(w) + 2) as u16 - 2);
-        let mut nav = nav.clone();
-        nav.popup = Some((area.height + 2, 47));
-        assert!(nav.list_room(&[agent(1)], area) >= 6, "{area}");
     }
     // in a low window the list keeps three rows, those of the find field not counted
     let ps: Vec<Pane> = (1..=12).map(agent).collect();

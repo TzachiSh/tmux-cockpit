@@ -24,7 +24,7 @@ const BESIDE: u16 = 150;
 const ROWS: u16 = 17;
 /// The rows of the list that it leaves. A list that has no more keeps all of them, and the screen has the rows of the
 /// details. In a low window the screen takes all but [`LIST_LOW`].
-pub(super) const LIST: u16 = 6;
+const LIST: u16 = 6;
 pub(super) const LIST_LOW: u16 = 3;
 /// From this height it has an empty row under the agent.
 const GAP_FROM: u16 = 11;
@@ -120,9 +120,7 @@ impl Nav {
         let air = !chrome::roomy(area);
         let commit = !commits_in_rows(at.width);
         let low = self.low(area.height);
-        // a short list gets longer when agents come or get work again
-        let least = if low { LIST_LOW } else { LIST };
-        let mut plan = Plan::of(at.height, self.asks(ps).max(least), air, commit);
+        let mut plan = Plan::of(at.height, self.asks(ps), air, commit);
         let rows = plan.rows();
         // where the rows of the list have the commits, the agent's own takes a row that the frame leaves free
         plan.commit |= !commit && plan.whole();
@@ -130,7 +128,7 @@ impl Nav {
             return (plan, rows);
         }
         // the agents under the done line don't count, or the list would get shorter when they come
-        let list = self.wants.unwrap_or_else(|| Wants::of(ps)).shut.max(least);
+        let list = self.wants.unwrap_or_else(|| Wants::of(ps)).shut;
         let shut = Plan::of(at.height, list, air, commit);
         let over = if shut.whole() && list <= LIST {
             shut.rows()

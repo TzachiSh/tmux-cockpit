@@ -121,8 +121,7 @@ its rows first and asks git after that, so these two come in a moment later.
 
 A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
 on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
-shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists, with
-at least six rows for the list, as agents that come later must find room.
+shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
 **A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
@@ -167,7 +166,7 @@ place is selected.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
 `↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
-`↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
+`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and `↕ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click on
 such a row scrolls a screenful that way, and the last agent you saw stays in sight.
 
 That click and `d` leave the selection where it is, so it can be out of sight. `Enter` and the other keys for an agent still
