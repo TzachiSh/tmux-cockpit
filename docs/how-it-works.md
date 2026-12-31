@@ -97,6 +97,9 @@ sign is then the empty circle and no time is shown.
 A task that never ends, such as a dev server, keeps the pane in `behind` until
 the session ends. The circle and the time say how long it has run.
 
+A turn that you end with Esc is no different: with a shell, a teammate or a background subagent left
+running, the pane is `behind`.
+
 What a subagent or a teammate does after the lead's turn ended moves the lead to
 `behind`, never to `running`: its tool calls fire the lead's hooks too, with an
 `agent_id`.

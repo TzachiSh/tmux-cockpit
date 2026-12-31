@@ -6,7 +6,7 @@ use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, i
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
-use crate::data::transcript::Notes;
+use crate::data::transcript::{Notes, Steps};
 use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, WAITS_FOR_YOU, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -66,17 +66,22 @@ fn pane_fmt(slot: &str) -> String {
 }
 
 /// The second of the last thing a running turn did, `turn` its times, once that is
-/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest write to its transcript, or to one of its
-/// subagents, whose files are looked at only while the lead's own is still. None before that, and for a pane with no
+/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest step in its transcript, or in one of its
+/// subagents', whose files are looked at only while the lead's own is still. None before that, and for a pane with no
 /// transcript to go by.
-fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64) -> Option<u64> {
-    let start = crate::behind::turn(turn)?.0;
+fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64, steps: &mut Steps) -> Option<u64> {
+    // a start that no hook saw leaves the transcript alone to go by
+    let start = crate::behind::turn(turn).map_or(0, |t| t.0);
     let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
-    let last = start.max(crate::data::transcript::written(roots, transcript)?);
+    // most turns end before this, so their transcripts are not read here
+    if !old(start) {
+        return None;
+    }
+    let last = start.max(crate::data::transcript::stepped(roots, transcript, steps)?);
     if !old(last) {
         return None;
     }
-    let agents = crate::data::subagents::written(roots, transcript).unwrap_or(0);
+    let agents = crate::data::subagents::stepped(roots, transcript, steps).unwrap_or(0);
     Some(last.max(agents)).filter(|t| old(*t))
 }
 
@@ -148,6 +153,8 @@ pub(super) struct Tick {
     lastodd: Vec<String>,
     /// The last scan's [`Scan::notes`]: a transcript unchanged since is not read again (#1565).
     notes: HashMap<String, Notes>,
+    /// The newest step of each transcript that a scan asked for.
+    steps: std::cell::RefCell<Steps>,
 }
 
 impl Tick {
@@ -164,6 +171,7 @@ impl Tick {
             idle: 0,
             lastodd: Vec::new(),
             notes: HashMap::new(),
+            steps: Default::default(),
         }
     }
 
@@ -257,6 +265,7 @@ impl Tick {
                 }
                 self.lastodd = s.odd.clone();
                 self.notes = std::mem::take(&mut s.notes);
+                self.steps.get_mut().next();
                 Ok(s)
             }
             Err(e) => {
@@ -355,14 +364,15 @@ impl Tick {
             if !(r.pstate.is_empty() && named != "1")
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
-                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                panestate::end_gone(&c);
                 crate::name::window_looks(id);
                 r.pstate.clear();
             }
             if r.pstate == State::Running.word() {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
-                let since = agent
-                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now()))
+                // the transcript is the claude's that the hooks named: a job, the agent view or another agent has none here
+                let since = (agent && !mark.is_empty() && r.job.is_empty() && !r.marked)
+                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now(), &mut self.steps.borrow_mut()))
                     .flatten();
                 if quiet != since.map_or(String::new(), |t| t.to_string()) {
                     panestate::quiet(id, since);
@@ -618,4 +628,39 @@ fn list_title(title: &str) -> bool {
 fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
     sig.iter()
         .any(|p| !last.contains(p) && (!p.1.is_empty() || !last.iter().any(|(id, _)| *id == p.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude Code adds rows with no time while a command runs, and the row of a message it queues: neither ends a quiet
+    /// turn (seen with 2.1.358). A row of the turn does.
+    #[test]
+    fn a_turn_stays_quiet_while_only_records_are_written() {
+        let dir = std::env::temp_dir().join(format!("cockpit-quiet-{}", std::process::id()));
+        let t = dir.join("projects/-p/s.jsonl");
+        std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+        let row = |ty: &str, ts: &str| format!("{{\"type\":\"{ty}\"{ts}}}\n");
+        let at = |m: u32| format!(",\"timestamp\":\"2026-12-31T08:{m:02}:00.000Z\"");
+        let quiet = |rows: &str, now: u64| {
+            std::fs::write(&t, rows).unwrap();
+            quiet_since(
+                std::slice::from_ref(&dir),
+                t.to_str().unwrap(),
+                "1798704000 -",
+                now,
+                &mut Steps::default(),
+            )
+        };
+        // 08:01:00, and 08:14:00
+        let (began, now) = (1_798_704_060, 1_798_704_840);
+        let mut rows = row("user", &at(0)) + &row("assistant", &at(1)) + &row("mode", "") + &row("last-prompt", "");
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("queue-operation", &at(13));
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("user", &at(13));
+        assert_eq!(quiet(&rows, now), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

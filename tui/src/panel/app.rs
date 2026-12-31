@@ -253,7 +253,7 @@ pub struct Aside {
     pub text: String,
 }
 
-/// A conversation with an answer that the panel went on from (#3238), and the words left in its boxes.
+/// A conversation that the panel went on from (#3238), and the words left in its boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Past {
     pub run: Run,
@@ -524,13 +524,15 @@ pub struct Run {
     /// Explain's transcript: `(true, text)` is the user, `false` Claude.
     pub log: Vec<(bool, String)>,
     pub ready: Option<String>,
+    /// What the last answer's call read, for the line under it. Not kept with the run.
+    pub read: Option<String>,
     /// The model the call goes to.
     pub model: String,
     /// The last turn and log entry were added for the call in flight.
     pub pending_turn: bool,
     /// The rounds before a best guess or a change, so a cancelled one can be undone.
     pub guessed_from: Option<usize>,
-    /// The pane that its answer and prompt are for, none before there is an answer.
+    /// The pane that its answer and prompt are for, or its text once Esc left its question open. None before that.
     pub of: Option<Of>,
 }
 
@@ -592,6 +594,22 @@ impl Run {
         } else {
             COST
         }
+    }
+
+    /// What the person typed to get here, each under the question that it answers. A picked option and a
+    /// ready question are not typed.
+    fn typed(&self) -> Vec<(String, String)> {
+        let first = self.log.first().filter(|(_, t)| QUICK.iter().all(|(shown, _)| shown != t));
+        let given = self.qstack.iter().filter_map(|s| {
+            let t = &self.turns.get(s.turns.len())?.text;
+            let own = t != BEST_GUESS && s.options.iter().all(|o| o.label != *t);
+            own.then(|| (s.text.clone(), t.clone()))
+        });
+        first
+            .map(|(_, t)| ("Your question".into(), t.clone()))
+            .into_iter()
+            .chain(given)
+            .collect()
     }
 
     /// The person's `text` goes with the next call.
@@ -754,6 +772,8 @@ pub enum Do {
     Touch,
     /// The settings, over the panel.
     Settings,
+    /// The question of Claude's that Esc left open.
+    Question,
     /// Back to the last answer.
     Reopen,
     /// The saved prompts, and the questions about the screen.
@@ -930,6 +950,8 @@ pub struct App {
     pub compose_back: Option<View>,
     /// The last answer that is not on screen any more, which the box leads back to.
     pub past: Option<Past>,
+    /// The conversation whose question Esc left open, on the last question that was reached.
+    pub asked: Option<Past>,
     /// The work folder and the claude that this panel is for, from cockpit-panel.
     pub beside: [String; 2],
     /// The draft as an edit last filled it from a text on screen: until it is edited, losing it loses
@@ -1004,6 +1026,8 @@ pub struct App {
     pub boxes_at: RefCell<Vec<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
+    /// Which lines of the list of what changed the last frame had, each to its last row.
+    pub listed: RefCell<Range<usize>>,
     /// How often a press only showed a row.
     shows: usize,
     /// "Reuse it" (#3124), from its button until the template is saved.
@@ -1087,6 +1111,7 @@ impl App {
             loads: false,
             compose_back: None,
             past: None,
+            asked: None,
             beside: Default::default(),
             filled: String::new(),
             again: None,
@@ -1104,6 +1129,7 @@ impl App {
             boxes_at: RefCell::default(),
             drag: None,
             seen: Cell::new(true),
+            listed: RefCell::default(),
             shows: 0,
             asks: 0,
             acts: 0,
@@ -1360,14 +1386,14 @@ impl App {
         (self.view, self.run, self.before) = (h.view, h.run, h.before);
         (self.fill, self.reuse) = (h.fill, h.reuse);
         (self.compose_back, self.asides, self.entry) = (h.compose_back, h.asides, h.entry);
-        (self.past, self.unfinished) = (h.past, h.unfinished);
+        (self.past, self.asked, self.unfinished) = (h.past, h.asked, h.unfinished);
         (self.loads, self.gone) = (!h.gone.is_empty(), h.gone);
         (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
         if self.picked.is_none() {
             // no model was picked, so the next call of a kept conversation goes by the option as it is now
             let first = self.chosen();
             let before = self.before.iter_mut().map(|b| &mut b.run);
-            let past = self.past.iter_mut().map(|p| &mut p.run);
+            let past = self.past.iter_mut().chain(&mut self.asked).map(|p| &mut p.run);
             for r in self.run.iter_mut().chain(before).chain(past) {
                 r.model = route(&r.flow, first).model;
             }
@@ -1428,11 +1454,11 @@ impl App {
         }
     }
 
-    /// The pane that the text on screen is for, when it is an answer's or of a template's answers that
-    /// were left. Any other is for the panel's.
+    /// The pane that the text on screen is for, when it is an answer's, came of a question that Esc left open, or is of a
+    /// template's answers that were left. Any other is for the panel's.
     pub fn of_text(&self) -> Option<&Of> {
         match under(under_box(&self.view)) {
-            View::Answer { .. } => self.run.as_ref()?.of.as_ref(),
+            View::Answer { .. } | View::Result { .. } | View::Steps { .. } => self.run.as_ref()?.of.as_ref(),
             View::Fill => self.fill.as_ref()?.of.as_ref(),
             _ => None,
         }
@@ -1886,13 +1912,12 @@ impl App {
     /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
-        // the list is the body's first rows: a frame at the top with it drawn has shown it
-        let top = matches!(self.view, View::Answer { scroll: 0, .. });
         // the "too small" card and the help overlay are drawn in the body's place (#1269)
-        let body = top && !self.tiny && self.help.is_none();
-        if body
-            && self.changes_shown().is_some()
-            && let Some(Err(e)) = self.changes.as_mut().and_then(Looks::drawn)
+        if matches!(self.view, View::Answer { .. })
+            && self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain)
+            && !self.tiny
+            && self.help.is_none()
+            && let Some(Err(e)) = self.changes.as_mut().and_then(|l| l.drawn(self.listed.take()))
         {
             crate::out::err_line(format_args!("cockpit-tui: what changed: last seen not saved: {e}"));
         }
@@ -1919,7 +1944,7 @@ impl App {
         }
     }
 
-    /// The list atop an Explain's answer: a heading and its lines.
+    /// The list under an Explain's answer: a heading and its lines.
     pub fn changes_shown(&self) -> Option<(String, Vec<String>)> {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         self.changes.as_ref().filter(|_| explain)?.shown()
@@ -2658,6 +2683,9 @@ impl App {
         self.bottom = total.saturating_sub(room);
         if let Some(top) = &mut self.help {
             return *top = (*top).min(self.bottom);
+        }
+        if let View::Answer { scroll: s @ usize::MAX } = &mut self.view {
+            *s = self.top.get();
         }
         if let View::Result { scroll, .. }
         | View::Answer { scroll, .. }
@@ -3867,6 +3895,12 @@ impl App {
             }
             Do::Settings => ("Settings…", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
+            Do::Question => (
+                "Claude's question",
+                "Opens it again, with no new call. Your words stay in the box.".into(),
+            ),
+            // a row of More has one line for it on a phone
+            Do::Reopen if self.asked.is_some() => ("Last answer", "Opens it again, with no new call.".into()),
             Do::Reopen => (
                 "Last answer",
                 "Opens it again, with no new call. Your words stay in the box.".into(),
@@ -4219,7 +4253,7 @@ impl App {
             Do::Delete | Do::TakeAll => false,
             // these open a view
             Do::Change | Do::More | Do::Correct | Do::Name | Do::Place | Do::Kind | Do::Refs | Do::Settings => false,
-            Do::Reopen | Do::Saved | Do::Ask | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
+            Do::Question | Do::Reopen | Do::Saved | Do::Ask | Do::Use | Do::Rework | Do::Asked | Do::Follow => false,
             // these change what the next press takes away again
             Do::Keep | Do::Drop | Do::Pick | Do::Both | Do::Explore | Do::Model | Do::Touch | Do::This(_) => false,
             Do::No | Do::Stay | Do::Return | Do::Cancel => false,
@@ -4286,7 +4320,9 @@ impl App {
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
             // a box over an answer goes back there
-            View::Compose if self.past.is_some() && self.compose_back.is_none() => &[Do::Write, Do::More, Do::Reopen],
+            View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
+            View::Compose if self.asked.is_some() => &[Do::Write, Do::More, Do::Question],
+            View::Compose if self.past.is_some() => &[Do::Write, Do::More, Do::Reopen],
             View::Compose => &[Do::Write, Do::More],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
                 Some(Item::Template(s)) if self.unfinished.as_ref().is_some_and(|f| f.changes(&s.id)) => &[Do::Rework, Do::Use, Do::Delete],
@@ -4316,6 +4352,7 @@ impl App {
             let all = [
                 Do::Saved,
                 Do::Ask,
+                Do::Reopen,
                 Do::Fix,
                 Do::AsIs,
                 Do::Explore,
@@ -4329,6 +4366,8 @@ impl App {
                 Do::Refs => !self.basket.is_empty(),
                 // a box over an answer goes back there, so it starts nothing else
                 Do::Saved | Do::Ask => self.compose_back.is_none(),
+                // the button beside More is the question's then
+                Do::Reopen => self.compose_back.is_none() && self.asked.is_some() && self.past.is_some(),
                 _ => true,
             };
             return all.into_iter().filter(there).map(|act| self.button(act, view)).collect();
@@ -4378,7 +4417,7 @@ impl App {
         let name = match b.act {
             _ if matches!(self.view, View::More { .. }) => "pick",
             Do::Write => "write",
-            Do::Reopen => "open it",
+            Do::Question | Do::Reopen => "open it",
             Do::Prompt => "write it",
             Do::Name if self.edits().is_none() => "name it",
             Do::Over => "replace it",
@@ -4476,7 +4515,14 @@ impl App {
                 self.saved = None;
                 self.open_saved(None);
             }
-            Do::Reopen => self.reopen(),
+            Do::Question => {
+                let p = self.asked.take();
+                self.reopen(p, View::Question { sel: 0, scroll: None })
+            }
+            Do::Reopen => {
+                let p = self.past.take();
+                self.reopen(p, View::Answer { scroll: usize::MAX })
+            }
             Do::Use => self.use_saved(),
             Do::Rework => self.rework(),
             Do::Asked => self.view = View::Entry { scroll: 0 },
@@ -4805,7 +4851,7 @@ impl App {
     }
 
     fn explain(&mut self, question: &str, shown: &str, back: View) {
-        // the screen with the questions started it, unless an answer drew that list since
+        // the screen with the questions started it, unless an answer had that list since
         self.look_ahead();
         self.start(self.explain_run(question, shown), back);
     }
@@ -4839,6 +4885,7 @@ impl App {
             options: vec![],
             log,
             ready: None,
+            read: None,
             model,
             pending_turn: false,
             guessed_from: None,
@@ -4948,7 +4995,7 @@ impl App {
         let hidden = l.hidden();
         match l.shown() {
             Some((head, lines)) => Some(ChangesPart::Listed { head, lines, hidden }),
-            None => l.unseen().then_some(ChangesPart::NotIn),
+            None => l.not_in().then_some(ChangesPart::NotIn),
         }
     }
 
@@ -5184,8 +5231,8 @@ impl App {
     }
 
     /// The files a reading call read, relative to the pane's folder (an exploring
-    /// write or Explain) or the repo (an ask), on the view its answer opened: after a warning
-    /// there, never in its place.
+    /// write or Explain) or the repo (an ask): under an answer, else as a note on the view that opened, after
+    /// a warning there, never in its place.
     fn note_reads(&mut self, read: Option<Vec<String>>) {
         let Some(read) = read else { return };
         let root = self.reads_root();
@@ -5200,7 +5247,10 @@ impl App {
             n if n <= 3 => format!("read {n} files: {}", names.join(", ")),
             n => format!("read {n} files: {} and {} more", names[..3].join(", "), n - 3),
         };
-        self.say_too(Level::Info, text);
+        match self.run.as_mut() {
+            Some(r) if matches!(self.view, View::Answer { .. }) => r.read = Some(text),
+            _ => self.say_too(Level::Info, text),
+        }
     }
 
     /// `text` after the note on screen, never in its place. A warning or an error stays one.
@@ -5352,6 +5402,8 @@ impl App {
             from: r.guessed_from.take(),
         };
         let (rounds, max) = (r.rounds, r.max);
+        // a text or an answer that a question of this reply leads back to
+        let led = self.before.is_some() || r.answered();
         let mut cut = None;
         let reply = match &r.flow {
             Flow::Write { out: want, .. } => {
@@ -5431,7 +5483,16 @@ impl App {
                 self.fault("the panel can't take file edits".into(), Some(hint.into()), Cure::Words);
             }
         }
-        if matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. }) {
+        let answered = matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. });
+        // the questions of this run went on or are answered
+        if (answered || matches!(self.view, View::Question { .. })) && !led && self.run.as_ref().is_some_and(|r| !r.qstack.is_empty()) {
+            if let Some(p) = self.asked.as_mut().filter(|_| answered) {
+                // what is left in its boxes goes with the answers typed before, each under its question
+                p.asides.extend(self.asides.extract_if(.., |a| a.kind == InputKind::Other));
+            }
+            self.leave_open(None);
+        }
+        if answered {
             self.asked_all();
         }
         if matches!(self.view, View::Result { .. } | View::Steps { .. })
@@ -5491,14 +5552,17 @@ impl App {
     fn answer(&mut self, raw: String, text: String, ready: Option<String>) {
         let of = self.of();
         if let Some(r) = self.run.as_mut() {
+            // a question that Esc left open has the pane it was asked for, and so has its answer
+            let open = !r.answered() && r.of.is_some();
             r.turns.push(Turn {
                 role: Role::Assistant,
                 text: raw,
             });
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
+            r.read = None;
             // an answer with no prompt leaves an older one on the button, for the pane that one was for
-            if ready.is_some() || r.ready.is_none() {
+            if !open && (ready.is_some() || r.ready.is_none()) {
                 r.of = Some(of);
             }
         }
@@ -5510,11 +5574,9 @@ impl App {
                 r.ready = Some(t);
             }
         }
-        // the first answer of an Explain whose list is not yet seen opens at its top,
-        // where the list is drawn, now or once it lands (#1000)
+        // an Explain's first answer opens at its top, a later one at its end
         let explain = self.run.as_ref().filter(|r| r.flow == Flow::Explain);
-        let first = explain.is_some_and(|r| r.log.iter().filter(|l| !l.0).count() == 1);
-        let top = first && self.changes.as_ref().is_some_and(Looks::unseen);
+        let top = explain.is_some_and(|r| r.log.iter().filter(|l| !l.0).count() == 1);
         self.view = View::Answer {
             scroll: if top { 0 } else { usize::MAX },
         };
@@ -5713,6 +5775,15 @@ impl App {
     /// batch the one left is asked again after it; past the batch's first, the
     /// batch goes and the round before it is back on its last question.
     fn back(&mut self) {
+        // a question with a text or an answer before it leads back there
+        let open = self.run.clone().filter(|r| self.before.is_none() && !r.answered());
+        let first = open.is_some();
+        // an Esc more in the same questions keeps the one that the first Esc was on
+        let further = |r: &Run| self.asked.as_ref().is_some_and(|p| p.run.qstack.starts_with(&r.qstack));
+        if let Some(mut run) = open.filter(|r| !further(r)) {
+            run.of.get_or_insert_with(|| self.of());
+            self.leave_open(Some(Past { run, asides: vec![] }));
+        }
         let Some(r) = self.run.as_mut() else { return self.leave() };
         match r.qstack.pop() {
             Some(s) if s.at > 0 => r.ahead.insert(
@@ -5734,8 +5805,28 @@ impl App {
                 r.rounds = r.qstack.len() + r.ahead.len();
                 self.view = View::Question { sel: 0, scroll: None };
             }
-            None => self.leave(),
+            None => {
+                if let Some(p) = self.asked.as_mut().filter(|_| first) {
+                    p.asides.extend(self.asides.extract_if(.., |a| a.kind != InputKind::Explain));
+                }
+                self.leave()
+            }
         }
+    }
+
+    /// Esc leaves the question of `asked` open, or none is open any more. What was typed for the one before
+    /// leaves the panel, but for what the run on screen has too.
+    fn leave_open(&mut self, asked: Option<Past>) {
+        let Some(old) = std::mem::replace(&mut self.asked, asked) else {
+            return;
+        };
+        let here = self.run.as_ref().map_or(vec![], Run::typed);
+        let mut out = old.run.typed();
+        out.retain(|t| !here.contains(t));
+        out.extend(old.asides.into_iter().map(|a| (a.about, a.text)));
+        let one = out.len() == 1;
+        let named = |(q, t): (String, String)| if one { t } else { format!("{q}\n{t}") };
+        self.let_out(out.into_iter().map(named).collect());
     }
 
     /// The question that the words of a box answer. The others belong to the whole conversation.
@@ -5767,13 +5858,13 @@ impl App {
         self.let_out(old.into_iter().map(|a| a.text).collect());
     }
 
-    /// The last answer is on screen again, at its end.
-    fn reopen(&mut self) {
-        let Some(Past { run, asides }) = self.past.take() else { return };
+    /// The conversation of `p`, a question left open or the last answer, is on screen again.
+    fn reopen(&mut self, p: Option<Past>, view: View) {
+        let Some(Past { run, asides }) = p else { return };
         self.end_run();
         (self.run, self.last_step) = (Some(run), None);
         self.asides.extend(asides);
-        self.view = View::Answer { scroll: usize::MAX };
+        self.view = view;
     }
 
     /// The conversation is gone, and with it what its boxes were about.

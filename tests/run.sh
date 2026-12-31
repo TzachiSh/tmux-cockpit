@@ -1099,9 +1099,33 @@ until_cap "$MO" o '*#(touch $MIMK)*'; mimenu=$?
 sleep 1
 is "the move menu lists a session named #(touch ...) as written, and opening it runs nothing" "0|no" \
     "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
+# A shell runs on after the turn: the circle in the drawn tab fills with its age. The start is set back, as nobody
+# waits 5 hours. Then a second agent in the window, whose shell is the older one.
+"$TMUX_REAL" -L "$MO" send-keys -t o q
+MIP=(); MIP[1]=$("$TMUX_REAL" -L "$MI" new-window -d -P -F '#{pane_id}' -t t: 'exec -a claude sleep 300')
+mih() {                       # <pane> <verb> <payload>: one hook of that pane
+    feed "$3" env HOME="$MIDIR" XDG_STATE_HOME="$MIDIR/state" CLAUDE_CONFIG_DIR="$MIDIR/claude" \
+        TMUX="$SOCKDIR/$MI,0,0" TMUX_PANE="$1" "$DIR/scripts/agent-state" "$2" >/dev/null 2>&1; }
+mileft() {                    # <pane> <age>: a turn of it ends with a shell left that began <age> seconds ago
+    mih "$1" session '{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    "$TMUX_REAL" -L "$MI" set -p -t "$1" @cockpit_behind "shell $(($(date +%s) - $2)) b1 "
+    mih "$1" sub-reconcile '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"b1","type":"shell","description":"server"}]}'; }
+mitab() { "$TMUX_REAL" -L "$MO" capture-pane -p -t o | tail -1 | grep -o '[○◔◑◕●]' | tr -d '\n'; }
+for min in 1 2; do
+    [ "$min" = 1 ] || { MIP[2]=$("$TMUX_REAL" -L "$MI" split-window -d -P -F '#{pane_id}' -t "${MIP[1]}" 'exec -a claude sleep 300')
+        mileft "${MIP[1]}" 5; }
+    until_out claude "$TMUX_REAL" -L "$MI" display-message -p -t "${MIP[min]}" '#{pane_current_command}' >/dev/null
+    migot=''
+    for mistep in 0:○ 1805:◔ 3605:◑ 10805:◕ 18005:●; do
+        mileft "${MIP[min]}" "${mistep%%:*}"
+        until_out "${mistep#*:}" mitab >/dev/null
+        migot+=$(mitab)
+    done
+    is "a tab's circle fills after 30 minutes, 1, 3 and 5 hours, agents in the window: $min" '○◔◑◕●' "$migot"
+done
+"$TMUX_REAL" -L "$MI" kill-window -t "${MIP[1]}" >/dev/null 2>&1; unset -f mih mileft mitab
 # #3101: tabs of a width that the tab budget knows nothing of, so tmux cuts the row before the last
 # one. The sign at the cut says that an agent waits past it, or that one failed.
-"$TMUX_REAL" -L "$MO" send-keys -t o q
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
 for _ in 1 2 3 4; do "$TMUX_REAL" -L "$MI" new-window -d -t t: 'exec sleep 300' >/dev/null 2>&1; done
 "$TMUX_REAL" -L "$MI" select-window -t 't:^' \; set -w -t 't:$' @cockpit_win_state needs-input >/dev/null 2>&1
@@ -1170,7 +1194,7 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
 # needs-input, error and done. A Stop that lists a shell, a monitor or a subagent leaves the pane
 # behind (#1561), and the idle prompt that follows it 60 s later leaves it as it is.
-# stop-watched-page and pre-tool-of-subagent are made after recorded ones.
+# stop-watched-page is recorded from 2.1.358, its link replaced. pre-tool-of-subagent and those of a teammate and a subagent are made after recorded ones and transcripts.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
@@ -1180,20 +1204,25 @@ SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
 SXP=$("$TMUX_REAL" -L "$SX" list-panes -t t -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_current_command}' \
     >/dev/null
-sxh() {                       # <verb> <fixture>: one hook, its recorded payload on stdin, from its pane
+sxh() {                       # <verb>...: one hook from its pane, its payload on stdin
     HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" \
-        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$1" \
-        < "$SXF/$2.json" >/dev/null 2>&1; }
+        TMUX="$SOCKDIR/$SX,0,0" TMUX_PANE="$SXP" "$DIR/scripts/agent-state" "$@" >/dev/null 2>&1; }
 sxs() {                       # the pane's state, idle when it has none
     local s; s=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}')
     printf %s "${s:-idle}"; }
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
 # with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
-# after the turn lifts no pane to running.
-sxh session session-start; sxn=0
+# after the turn lifts no pane to running. Then an idle teammate, which Claude Code lists for the life of its
+# team, holds no pane, and neither does a subagent that ended beside it or a teammate whose turn failed. Esc ends the agent the turn waits for and
+# leaves a shell running.
+sxh session < "$SXF/session-start.json"; sxn=0
 while read -r sxv sxf sxw <&3; do
-    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    sxn=$((sxn + 1))
+    case $sxv in
+        interrupted) sxh request interrupted "$SXP" < /dev/null ;;    # Esc, as cockpit's mod sends it
+        *) sxh "$sxv" < "$SXF/$sxf.json" ;;
+    esac
     is "the background shell run, step $sxn $sxf" "$sxw" "$(sxs)"
 done 3<<'EOT'
 session user-prompt running
@@ -1209,9 +1238,54 @@ sub-reconcile stop-watched-page done
 session user-prompt running
 sub-reconcile stop-subagent-running behind
 pre-tool pre-tool-of-subagent behind
+session user-prompt running
+sub-start teammate-start running
+post-tool teammate-spawned running
+sub-stop teammate-stop running
+sub-start subagent-start running
+post-tool subagent-launched running
+sub-reconcile stop-teammate-and-subagent behind
+sub-stop subagent-stop behind
+session wake-shell-finished running
+sub-reconcile stop-teammate-listed done
+session user-prompt running
+sub-start teammate-start running
+sub-reconcile stop-teammate-listed behind
+sub-stop teammate-stop done
+session user-prompt running
+sub-start teammate-start running
+sub-reconcile stop-teammate-listed behind
+error teammate-failed done
+sub-reconcile stop-teammate-listed done
+sub-idle teammate-idle running
+sub-reconcile stop-teammate-listed done
+session user-prompt running
+sub-start subagent-start running
+interrupted - idle
+session user-prompt running
+sub-reconcile stop-teammate-listed done
+session user-prompt running
+post-tool post-tool-bash-background running
+interrupted - behind
 EOT
+# A pane says quiet by the transcript of its own claude, and by none once that claude ended and a job is in front.
+mkdir -p "$SXH/claude/projects/-p"; SXT="$SXH/claude/projects/-p/s.jsonl"
+echo '{"type":"user","timestamp":"2026-01-01T00:00:00.000Z"}' > "$SXT"
+sxq() {                       # one tick of the poller, then the pane's quiet mark
+    HOME="$SXH" CLAUDE_CONFIG_DIR="$SXH/claude" XDG_STATE_HOME="$SXH/state" TMUX="$SOCKDIR/$SX,0,0" \
+        timeout 20 "$COCKPIT_TUI_BIN" poll --once </dev/null >/dev/null 2>&1
+    "$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{@panestate}|#{@cockpit_quiet}'; }
+sxi=$("$TMUX_REAL" -L "$SX" display-message -p -t "$SXP" '#{pane_pid}')
+"$TMUX_REAL" -L "$SX" set -p -t "$SXP" @panestate running \; set -p -t "$SXP" @cockpit_transcript "$SXT" \; \
+    set -p -t "$SXP" @cockpit_cfg "$SXH/claude" \; set -pu -t "$SXP" @cockpit_turn \; \
+    set -p -t "$SXP" @cockpit_claude_pid "$sxi:$(pid_start "$sxi")"
+is "a claude with nothing new in its transcript reads quiet" "running|1767225600" "$(sxq)"
+sxh sub-end < "$SXF/session-end.json"
+"$TMUX_REAL" -L "$SX" set -p -t "$SXP" @panestate running \; set -p -t "$SXP" @cockpit_transcript "$SXT" \; \
+    set -p -t "$SXP" @cockpit_job j1
+is "a job in front of an ended claude is not quiet by the old transcript" "running|" "$(sxq)"
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
-unset -f sxh sxs
+unset -f sxh sxs sxq
 fi
 
 
@@ -2657,7 +2731,7 @@ ud() {                        # <fail -d from this call> <stdin> -> the loop's s
 # The popup: the first tree_diff fails. It says so, and opens no review.
 ud 1 ""; udrc=$?
 is "the review popup says the diff could not be read, status 124 (no review opened)" \
-   "cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
+   "#[nodim]cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
 # --request, the agent's way in: the popup's loop cannot read the diff, and the agent is told
 # so on stderr with status 1, not 0, which the skill reads as a review with no comments.
 "$TMUX_REAL" -L "$UD" -f /dev/null new-session -d -s t -c "$UDD/r" 'exec sleep 300' \
@@ -6513,7 +6587,7 @@ feed '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}'$'\n
     > /dev/null 2>&1
 hr_rc=$?
 is "sub-reconcile's Stop on a board that exits 3 and is silent ends inside 5 s, asks once (#2155, #2112)" \
-   "0|1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
+   "0|1|display-message -d 0 -l #[nodim]tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
    "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"

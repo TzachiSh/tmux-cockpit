@@ -386,11 +386,76 @@ pub fn task_notes(roots: &[PathBuf], opt: &str, last: Option<&Notes>) -> Option<
     Some(Notes { modified, len, tasks })
 }
 
-/// The second in which the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, was written last.
-pub fn written(roots: &[PathBuf], opt: &str) -> Option<u64> {
-    let path = roots.iter().find_map(|r| under(r, opt))?;
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
+/// The ids of the tasks whose end the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, holds
+/// from the unix second `since` on: a notification with any status ([`task_notes_in`]). Read back from the file's end,
+/// a larger part at a time, up to the first row before `since`.
+pub fn ended_tasks(roots: &[PathBuf], opt: &str, since: u64) -> Vec<String> {
+    let ids = || {
+        let mut f = std::fs::File::open(roots.iter().find_map(|r| under(r, opt))?).ok()?;
+        let len = f.metadata().ok()?.len();
+        let mut cap = 1024 * 1024;
+        loop {
+            let rows = super::tail(&mut f, len, cap);
+            if cap >= len || rows.iter().find_map(|l| row_second(l)).is_some_and(|t| t < since) {
+                let of_turn = |l: &&String| l.contains("queue-operation") && row_second(l).is_some_and(|t| t >= since);
+                let notes: Vec<&str> = rows.iter().filter(of_turn).map(String::as_str).collect();
+                return Some(task_notes_in(&notes.join("\n")).into_iter().map(|(id, _)| id).collect());
+            }
+            cap *= 8;
+        }
+    };
+    ids().unwrap_or_default()
+}
+
+/// The unix second of a transcript row's `timestamp`.
+fn row_second(row: &str) -> Option<u64> {
+    let v: Value = serde_json::from_str(row).ok()?;
+    u64::try_from(epoch(v["timestamp"].as_str()?)?).ok()
+}
+
+/// What [`last_step`] found in each file, by its time and size: one unchanged since is not read again. A file that a
+/// scan does not ask for is forgotten with [`Steps::next`].
+#[derive(Default)]
+pub struct Steps {
+    last: super::HashMap<PathBuf, Step>,
+    seen: super::HashMap<PathBuf, Step>,
+}
+
+type Step = (SystemTime, u64, Option<u64>);
+
+impl Steps {
+    pub(crate) fn of(&mut self, path: &Path) -> Option<u64> {
+        let meta = std::fs::metadata(path).ok()?;
+        let (modified, len) = (meta.modified().ok()?, meta.len());
+        let kept = self.last.get(path).filter(|s| (s.0, s.1) == (modified, len));
+        let step = kept.copied().unwrap_or_else(|| (modified, len, last_step(path, len)));
+        self.seen.insert(path.to_path_buf(), step);
+        step.2
+    }
+
+    pub fn next(&mut self) {
+        self.last = std::mem::take(&mut self.seen);
+    }
+}
+
+/// The second of the newest `user` or `assistant` row in the transcript at `path`, `len` bytes long, from its end.
+/// Not the file's time: while one command runs, Claude Code adds rows with no time, such as `mode` and `last-prompt`,
+/// and a `queue-operation` for a message that waits (2.1.358).
+fn last_step(path: &Path, len: u64) -> Option<u64> {
+    let step = |l: &String| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        matches!(v["type"].as_str(), Some("user" | "assistant")).then(|| row_second(l))?
+    };
+    let mut f = std::fs::File::open(path).ok()?;
+    // one row can be a picture of some MB
+    [64 * 1024, 1024 * 1024, 16 * 1024 * 1024]
+        .into_iter()
+        .find_map(|cap| super::tail(&mut f, len, cap).iter().rev().find_map(step))
+}
+
+/// [`last_step`] of the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`.
+pub fn stepped(roots: &[PathBuf], opt: &str, steps: &mut Steps) -> Option<u64> {
+    steps.of(&roots.iter().find_map(|r| under(r, opt))?)
 }
 
 /// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls
@@ -831,6 +896,31 @@ pub fn doing(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Esc has no list of what runs, so the transcript says which tasks of the turn are over.
+    #[test]
+    fn the_tasks_that_ended_since_a_turn_began_are_read_back() {
+        let dir = std::env::temp_dir().join(format!("cockpit-ended-{}", std::process::id()));
+        let t = dir.join("projects/-p/s.jsonl");
+        std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+        let note = |id: &str, status: &str, m: u32| {
+            let c = format!("<task-notification>\\n<task-id>{id}</task-id>\\n<status>{status}</status>");
+            format!(
+                "{{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"2026-12-31T08:{m:02}:00.000Z\",\"content\":\"{c}\"}}\n"
+            )
+        };
+        // more than one part of the file, so the second row is found on the second read
+        let filler = format!("{{\"type\":\"mode\",\"x\":\"{}\"}}\n", "x".repeat(2 * 1024 * 1024));
+        std::fs::write(
+            &t,
+            note("a", "completed", 1) + &filler + &note("b", "completed", 10) + &filler + &note("c", "failed", 11),
+        )
+        .unwrap();
+        // from 08:05:00 on
+        let ids = |since| ended_tasks(std::slice::from_ref(&dir), t.to_str().unwrap(), since);
+        assert_eq!(ids(1_798_704_300), ["b", "c"].map(String::from).to_vec());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Removes the tree when dropped, so a failing assert leaves nothing in /tmp.
     struct Tmp(PathBuf);

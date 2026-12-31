@@ -23,7 +23,7 @@ pane=${2:-} client=${1:-}
 # say_to writes it to stderr. Each exits 0 after it: run-shell -b shows a job that exits non-zero
 # in the pressed pane's view mode, "returned 1", and that mode takes the user's keys until q
 # (#493, #2765). Only a missing lib/fmt.sh exits 1: there is no say_to to say it with.
-say() { say_to "$client" "$1"; }
+say() { say_to -e "$client" "$1"; }     # each is an error
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" ||   # is_pane, pane_refusal
     { say "cockpit: key-popup cannot load lib/pane.sh, so no popup opened"; exit 0; }

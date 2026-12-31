@@ -5,21 +5,25 @@
 //! - [`BEHIND`], the tasks, `|` between two: `<kind> <start or -> <id> <words>`. The Stop that leaves the pane
 //!   in `behind` writes it whole, the oldest known start first. While a turn runs it collects the starts for that
 //!   Stop, so only a pane in `behind` is read for it.
+//! - [`MATES`], the ids of the session's teammates, a space around each: Claude Code lists a teammate at each Stop
+//!   whether it works or not, and with an id that no other hook gives.
 //! - [`QUIET`], the unix second of the last thing a running turn did, once that is [`QUIET_AFTER`] ago. The
 //!   poller writes it, and only a running pane is read for it.
 use crate::hook::subs::plain;
 
 pub const TURN: &str = "@cockpit_turn";
 pub const BEHIND: &str = "@cockpit_behind";
+pub const MATES: &str = "@cockpit_mates";
 pub const QUIET: &str = "@cockpit_quiet";
 
 /// The seconds without a line in its transcripts after which a running turn is quiet. A command in
 /// the foreground ends after 10 minutes at most.
 pub const QUIET_AFTER: u64 = 12 * 60;
 
-/// The most tasks the record holds. The rest are one entry with their number, so the call that writes
-/// it stays inside the 16384 bytes tmux's client takes.
+/// The most tasks the record holds, and the most bytes. The rest are one entry with their number, so the call that
+/// writes it stays inside the 16384 bytes tmux's client takes.
 pub const MAX: usize = 16;
+pub const BYTES: usize = 1000;
 
 /// The most characters of a task's words.
 const WORDS_MAX: usize = 40;
@@ -27,6 +31,9 @@ const WORDS_MAX: usize = 40;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Shell,
+    /// An agent that the turn waits for, or that no result has named yet. Esc ends it.
+    Call,
+    /// A subagent in the background.
     Agent,
     Teammate,
     Monitor,
@@ -35,8 +42,9 @@ pub enum Kind {
     More,
 }
 
-const KINDS: [(Kind, &str); 6] = [
+const KINDS: [(Kind, &str); 7] = [
     (Kind::Shell, "shell"),
+    (Kind::Call, "call"),
     (Kind::Agent, "agent"),
     (Kind::Teammate, "teammate"),
     (Kind::Monitor, "monitor"),
@@ -52,10 +60,16 @@ pub struct Behind {
     pub words: String,
 }
 
+impl Kind {
+    pub fn word(self) -> &'static str {
+        KINDS.iter().find(|k| k.0 == self).map_or("", |k| k.1)
+    }
+}
+
 impl Behind {
     /// The entry as [`BEHIND`] holds it.
     pub fn line(&self) -> String {
-        let kind = KINDS.iter().find(|k| k.0 == self.kind).map_or("", |k| k.1);
+        let kind = self.kind.word();
         let start = self.start.map_or("-".into(), |s| s.to_string());
         format!("{kind} {start} {} {}", self.id, self.words)
     }
@@ -79,8 +93,14 @@ pub fn parse(raw: &str) -> Vec<Behind> {
 /// [`BEHIND`]'s value for `all`, sorted: the oldest known start first, and those with none last.
 pub fn record(mut all: Vec<Behind>) -> String {
     all.sort_by_key(|b| b.start.unwrap_or(u64::MAX));
-    let rest = all.len().saturating_sub(MAX);
-    all.truncate(MAX);
+    let mut bytes = 0;
+    let fit = all.iter().take(MAX).take_while(|b| {
+        bytes += b.line().len() + 1;
+        bytes <= BYTES
+    });
+    let fit = fit.count();
+    let rest = all.len() - fit;
+    all.truncate(fit);
     if rest > 0 {
         all.push(Behind {
             kind: Kind::More,

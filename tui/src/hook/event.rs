@@ -221,6 +221,11 @@ pub struct TaskStopResponse<'a> {
     pub task_type: Option<&'a str>,
     #[serde(borrow)]
     pub command: Option<&'a RawValue>,
+    /// How an Agent call ended or what it started, and that agent's id.
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub status: Option<&'a str>,
+    #[serde(borrow, rename = "agentId", deserialize_with = "id")]
+    pub agent_id: Option<&'a str>,
     /// The shell that a Bash call left running.
     #[serde(borrow, rename = "backgroundTaskId", deserialize_with = "id")]
     pub background_task_id: Option<&'a str>,

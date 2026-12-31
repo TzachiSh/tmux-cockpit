@@ -84,8 +84,11 @@ const OFF_READ: &str = "#{pane_id}\u{1f}#{@cockpit_review_queued}\u{1f}#{@cockpi
 
 /// A Notification's pane read: the pane's id, then 1 when the pane waits on needs-input with a
 /// text, as agent-state's one read for a permission_prompt asked it (#1330), then
-/// `@cockpit_bg_poll`, whose off marks no agent view (#174).
-const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}";
+/// `@cockpit_bg_poll`, whose off marks no agent view (#174), then what [`crate::panestate::ended_tasks`] reads.
+const NOTICE: &str = concat!(
+    "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}\u{1f}",
+    crate::panestate::tasks_read!()
+);
 
 /// The plugin, with no state of its own.
 pub struct PaneState;
@@ -131,6 +134,11 @@ impl Plugin for PaneState {
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
             Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name, Task::Same),
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
+            // its turn is over, and no SubagentStop may follow
+            Body::StopFailure(e) => match &e.caller {
+                Caller::Agent(id) => Req::AgentEnded(id.clone()),
+                _ => return Ok(Effects::default()),
+            },
             Body::Stop(e) => match subs::held(e, &rest) {
                 h if h.record.is_empty() => Req::Stopped,
                 h => Req::Behind(h.subs, h.record),
@@ -180,9 +188,11 @@ fn end(reason: Option<&str>, record: &str) -> End {
 /// empty one unsets the old text. A permission_prompt keeps the text when the keep field of
 /// `rest`, the [`NOTICE`] read after the id, is 1. The relayed types plan [`Req::Relayed`], which
 /// marks the pane unless the read's last field is off: agent_needs_input with its text, and
-/// agent_completed with none, which plans nothing when it marks nothing.
+/// agent_completed with none, which plans nothing when it marks nothing. An idle takes the tasks that ended
+/// ([`crate::panestate::ended_tasks`]).
 fn notice(e: &Notification, rest: &str) -> Option<Req> {
-    let (keep, every) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
+    let mut f = rest.splitn(3, '\u{1f}');
+    let (keep, every, tasks) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
     let has = |t: &[u8]| e.text.windows(t.len()).any(|w| w == t);
     let view = every != "off";
     let asks = match e.notification_type.filter(|t| !t.is_empty()) {
@@ -201,7 +211,7 @@ fn notice(e: &Notification, rest: &str) -> Option<Req> {
         None => return None,
     };
     if !asks {
-        return Some(Req::Idle);
+        return Some(Req::Idle(crate::panestate::ended_tasks(tasks)));
     }
     if e.notification_type == Some("permission_prompt") && keep == "1" {
         return Some(Req::Notice(Msg::Kept));
@@ -228,6 +238,9 @@ fn post_tool(caller: &Caller, tool: Option<&str>, task: Task) -> Req {
 fn task(e: &PostToolUse, now: u64) -> Task {
     if let Some(b) = subs::shell(e, now) {
         return Task::Began(b);
+    }
+    if let Some((id, kind)) = subs::agent(e) {
+        return Task::Named(id, kind);
     }
     let ended = e
         .tool_name

@@ -24,7 +24,7 @@ name=$(tmux show-option -gqv @cockpit_move_dst 2>/dev/null)
 . "${d%/*}/lib/workdir.sh" 2>/dev/null || {
     # shellcheck source=lib/fmt.sh
     . "${d%/*}/lib/fmt.sh" 2>/dev/null &&
-        say_to -d 0 "$client" \
+        say_to -e -d 0 "$client" \
             "cockpit: tmux-move could not load scripts/lib/workdir.sh, so the session '$name' was not created"
     exit 0
 }
@@ -33,6 +33,6 @@ if [ "$rc" -eq 0 ] && [ -n "$dir" ]; then
     # cockpit_key_arg keeps a folder that ends in ; whole (#1908)
     tmux set-option -g @cockpit_move_cwd "$(cockpit_key_arg "$dir")"
 else
-    say_to -d 0 "$client" "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
+    say_to -e -d 0 "$client" "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
 fi
 exit 0

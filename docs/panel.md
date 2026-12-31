@@ -57,6 +57,10 @@ file and the answer to a private temp file for the paste.
   parts looks like your own `⇥` and `Enter`, and still presses.
 - "Last answer" stands beside "More" once you left an answer. It opens that conversation again, with the
   words you left in its box, and calls nothing. The panel keeps the newest one, also after "Put in pane".
+  While a question of Claude's is open it says "Claude's question" and opens that one: the question you pressed
+  `esc` on, with the answers you gave before it. A new paid call that brings a question takes its place.
+  What you typed for the old one, also an answer you gave, is then in a tmux buffer that the panel names, each
+  under its question when there are more. Options you picked are gone. "Last answer" is a row in More meanwhile.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and
@@ -137,7 +141,7 @@ file and the answer to a private temp file for the paste.
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
-  on an answer goes to the box, and "Last answer" there opens it again.
+  on an answer goes to the box, and "Last answer" there opens it again. While a question of Claude's is open it is in More.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and `?` names where to:
   the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
@@ -816,8 +820,8 @@ folder, then writing`.
 
   `explain.txt`'s "You cannot run commands or change anything yourself" stays
   true for a local Explain: reading runs no command and changes nothing.
-- **The files read.** An exploring write's or a local Explain's answer opens its
-  view with a note, `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
+- **The files read.** A line stands under a local Explain's or an ask's answer, and
+  opens an exploring write's view as a note: `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
   shown relative to it and with every control, bidi, line separator and
   paragraph separator character dropped (`pick::clean`), three named and the
   rest counted; `read no files` when it read none. The
@@ -825,7 +829,7 @@ folder, then writing`.
   a refused read is left out and a budget stop still says what it read. A failed
   call that read nothing adds nothing to its error. claude's API error, marked
   `is_error` under a `success` subtype, is an error in claude's words. After a
-  warning on that view (a reply cut off) the note is added to it, never in its
+  warning on a write's view (a reply cut off) the note is added to it, never in its
   place. A text call has no events and gets no note.
 - **The events** (#1881). A reading call runs with `--output-format stream-json
   --verbose`, so claude prints one json event a line as the call goes, and
@@ -885,9 +889,10 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   questions left keeps its first ones, so `rounds` never passes `max`. With
   none left a batch is its first question, and the write is told once to
   write it, as a lone question is.
-- **esc** goes back one question: within a batch to the one before, its answer dropped, and
+- **esc** goes back one question: within a batch to the one before, its answer dropped from the screen, and
   from the first question of a later round to the last question of the batch before it. From
-  the first of all it goes to where the write began, and the draft is kept.
+  the first of all it goes to where the write began, and the draft is kept. The question that the first `esc` was on
+  stays open with the answers given so far, and "Claude's question" beside "More" opens it.
 - **You decide** answers the question on screen and every one after it in
   the batch with the best-guess line, in the one call. A cancelled call comes
   back on the question it was chosen on, with the questions after it still to
@@ -1169,7 +1174,7 @@ Explain shows it (`panel::look`):
   most until the collect's own limit: its git and gh budgets and 1 s more
   from when it started, 7 s in the panel. Busy shows meanwhile, and the
   envelope is built once the list is in or the limit is past.
-- **Shown and sent.** The panel draws the list atop the Explain's answer,
+- **Shown and sent.** The panel draws the list under the Explain's first answer,
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
@@ -1186,15 +1191,19 @@ Explain shows it (`panel::look`):
   The secrets the collector hid in what the part carries (the kept items and
   the folder names the line shows, not the commit past the cap or the names
   past six) count in Busy's `Sent:` line as `N in what changed`.
-- **Answer first.** The first answer of an Explain whose list is not yet seen
-  opens at its top. A list that lands after the answer, which only a call past
+- **Answer first.** The first answer of an Explain opens at its top, and the
+  list stands under it. A later answer stands under the list and opens at its
+  end. A list that lands after the answer, which only a call past
   the limit allows, is drawn there when it lands: the panel's loop wakes every
   100 ms while a collect is under way, so it appears with no key pressed.
-- **Seen.** Last-seen is written once a frame has drawn the answer at its top
-  with the list on it, never earlier: not under the "too small" card or the
-  help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
-  as it was, and a second question shows the same list with no new git or gh
-  call. It takes the head and the time the collect started. With commits left
+- **Seen.** Last-seen is written once each line of the list was on screen, in
+  one frame or over several, never earlier: a jump from one end to the other
+  leaves the middle unseen. The "too small" card and the help overlay, which
+  are drawn in its place, show none of it. The next question in the same panel
+  collects again once an answer had the list, seen or not, and a list that was not seen
+  comes again in it with what is new. A failed or cancelled Explain leaves
+  last-seen as it was, and the question after it shows the same list with no
+  new git or gh call. It takes the head and the time the collect started. With commits left
   out (git took too long or failed) nothing is written. After a passing GitHub failure (a
   timeout, gh failing, the floor, the search limit) the head moves and the
   time stays, so the next look searches GitHub from where the user last saw it.
@@ -1458,7 +1467,7 @@ pane brings it back, for a day.
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
-  the box or on the list of questions, with no words and no last answer, or on steps that are all in the pane. One exception: the
+  the box or on the list of questions, with no words, no last answer and no open question, or on steps that are all in the pane. One exception: the
   "Saved prompts" list opens on the box again.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
@@ -1472,7 +1481,7 @@ pane brings it back, for a day.
   the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
   `back where you left it: words and text`. The names are `typed line` (of a one-line box, also after `esc` left it) or `typed lines`, `words` (of the box),
   `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `last answer` (the one
-  "Last answer" opens), `reusable text`, and
+  "Last answer" opens), `Claude's question` (the one that "Claude's question" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
@@ -1481,8 +1490,8 @@ pane brings it back, for a day.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
-  An answer keeps the program, the folder and the claude that it was for, and so do the answers to a template
-  that `esc` or a closed panel left. Only a text that goes out from them is checked against that. A panel that kept nothing else
+  An answer keeps the program, the folder and the claude that it was for, and so do a question of Claude's that `esc` left open
+  and the answers to a template that `esc` or a closed panel left. Only a text that goes out from them is checked against that. A panel that kept nothing else
   is for the pane as it is now, so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
@@ -1532,16 +1541,16 @@ The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
-the question it answers, or nothing. Seven more
+the question it answers, or nothing. Eight more
 keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, what is typed in an open one and for
 the name, and in `left`, if any, the words left in the others, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from;
-`past`, the last answer's conversation and the words left in its boxes; `unfinished`, the form that `esc` left; and
+`past`, the last answer's conversation and the words left in its boxes; `asked`, the same for the question that `esc` left open; `unfinished`, the form that `esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have a question that `esc` left open and the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old

@@ -682,13 +682,30 @@ pub fn dir_of(roots: &[PathBuf], transcript: &str, sess: &str, cwd: &str) -> Opt
     Some(t.with_extension("").join("subagents"))
 }
 
-/// The second in which a subagent of the session at `opt`, a pane's `@cockpit_transcript` under one of `roots`,
-/// wrote to its transcript last. None for a session with no subagent.
-pub fn written(roots: &[PathBuf], opt: &str) -> Option<u64> {
+/// The newest step ([`Steps`](super::transcript::Steps)) of the subagents of the session at `opt`, a pane's
+/// `@cockpit_transcript` under one of `roots`. None for a session with no subagent.
+pub fn stepped(roots: &[PathBuf], opt: &str, steps: &mut super::transcript::Steps) -> Option<u64> {
     let t = roots.iter().find_map(|r| super::transcript::under(r, opt))?;
     let files = std::fs::read_dir(t.with_extension("").join("subagents")).ok()?.flatten();
-    let at = |e: std::fs::DirEntry| e.metadata().ok()?.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok();
-    files.filter_map(at).map(|d| d.as_secs()).max()
+    let wrote = |p: &Path| {
+        Some(
+            p.metadata()
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        )
+    };
+    let jsonl = files.map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl"));
+    // no row is newer than its file, so a file older than the newest row so far is not read
+    jsonl.fold(
+        None,
+        |newest, p| {
+            if wrote(&p) <= newest { newest } else { newest.max(steps.of(&p)) }
+        },
+    )
 }
 
 /// What the hook files say of one agent: its newest event and that event's epoch, after a

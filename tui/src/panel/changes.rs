@@ -2,7 +2,7 @@
 //! commits from git, PRs, issues and the branch's latest CI run from `gh`, as
 //! a list built in plain code, so the model that explains it cannot make an
 //! item up. The panel's Explain runs it off the drawing thread and marks the
-//! list seen once an answer drew it ([`super::look`], #935).
+//! list seen once each of its lines was on screen ([`super::look`], #935).
 //!
 //! - **Last seen.** Per repo, the HEAD sha and a time in seconds, in
 //!   `$XDG_CACHE_HOME/tmux-cockpit/panel/seen/<key>`, mode 600 in a mode 700

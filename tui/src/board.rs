@@ -743,7 +743,7 @@ fn runs(b: &crate::behind::Behind) -> String {
     let kind = match b.kind {
         _ if !b.words.is_empty() && b.kind != Kind::More => &b.words,
         Kind::Shell => "a command",
-        Kind::Agent => "a subagent",
+        Kind::Agent | Kind::Call => "a subagent",
         Kind::Teammate => "a teammate",
         Kind::Monitor => "a monitor",
         Kind::Workflow => "a workflow",

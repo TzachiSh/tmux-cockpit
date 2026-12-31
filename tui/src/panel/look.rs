@@ -1,13 +1,15 @@
 //! Explain's what-changed list (#1000, step 2 of #935). The collect runs on a
 //! thread of its own once the user heads for Explain, and the panel draws the
-//! list atop that Explain's first answer when it lands. The Explain call waits
+//! list under that Explain's first answer when it lands. The Explain call waits
 //! for it up to [`Looks::waiting`]'s limit and carries it as `<changes>`, or
-//! says it is not in (#1633). It is marked seen once a frame showed it.
+//! says it is not in (#1633). It is marked seen once each of its lines was on screen.
 //!
 //! The panel holds one [`Collector`] for its life, so the 60 s floor and the
 //! searches a minute are this process's: a new panel starts with none spent.
 //! #1000 allows no file but the last-seen one (#1003's F5).
 use super::changes::{Changes, Collector, Note, mark_seen, utc};
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
@@ -30,8 +32,10 @@ struct Look {
     until: Instant,
     /// The list, and the collector's time when the collect started.
     got: Option<(Changes, u64)>,
-    /// An answer drew it: the next Explain collects again.
-    done: bool,
+    /// An answer had it: the next Explain collects again.
+    carried: bool,
+    /// Which of its lines were on screen, the heading being line 0. All of them make it seen.
+    lines: BTreeSet<usize>,
 }
 
 impl Looks {
@@ -46,7 +50,7 @@ impl Looks {
 
     /// [`Looks::new`] with its first collect in: `list`, as if the collector had
     /// landed it at its own time now. The panel eval carries a case's canned list
-    /// this way (#1613). No collect starts until an answer drew it.
+    /// this way (#1613). No collect starts until an answer had it.
     pub fn landed(c: Collector, list: Changes) -> Looks {
         let at = c.now();
         let mut l = Looks::new(c);
@@ -54,18 +58,20 @@ impl Looks {
             rx: None,
             until: Instant::now(),
             got: Some((list, at)),
-            done: false,
+            carried: false,
+            lines: BTreeSet::new(),
         });
         l
     }
 
     /// Starts a collect for the repo `dir` is in, unless one is under way or
-    /// its list is not yet seen: a cancelled or failed Explain keeps its list.
+    /// no answer had its list yet: a cancelled or failed Explain keeps its list. One not
+    /// marked seen comes again in the next, as that starts from the same record.
     /// A thread that ended with no list is started again.
     pub fn ahead(&mut self, dir: &str) {
         self.poll();
         let gone = |l: &Look| l.rx.is_none() && l.got.is_none();
-        if self.cur.as_ref().is_some_and(|l| !l.done && !gone(l)) {
+        if self.cur.as_ref().is_some_and(|l| !l.carried && !gone(l)) {
             return;
         }
         let (tx, rx) = channel();
@@ -79,7 +85,8 @@ impl Looks {
             rx: Some(rx),
             until: Instant::now() + self.wait,
             got: None,
-            done: false,
+            carried: false,
+            lines: BTreeSet::new(),
         });
     }
 
@@ -100,11 +107,9 @@ impl Looks {
         self.cur.as_ref().is_some_and(|l| l.rx.is_some() && Instant::now() < l.until)
     }
 
-    /// A collect started, or its list in, that no answer has drawn yet. A list
-    /// that can never be marked seen is none ([`unmarkable`]).
-    pub fn unseen(&self) -> bool {
-        let none = |l: &Look| l.got.as_ref().is_some_and(|(c, _)| unmarkable(c));
-        self.cur.as_ref().is_some_and(|l| !l.done && !none(l))
+    /// A collect started and gave no list.
+    pub fn not_in(&self) -> bool {
+        self.cur.as_ref().is_some_and(|l| l.got.is_none())
     }
 
     /// The heading and the lines the Answer draws, once the list is in; none for
@@ -130,12 +135,17 @@ impl Looks {
         got.filter(|(c, _)| !unmarkable(c)).map_or(0, |(c, _)| c.hidden)
     }
 
-    /// An answer drew the list: the record [`mark_at`] allows is written,
-    /// once. `None` when nothing was to be written, or no folder holds it.
-    pub fn drawn(&mut self) -> Option<std::io::Result<()>> {
-        let l = self.cur.as_mut().filter(|l| l.got.is_some() && !l.done)?;
-        l.done = true;
+    /// A frame of the answer had these `lines` of the list on screen, none too. Once each line was,
+    /// the record [`mark_at`] allows is written. `None` when nothing was to be written, or no folder holds it.
+    pub fn drawn(&mut self, lines: Range<usize>) -> Option<std::io::Result<()>> {
+        let l = self.cur.as_mut()?;
         let (c, at) = l.got.as_ref()?;
+        l.carried = true;
+        let (had, all) = (l.lines.len(), c.lines().len() + 1);
+        l.lines.extend(lines);
+        if had == all || l.lines.len() < all {
+            return None;
+        }
         let at = mark_at(c, *at)?;
         let (key, head) = (c.key.as_deref()?, c.head.as_deref()?);
         Some(mark_seen(self.store.as_deref()?, key, head, at))

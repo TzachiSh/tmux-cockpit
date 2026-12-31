@@ -1,7 +1,7 @@
 //! Explain wired to the what-changed collector (#1000, step 2 of #935): the
 //! collect starts when the question list opens, the call waits for it up to
 //! Looks' own limit and carries it as `<changes>` (#1633), the first answer
-//! draws it at its top, and last-seen moves once a frame showed it there.
+//! has it under it, and last-seen moves once each of its lines was on screen.
 //! Fixture repos under the temp dir, never the user's; the rig's own `gh` and
 //! `claude`, each started by its full path, so no row reaches a real one.
 mod fake;

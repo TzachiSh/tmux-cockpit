@@ -256,7 +256,7 @@ pub static ALL: [Setting; 90] = [
         When::Drawn,
     ),
     colour("@thm_done", "Done", "An agent that is done.", "#9097a3", When::Drawn),
-    colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
+    colour("@thm_review", "Review", "Code inside a line of an answer in the panel, and the border of the pane you marked in tmux.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists.", "#2f5d8f", When::Drawn),
     colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
@@ -1170,7 +1170,7 @@ mod tests {
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
     const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
-        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
+        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
         layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
         sandboxed session spent started subs transcript turn";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
