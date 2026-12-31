@@ -3975,6 +3975,14 @@ is "the two idle claudes each run a new process, resumed on their own sessions" 
     "$(rhnew "${RHP[0]}" "${RHWAS[0]}") $(rhnew "${RHP[1]}" "${RHWAS[1]}")|$(cat "$RHD/resumed-${RHP[0]#%}" 2>/dev/null)|$(cat "$RHD/resumed-${RHP[1]#%}" 2>/dev/null)"
 is "the busy one and the one with typed text run as they ran" "${RHWAS[2]} ${RHWAS[3]}|no no" \
     "$(rhpid "${RHP[2]}") $(rhpid "${RHP[3]}")|$(rhran "${RHP[2]}") $(rhran "${RHP[3]}")"
+# the note of an action on the last agent shows on the board that is empty then (#3379)
+for k in 0 1 3; do "$TMUX_REAL" -L "$RH" kill-pane -t "${RHP[k]}"; done
+for k in $(seq 1 "$POLLS"); do case "$(rh_cap)" in *' ended'*) sleep 0.1 ;; *) break ;; esac; done
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" x
+until_cap "$RH" "$RHW" '*Kill*?*' >/dev/null
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
+if until_cap "$RH" "$RHW" '*No agents yet*cockpit: killed*'; then ok "x on the last agent says so on the empty board"
+else bad "x on the last agent says so on the empty board" "No agents yet ... cockpit: killed ..." "$(rh_cap)"; fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" q
 "$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
 unset RHW RHENV

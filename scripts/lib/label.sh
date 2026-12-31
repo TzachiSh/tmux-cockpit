@@ -16,7 +16,7 @@ tui_state || true
 
 # The shell's one call of `cockpit-tui label` (#2136): the binary's line on stdout and its
 # exit, 0 for a pane that answered for itself, 1 when the pane is gone or tmux is not
-# reachable, 2 for a usage error, 3 when tmux did not answer the read of the agent list, which
+# reachable, 2 for a usage error, 3 when the agent list, or with --row the panes, could not be read, which
 # says nothing about the pane (#2116), or 124 when it gave no answer within the bound (GNU
 # timeout's code). Any other exit is the call itself failing. label takes about 12 ms; the
 # bound is a hang guard, as workdir_ask's (#746).

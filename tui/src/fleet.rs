@@ -286,7 +286,8 @@ fn label_usage() -> i32 {
 /// is gone or tmux is not reachable, 3 when tmux does not answer the read of the agent list,
 /// which the agent test needs and which says nothing about the pane ([`crate::data::NoLabel`]),
 /// and 2 for a missing or malformed id, or another argument. `label --row %N` is the name an agent's row has on
-/// the board ([`crate::board::row_name`]), and the label above for a pane that has no row.
+/// the board ([`crate::board::row_name`]), and the label above for a pane that has no row. It exits 3 too when
+/// the panes can't be listed.
 pub fn label_main(args: &[String]) -> i32 {
     let (row, pane) = match args {
         [pane] => (false, pane),
@@ -296,9 +297,18 @@ pub fn label_main(args: &[String]) -> i32 {
     if !crate::board::is_pane_id(pane) {
         return label_usage();
     }
-    if row && let Some(name) = crate::board::row_name(pane) {
-        crate::out::line(name);
-        return 0;
+    if row {
+        match crate::board::row_name(pane) {
+            Ok(Some(name)) => {
+                crate::out::line(name);
+                return 0;
+            }
+            Ok(None) => {}
+            Err(why) => {
+                crate::out::err_line(format_args!("cockpit-tui: label: {why}"));
+                return 3;
+            }
+        }
     }
     match crate::data::label_of(pane) {
         Ok(l) => {

@@ -72,17 +72,16 @@ fn usage() -> i32 {
 /// What a resume says when tmux did not answer, or cut its answer.
 pub(crate) const NO_ANSWER: &str = "not resumed, tmux didn't answer. Try again";
 
-/// The refusal for `why` cockpit's own folder in the state folder cannot be used.
+/// The refusal for `why` the empty folder in the state folder ([`no_profile`](data::accounts::no_profile)) cannot be used.
 pub(crate) fn no_folder(why: String) -> Refused {
     let var = |k: &str| std::env::var(k).ok();
-    let said = match crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
-        Some(d) => format!(
-            "{} can't be used. It must be a folder of your own",
-            crate::store::home_path(&d.display().to_string())
-        ),
-        None => "it has no folder for its data. Set HOME to a full path, then restart tmux".into(),
-    };
-    Refused::new(why, said)
+    match crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
+        Some(d) => {
+            let dir = crate::store::home_path(&d.join(data::accounts::NO_PROFILE).display().to_string());
+            Refused::see_log(why, format!("{dir} can't be used. It must be a folder of your own"))
+        }
+        None => Refused::new(why, "it has no folder for its data. Set HOME to a full path, then restart tmux"),
+    }
 }
 
 /// The refusal for `why` no claude can be started, `not` what did not happen: COCKPIT_CLAUDE names no
@@ -538,7 +537,14 @@ fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> 
         }
         std::thread::sleep(START_POLL);
     }
-    if crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| Refused::new(e.to_string(), unknown()))? {
+    let billed = crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| {
+        // the pane may have closed since the mod showed
+        match crate::layout::pane_read("bill pane read", pane, "#{pane_id}") {
+            Ok(None) => gone(),
+            _ => Refused::new(e.to_string(), unknown()),
+        }
+    })?;
+    if billed {
         return Ok(format!(", billed to {to} again"));
     }
     match crate::layout::pane_read("bill read", pane, data::clean_option!("@cockpit_bill")) {

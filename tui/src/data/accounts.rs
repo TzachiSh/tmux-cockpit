@@ -211,7 +211,7 @@ pub(crate) fn no_profile(state: Option<&str>, home: Option<&str>) -> Result<Path
 }
 
 /// #2541: the name of [`no_profile_dir`]'s folder in the state folder's `tmux-cockpit/`.
-const NO_PROFILE: &str = "anthropic-none";
+pub(crate) const NO_PROFILE: &str = "anthropic-none";
 
 /// #2541: the folder the login checks ([`auth_status`]) and, #2612, the claudes [`run_under`]
 /// starts read Anthropic profiles from, [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the

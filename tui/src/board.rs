@@ -320,6 +320,16 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
     let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
+    let mut drawn = board(f, area, v);
+    // over whatever the board shows, but a question has the key line
+    if let Some(n) = v.note.filter(|_| v.confirm.is_none()) {
+        draw_note(f, area, v.th, n, &mut drawn);
+    }
+    drawn
+}
+
+/// The board in `area` without its note: no agents, a question, the list or the tiles.
+fn board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     if v.panes.is_empty() {
         let drawn = frame(f, area, v, vec![], String::new());
         let at = chrome::room(area);
@@ -363,15 +373,12 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         chrome::choice(f, area, body, v.th, &ask, &mut drawn);
         return drawn;
     }
-    let mut drawn = match v.list {
+    let drawn = match v.list {
         Some(nav) => list_board(f, area, v, nav),
         None => grid_board(f, area, v),
     };
     if v.lost {
         lost(f, chrome::room(area).body, v);
-    }
-    if let Some(n) = v.note {
-        draw_note(f, area, v.th, n, &mut drawn);
     }
     drawn
 }
@@ -613,27 +620,37 @@ fn draw_note(f: &mut Frame, area: Rect, th: &Theme, n: &Note, drawn: &mut Drawn)
 }
 
 /// `n` in rows of `w`, `most` at the most. A failure starts with the glyph tier's cross and ends with its way out,
-/// [`DISMISS`], which the cut never takes (D20).
+/// [`DISMISS`] (D20). What does not fit is cut at its start, as its end says what to do.
 fn note_lines(th: &Theme, n: &Note, w: usize, most: usize) -> Vec<Line<'static>> {
     let g = &th.g;
     if !n.failed {
         return vec![Line::styled(g.trunc(&n.text, w), Style::new().fg(th.value))];
     }
     let tail = format!(" {} ", g.dot);
-    let out = tail.width() + DISMISS.width();
     // the rows after the first start under its text
     let sign = g.error.width() + 1;
-    let mut rows = wrap(&n.text, w.saturating_sub(sign));
-    let cut = rows.len() > most;
-    rows.truncate(most);
-    let mut last = rows.pop().unwrap_or_default();
-    if sign + last.width() + out > w && !cut && rows.len() + 1 < most {
-        rows.push(std::mem::take(&mut last));
+    let room = w.saturating_sub(sign);
+    let left = room.saturating_sub(tail.width() + DISMISS.width());
+    // the way out stands behind the text, or on a row of its own
+    let rows_of = |text: &str| {
+        let mut rows = wrap(text, room);
+        if rows.last().is_some_and(|last| last.width() > left) {
+            rows.push(String::new());
+        }
+        rows
+    };
+    let mut rows = rows_of(&n.text);
+    let mut rest = n.text.as_str();
+    while rows.len() > most {
+        let Some((_, after)) = rest.split_once(' ') else {
+            // one word alone is too long
+            rows = vec![g.trunc(rest, left)];
+            break;
+        };
+        rest = after;
+        rows = rows_of(&format!("{}{rest}", g.ellipsis));
     }
-    if cut {
-        last.push_str(g.ellipsis);
-    }
-    let last = g.trunc(&last, w.saturating_sub(sign + out));
+    let last = rows.pop().unwrap_or_default();
     let tail = if last.is_empty() { String::new() } else { tail };
     let red = Style::new().fg(th.needs);
     let start = |k: usize| if k == 0 { format!("{} ", g.error) } else { " ".repeat(sign) };
@@ -3141,11 +3158,10 @@ fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
 }
 
 /// `cockpit-tui label --row`: agent `id` as its row names it, for a note of `scripts/cockpit-board`. `None` for a pane
-/// that is no agent's, and when tmux gives no list.
-pub(crate) fn row_name(id: &str) -> Option<String> {
-    let ps = crate::data::list_panes().ok()?;
-    let p = ps.iter().find(|p| p.id == id)?;
-    Some(row_label(p, &ps, &Theme::load().g))
+/// that is no agent's, and why when there is no list to name it from.
+pub(crate) fn row_name(id: &str) -> Result<Option<String>, String> {
+    let ps = crate::data::list_panes()?;
+    Ok(ps.iter().find(|p| p.id == id).map(|p| row_label(p, &ps, &Theme::load().g)))
 }
 
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky

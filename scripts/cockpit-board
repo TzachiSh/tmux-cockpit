@@ -164,6 +164,10 @@ in_reach() {
     cleanup_traps board_rm
 }
 
+# <exit> <done>: how the log names a restart or switch that did not end well. Exit 4 is one that was made, or may
+# have been, and its reason says which.
+undone() { if [ "$1" = 4 ]; then printf 'in doubt whether %s' "$2"; else printf 'not %s' "$2"; fi; }
+
 # #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
 # label. RLINE is its last line for a note: cockpit: dropped, the pane
 # by its label. Returns resume restart's exit.
@@ -177,7 +181,7 @@ restart_one() {
         RLINE=${RLINE#cockpit: }
         log "restarted $pane ($lbl): $WHY"
     else
-        log "not restarted $pane ($lbl): $WHY"
+        log "$(undone "$rc" restarted) $pane ($lbl): $WHY"
     fi
     RLINE=$(pane_as "$RLINE" "$pane" "$lbl")
     return "$rc"
@@ -607,7 +611,7 @@ while :; do
                 esac
                 log "switched $target ($lbl): $WHY"
             else
-                log "not switched $target ($lbl): $WHY"
+                log "$(undone "$?" switched) $target ($lbl): $WHY"
                 printf 'cockpit: %s\n' "$(pane_as "${WHY##*$'\n'}" "$target" "$lbl")" > "$failed_f"
             fi
             release
