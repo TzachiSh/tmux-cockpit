@@ -290,9 +290,11 @@ fn pane_fate(
         ) => match dir {
             Some(dir) => dir.clone(),
             None => {
-                let read = crate::resume::account(config.as_deref(), home, managed).and_then(|cfg| {
-                    crate::data::transcript::first_cwd(&cfg, id).map_err(|why| format!("no start folder for {}: {why}", short(id)))
-                });
+                let read = crate::resume::account(config.as_deref(), home, managed, "not resumed")
+                    .map_err(String::from)
+                    .and_then(|cfg| {
+                        crate::data::transcript::first_cwd(&cfg, id).map_err(|why| format!("no start folder for {}: {why}", short(id)))
+                    });
                 match read {
                     Ok(read) => {
                         *dir_read = true;
@@ -329,9 +331,9 @@ fn pane_fate(
                 ..
             },
         ) => {
-            let dir = match crate::resume::account(config.as_deref(), home, managed) {
+            let dir = match crate::resume::account(config.as_deref(), home, managed, "not resumed") {
                 Ok(dir) => dir,
-                Err(why) => return fail(why),
+                Err(no) => return fail(no.why),
             };
             if let Err(why) = resumable(&dir, id, &folder) {
                 return fail(why);

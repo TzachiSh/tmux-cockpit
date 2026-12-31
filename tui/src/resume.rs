@@ -12,12 +12,14 @@
 use crate::data::{self, LayoutPane, SEP};
 use crate::layout::conversation;
 use crate::layout::restore::short;
+use crate::refused::Refused;
 use std::io::{self, Write};
 
 const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume command <session-id> <folder> <pane> [--yes=sandbox] | resume restart %N [--seen <pid>/<session-id>/<claude pid>:<start>] [--yes[=text|=background|=dropped]...]";
 
 /// `cockpit-tui resume running <id>` and `resume command <id> <folder> <pane> [--yes=sandbox]`:
-/// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
+/// exit 0 done, 1 refused, with why on stderr and for `command` the sentence for the person after it
+/// ([`Refused::tell`]), 2 usage, which an id that is no session id is
 /// too, a folder that is not absolute ([`in_folder`] says why), and a pane that is no pane id.
 /// `resume restart` exits as [`restart_main`] says.
 pub fn main(args: &[String]) -> i32 {
@@ -36,7 +38,13 @@ pub fn main(args: &[String]) -> i32 {
                 && crate::board::is_pane_id(pane)
                 && matches!(yes, [] | ["--yes=sandbox"]) =>
         {
-            pane_command(id, folder, pane, !yes.is_empty()).map(|line| Some(format!("{line}\n")))
+            match pane_command(id, folder, pane, !yes.is_empty()) {
+                Ok(line) => Ok(Some(format!("{line}\n"))),
+                Err(no) => {
+                    no.tell("resume");
+                    return 1;
+                }
+            }
         }
         _ => return usage(),
     };
@@ -59,6 +67,22 @@ pub fn main(args: &[String]) -> i32 {
 fn usage() -> i32 {
     crate::out::err_line(USAGE);
     2
+}
+
+/// What a resume says when tmux did not answer, or cut its answer.
+const NO_ANSWER: &str = "not resumed, tmux didn't answer. Try again";
+
+/// The refusal for `why` cockpit's own folder in the state folder cannot be used.
+fn no_folder(why: String) -> Refused {
+    let var = |k: &str| std::env::var(k).ok();
+    let said = match crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
+        Some(d) => format!(
+            "{} can't be used. It must be a folder of your own",
+            crate::store::home_path(&d.display().to_string())
+        ),
+        None => "it has no folder for its data. Set HOME to a full path, then restart tmux".into(),
+    };
+    Refused::new(why, said)
 }
 
 /// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
@@ -126,13 +150,28 @@ pub(crate) fn command(id: &str, run: &str, flags: &[String]) -> Option<String> {
 /// and `account gone` for a dir that is not there, and a settings file that would put an
 /// `apiKeyHelper`'s key over the account's sign-in, `managed` holding the managed settings
 /// ([`api_key_helper`](data::accounts::api_key_helper), #2606). The one rule for the board's `o` and a layout restore (#1691).
-pub(crate) fn account(config: Option<&str>, home: Option<&str>, managed: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let config = config.ok_or("account unknown")?;
+pub(crate) fn account(
+    config: Option<&str>,
+    home: Option<&str>,
+    managed: &std::path::Path,
+    not: &str,
+) -> Result<std::path::PathBuf, Refused> {
+    let unknown = |why: String| {
+        Refused::new(
+            why,
+            format!("{not}, its account isn't known. Run claude --resume under the right one"),
+        )
+    };
+    let config = config.ok_or_else(|| unknown("account unknown".into()))?;
     let Some(dir) = data::account_dir(config, home) else {
-        return Err(format!("account gone: no HOME for the {} account", data::accounts::MAIN));
+        return Err(unknown(format!("account gone: no HOME for the {} account", data::accounts::MAIN)));
     };
     if !dir.is_dir() {
-        return Err(format!("account gone: {}", dir.display()));
+        let gone = dir.display().to_string();
+        return Err(Refused::new(
+            format!("account gone: {gone}"),
+            format!("{not}, its account's folder is gone: {}", crate::store::home_path(&gone)),
+        ));
     }
     data::accounts::api_key_helper(managed, &dir)?;
     Ok(dir)
@@ -157,15 +196,15 @@ const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{s/
 /// account the session ran under, read off `pane`, the pane it ran in ([`pane_words`]). `Err`
 /// says why not: the pane is gone, or tmux's words when it gives no answer, or that it cut each
 /// read.
-fn pane_command(id: &str, folder: &str, pane: &str, yes: bool) -> Result<String, String> {
+fn pane_command(id: &str, folder: &str, pane: &str, yes: bool) -> Result<String, Refused> {
     let read = crate::layout::pane_read("account read", pane, ACCOUNT)
-        .map_err(|why| format!("cannot read {pane}: {why}"))?
-        .ok_or_else(|| format!("{pane} is gone"))?;
+        .map_err(|why| Refused::new(format!("cannot read {pane}: {why}"), NO_ANSWER))?
+        .ok_or_else(|| Refused::new(format!("{pane} is gone"), "not resumed, that pane is closed already"))?;
     let home = std::env::var("HOME").ok();
     let managed = data::accounts::managed_root();
-    let none = data::accounts::no_profile(std::env::var("XDG_STATE_HOME").ok().as_deref(), home.as_deref())?;
+    let none = data::accounts::no_profile(std::env::var("XDG_STATE_HOME").ok().as_deref(), home.as_deref()).map_err(no_folder)?;
     let words = pane_words(
-        id,
+        (id, pane),
         &read,
         yes,
         home.as_deref(),
@@ -187,28 +226,35 @@ fn pane_command(id: &str, folder: &str, pane: &str, yes: bool) -> Result<String,
 /// holds `id`, when [`data::ran_apart`] asks first and `yes` is not given (#3043), when its hooks
 /// marked the dir unseen, or as [`account`] and [`run_as`] refuse.
 fn pane_words(
-    id: &str,
+    (id, pane): (&str, &str),
     read: &str,
     yes: bool,
     home: Option<&str>,
     managed: &std::path::Path,
     claude: &str,
     none: &std::path::Path,
-) -> Result<String, String> {
+) -> Result<String, Refused> {
     let f: Vec<&str> = read.splitn(4, SEP).collect();
     let [session, unseen, trace, cfg] = f[..] else {
-        return Err("tmux gave no whole answer for the pane's account".into());
+        return Err(Refused::new("tmux gave no whole answer for the pane's account", NO_ANSWER));
     };
     if session != id {
-        return Err(format!("the pane no longer holds session {id}"));
-    }
-    if let Some(why) = data::ran_apart(trace).filter(|_| !yes) {
-        return Err(format!(
-            "{why}. The resume would start it outside one: pass --yes=sandbox to resume it anyway"
+        return Err(Refused::new(
+            format!("the pane no longer holds session {id}"),
+            format!("not resumed, {pane} has another conversation now. Look, then press o again"),
         ));
     }
-    account(data::session_cfg(session, unseen, cfg), home, managed)?;
-    words_under(id, cfg, &Ok(Vec::new()), claude, none)?.ok_or_else(|| format!("{id:?} is no session id"))
+    if let Some(why) = data::ran_apart(trace).filter(|_| !yes) {
+        return Err(Refused::new(
+            format!("{why}. The resume would start it outside one: pass --yes=sandbox to resume it anyway"),
+            format!("{pane} would lose something. Press the key again to see what, then decide"),
+        ));
+    }
+    account(data::session_cfg(session, unseen, cfg), home, managed, "not resumed")?;
+    // main has checked the id
+    words_under(id, cfg, &Ok(Vec::new()), claude, none)
+        .and_then(|w| w.ok_or_else(|| format!("{id:?} is no session id")))
+        .map_err(no_folder)
 }
 
 /// #2671: the words that resume session `id` under the account whose recorded config dir is
@@ -501,7 +547,7 @@ fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result
         return Err(format!("its session {} runs in {other} too", short(id)));
     }
     let home = std::env::var("HOME").ok();
-    let dir = account(config, home.as_deref(), &data::accounts::managed_root())?;
+    let dir = account(config, home.as_deref(), &data::accounts::managed_root(), "not restarted")?;
     let folder = layout
         .resume_dir
         .clone()

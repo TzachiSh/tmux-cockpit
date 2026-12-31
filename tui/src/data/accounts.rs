@@ -10,6 +10,7 @@
 //! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives main's
 //! trust values to it, to each account `accounts start` opens a window on, and to the account
 //! `accounts switch` moves a pane to (#1815, #1816, #1725).
+use crate::refused::Refused;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod due;
@@ -271,7 +272,11 @@ pub(crate) fn managed_root() -> PathBuf {
 /// settings are left out, by the owner's call on #2606. A missing file sets nothing. One that sets
 /// the key is the error that names it, and so is one that cannot be read or is no JSON. The one
 /// rule for `accounts start`, the switch's restart, the board's `o` and a layout restore.
-pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
+pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), Refused> {
+    let unread = |p: &Path, why: String| {
+        let shown = crate::store::home_path(&p.display().to_string());
+        Refused::new(why, format!("nothing done, {shown} can't be read. Correct it, then try again"))
+    };
     let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
     let drop_in = managed.join("managed-settings.d");
     let listed = match std::fs::read_dir(&drop_in) {
@@ -281,16 +286,25 @@ pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
     };
     files.extend(listed.map_err(|e| {
         let shown = crate::store::shown(&drop_in);
-        format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}")
+        unread(
+            &drop_in,
+            format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}"),
+        )
     })?);
     for file in files {
         let shown = crate::store::shown(&file);
-        let cannot = |why: String| format!("cannot tell whether {shown} sets apiKeyHelper: {why}");
+        let cannot = |why: String| unread(&file, format!("cannot tell whether {shown} sets apiKeyHelper: {why}"));
         if !file.try_exists().map_err(|e| cannot(e.to_string()))? {
             continue;
         }
         if read_settings(&file).and_then(|text| sets_api_key_helper(&text)).map_err(cannot)? {
-            return Err(format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"));
+            return Err(Refused::new(
+                format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"),
+                format!(
+                    "{} sets apiKeyHelper, so a key would pay. Remove it there",
+                    crate::store::home_path(&file.display().to_string())
+                ),
+            ));
         }
     }
     Ok(())

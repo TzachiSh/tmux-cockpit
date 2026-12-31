@@ -868,7 +868,7 @@ fn accounts_switch(
         }
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
-        accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
+        accounts::api_key_helper(managed, dir).map_err(|no| refused(&no.why))?;
         // #2902: the conversation goes on, or a person says yes to its loss, and auto mode leaves
         // the pane
         let talk = conversation_under(pane, &restarting, &next, set.unwrap_or_default());
@@ -2374,7 +2374,7 @@ fn added_steps(dir: &str, mark: Option<&str>, managed: &Path) -> bool {
     // #2541: a state folder, and in it the empty folder the check reads profiles from, or the
     // reason there is none, which is the check's no answer
     let status = profiles_none()
-        .and_then(|none| accounts::api_key_helper(managed, d).map(|()| none))
+        .and_then(|none| accounts::api_key_helper(managed, d).map(|()| none).map_err(String::from))
         .map(|none| accounts::auth_status(Some(d), &crate::panel::request::claude_path(), &none));
     let stopped = || CTRL_C_AFTER_LOGIN.load(std::sync::atomic::Ordering::SeqCst);
     let made_here = || mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m));
