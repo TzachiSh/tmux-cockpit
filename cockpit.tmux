@@ -963,14 +963,13 @@ row() {
 }
 row 'Board of every agent'        w "$bk"
 row 'Panel for this pane'         f "$pk"
-row 'What is each agent doing?'   t "$bk"
 rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit ; send-keys -K o')
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-# With both folder rows and the splits the menu is 26 rows high, and on a shorter client tmux 3.8 cuts its
+# With both folder rows and the splits the menu is 25 rows high, and on a shorter client tmux 3.8 cuts its
 # last rows off, as a try at 110 by 24 showed. So a short client has no splits here either.
-no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},26}}'
+no_split='#{||:#{E:@cockpit_is_touch},#{e|<:#{client_height},25}}'
 rows+=("#{?$no_split,,Split right}" "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 rows+=("#{?$no_split,,Split down}" - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 moves=$((${#rows[@]} + 2))      # its command's place
