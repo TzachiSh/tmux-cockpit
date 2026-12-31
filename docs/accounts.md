@@ -293,7 +293,9 @@ it waits. Since the pane can change in that time, the switch reads it once more 
 writes, and moves nothing when its claude started working, by the same between-turns rule and for
 the same asker as the first read, a claude it first read as done that has no state or `error`
 by then included (#2671), was restarted by another switch, or is on another account than when the
-switch first read it. Its line then says which, and ends `nothing changed`.
+switch first read it. Its reason then says which, and ends `nothing changed`, and its last line says
+`%N works again, so nothing was done. Try again when it is done` or `%N changed meanwhile, so nothing was done.
+Look, then try again`.
 
 A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
 `settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
@@ -366,14 +368,15 @@ runs no claude or has no account (`?`), and a folder tmux could not enter.
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only on a
 claude the switch would not refuse by that rule, and a refusal stays on the footer until a key.
 The pane keeps its id, and the board comes back with it selected. The board's note is the last
-line the switch wrote on stderr, with the pane's label in place of its id:
+line the switch wrote on stderr, with the name of the agent's row in place of the pane's id:
 
 - `✓ cockpit: <label> is billed to <b> through the account mod` after a bill.
 - `✓ cockpit: <label> is billed to its login account <b> again` for a pick that is the pane's
   login account.
 - `✓ cockpit: <label> restarts under the next open account: <why>` after a restart.
-- `✕ cockpit: not switched: <reason>` for a refusal.
-- `✕ cockpit: tmux did not answer <word> in 2 s; it may still do it` when tmux did not answer the
+- `✕ cockpit: <what to do>` for a refusal, such as `✕ cockpit: checkout is working. Change its account when it is
+  done`. The switch writes two lines then: the exact reason, which the log keeps, and this one for you (#3379).
+- `✕ cockpit: the account may have changed, tmux didn't answer. See the board, then try again` when tmux did not answer the
   switch's write, which may still move the pane (#2695).
 
 After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each

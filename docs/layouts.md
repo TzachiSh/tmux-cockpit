@@ -1235,10 +1235,10 @@ refuses a session that runs in another pane too. See the
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
 ([Session identity](reference/states.md#session-identity)).
 The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
-`@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
-started in`. One whose folder is gone: `✕ cockpit: not resumed: <label>'s start folder is
-gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`, #1796):
-`✕ cockpit: not resumed: <label>'s start folder can't be entered`.
+`@cockpit_resume_dir` is refused: `✕ cockpit: not resumed, its folder isn't known. Go to it, then run claude
+--resume`. One whose folder is gone: `✕ cockpit: not resumed, its folder is gone: <folder>. Make it again, then
+resume`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`, #1796):
+`✕ cockpit: nothing done, you can't open <folder>. Allow it with chmod, then try again`.
 
 The split runs the line that `command` prints for that folder, so the new pane enters the
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
@@ -1265,26 +1265,24 @@ holds the token. That set and the one of `remain-on-exit` are each written twice
 expands an option's name as a format, and a cut name lands nothing, so one cut takes one copy,
 `-q` keeps the sequence going and the other copy lands.
 Before the split the board asks the same listing once, and when it fails the note is
-`✕ cockpit: not resumed: <why>` and nothing is split. After the split it lists whatever the
+`✕ cockpit: not resumed, tmux didn't answer. Try again` and nothing is split. After the split it lists whatever the
 split's exit: tmux exits non-zero when a user's `after-split-window` hook fails while the pane
 runs. The board unsets `@cockpit_made` on the pane it found, then switches the client to it. No
-pane with the token after a split tmux refused gives `✕ cockpit: not resumed: tmux would not
-split <label>`, and after a split that worked, as for a claude that exited 0 at once,
-`✕ cockpit: the resume of <first 8 of the id> closed its pane at once`. A listing that fails
-after the split gives `✕ cockpit: cannot tell whether the resume of <first 8 of the id> started:
-<why>`, and the pane, if tmux made one, keeps its `@cockpit_made`. The board's log says the
+pane with the token after a split tmux refused gives `✕ cockpit: not resumed, there is no room beside <label>.
+Make the window larger`, or tmux's own reason when it is another, and after a split that worked, as for a claude that exited 0 at once,
+`✕ cockpit: not resumed, Claude closed at once. Try claude --resume in a pane`. A listing that fails
+after the split gives `✕ cockpit: it may have resumed. Look for a new pane beside <label>, then try again`, and the pane, if tmux made one, keeps its `@cockpit_made`. The board's log says the
 split's exit for each of the last three.
 
 `scripts/cockpit-board`'s `resume)` reads the pane's session and start folder first, again when
-tmux cuts the answer. After three cuts the note is `✕ cockpit: nothing resumed: tmux cut its answer
-about the pane three times. Try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
-pane. Try again` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
-it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
-already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
-the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When
-that refuses, the note is its line after the pane's label, such as `✕ cockpit: not resumed:
-<label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it
-splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`.
+tmux cuts the answer. After three cuts, and when the call fails, the note is `✕ cockpit: not resumed, tmux didn't
+answer. Try again`, and the log says which (#2933). It asks `running` at the key, so a stale board cannot skip
+it. When the session runs in some pane, the note is `✕ cockpit: not resumed, this
+conversation runs in <label> already. Go there`. When that refuses, the note is `✕ cockpit: not resumed, it may still
+run somewhere. Why: <log>`. It asks `command <id> <folder> <pane>` for the split. When
+that refuses, the note is the last line it wrote, such as `✕ cockpit: not resumed, its account isn't known. Run
+claude --resume under the right one` (#1746), and the log has the exact reason. With usage from an older cockpit-tui it
+splits nothing: `✕ cockpit: not resumed. Run make tui in <cockpit's folder>`.
 `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
 and a pane needs 0.8.4 or newer. `TUI_MIN` requires both. `panes id,made` comes after 0.8.4: until a
 release moves `TUI_MIN` past it (`docs/releasing.md`, step 5), a fetched 0.8.4 board has no

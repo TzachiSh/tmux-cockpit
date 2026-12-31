@@ -520,7 +520,11 @@ box() {
     kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(send_text "$txt" | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")
-    for x in ${reasons[@]+"${reasons[@]}"}; do kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"; done
+    for x in ${reasons[@]+"${reasons[@]}"}; do
+        # a sentence starts with a capital, but not a program's name
+        case $x in tmux* | cockpit*) ;; *) x=${x^} ;; esac
+        kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"
+    done
     if [ -n "$typed" ]; then
         kept_body+=' Your text would go in behind it, and both would go out as one message.'
         kept_body+=$'\n''Send or delete that text first, then go back and press the button again.'
