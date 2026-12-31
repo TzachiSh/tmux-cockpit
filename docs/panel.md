@@ -1486,8 +1486,8 @@ pane brings it back, for a day.
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
   `...; the pane now runs vim, not bash, so a paste is refused`.
-  An answer keeps the program, the folder and the claude that it was for, and so do the answers to a template
-  that `esc` or a closed panel left. Only a text that goes out from them is checked against that. A panel that kept nothing else
+  An answer keeps the program, the folder and the claude that it was for, and so do a question of Claude's that `esc` left open
+  and the answers to a template that `esc` or a closed panel left. Only a text that goes out from them is checked against that. A panel that kept nothing else
   is for the pane as it is now, so words you type there go to it, after a `/clear` too.
 - **One state per pane.** `prefix f` on another pane opens a fresh panel, and what this one keeps stays.
   The note names the pane by its label (#1407), and the prefix key bound with the note
@@ -1546,7 +1546,7 @@ when the view is its screen or the text of one with no places, and beside `reuse
 `past`, the last answer's conversation and the words left in its boxes; `asked`, the same for the question that `esc` left open; `unfinished`, the form that `esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
-A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
+A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have a question that `esc` left open and the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
 It is read again after each step that goes to the pane too, by `--last ok:<verb>|pasted:<why>|failed:<why>`. The read is strict (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600), with a 1 MiB cap: one body line, the pane must be the one opened on, at most 24 h old

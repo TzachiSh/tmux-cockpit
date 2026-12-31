@@ -5541,6 +5541,8 @@ impl App {
     fn answer(&mut self, raw: String, text: String, ready: Option<String>) {
         let of = self.of();
         if let Some(r) = self.run.as_mut() {
+            // a question that Esc left open has the pane it was asked for, and so has its answer
+            let open = !r.answered() && r.of.is_some();
             r.turns.push(Turn {
                 role: Role::Assistant,
                 text: raw,
@@ -5548,7 +5550,7 @@ impl App {
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
             // an answer with no prompt leaves an older one on the button, for the pane that one was for
-            if ready.is_some() || r.ready.is_none() {
+            if !open && (ready.is_some() || r.ready.is_none()) {
                 r.of = Some(of);
             }
         }

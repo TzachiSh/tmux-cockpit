@@ -1002,22 +1002,35 @@ fn the_work_under_any_view_is_kept_each_way_out() {
     let used = dir("used");
     hand_over(&a, &used.join("act")).unwrap();
     assert_eq!(std::fs::read_to_string(used.join("act.words")).unwrap(), "Claude's question kept\n");
-    let open = |cmd: &str| {
+    let open = |a: &App, cmd: &str| {
         let d = dir("question");
-        let p = put(&d, &left(&a).unwrap().body("%3", NOW).unwrap());
+        let p = put(&d, &left(a).unwrap().body("%3", NOW).unwrap());
         let mut b = app(cmd);
         b.beside = ["/home/u/proj".into(), "8:8 new".into()];
         b.unhide_file(&tail(&p), NOW, &p);
         b
     };
-    let mut b = open("claude");
-    let mut c = open("bash");
+    let mut b = open(&a, "claude");
+    let mut c = open(&a, "bash");
     act(&mut b, Do::Question);
     key(&mut b, KeyCode::Char('1'));
     b.reply(Ok("<prompt>do two</prompt>".into()));
     assert_eq!(sends(&mut b), ("claude\n".into(), Some("7:7 old\n/home/u/proj".into())));
     wrote(&mut c, "<prompt>new words</prompt>");
     assert_eq!(sends(&mut c), ("bash\n".into(), None));
+    // and with one about the screen, whose answer has a prompt in it
+    let mut a = app("claude");
+    a.beside = ["/home/u/proj".into(), "7:7 old".into()];
+    act(&mut a, Do::Ask);
+    key(&mut a, KeyCode::Char('1'));
+    a.reply(Ok("<question>Which host?</question><option>a</option>".into()));
+    key(&mut a, KeyCode::Esc);
+    let mut b = open(&a, "bash");
+    act(&mut b, Do::Question);
+    key(&mut b, KeyCode::Char('1'));
+    b.reply(Ok("It is that one.<prompt>do three</prompt>".into()));
+    assert!(matches!(b.view, View::Answer { .. }), "{:?}", b.view);
+    assert_eq!(sends(&mut b), ("claude\n".into(), Some("7:7 old\n/home/u/proj".into())));
     // #3010: a line sent from its box is back in it when its call has no answer, and the
     // questions of a write are kept with the answers given
     let asks = "<question>Which host?</question><option>a</option><question>Which port?</question>";
