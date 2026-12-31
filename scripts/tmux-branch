@@ -139,7 +139,7 @@ err=''
 err_rm() { rm -f -- "$err"; }
 cleanup_traps err_rm
 own_tmpfile err 2>/dev/null \
-    || say_to "$CLIENT" \
+    || say_to -e "$CLIENT" \
         "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
 
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's pair passes it.

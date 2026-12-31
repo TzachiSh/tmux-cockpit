@@ -106,7 +106,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # tmux prefix-matches -t against session names: a non-%N id could resolve
     # onto someone else's pane.
     is_pane "$pane" || {
-        say_to "$client" "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")"
+        say_to -e "$client" "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")"
         return 1; }
 
     # A board tui_state refuses is said to the client in a line that names the store, as each
@@ -114,7 +114,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # status. 5, as in each mode of tmux-review that reads a pane (#2146).
     tui_state || {
         tui_refusal "$TUI_RC" "$TUI_VER"
-        say_to "$client" "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")"
+        say_to -e "$client" "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")"
         return 5; }
 
     # A read tmux failed or cut is no "not an agent" (#2945): each has its own words.
@@ -127,13 +127,13 @@ deliver() {                   # <client> <pane> <store> [root]
         *) unread='tmux did not answer' ;;
     esac
     [ -z "$unread" ] || {
-        say_to "$client" "cockpit: could not read whether $(label_ask "$pane") runs an agent: $unread, refusing to deliver$(
+        say_to -e "$client" "cockpit: could not read whether $(label_ask "$pane") runs an agent: $unread, refusing to deliver$(
             keep_hint "$pane" "$store")"
         return 1
     }
     [ "$is_agent" = 1 ] || {
         # the pane by its label (#1407); the command to deliver later keeps its id
-        say_to "$client" "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
+        say_to -e "$client" "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
             keep_hint "$pane" "$store")"
         return 1
     }
@@ -161,14 +161,14 @@ deliver() {                   # <client> <pane> <store> [root]
         local runtime file why key
         # the server too, as another one's pane can have this number (#3357)
         review_name "$pane" || {
-            say_to "$client" "cockpit: $REPLY, refusing to deliver$(keep_hint "$pane" "$store")"
+            say_to -e "$client" "cockpit: $REPLY, refusing to deliver$(keep_hint "$pane" "$store")"
             return 1
         }
         key=$REPLY
         runtime=${XDG_RUNTIME_DIR:-/tmp}
         own_tmpfile file "$runtime/tmux-cockpit-review-$key-XXXXXX" || {
             why="own_tmpfile: $own_tmpfile_why"
-            say_to "$client" "cockpit: could not create the review file ($why), refusing to deliver$(
+            say_to -e "$client" "cockpit: could not create the review file ($why), refusing to deliver$(
                 keep_hint "$pane" "$store")"
             return 1
         }
@@ -193,7 +193,7 @@ deliver() {                   # <client> <pane> <store> [root]
     local bufname qbuf='' queued="cockpit-review-${pane#%}"
     bufname="$queued-$$"
     if ! deliver_stage "$bufname" "$payload"; then
-        say_to "$client" \
+        say_to -e "$client" \
             "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
         return 1
     fi
@@ -201,7 +201,7 @@ deliver() {                   # <client> <pane> <store> [root]
         qbuf="$bufname-q"
         if ! deliver_stage "$qbuf" "$whole"; then
             tmux delete-buffer -b "$bufname" 2>/dev/null
-            say_to "$client" \
+            say_to -e "$client" \
                 "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
             return 1
         fi
@@ -323,12 +323,12 @@ deliver() {                   # <client> <pane> <store> [root]
     fi
     if [ -n "$why" ]; then
         for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
-        say_to "$client" "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane or queued for it: look there before sending it again$(
+        say_to -e "$client" "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane or queued for it: look there before sending it again$(
             keep_hint "$pane" "$store")"
         return 1
     fi
     if [ -n "$failed" ]; then
-        say_to "$client" "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
+        say_to -e "$client" "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
             keep_hint "$pane" "$store")"
         return 1
     fi

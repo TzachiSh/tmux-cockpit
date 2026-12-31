@@ -70,19 +70,20 @@ if [ "${1:-}" = --ask ]; then
 elif [ "$#" -gt 0 ]; then
     usage
 fi
-said() {                      # [-b <secs>] <text>
-    local b=''
+said() {                      # [-e] [-b <secs>] <text>
+    local b='' e=''
+    [ "$1" != -e ] || { e=$1; shift; }
     [ "$1" != -b ] || { b=$2; shift 2; }
     # The pane's command, a path or a pane id, shown as written (#1096).
-    say_to ${b:+-b "$b"} "$CLIENT" "$1"
+    say_to $e ${b:+-b "$b"} "$CLIENT" "$1"
 }
-# The messages outside a paste; under COCKPIT_READONLY they go to the log only.
+# The errors outside a paste; under COCKPIT_READONLY they go to the log only.
 tell() {
-    if [ -n "${COCKPIT_READONLY:-}" ]; then log "readonly, not said: $1"; else said "$1"; fi
+    if [ -n "${COCKPIT_READONLY:-}" ]; then log "readonly, not said: $1"; else said -e "$1"; fi
 }
 
 # said, not tell: with no state folder there may be no log to tell it to
-[ -n "$STATE" ] || { said "cockpit: $NO_STATE_HOME"; exit 0; }
+[ -n "$STATE" ] || { said -e "cockpit: $NO_STATE_HOME"; exit 0; }
 # tui_refusal's line for a board that is missing, will not run, gives no --version within
 # TUI_BOUND or is below TUI_MIN, and for one not asked with no timeout on PATH (#2109, #2152,
 # #2154)
@@ -296,14 +297,14 @@ panel_rm() {
         if [ -n "$silent" ]; then
             log "not said, as tmux did not answer: $x"
         else
-            said -b "$FAULT_BOUND" "$x"
+            said -e -b "$FAULT_BOUND" "$x"
         fi
     elif [ -n "$dline" ]; then
         dline="$dline${panel_exit:+; $panel_exit}"
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not said: $dline"
         else
-            said -b "$FAULT_BOUND" "$dline"
+            said ${panel_exit:+-e} -b "$FAULT_BOUND" "$dline"
         fi
     fi
     for x in "$d"/* "$d"/.[!.]*; do
