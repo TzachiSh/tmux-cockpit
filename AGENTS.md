@@ -50,14 +50,19 @@ session named in its claim, the file `<folder>.held` beside it.
   merged in or a fix made, ask its owner: a message to that session, or a PR
   comment if it does not answer.
 - Reading is always allowed: fetch a PR's head and read it through git. To
-  build or run it, take a free folder.
+  build or run it, take a folder on a new branch name. In it, run
+  `git switch --detach`, `git branch -d <that name>` and then
+  `git switch --detach <PR head>`.
 - If the owner is gone (no answer to the message or the PR comment), you may
   take the branch over. Say so in a PR comment first, put your name first in
-  the PR body, and take a folder on that branch.
+  the PR body, and go on in their folder: write your name in place of theirs
+  in its `.held` file. If their folder is not one of `work-1` to `work-4`, or
+  is gone, take a free folder on that branch, but only if no worktree has the
+  branch open.
 - Every worktree shares one `.git`. Never run `git stash`,
   `git worktree prune`, or a fetch without `--no-write-fetch-head`. Fetch PR
-  heads into your own refs or no ref. Never remove a worktree or another
-  session's claim.
+  heads into your own refs or no ref. Never remove a worktree, or
+  touch another session's claim except to take over from a gone owner as above.
 - The main checkout's `.omc/notepad.md` and `.omc/project-memory.json` are
   shared. Start each entry you write with your session name, and after a
   `/clear` or a compaction treat an entry without it as someone else's.

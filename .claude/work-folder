@@ -33,12 +33,14 @@ why_not() {
 
 # put_on <dir> <branch>: the branch as it is here, else as it is on GitHub, else new from master.
 put_on() {
-    local from=refs/work/${1##*/} at=master
+    local from=refs/work/${1##*/} at
+    at=$(git -C "$1" ls-remote origin "refs/heads/$2") || return 1
+    [ -n "$at" ] && at=$2 || at=master
+    git -C "$1" fetch -q --no-write-fetch-head origin "+refs/heads/$at:$from" || return 1
     if ! git -C "$1" show-ref --verify --quiet "refs/heads/$2"; then
-        at=$(git -C "$1" ls-remote origin "refs/heads/$2") || return 1
-        [ -n "$at" ] && at=$2 || at=master
-        git -C "$1" fetch -q --no-write-fetch-head origin "+refs/heads/$at:$from" &&
-            git -C "$1" switch -q --no-track -c "$2" "$from" || return 1
+        git -C "$1" switch -q --no-track -c "$2" "$from" || return 1
+    elif [ "$at" = "$2" ] && ! git -C "$1" merge-base --is-ancestor "$from" "refs/heads/$2"; then
+        say "the branch $2 here lacks commits that GitHub has"; return 1
     else
         git -C "$1" switch -q "$2" || return 1
     fi
@@ -49,6 +51,7 @@ put_on() {
 case $1 in
 take)
     git check-ref-format --branch "$3" >/dev/null 2>&1 || { say "not a branch name: $3"; exit 2; }
+    case $2 in *,*|*[[:cntrl:]]*) say "a session name can't hold a comma or a line break"; exit 2 ;; esac
     for n in 1 2 3 4; do
         dir=$root/work-$n
         [ -d "$dir" ] || { say "work-$n is not there"; continue; }
