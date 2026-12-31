@@ -706,7 +706,8 @@ under the button says `may read files`, and Busy says `reading the
 folder, then writing`.
 
 - **The call.** `App::profile_for` is the one place a call's profile is
-  picked: `Profile::TEXT`, or for an exploring write or a reading Explain
+  picked: `Profile::TEXT`, for an Explain with a limit in USD, or for an
+  exploring write or a reading Explain
   `Profile::read_only(<folder>, false, <budget>, <timeout>)`. That is Read, Grep
   and Glob only, the folder by `--add-dir` and the cwd the cache dir, reads
   stopped at the folder (`dontAsk`, #465), no hooks, `--strict-mcp-config`,
@@ -715,9 +716,10 @@ folder, then writing`.
   `app::explain_caps` maps the panel's effort (`COCKPIT_PANEL_EFFORT`) to its
   caps: `low` reads nothing and sends the plain prompt; `medium` reads under a
   write's explore caps, USD 0.15 and 90 s; `high`, `xhigh` and `max` under USD
-  0.50 and 300 s, the owner's caps for one ask (D7). Which question was asked,
-  a quick one or typed words, does not count. It reads the folder wherever a write
-  could, and runs `Profile::TEXT` at every effort wherever a write is
+  0.50 and 300 s, the owner's caps for one ask (D7). An Explain that reads
+  nothing stops at USD 0.15 too, and has the text call's time (#3317). Which
+  question was asked, a quick one or typed words, does not count. It reads the folder wherever a write
+  could, and reads nothing at every effort wherever a write is
   refused: an ssh-like pane, one tmux gives no folder, or a folder
   `read_dir_ok` refuses. While it reads, Busy says `Reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
