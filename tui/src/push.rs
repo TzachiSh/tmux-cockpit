@@ -546,7 +546,7 @@ pub fn poke_main(args: &[String]) -> i32 {
             // tmux's hooks drop its output, so in tmux the first fault goes to the client as well.
             if std::env::var_os("TMUX").is_some() {
                 let first = e.lines().next().unwrap_or_default();
-                let shown = crate::pick::shown_text(&format!("tmux-cockpit: cockpit-tui poke: {first}"));
+                let shown = crate::pick::shown_error(&format!("tmux-cockpit: cockpit-tui poke: {first}"));
                 crate::data::tmux_set(&["display-message", "-d", "0", "-l", shown.as_str()]);
             }
             1

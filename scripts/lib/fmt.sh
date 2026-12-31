@@ -77,15 +77,20 @@ gesc() {
 # text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 # --bound <secs> first runs the call under lib/bound.sh's bound, as hook_fault does (#2395).
 # A KILL follows the TERM 1 s on, for a caller whose children ignore TERM (#2875).
-dmsg() {                      # [--bound <secs>] [display-message flags...] <text>
-  local b='' t
+# -e says that <text> is an error, what kept cockpit from doing what was asked: ERR_MARK goes before it.
+dmsg() {                      # [-e] [--bound <secs>] [display-message flags...] <text>
+  local b='' t e=''
+  case ${1:-} in -e) e=$ERR_MARK; shift ;; esac
   case ${1:-} in --bound) b=$2; shift 2 ;; esac
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
   t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
-  case $t in -*) set -- "$@" -- ;; esac
-  ${b:+bound} ${b:+-k} ${b:+1} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
+  case $e$t in -*) set -- "$@" -- ;; esac
+  ${b:+bound} ${b:+-k} ${b:+1} ${b:+"$b"} tmux display-message "$@" "$e${t//#/##}"
 }
+# What a message starts with that is an error of cockpit's: a style that draws nothing. The message line's
+# look in lib/statusbar.conf, @cockpit_look_error, is red for it. pick::ERR_MARK is the same for cockpit-tui.
+ERR_MARK='#[nodim]'
 
 # A script's outcome line, said to the client whose key ran it: on that client's status line,
 # by name, since a bare display-message picks the most recently active client, which may be
@@ -94,11 +99,12 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 # (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
 # failure, such as a server that is gone, puts the line on stderr, without tmux's error. -d N holds
 # the line N ms on the status line, 0 until a key (display-message -d); on stderr it has no effect.
-say_to() {                    # [-d <ms>] [-b <secs>] <client> <text>
-  local ms='' b=''
+say_to() {                    # [-e] [-d <ms>] [-b <secs>] <client> <text>
+  local ms='' b='' e=''
+  [ "$1" != -e ] || { e=$1; shift; }      # an error, as dmsg's
   [ "$1" != -d ] || { ms=$2; shift 2; }
   [ "$1" != -b ] || { b=$2; shift 2; }
-  if [ -z "$1" ] || ! dmsg ${b:+--bound "$b"} ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
+  if [ -z "$1" ] || ! dmsg $e ${b:+--bound "$b"} ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
     printf '%s\n' "$2" >&2
   fi
   return 0
@@ -119,7 +125,7 @@ say_to() {                    # [-d <ms>] [-b <secs>] <client> <text>
 # hook's fault is one more call to it, after cockpit-tui's own calls gave up there.
 hook_fault() {                # <text>
   [ -n "${TMUX:-}" ] || return 0
-  dmsg --bound "$FAULT_BOUND" -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
+  dmsg -e --bound "$FAULT_BOUND" -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
 }
 
 # hook_fault's bound in seconds: cockpit-tui's TMUX_WAIT (data::TMUX_WAIT in tui/src/data.rs,

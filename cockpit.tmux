@@ -72,7 +72,10 @@ lh_hook='client-session-changed[10]'
 lh_show="display-message -d 0 '#{@cockpit_load_hint}'"
 tmux set-hook -gu "$lh_hook"
 load_hint=
-lhint() { dmsg "$1"; load_hint=${1//#/##}; }   # <text>
+lhint() {                     # [-e] <text>, -e for an error, as dmsg's
+    dmsg "$@"
+    case $1 in -e) load_hint=$ERR_MARK${2//#/##} ;; *) load_hint=${1//#/##} ;; esac
+}
 
 # The settings the user changed (#3129) are set before the first option is read, so they win over
 # tmux.conf and each reader still asks tmux alone. The mark is there when an earlier load set some: with
@@ -116,7 +119,7 @@ fi
 # Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
 # a list or a saved value to fix must not hold the automatic saves.
 tmux set-option -gu @cockpit_fix_hint
-[ -z "$fix_hint" ] || { lhint "$fix_hint"; fix_hint=$load_hint load_hint=''
+[ -z "$fix_hint" ] || { lhint -e "$fix_hint"; fix_hint=$load_hint load_hint=''
     tmux set-option -g @cockpit_fix_hint "$fix_hint"; }
 
 # The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
@@ -288,11 +291,16 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
     esac
 fi
 # tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for a running agent. They
-# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238).
+# take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238), or still as an earlier load
+# set them, so an update's new look is there after a reload.
 if [ "$bar" != off ]; then
-    look() { ! is_stock "$1" "$2" || tmux set-option -g "$1" "$3"; }    # <option> <tmux's value> <cockpit's>
+    look() {                  # <option> <tmux's value> <cockpit's>
+        local ours
+        ours=$(tmux show-option -gqv "@cockpit_bar_set_$1" 2>/dev/null)
+        if is_stock "$1" "$2" || { [ -n "$ours" ] && is_stock "$1" "$ours"; }; then tmux set-option -g "$1" "$3"; fi
+    }
     marked='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_marked},fg=#{E:@cockpit_look_fg}'
-    message='#{E:@cockpit_look_attr},bg=#{E:@cockpit_look_message},fg=#{E:@cockpit_look_fg}'
+    message='#{E:@cockpit_look_attr},#{?#{E:@cockpit_is_error},#{E:@cockpit_look_error},bg=#{E:@cockpit_look_message}#,fg=#{E:@cockpit_look_fg}}'
     lit='#{E:@cockpit_look_attr},bg=themeblue,fg=themeblack'
     # a prompt inside a pane fills no more than its own cells
     fill='#{?#{m/r:(^|#,)IS(PANE|MODE)($|#,),#{prompt_flags}},,fill='
@@ -348,7 +356,7 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
     fi
     case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     err="tmux-cockpit: could not read tmux's own binding for $key (${err:-no answer})"
-    dmsg "$err; left it bound, the next load tries again"
+    dmsg -e "$err; left it bound, the next load tries again"
     return 1
 }
 # Still cockpit's <name> binding: its note, and only its note (#1379). A key with no
@@ -400,7 +408,7 @@ key() {                       # <option> <default> -> the key, empty when off
 refused() {                   # <name> <tmux's error> -> 1
     local opt=@cockpit_${1}_key v e=${2%%$'\n'*} p
     v=$(tmux show-option -gqv "$opt")
-    dmsg "tmux-cockpit: $opt [$v] binds nothing ($e); $1 stays unbound until the option is fixed"
+    dmsg -e "tmux-cockpit: $opt [$v] binds nothing ($e); $1 stays unbound until the option is fixed"
     # The move loop gave back any key a record named that differs from this value (#1229). A
     # record left here is this very key: the last load bound it, and this load's bind failed
     # for a reason outside the key. It goes back, as off's would, so the message holds. One
@@ -465,7 +473,7 @@ if [ -z "$(keyopt @cockpit_go_key)" ]; then
     for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
     if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
     elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
-    else dmsg "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
+    else dmsg -e "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
     fi
 fi
 now+=(go "$gk")
@@ -603,7 +611,7 @@ if err='' && read_keys clicks root; then
     fi
     tmux set-option -g @cockpit_links "$links"
 else
-    dmsg "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
+    dmsg -e "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
 fi
 # A goto moves the pressing client, not the most recently active one (#360): key-popup passes
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
@@ -644,7 +652,7 @@ pmode=$(tmux show-option -gqv @cockpit_panel_mode)
 case "$pmode" in
     ''|auto|pc|tablet) ;;
     # dmsg: the value went in raw and a #( in it ran (#1096).
-    *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
+    *) dmsg -e "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
 # The menu's Skills and MCP servers… row (#3238).
@@ -798,14 +806,14 @@ case $tui_rc in
            0) km=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" kill-menu 2>&1 >/dev/null); km_rc=$?
               case $km_rc:$km in
                   2:*'close %N'*) kill_ok=1 ;;
-                  2:*) lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
+                  2:*) lhint -e "tmux-cockpit: $TUI_BUILD_MSG" ;;
               esac ;;
-           3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
-           4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
-           *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
+           3) tui_silent "hook --abi"; lhint -e "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
+           4) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
+           *) lhint -e "tmux-cockpit: $TUI_ABI_MSG" ;;
        esac ;;
-    4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
-    *) tui_refusal "$tui_rc" "$tv"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
+    4) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
+    *) tui_refusal "$tui_rc" "$tv"; lhint -e "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
 esac
 
 # No client has a session (list-clients skips the rest): a server's first start, or a load on a
@@ -1065,12 +1073,12 @@ set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_deci
                [ -z "$fix_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
 \"display-message -d 0 '#{@cockpit_fix_hint}'\" ; $lh_show"
            else
-               lhint "tmux-cockpit: $REPLY"
+               lhint -e "tmux-cockpit: $REPLY"
            fi ;;
         124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
-             lhint "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
-        125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
-        *) lhint "tmux-cockpit: $lh_pin" ;;
+             lhint -e "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
+        125) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
+        *) lhint -e "tmux-cockpit: $lh_pin" ;;
     esac
 fi
 
@@ -1115,15 +1123,15 @@ lh_accounts() {
     case ${HOME:+$DIR} in "$HOME"/*) cmd="~${DIR#"$HOME"}/install.sh --check" ;; esac
     if ! claude_accounts "$COCKPIT_TUI_BIN"; then
         if accounts_unread; then
-            lhint "tmux-cockpit: account folders not read: $REPLY"
+            lhint -e "tmux-cockpit: account folders not read: $REPLY"
         else
-            lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
+            lhint -e "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
         fi
         return
     fi
     [ "${#ca_dirs[@]}" -gt 0 ] || return 0
     if ! command -v jq >/dev/null 2>&1; then
-        lhint "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
+        lhint -e "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
         return
     fi
     for k in "${!ca_dirs[@]}"; do
@@ -1131,7 +1139,7 @@ lh_accounts() {
         claude_hooks_read "$DIR"
         if [ "$ch_rc" = 124 ]; then
             folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
-            lhint "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
+            lhint -e "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
             return
         fi
         lh_hooks_said || continue
@@ -1142,7 +1150,7 @@ lh_accounts() {
     done
     [ -n "$first" ] || return 0
     [ "$n" = 0 ] || more=" (and $n more)"
-    lhint "tmux-cockpit: $first$more: $cmd"
+    lhint -e "tmux-cockpit: $first$more: $cmd"
 }
 
 # Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
@@ -1156,18 +1164,19 @@ lh_accounts() {
 # claudedir.sh that did not load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
-    lhint "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
+    lhint -e "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
 elif ! claude_here; then
     lh_accounts
 elif ! command -v jq >/dev/null 2>&1; then
     lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
-    lhint "$lh_jq Install jq, then run $DIR/install.sh --hooks"
+    lhint -e "$lh_jq Install jq, then run $DIR/install.sh --hooks"
 else
     claude_hooks_read "$DIR"
-    if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
+    if lh_hooks_said; then lhint -e "$REPLY"; else lh_accounts; fi
 fi
 
-[ -z "$fix_hint" ] || load_hint=$fix_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}
+[ -z "$fix_hint" ] || { load_hint=${load_hint#"$ERR_MARK"}
+    load_hint=$fix_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}; }
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
 # hint once more to the next client. client-session-changed fires for new-session and for an
@@ -1271,7 +1280,7 @@ if [ -n "$kill_ok" ]; then
     border_tap 9 "run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
 else
     tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
-        "tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
+        "${ERR_MARK}tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
 fi
 # From argv a bare ; would end bind-key itself, so a two-command binding passes '\;'.
 # The key is parsed twice, once here and once as bind-key's command, so a key ending in ;
