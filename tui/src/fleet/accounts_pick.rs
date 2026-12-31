@@ -81,7 +81,7 @@ const LABELS: [&str; 2] = ["5h", "7d"];
 /// The blank between the name and the email.
 const GAP: &str = "  ";
 
-/// The cells before a window, in which the mark of a low one stands, and those before when one runs out.
+/// The cells before a window, in which the mark of a low one stands.
 const MARK_W: usize = 3;
 
 /// The room behind the two shares for the time to each reset, 5 cells at most, under "resets". The first has two
@@ -130,22 +130,14 @@ pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
     all.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or(of(0, none))
 }
 
-/// When each window of `open` that runs ahead of its pace is used up. With both windows low each text says which
-/// window it is of.
-fn coming(open: &Allowance) -> Vec<(String, Window)> {
-    let low = LABELS.into_iter().zip([open.five, open.week]);
-    let low: Vec<_> = low.filter_map(|(label, w)| Some((label, w.filter(Window::low)?))).collect();
-    let one = low.len() == 1;
-    let text = |(label, w): (&str, Window)| {
-        let out = format!("runs out in {}", fmt_dur(w.runs_out()?));
-        Some((if one { out } else { format!("{label} {out}") }, w))
-    };
-    low.into_iter().filter_map(text).collect()
-}
-
-/// The cells of `texts` behind a row, a dot between two.
-fn cells(texts: &[(String, Window)]) -> usize {
-    texts.iter().map(|(t, _)| t.width()).sum::<usize>() + 3 * texts.len().saturating_sub(1)
+/// When each window of `open` that runs ahead of its pace is used up, with the share used of the first one:
+/// "5h runs out in 45m, 7d in 1d".
+fn runs_out(open: &Allowance) -> Option<(String, u8)> {
+    let out = LABELS.into_iter().zip([open.five, open.week]);
+    let mut out = out.filter_map(|(label, w)| Some((label, w?.runs_out()?, w?.used)));
+    let (label, left, used) = out.next()?;
+    let more = out.map(|(label, left, _)| format!(", {label} in {}", fmt_dur(left)));
+    Some((format!("{label} runs out in {}{}", fmt_dur(left), more.collect::<String>()), used))
 }
 
 /// The time to the reset of `w` alone, 5 cells at most.
@@ -199,8 +191,9 @@ impl View {
             lines,
             g,
         };
-        // the header's row decides where the list starts
+        // the header's row decides where the list starts, and this one where it ends, whichever account is chosen
         v.pick.header = v.header(0);
+        v.pick.below = u16::from(v.accounts.iter().any(|a| v.runs_out(a).is_some()));
         v
     }
 
@@ -276,6 +269,15 @@ impl View {
             .collect();
         for i in due {
             self.logged(i, Err("the check ended with no answer".into()));
+        }
+    }
+
+    /// When the windows of `a` that run ahead of their pace are used up, a share used, and whether the reading is
+    /// [`AGED`] old.
+    fn runs_out(&self, a: &Account) -> Option<(String, u8, bool)> {
+        match said(a.reading.clone(), a.limit, self.now, self.lines) {
+            Said::Open(Some(open), _) if a.login != Some(Ok(false)) => runs_out(&open).map(|(text, used)| (text, used, open.age >= AGED)),
+            _ => None,
         }
     }
 
@@ -399,15 +401,8 @@ impl View {
             Said::Open(Some(open), _) => {
                 let dim = open.age >= AGED;
                 let windows = [open.five, open.week];
-                let room = w.saturating_sub(f.cells(nw) + MARK_W);
-                let whole = Some(coming(&open)).filter(|t| cells(t) <= room);
                 for (i, w) in windows.into_iter().enumerate() {
                     spans.extend(self.window(i, w, dim, f, th));
-                }
-                for (i, (text, w)) in whole.into_iter().flatten().enumerate() {
-                    let gap = if i == 0 { mark.clone() } else { format!(" {} ", self.g.dot) };
-                    spans.push(Span::styled(gap, Style::new().fg(th.meta)));
-                    spans.push(Span::styled(text, faded(Style::new().fg(th.limit(w.used, true)), dim)));
                 }
             }
             s => {
@@ -508,7 +503,17 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         empty: None,
         ..Default::default()
     };
-    pick::render_with(f, area, &v.pick, th, &look)
+    let drawn = pick::render_with(f, area, &v.pick, th, &look);
+    // under the list, a row between them where there is one: why the chosen account has a mark
+    let out = v.selected().filter(|_| v.pick.help.is_none() && !pick::too_small(area));
+    if let Some((text, used, dim)) = out.and_then(|a| v.runs_out(a)) {
+        let g = pick::geo(area, &v.pick);
+        let y = (g.list.y + v.pick.shown.len() as u16 + 1).min(g.part.y);
+        let text = v.g.trunc(&format!("{} {text}", v.g.warn), usize::from(g.part.width));
+        let st = faded(Style::new().fg(th.limit(used, true)), dim);
+        f.render_widget(Line::styled(text, st), Rect { y, height: 1, ..g.part });
+    }
+    drawn
 }
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to

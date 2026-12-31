@@ -70,8 +70,8 @@ Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, a
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
 opens the accounts picker, a row per account: its number, its name, the email of its login, then for the
 5-hour and the weekly window a bar of what is used, the share used and the time to the reset,
-`5h ━━━───────  35% 1h59m`. A window that is low has a `⚠`, and its time has its colour. Where the row has room, its
-end says `runs out in 2h` for one that runs ahead of its pace. With no room for the times, as on a phone, a low window has
+`5h ━━━───────  35% 1h59m`. A window that is low has a `⚠`, and its time has its colour. One that runs
+ahead of its pace is low too: a line under the list says when it is used up for the chosen account, `⚠ 5h runs out in 45m`. With no room for the times, as on a phone, a low window has
 its own in the place of the bar, `⚠ 5h 92% 48m`, and the others have none. No
 column moves when an account turns low, but in a window too narrow for bars. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and
