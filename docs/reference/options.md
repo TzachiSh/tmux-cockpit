@@ -215,7 +215,7 @@ What some of these options do in every case. A row that says (state) is no setti
 
 | option | default | does |
 |--------|---------|------|
-| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone, and takes the board's rows `w` and `t` out of the menu |
+| `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone, and takes the board's row out of the menu |
 | `@cockpit_board_window` | `off` | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes every action that comes back one-way (review, kill, resume, switch, restart and a cancelled `L`): the board closes and stays closed, except that a refusal (a `✕` note) brings it back once to show the note (#2583). Read by `scripts/cockpit-board` after each action |
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share that is LEFT, in whole percent, at or under which a 5-hour and a weekly window warn: 10 warns from 90% used (docs/accounts.md, Allowance warnings). The settings screen shows and takes the share used. Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once |
