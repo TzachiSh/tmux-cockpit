@@ -325,7 +325,7 @@ act() {
     # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' before='' how='' err n rc x
-    local anyway='' key='' front='' paneless='' menu='' asks='' name bk="$f.basket" reasons=() logs=()
+    local anyway='' key='' front='' paneless='' typed='' menu='' asks='' name bk="$f.basket" reasons=() logs=()
     local ocid=$cid owd=$wd
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
@@ -395,6 +395,7 @@ act() {
     # reads as the box said: the same status, program in front and folder (key).
     [ -n "$ocid" ] || read -r want 2>/dev/null < "$f.cmd"
     send_check "$target" "$ocid" "$want" "$owd"
+    [ "$verb" != send ] || send_typed "$target"
     if [ "${#reasons[@]}" -gt 0 ]; then
         if [ -n "$anyway" ] && [ "$key" = "$kept_key" ]; then
             log "send $target: the pane reads as the box said, so it is sent anyway"
@@ -510,7 +511,7 @@ box() {
         reasons=()
     elif [ -z "$front" ]; then
         l="tmux did not answer, so cockpit can not tell what the pane runs now."
-    elif [ -n "$ocid" ] && [ "$front" != claude ]; then
+    elif [ -n "$ocid" ] && [ "${#reasons[@]}" -gt "${typed:-0}" ] && [ "$front" != claude ]; then
         l="The pane has $front in front now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
@@ -520,6 +521,10 @@ box() {
     copied_why=''
     kept_body=$(esc_line "$l")
     for x in ${reasons[@]+"${reasons[@]}"}; do kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"; done
+    if [ -n "$typed" ]; then
+        kept_body+=' Your text would go in behind it, and both would go out as one message.'
+        kept_body+=$'\n''Send or delete that text first, then go back and press the button again.'
+    fi
     reopen="refused:$kept_head"$'\n'"$kept_body"
     log "the refused send to $target: the panel reopens on its text"
 }

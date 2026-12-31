@@ -1569,7 +1569,7 @@ note.
 ## A send the wrapper refuses
 
 When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
-another program now or another claude session, or its Claude asks something and [the text can't go in](#while-claude-asks-something), the panel opens
+another program now or another claude session, or its Claude's box [has text in it](#while-claudes-box-has-text-in-it) or asks something and [the text can't go in](#while-claude-asks-something), the panel opens
 again on the view the send came from, with a question over it. It says what the pane has in front
 now and gives each reason, at most five lines, over the text. The text is not lost on any key:
 
@@ -1598,6 +1598,13 @@ With `synchronize-panes` on, the text and the Enter of "Send now" still go to th
 
 When the last send went through and an earlier text was not sent, the closing note leads with
 that, as `cockpit: sent. An earlier text wasn't: pick it with prefix =`.
+
+### While Claude's box has text in it
+
+"Send now" presses Enter, and Claude would get the text that is typed in its box and yours as one message. So nothing is
+sent, and the question says so. "Send it anyway" sends both. A review that waits in the box counts as typed text,
+Claude's own grey suggestion does not. "Put in pane" goes on, as it presses no Enter: your text stands behind the other.
+Words typed in the moment of the send can still go along.
 
 ### While Claude asks something
 

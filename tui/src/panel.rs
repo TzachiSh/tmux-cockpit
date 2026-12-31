@@ -245,3 +245,31 @@ fn claude_usage() -> i32 {
     crate::out::err_line("usage: cockpit-tui panel-claude %N [<seen>]");
     2
 }
+
+/// `cockpit-tui panel-typed %N`: exit 1 when that pane runs a claude whose box holds words that nobody sent
+/// ([`last::typed`]), which an Enter would send along, else 0. 4 for a pane that is gone, 3 when tmux did not answer, 2 for a
+/// usage error.
+pub fn typed_main(args: &[String]) -> i32 {
+    let pane = match args {
+        [p] if crate::board::is_pane_id(p) => p,
+        _ => {
+            crate::out::err_line("usage: cockpit-tui panel-typed %N");
+            return 2;
+        }
+    };
+    let read = match crate::layout::pane_read("panel read", pane, "#{pane_current_command}\u{1f}#{@cockpit_claude_pid}") {
+        Ok(Some(r)) => r,
+        Ok(None) => return 4,
+        Err(_) => return 3,
+    };
+    // by its name, or as its hooks named it, for one that a wrapper started
+    let (cmd, named) = read.split_once('\u{1f}').unwrap_or((&read, ""));
+    let hooked = || crate::data::named_front(named).is_ok();
+    if !crate::data::agentid::claude_cmd(cmd) && !hooked() {
+        return 0;
+    }
+    match capture::colored(pane) {
+        Some(screen) => i32::from(last::typed(&screen)),
+        None => 3,
+    }
+}
