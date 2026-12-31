@@ -771,14 +771,23 @@ pub(crate) struct Resumed {
     pub(crate) changes: Vec<String>,
 }
 
+/// The refusal for `why` a restart of `pane` cannot pass on a flag of its claude.
+pub(crate) fn flags_refused(why: String, pane: &str) -> crate::refused::Refused {
+    let said = format!("not restarted, not all flags of {pane} can be passed on. Restart it by hand");
+    crate::refused::Refused::new(why, said)
+}
+
 /// #2671: [`Resumed`] of `p`'s claude. `Err` for a pane that runs no claude, and as [`kept_flags`]
 /// refuses.
-pub(crate) fn resume_flags(p: &LayoutPane) -> Result<Resumed, String> {
+pub(crate) fn resume_flags(p: &LayoutPane) -> Result<Resumed, crate::refused::Refused> {
+    let unread = |why: String| crate::refused::Refused::start_unknown(crate::data::Act::Restart, &p.id, why);
     let Runs::Claude(argv) = &p.runs else {
-        return Err("it runs no claude a save can read".into());
+        return Err(unread("it runs no claude a save can read".into()));
     };
-    let pass = kept_flags(p, argv.as_deref())?;
-    let mut changes = flags_to_save(argv.as_deref())?.left_out;
+    let read = argv.is_some() && !matches!(p.wrapper, Some(Err(_))) && !matches!(p.shell_env, Some(Err(_)));
+    let no = |why: String| if read { flags_refused(why, &p.id) } else { unread(why) };
+    let pass = kept_flags(p, argv.as_deref()).map_err(no)?;
+    let mut changes = flags_to_save(argv.as_deref()).map_err(no)?.left_out;
     let mut names: Vec<String> = p
         .wrapper
         .iter()
