@@ -958,7 +958,7 @@ well formed, an action tag included, stays in the text.
 | `Enter` | open the pane and close the board, as `Enter` on its row does |
 | `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
 | `←` `→` `⇥` `⇧⇥` | the previous / next question |
-| `i` | the risks of the answers, and back. The key line has it where an answer has a risk or says whether it can be undone |
+| `i` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
 | `esc` `q` | back to the answers, or to the board |
 | `?` | the keys |
 

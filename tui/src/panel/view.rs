@@ -1103,8 +1103,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             };
             let all = app.more(back);
-            let drawn = |s: &str| s.replace('·', g.dot).replace('…', g.ellipsis);
-            let rows: Vec<(String, String)> = all.iter().map(|x| (drawn(&name(x)), drawn(&x.line))).collect();
+            let rows: Vec<(String, String)> = all.iter().map(|x| (g.words(&name(x)), g.words(&x.line))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
             choices(&mut b, th, &rows, *sel, w, tall);
             b.footer = row_hints(&does, g.key_updown, &[]);

@@ -4174,7 +4174,7 @@ impl App {
                 (name, format!("Goes back to {}. Nothing is sent.", super::view::named(back)))
             }
             Do::More => {
-                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('.')).collect();
+                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('…')).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };

@@ -845,7 +845,7 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
     let (first, rest) = say.split_once('\n').unwrap_or((say, ""));
     let mut out = Vec::new();
     for (part, text) in [first, lost, rest].into_iter().enumerate() {
-        let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
+        let text = g.words(text);
         for l in text.split('\n').filter(|l| !l.is_empty()) {
             let w = usize::from(body.width.min(86));
             // what one agent does stands after its mark, and is cut to one row
@@ -929,8 +929,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let lit = lit == Some(i);
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
-        let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let says = g.trunc(&says, room);
+        let says = g.trunc(&g.words(&r.text), room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),

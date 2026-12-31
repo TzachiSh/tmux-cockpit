@@ -119,8 +119,8 @@ fn warning(th: &Theme, tags: &[&Tags]) -> Option<Span<'static>> {
 }
 
 /// An option's bar line: the qty's name, the bar in the label's colour, one for every option, and the number and unit
-/// as the tag wrote them. A number with no unit counts the name, and stands before it. `eighths` is its bar from [`tags::bars`], `None` where the question's quantities do not
-/// compare: the line has no bar then.
+/// as the tag wrote them. A number with no unit counts the name, and stands before it. `eighths` is its bar from
+/// [`tags::bars`], `None` where the question's quantities do not compare: the line has no bar then.
 /// The bar takes no accent, since the longest bar may be on the riskiest option.
 fn bar(th: &Theme, t: &Tags, eighths: Option<u16>) -> Vec<Span<'static>> {
     let Some(q) = &t.qty else { return vec![] };
@@ -190,7 +190,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("Enter", "open the pane to answer"),
         kv("↑ ↓ j k", "move, and scroll a long option"),
         kv("← → ⇥ ⇧⇥", "change question"),
-        kv("i", "the risks of the answers"),
+        kv("i", "the risks, why one is suggested, and the action"),
         kv(
             "click",
             "move to an answer or show a question; a second click on the answer opens the pane",
@@ -414,12 +414,12 @@ impl Popup {
         (lines, at)
     }
 
-    /// Whether an answer of the question on screen has a risk, or says whether it can be undone.
+    /// Whether an answer of the question on screen has a risk: one it gives, no undo, or a tag that could not be read.
     fn says_risk(&self) -> bool {
         let q = &self.ask.questions[self.step];
         q.options.iter().any(|o| {
             let (text, t) = tags::option_tags(&o.description);
-            t.risk.is_some() || t.undo.is_some() || unread(&text)
+            t.risk.is_some() || t.undo == Some(false) || unread(&text)
         })
     }
 
