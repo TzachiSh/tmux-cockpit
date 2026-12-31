@@ -524,6 +524,8 @@ pub struct Run {
     /// Explain's transcript: `(true, text)` is the user, `false` Claude.
     pub log: Vec<(bool, String)>,
     pub ready: Option<String>,
+    /// What the last answer's call read, for the line under it. Not kept with the run.
+    pub read: Option<String>,
     /// The model the call goes to.
     pub model: String,
     /// The last turn and log entry were added for the call in flight.
@@ -1004,6 +1006,8 @@ pub struct App {
     pub boxes_at: RefCell<Vec<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
+    /// The last frame had the end of the list of what changed.
+    pub listed: Cell<bool>,
     /// How often a press only showed a row.
     shows: usize,
     /// "Reuse it" (#3124), from its button until the template is saved.
@@ -1104,6 +1108,7 @@ impl App {
             boxes_at: RefCell::default(),
             drag: None,
             seen: Cell::new(true),
+            listed: Cell::default(),
             shows: 0,
             asks: 0,
             acts: 0,
@@ -1886,12 +1891,10 @@ impl App {
     /// its box made the difference.
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
-        // the list is the body's first rows: a frame at the top with it drawn has shown it
-        let top = matches!(self.view, View::Answer { scroll: 0, .. });
         // the "too small" card and the help overlay are drawn in the body's place (#1269)
-        let body = top && !self.tiny && self.help.is_none();
-        if body
-            && self.changes_shown().is_some()
+        if self.listed.get()
+            && !self.tiny
+            && self.help.is_none()
             && let Some(Err(e)) = self.changes.as_mut().and_then(Looks::drawn)
         {
             crate::out::err_line(format_args!("cockpit-tui: what changed: last seen not saved: {e}"));
@@ -1919,7 +1922,7 @@ impl App {
         }
     }
 
-    /// The list atop an Explain's answer: a heading and its lines.
+    /// The list under an Explain's answer: a heading and its lines.
     pub fn changes_shown(&self) -> Option<(String, Vec<String>)> {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         self.changes.as_ref().filter(|_| explain)?.shown()
@@ -2658,6 +2661,9 @@ impl App {
         self.bottom = total.saturating_sub(room);
         if let Some(top) = &mut self.help {
             return *top = (*top).min(self.bottom);
+        }
+        if let View::Answer { scroll: s @ usize::MAX } = &mut self.view {
+            *s = self.top.get();
         }
         if let View::Result { scroll, .. }
         | View::Answer { scroll, .. }
@@ -4839,6 +4845,7 @@ impl App {
             options: vec![],
             log,
             ready: None,
+            read: None,
             model,
             pending_turn: false,
             guessed_from: None,
@@ -5184,8 +5191,8 @@ impl App {
     }
 
     /// The files a reading call read, relative to the pane's folder (an exploring
-    /// write or Explain) or the repo (an ask), on the view its answer opened: after a warning
-    /// there, never in its place.
+    /// write or Explain) or the repo (an ask): under an answer, else as a note on the view that opened, after
+    /// a warning there, never in its place.
     fn note_reads(&mut self, read: Option<Vec<String>>) {
         let Some(read) = read else { return };
         let root = self.reads_root();
@@ -5200,7 +5207,10 @@ impl App {
             n if n <= 3 => format!("read {n} files: {}", names.join(", ")),
             n => format!("read {n} files: {} and {} more", names[..3].join(", "), n - 3),
         };
-        self.say_too(Level::Info, text);
+        match self.run.as_mut() {
+            Some(r) if matches!(self.view, View::Answer { .. }) => r.read = Some(text),
+            _ => self.say_too(Level::Info, text),
+        }
     }
 
     /// `text` after the note on screen, never in its place. A warning or an error stays one.
@@ -5497,6 +5507,7 @@ impl App {
             });
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
+            r.read = None;
             // an answer with no prompt leaves an older one on the button, for the pane that one was for
             if ready.is_some() || r.ready.is_none() {
                 r.of = Some(of);
@@ -5510,11 +5521,9 @@ impl App {
                 r.ready = Some(t);
             }
         }
-        // the first answer of an Explain whose list is not yet seen opens at its top,
-        // where the list is drawn, now or once it lands (#1000)
+        // an Explain's first answer opens at its top, a later one at its end
         let explain = self.run.as_ref().filter(|r| r.flow == Flow::Explain);
-        let first = explain.is_some_and(|r| r.log.iter().filter(|l| !l.0).count() == 1);
-        let top = first && self.changes.as_ref().is_some_and(Looks::unseen);
+        let top = explain.is_some_and(|r| r.log.iter().filter(|l| !l.0).count() == 1);
         self.view = View::Answer {
             scroll: if top { 0 } else { usize::MAX },
         };

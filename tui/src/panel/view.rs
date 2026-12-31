@@ -223,6 +223,8 @@ struct Body {
     count: bool,
     /// A cut-off body ends in "… N more lines".
     more: bool,
+    /// The lines of the list of what changed under an answer.
+    list: Option<(usize, usize)>,
     /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
     gives: usize,
     /// Line ranges a tap selects or picks.
@@ -833,6 +835,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         footer: vec![],
         count: false,
         more: false,
+        list: None,
         gives: 0,
         taps: vec![],
         cells: vec![],
@@ -1389,25 +1392,40 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
             // drawn from the collector's own lines, never the model's (#1000)
-            if let Some((head, lines)) = app.changes_shown() {
+            let mut list = app.changes_shown();
+            let mut listed = |b: &mut Body| {
+                let Some((head, lines)) = list.take() else { return };
+                let from = b.lines.len();
                 b.lines.extend(many(&head, w, "", label));
                 for l in &lines {
                     b.lines.extend(many(l, w, "  ", meta));
                 }
+                b.list = Some((from, b.lines.len()));
                 b.lines.push(plain(""));
-            }
-            for (you, t) in &r.log {
+            };
+            for (i, (you, t)) in r.log.iter().enumerate() {
                 if *you {
                     b.lines.extend(many(&format!("you: {t}"), w, "", label));
                 } else {
                     b.lines.extend(answered(th, t, w, value));
                 }
                 b.lines.push(plain(""));
+                // the list came with the first question, so a later answer stands under it
+                if !you && i + 1 < r.log.len() {
+                    listed(&mut b);
+                }
             }
             if let Some(p) = &r.ready {
                 b.lines.push(styled("A prompt you can use", heading));
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
+                b.lines.push(plain(""));
             }
+            if let Some(read) = &r.read {
+                b.lines.extend(many(read, w, "", meta));
+                b.lines.push(plain(""));
+            }
+            listed(&mut b);
+            b.lines.pop();
             b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
             b.scroll = *scroll;
             b.count = true;
@@ -2015,6 +2033,7 @@ fn alone(
     f.render_widget(Paragraph::new(app.last.alone(th, pane(app), w, lines.height.into())), lines);
     f.render_widget(Paragraph::new(back), low);
     app.last.at.set(lines);
+    app.listed.set(false);
     app.text_at.set(Rect::ZERO);
     app.boxes_at.replace(vec![]);
     if let Some(top) = app.help {
@@ -2123,6 +2142,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         let n = rest.len();
         b.lines.splice(0..0, rest);
         b.sel = b.sel.map(|(s, e)| (s + n, e + n));
+        b.list = b.list.map(|(s, e)| (s + n, e + n));
         b.cursor = b.cursor.map(|c| c + n);
         for t in &mut b.typing {
             let (s, e) = t.rows;
@@ -2137,11 +2157,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         b.cells.iter_mut().for_each(|c| c.row += n);
     }
+    let room = rows.saturating_sub(b.head.len());
+    // the end of an answer is over the list that closes it
+    if b.scroll == usize::MAX
+        && let Some((s, _)) = b.list.filter(|l| l.1 == b.lines.len())
+    {
+        b.scroll = s.saturating_sub(room);
+    }
     let follows = (b.scroll, b.sel, b.cursor);
     if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
-    let room = rows.saturating_sub(b.head.len());
     let over = b.lines.len().saturating_sub(room);
     if b.gives > 0 && over >= b.gives {
         // the empty row under them goes too
@@ -2174,6 +2200,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
+    app.listed.set(b.list.is_some_and(|(_, e)| top < e && e <= last));
     // all of an entry, or its first rows at the top when it is longer than the window
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show

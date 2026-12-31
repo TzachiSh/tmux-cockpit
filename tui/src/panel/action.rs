@@ -1101,6 +1101,7 @@ fn run_in(v: Value) -> Result<Run, String> {
         options,
         log,
         ready: o.opt_text("ready")?,
+        read: None,
         model: o.text("model")?,
         pending_turn: o.flag("pending_turn")?,
         guessed_from: o.opt_num("guessed_from")?,
