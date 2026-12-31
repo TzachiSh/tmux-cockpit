@@ -63,6 +63,12 @@ fn board_pid(chan: &str) -> Option<u32> {
     p.parse().ok()
 }
 
+/// Ends the key loop's wait for a key, as a resize does.
+pub fn wake_keys() {
+    // SAFETY: raise sends this thread SIGWINCH, which crossterm's handler takes.
+    unsafe { libc::raise(libc::SIGWINCH) };
+}
+
 extern "C" fn on_exit_signal(_: libc::c_int) {
     stop_waiter();
     // an atomic load and a killpg: a lookup in flight must not outlive the board
@@ -231,7 +237,7 @@ pub fn watch_pane(pane: String, own: String) -> Option<Sender<Look>> {
                     if gone {
                         CLOSED.store(true, Ordering::SeqCst);
                         // wakes the loop's read, as in `wait_loop`
-                        unsafe { libc::raise(libc::SIGWINCH) };
+                        wake_keys();
                     }
                     row.is_none_or(|(on, shown)| {
                         let signed = on == sign || write_sign(&own, &pane, sign);
@@ -342,7 +348,7 @@ fn wait_loop(argv: Vec<String>, chan: String) {
             SIGNALLED.store(true, Ordering::Relaxed);
             // crossterm retries its poll on EINTR, so a bare flag waits out the
             // timeout; SIGWINCH is the one signal it turns into an event.
-            unsafe { libc::raise(libc::SIGWINCH) };
+            wake_keys();
         } else {
             // the server is gone or refused the wait: no tight respawn loop
             std::thread::sleep(Duration::from_secs(1));
@@ -543,11 +549,9 @@ pub fn poke_main(args: &[String]) -> i32 {
         Ok(_) => 0,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui poke: {e}"));
-            // tmux's hooks drop its output, so in tmux the first fault goes to the client as well.
+            // tmux's hooks drop its output, so in tmux the client is told as well.
             if std::env::var_os("TMUX").is_some() {
-                let first = e.lines().next().unwrap_or_default();
-                let shown = crate::pick::shown_error(&format!("tmux-cockpit: cockpit-tui poke: {first}"));
-                crate::data::tmux_set(&["display-message", "-d", "0", "-l", shown.as_str()]);
+                crate::data::say_state_old(&format!("cockpit-tui poke: {e}"), true);
             }
             1
         }

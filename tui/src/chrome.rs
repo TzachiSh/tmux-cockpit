@@ -680,9 +680,15 @@ pub fn help(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], top:
     help_marks(f, area, th, ks, &[], top)
 }
 
-/// [`help`] whose last rows explain marks and no keys, each in its style of `marks`.
-pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)], marks: &[Style], top: usize) -> (usize, usize, Drawn) {
-    let keys = ks.len() - marks.len();
+/// [`help`] where some rows explain a mark and no key: `marks` has the style of such a row at its place in `ks`.
+pub fn help_marks(
+    f: &mut Frame,
+    area: Rect,
+    th: &Theme,
+    ks: &[(String, String)],
+    marks: &[Option<Style>],
+    top: usize,
+) -> (usize, usize, Drawn) {
     let all = help_lines(ks, area);
     let (total, rows) = (all.len(), help_room(area));
     let top = top.min(total.saturating_sub(rows));
@@ -709,7 +715,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
             if k.is_empty() {
                 return Line::styled(v, heading(th));
             }
-            let style = n.checked_sub(keys).map_or(Style::new().fg(th.accent), |i| marks[i]);
+            let style = marks.get(n).copied().flatten().unwrap_or(Style::new().fg(th.accent));
             Line::from(vec![
                 Span::styled(format!("{k}{}  ", " ".repeat(kw - k.width())), style),
                 Span::styled(v, Style::new().fg(th.value)),

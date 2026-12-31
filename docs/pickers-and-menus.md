@@ -77,12 +77,12 @@ the viewer's. The viewer's popup comes back through
 characters dropped. With no board that runs, or one below `TUI_MIN`, no click opens
 anything: tmux-open-path says
 `tui_refusal`'s line before it reads the pane's folder (#2146). When the pane is gone by the
-time tmux-open-path reads its window, as when it closes while a popup is still starting, it
-says `the pane %N is gone` and opens nothing: no viewer, picker, browser or editor window,
+time tmux-open-path reads its window, as when it closes while a popup is still starting, it says
+`that pane is closed. Pick another one` and opens nothing: no viewer, picker, browser or editor window,
 so no editor lands on another device's screen (#2632). Four reads
 decide where a file opens: that window, whether a client is on the pane, the touch check and
 `@cockpit_editor`. When tmux fails one of them or cuts it three times, nothing opens, and the client
-that clicked reads `tmux could not read the pane %N, so nothing opens: try again` (#3008).
+that clicked reads `cockpit: nothing opened, tmux didn't answer. Try again` (#3008).
 Its popups, its notes and `alt-c`'s copy go to the client that clicked or pressed `o`, which the binding passes first: with two
 devices on one session, none lands on the other (#2630). The touch check reads that client's
 `@cockpit_is_touch` when the client is on the pane's own session. For a client on another
@@ -401,7 +401,7 @@ shell beside it. It starts in that window's work folder: the one the board
 shows for its active pane, and the one `tm` would start a session in. When
 that folder cannot be had (the pane is gone, tmux cannot read it, or the board
 is refused), no session is made, nothing moves, and the status line of the client you
-pressed the key on says `cockpit: could not create session 'NAME': <why>` until a key. `prefix + .`
+pressed the key on says `cockpit: session NAME wasn't made: <why>` until a key. `prefix + .`
 is untouched for the "renumber to index N" case.
 
 The Shift is optional: the menu's `Move window to a session…` row (`prefix +

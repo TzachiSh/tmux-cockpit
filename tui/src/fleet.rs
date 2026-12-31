@@ -2812,7 +2812,10 @@ fn profiles_none() -> Result<std::path::PathBuf, String> {
 /// gone from one it can't enter, so it says both.
 fn start_line(name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<String, String> {
     let run = crate::data::accounts::run_under(dir, claude, Some(none))?;
-    let why = format!("cockpit: claude for {name} did not start: {path} is gone or can't be entered");
+    let why = format!(
+        "cockpit: Claude for {name} didn't start, this folder is gone: {}",
+        crate::store::home_path(path)
+    );
     Ok(crate::resume::in_folder(path, &why, &run))
 }
 

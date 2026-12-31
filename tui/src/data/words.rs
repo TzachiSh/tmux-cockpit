@@ -4,6 +4,7 @@
 
 use crate::ask::model::Ask;
 use crate::panel::redact::{HIDDEN, redact_clean};
+use crate::panel::view::unmark;
 use crate::pick::clean;
 use serde_json::Value;
 use std::cell::LazyCell;
@@ -45,6 +46,12 @@ pub(crate) fn whole(text: &str) -> String {
     cut(flat(text))
 }
 
+/// [`flat`], without the marks around bold words and code, [`cut`]: what an agent said, for one line. The marks go after
+/// the secrets are hidden, as they may be what tells where a secret ends.
+pub(crate) fn spoken(text: &str) -> String {
+    cut(unmark(&flat(text)))
+}
+
 /// What an agent wrote, as it is, until it is first shown: then it becomes the words `T`, once, and the raw text is
 /// gone. So of all that a transcript holds only the newest is hidden, which costs far more than to read it. The raw
 /// text has no other way out than [`Raw::shown`]: this type can't be drawn, printed or written.
@@ -69,7 +76,7 @@ impl<T> Clone for Raw<T> {
 impl Raw<String> {
     pub(super) fn text(text: &str) -> Self {
         let text = text.to_string();
-        Raw::new(move || whole(&text))
+        Raw::new(move || spoken(&text))
     }
 }
 
@@ -87,7 +94,7 @@ impl Raw<Option<Asked>> {
     }
 }
 
-/// The first question of an ask, all of it, as the board's part at the bottom and the info screen show it.
+/// The first question of an ask, all of it, as the board and the info screen show it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
     pub text: String,
@@ -101,8 +108,8 @@ impl Asked {
     pub(super) fn of(a: &Ask) -> Option<Asked> {
         let q = a.questions.first()?;
         Some(Asked {
-            text: whole(&q.text),
-            choices: q.options.iter().map(|o| whole(&o.label)).collect(),
+            text: spoken(&q.text),
+            choices: q.options.iter().map(|o| spoken(&o.label)).collect(),
             of: a.questions.len(),
         })
     }
@@ -139,6 +146,8 @@ pub(super) struct Call {
     name: String,
     pub(super) kind: &'static str,
     what: String,
+    /// What a second line may add: all of a command that has a description, a file's path, the folder of a search
+    pub(super) more: String,
     /// The process of the claude a message goes to, when its address says only that
     pub(super) to: String,
 }
@@ -154,7 +163,8 @@ impl Call {
                 d => ("Run", d),
             },
             "Read" => ("Read", file("file_path")),
-            "Edit" | "Write" => ("Edit", file("file_path")),
+            "Edit" => ("Edit", file("file_path")),
+            "Write" => ("Write", file("file_path")),
             "NotebookEdit" => ("Edit", file("notebook_path")),
             "Grep" | "Glob" => ("Search", field("pattern")),
             "WebSearch" => ("Web", field("query")),
@@ -164,11 +174,19 @@ impl Call {
                 let says = input["message"].as_str().map(flat).unwrap_or_default();
                 ("Message", format!("to {who}{}{says}", if says.is_empty() { "" } else { ": " }))
             }
-            "Agent" | "Task" => ("Helper", field("description")),
+            "Agent" | "Task" => ("Agent", field("description")),
             ASK => ("Ask", input["questions"][0]["question"].as_str().map(first).unwrap_or_default()),
             "Skill" => ("Skill", field("skill")),
             PLAN => ("Plan", field("plan").trim_start_matches(['#', ' ']).to_string()),
+            _ if name.starts_with("mcp__") => ("MCP", tool(name)),
             _ => ("Tool", tool(name)),
+        };
+        let more = match name {
+            "Bash" if !field("description").is_empty() => input["command"].as_str().map(whole).unwrap_or_default(),
+            "Read" | "Edit" | "Write" => field("file_path"),
+            "NotebookEdit" => field("notebook_path"),
+            "Grep" | "Glob" => field("path"),
+            _ => String::new(),
         };
         // a call whose field is missing is named by its tool
         let what = if what.is_empty() { tool(name) } else { what };
@@ -176,6 +194,7 @@ impl Call {
             name: name.into(),
             kind,
             what: cut(what),
+            more,
             to,
         }
     }
@@ -216,11 +235,12 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
         "Plan" => return Some("a yes to its plan".into()),
         "Run" => "run:",
         "Edit" => "edit",
+        "Write" => "write the file",
         "Read" => "read",
         "Search" => "search for",
         "Web" => "look on the web:",
         "Message" => "write",
-        "Helper" => "start a helper:",
+        "Agent" => "start a helper:",
         "Skill" => "use the skill",
         _ => "use",
     };

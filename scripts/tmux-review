@@ -97,8 +97,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
                                         pane's session, or only control-mode ones, its
-                                        terminal's size not read, cockpit-tui fit timed
-                                        out or failed, @cockpit_popup_width or _height
+                                        terminal's size not read, cockpit-tui popup-size
+                                        timed out or failed, @cockpit_popup_width or _height
                                         is no size, tmux refuses it, no review
                                         popup ran, most likely as a popup is already open
                                         where it would show, the pane
@@ -137,10 +137,9 @@ review_name() {               # [--open] <pane-id> [<root>]
     case $rc in
         0) [ -z "$REPLY" ] || return 0; stale_fix ;;
         1) REPLY=${REPLY#cockpit-tui: } ;;
-        124) REPLY="cockpit-tui review-name took over $WORKDIR_BOUND s" ;;
+        124) REPLY="cockpit-tui didn't answer. Try again" ;;
         *) stale_fix ;;
     esac
-    REPLY="this pane's review has no name: $REPLY"
     return 1
 }
 
@@ -222,7 +221,7 @@ case "${1:-}" in
         # pane_workdir's 4 and 5 (#2640) are said, and exit 4: 5 is the refused board's, above.
         shift; pane_workdir "${1:-}"; rc=$?
         case $rc in
-            4|5) printf 'cockpit: %s\n' "$(pane_no_dir "$rc" "${1:-}")" >&2; exit 4 ;;
+            4|5) printf 'cockpit: %s\n' "$(pane_no_dir "$rc")" >&2; exit 4 ;;
         esac
         exit "$rc" ;;
     -h|--help)

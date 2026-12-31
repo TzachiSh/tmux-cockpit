@@ -228,16 +228,7 @@ impl Folder {
 /// Words of `install.sh` as they are shown, the home folder at the start of a word as `~`. A path in quotes is
 /// of a line to paste and stays whole, as a shell expands no `~` there.
 fn words(text: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let text = safe(text);
-    if home.len() < 2 {
-        return text;
-    }
-    let short = |w: &str| match w.strip_prefix(&home) {
-        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
-        _ => w.to_string(),
-    };
-    text.split(' ').map(short).collect::<Vec<_>>().join(" ")
+    safe(text).split(' ').map(crate::store::home_path).collect::<Vec<_>>().join(" ")
 }
 
 /// What it printed, its lines joined.

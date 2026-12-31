@@ -42,6 +42,8 @@ client_say() {  # client_say TEXT
 # tm --popup by run-shell -b, which shows a job that exits non-zero in the pressed pane's view
 # mode, "returned 1", and that mode takes the user's keys until q (#493, #2765).
 DIE_RC=1
+# A read of the sessions that tmux cut or did not answer, before anything was done
+TM_SLOW='cockpit: nothing changed, tmux was too slow. Try again'
 die() { client_say "$*"; if [ -n "${TM_POPUP:-}" ]; then popup_pause "$*"; else printf '%s\n' "$*" >&2; fi; exit "$DIE_RC"; }
 # tmux for a call that can start the server, with none of one Claude session's variables
 # (claude_unset_session in lib/claudeenv.sh, #1791). A server copies the environment that starts it
@@ -138,6 +140,9 @@ clean() {
   printf '%s' "$n"
 }
 
+# A picker's answer that tm cannot take: only a cockpit-tui of another version gives one.
+broke() { plugin_word; die "cockpit: nothing changed, something broke in cockpit. Run make tui in $REPLY"; }
+
 # The session names, through marked_read: its 1, as with no server, prints none, as no session
 # does, and the caller words its 2.
 list() { marked_read list-sessions -F '#{session_name}'; }
@@ -147,12 +152,12 @@ list() { marked_read list-sessions -F '#{session_name}'; }
 stale_exit() { stale_fix; refuse "$REPLY"; exit 1; }
 
 # Every verb and picker the person asks for needs a board that runs and meets TUI_MIN (#1899):
-# one older is refused with the stale line, and none that runs with WHAT and tui_refusal's line.
-need_tui() {  # need_tui WHAT
+# one older is refused with the stale line, and none that runs with tui_refusal's line.
+need_tui() {
   load_tui && return 0
   [ "$TUI_RC" != 2 ] || stale_exit
   tui_refusal "$TUI_RC"
-  die "cockpit: $1: $REPLY"
+  die "cockpit: $REPLY"
 }
 
 # The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
@@ -191,12 +196,12 @@ PICK_DIR=''
 tm_rm() { rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null; }
 restore() {  # restore NAME
   local name=$1 rc verb arg line sessions
-  need_tui "tm -r"
+  need_tui
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   cleanup_traps tm_rm
-  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
+  own_tmpdir PICK_DIR || { tmp_refused; die "cockpit: $REPLY"; }
   sessions=$(list) || [ $? != 2 ] ||
-    die "cockpit: could not read the session list: tmux cut each of three answers; nothing restored"
+    die "$TM_SLOW"
   if [ -z "$sessions" ]; then
     # From /, as go's new session, for the reason given there (#1796).
     (cd / && fresh_tmux new-session -d -s "_restore$$" 2>/dev/null) ||
@@ -246,12 +251,11 @@ resurrect_warn() {
 layouts() {
   local rc all state='' sessions
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
-  need_tui "tm -r"
+  need_tui
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   cleanup_traps tm_rm
-  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
-  sessions=$(list) || [ $? != 2 ] || die "cockpit: could not read the session list: tmux cut each" \
-    "of three answers; the saves picker did not open"
+  own_tmpdir PICK_DIR || { tmp_refused; die "cockpit: $REPLY"; }
+  sessions=$(list) || [ $? != 2 ] || die "$TM_SLOW"
   if [ -n "$sessions" ]; then
     all=$(tmux show-options -g 2>/dev/null) ||
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
@@ -271,8 +275,7 @@ layouts() {
   act_line "$PICK_DIR/act" "the saves picker"
   case $verb in
     restore) ;;
-    '') die "cockpit: the saves picker exited 0 and wrote no action" ;;
-    *) die "cockpit: the saves picker wrote an action tm does not know: $verb" ;;
+    *) broke ;;
   esac
   rm -rf "$PICK_DIR"  # restore() takes its own
   restore "$arg"
@@ -287,12 +290,12 @@ layouts() {
 # is none, and tm refuses in their words before the picker starts.
 accounts() {
   local rc log
-  need_tui "the accounts picker"
+  need_tui
   tui_log || die "cockpit: $NO_STATE_HOME"
   log=$REPLY
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   cleanup_traps tm_rm
-  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
+  own_tmpdir PICK_DIR || { tmp_refused; die "cockpit: $REPLY"; }
   tui_glyphs
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
   # path (#1808), and tui_glyphs_export passes the glyphs (#293). The picker runs claude auth
@@ -309,8 +312,7 @@ accounts() {
   act_line "$PICK_DIR/act" "the accounts picker"
   case $verb in
     start|add) ;;
-    '') die "cockpit: the accounts picker exited 0 and wrote no action" ;;
-    *) die "cockpit: the accounts picker wrote an action tm does not know: $verb" ;;
+    *) broke ;;
   esac
   if [ "$verb" = start ]; then
     "$COCKPIT_TUI_BIN" accounts start "$arg" "${TM_PANE:-}"
@@ -444,7 +446,7 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
   # A failed read, as with no server, finds no session, and go makes one.
   id=$(sid_of "$name")
   [ $? != 2 ] ||
-    die "cockpit: could not read the session list: tmux cut each of three answers; nothing changed"
+    die "$TM_SLOW"
   if [ -z "$id" ]; then
     # In a popup $PWD is the session's start dir, not the pane's (#41): the key passes its pane
     # as TM_PANE, as on tmux master the popup is the session's active pane (#494). Else the pane
@@ -456,8 +458,7 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     elif [ -z "$dir" ]; then
       # A failed read, as with no server, gives no pane, and the session starts in tm's folder.
       pane=$(here_pane) || [ $? != 2 ] ||
-        die "cockpit: could not create session '$name': tmux cut each of three answers to which" \
-          "pane tm runs in"
+        die "$TM_SLOW"
     fi
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
@@ -468,7 +469,7 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       # folder (#1810). With no pane at all, the folder is tm's own.
       dir=$(pane_workdir "$pane"); rc=$?
       if [ "$rc" != 0 ] || [ -z "$dir" ]; then
-        die "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
+        die "cockpit: session $name wasn't made: $(pane_no_dir "$rc")"
       fi
     fi
     dir=${dir:-$PWD}
@@ -477,14 +478,16 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     # check and the session then read the same one.
     case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
     # tmux would start the session in another folder and report no error (#1796).
-    fault=$(folder_fault "$dir") &&
-      die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
+    if fault=$(folder_fault "$dir"); then
+      home_path "$dir"
+      die "cockpit: session $name wasn't made: $(plain_name "$REPLY") $fault"
+    fi
     # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
     # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
     # And through fresh_tmux, for the server's environment (#1791). Its exit alone says whether
     # it made one: tmux's format time limit can cut a -P answer while the session is made (#2746).
     (cd / && fresh_tmux new-session -d -s "$(fesc "$name")" -c "$(fesc "$dir")") ||
-      die "cockpit: could not create session '$name'"
+      die "cockpit: session $name wasn't made: tmux refused it. Try again"
     [ -z "$DECIDED" ] || decided
     # Its id from the session list. A cut of -s's format makes the session under another name, an
     # empty one too, and a session whose shell exits at once is gone by then: either way tmux made
@@ -572,7 +575,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
     # new-window returns once the window is there and prints nothing without -P, so a failure
     # is its status, with tmux's words (#2552)
     said=$(tmux new-window -t "$sid:" -n "$screen" "${tenv[@]}" "$(shq_words "${words[@]}")" 2>&1) ||
-      die "cockpit: tmux opened no window: $said"
+      die "cockpit: the window didn't open: $said. Try again"
     return
   fi
   popup_open "$client" "$sid" "$w" "$h" "$name" "$fact" "${tenv[@]}" -- "${words[@]}" ||
@@ -582,7 +585,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
 # Says why nothing happened: on stderr, and on the client's status line (client_say).
 refuse() {
   printf '✕ %s\n' "$*" >&2
-  client_say "cockpit: ✕ $*"
+  client_say "cockpit: $*"
   return 1
 }
 
@@ -591,10 +594,10 @@ refuse() {
 # with a reused id could have landed between the print and now.
 confirm() {  # confirm ID EXPECTED -- prints the live name; fails with a note
   local live
-  is_sid "$1" || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
+  is_sid "$1" || { plugin_word; refuse "nothing changed, something broke in cockpit. Run make tui in $REPLY"; return 1; }
   live=$(name_tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
-  [ -n "$live" ] || { refuse "session $1 is gone; nothing changed"; return 1; }
-  [ "$live" = "$2" ] || { refuse "session $1 is now called '$live', not '$2'; nothing changed"; return 1; }
+  [ -n "$live" ] || { refuse "that session is closed. Open the list again"; return 1; }
+  [ "$live" = "$2" ] || { refuse "that session has another name now: $live. Open the list again"; return 1; }
   printf '%s' "$live"
 }
 
@@ -609,16 +612,14 @@ pick() {
   # Global, not local: the EXIT trap runs after this function has returned. Taken only when
   # it is a fresh dir of the user's own, as the trap removes it (#947).
   cleanup_traps tm_rm
-  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the picker (own_tmpdir: $own_tmpdir_why)"
+  own_tmpdir PICK_DIR || { tmp_refused; die "cockpit: $REPLY"; }
   d=$PICK_DIR
   # ascii is the picker's only other glyph tier: any other value draws the default.
   tui_glyphs
   while :; do
     rm -f "$d"/act "$d"/act.text "$d"/act.expect "$d"/err
     # The kill below checks this TM_SID.
-    own || { [ $? != 2 ] || die "cockpit: could not read which session tm runs in: tmux cut each" \
-      "of three answers; nothing changed"
-      die "cockpit: could not read which session tm runs in: tmux did not answer; nothing changed"; }
+    own || die "$TM_SLOW"
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     is_sid "${TM_SID:-}" && a+=(--current "$TM_SID")
@@ -636,10 +637,10 @@ pick() {
     act_line "$d/act" "the picker"
     case $verb in
       switch)
-        is_sid "$arg" || die "cockpit: the picker named '$arg', which is not a session id"
+        is_sid "$arg" || broke
         rm -rf "$PICK_DIR"; enter "$arg"; return ;;  # gone before an attach waits (#1397)
       new-session)
-        [ "$arg" = - ] || die "cockpit: new-session takes '-', not '$arg'"
+        [ "$arg" = - ] || broke
         typed=$(side "$d/act.text"); rm -rf "$PICK_DIR"  # gone before go's attach waits
         new=$(clean "$typed"); go "$new" "$(home_repo "$typed")"; return ;;
       kill-session)
@@ -647,17 +648,19 @@ pick() {
         # With no session of its own (no pane, no $TMUX: a plain terminal or an ssh login) there is
         # none to spare; inside tmux an empty answer is no answer.
         [ -n "${TM_SID:-}" ] || [ -z "${HERE:-}${TMUX:-}" ] ||
-          { refuse "could not tell which session tm runs in, so it does not kill from here; nothing killed"; return 1; }
-        [ "$arg" != "${TM_SID:-}" ] || { refuse "$live is the session you are in; nothing killed"; return 1; }
-        tmux kill-session -t "$arg" 2>/dev/null || { refuse "could not kill $live"; return 1; }
+          { refuse "nothing changed, tmux was too slow. Try again"; return 1; }
+        [ "$arg" != "${TM_SID:-}" ] || { refuse "$live is the session you are in, so it stays"; return 1; }
+        said=$(tmux kill-session -t "$arg" 2>&1) ||
+          { err_line "$said"; refuse "the session is still open: ${REPLY:-tmux gave no reason}. Try again"; return 1; }
         printf 'killed: %s\n' "$live" >&2 ;;
       rename-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
         new=$(clean "$(side "$d/act.text")")
         [ -n "$new" ] || { refuse "no name to rename $live to; nothing changed"; return 1; }
-        tmux rename-session -t "$arg" -- "$(fesc "$new")" 2>/dev/null || { refuse "could not rename $live to '$new'"; return 1; }
+        said=$(tmux rename-session -t "$arg" -- "$(fesc "$new")" 2>&1) ||
+          { rename_no "$new" "$said"; refuse "$REPLY"; return 1; }
         printf 'renamed: %s -> %s\n' "$live" "$new" >&2 ;;
-      *) die "cockpit: the picker wrote an action tm does not know: $verb" ;;
+      *) broke ;;
     esac
   done
 }
@@ -670,7 +673,7 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   -l|--list)
     list || [ $? != 2 ] ||
-      die "cockpit: could not read the session list: tmux cut each of three answers"
+      die "$TM_SLOW"
     exit 0 ;;
   --popup)   shift; popup "$@"; exit ;;
   --accounts)
@@ -682,7 +685,7 @@ case "${1:-}" in
     if [ "${1:-}" = --dry-run ]; then
       shift
       [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r --dry-run takes one save: latest, or a name from tm --saves"
-      need_tui "tm -r --dry-run"
+      need_tui
       exec "$COCKPIT_TUI_BIN" layout plan "$1"
     fi
     [ $# -gt 0 ] || { layouts; exit; }
@@ -690,11 +693,11 @@ case "${1:-}" in
     restore "$1"; exit ;;
   --save)
     [ $# -eq 1 ] || die "cockpit: tm --save takes no argument"
-    need_tui "tm --save"
+    need_tui
     exec "$COCKPIT_TUI_BIN" layout save ;;
   --saves)
     [ $# -eq 1 ] || die "cockpit: tm --saves takes no argument"
-    need_tui "tm --saves"
+    need_tui
     exec "$COCKPIT_TUI_BIN" layout list ;;
   -k|--kill)
     shift
@@ -705,7 +708,7 @@ case "${1:-}" in
       exit "$krc"
     fi
     sessions=$(list) || [ $? != 2 ] ||
-      die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
+      die "$TM_SLOW"
     [ -n "$sessions" ] || die "cockpit: no tmux sessions to kill"
     # In the picker ^X asks before it kills the highlighted session.
     if can_pick; then pick; exit; fi
@@ -723,7 +726,7 @@ if [ $# -gt 0 ] && [ -n "$1" ]; then
 fi
 
 sessions=$(list) || [ $? != 2 ] ||
-  die "cockpit: could not read the session list: tmux cut each of three answers; nothing changed"
+  die "$TM_SLOW"
 # A popup always has a session, its own: only a login shell gets the offer.
 if [ -z "$sessions" ]; then
   offer

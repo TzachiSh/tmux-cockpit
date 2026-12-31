@@ -745,8 +745,8 @@ cut_server() {
 # <reset> with the reset's args, which puts the pane back as the walk starts each run, empties
 # <inv>, then calls <arm> <J> <run>, the run's function, which arms the clock at J and runs <run>,
 # and leaves in <inv> what the run's tmux calls and its hook said. CQRUN holds the run's number,
-# 1 to 3, so a run can tag what it makes as its own. A run whose hook says tmux did not answer in
-# 2 s, with or without the call's word (data::no_answer's words for data::TMUX_WAIT, the bound the
+# 1 to 3, so a run can tag what it makes as its own. A run whose hook says that it could not do its work (its log
+# has the reason: tmux did not answer in 2 s, data::TMUX_WAIT, the bound the
 # hook puts on each tmux call), met a stall of a busy machine and not the cut (#2755):
 # tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms format limit ends
 # a format sooner and no answer comes later, while the hook times its 2 s by its own clock. A run
@@ -761,10 +761,11 @@ cqstep() {
     while [ $((CQRUN += 1)) -le 3 ]; do
         "$reset" "$@"; : > "$inv"
         "$arm" "$j" "$run"
-        grep -qE -e 'tmux-cockpit: cockpit-tui hook .*tmux did not answer( [^ ]+)? in 2 s' \
+        grep -qE -e "cockpit: (an agent's state may be old|auto mode may not have started)" \
+            -e 'cockpit: (your review waits until|look into) ' \
             -e '^cockpit-tui: workdir --set: tmux did not answer( [^ ]+)? in 2 s' "$inv" || return 0
     done
-    echo "the walk's run of $run at J=$j: tmux did not answer in 2 s, 3 runs"
+    echo "the walk's run of $run at J=$j: the hook failed or tmux did not answer in 2 s, 3 runs"
     return 1
 }
 # The bootstrap (#228), tui-fetch and revdiff release dirs have a space in their own name
@@ -1374,8 +1375,8 @@ dqjudge() {
     local t=$1 said got=0 opt has staged out new old src i
     said=$(cat "$DQD/said")
     case $said in
-        *'cannot be checked'*) DQK=cannot ;;
-        *'refusing to deliver'*) DQK=refused ;;
+        *'the review may be there'*) DQK=cannot ;;
+        *'review not sent'*) DQK=refused ;;
         *'review pasted into'*) DQK=pasted ;;
         *'review queued for'*) DQK=queued ;;
         *) DQK="none [$said]" ;;
@@ -2508,7 +2509,7 @@ kc_cut() {                    # <title> <command>
     "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "export PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
 XDG_STATE_HOME=$(printf '%q' "$KCT/s"); $2" Enter
     case $2 in *cockpit-board*)
-        until_cap "$KC" "$KCW" '*Board  1 running*'; "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r ;;
+        until_cap "$KC" "$KCW" '*Board  1 working*'; "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r ;;
     esac
     until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
     "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
@@ -2651,7 +2652,7 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
        "$(cat "$GH/rq.rc" 2>/dev/null)"
     ghs=no
-    POLLS=300 until_out '*filter driver name is not valid UTF-8*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+    POLLS=300 until_out '*filter has an unsafe name*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
         ghs=yes
     is "and it says why, in its own words" "yes" "$ghs"
     is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
@@ -2731,7 +2732,7 @@ ud() {                        # <fail -d from this call> <stdin> -> the loop's s
 # The popup: the first tree_diff fails. It says so, and opens no review.
 ud 1 ""; udrc=$?
 is "the review popup says the diff could not be read, status 124 (no review opened)" \
-   "#[nodim]cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
+   "#[nodim]cockpit: no review, git failed in $UDD/r. Run git status there to see why|124" "$(head -1 "$UDD/msgs")|$udrc"
 # --request, the agent's way in: the popup's loop cannot read the diff, and the agent is told
 # so on stderr with status 1, not 0, which the skill reads as a review with no comments.
 "$TMUX_REAL" -L "$UD" -f /dev/null new-session -d -s t -c "$UDD/r" 'exec sleep 300' \
@@ -3597,7 +3598,7 @@ COCKPIT_LOG=$(tq "$RBD/tui.log")"
 rb_open() {                   # -> RBW, the wrapper's pane, with tiles drawn
     RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
         "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -c rb-client")
-    until_cap "$RB" "$RBW" '*Board  3 running*'
+    until_cap "$RB" "$RBW" '*Board  3 working*'
 }
 rb_gone() {                   # <pane>
     local i
@@ -3610,22 +3611,22 @@ rb_gone() {                   # <pane>
 rb_rv() { tr '\n' ';' < "$RBD/rv" 2>/dev/null; }
 
 rb_open ||
-    bad "the board opens in a window" "Board  3 running" \
+    bad "the board opens in a window" "Board  3 working" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
 is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
    "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
-until_cap "$RB" "$RBW" '*Board  3 running*' ||
-    bad "r returns to the board" "Board  3 running" \
+until_cap "$RB" "$RBW" '*Board  3 working*' ||
+    bad "r returns to the board" "Board  3 working" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
 is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
    "$(rb_rv)"
 
-until_cap "$RB" "$RBW" '*Board  3 running*'
+until_cap "$RB" "$RBW" '*Board  3 working*'
 sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
@@ -3713,7 +3714,7 @@ kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
         "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
 $(tq "$COCKPIT_TUI_BIN") board --select $1")
-    until_cap "$KB" "$KBW" '*Board  [23] running*'
+    until_cap "$KB" "$KBW" '*Board  [23] working*'
 }
 kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
 kb_gone() {                   # <pane>
@@ -3725,7 +3726,7 @@ kb_gone() {                   # <pane>
     return 1
 }
 KA=$(mktmpd)
-kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 running" "$(kb_cap)"
+kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 working" "$(kb_cap)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 until_cap "$KB" "$KBW" "*Kill claude?*No, go back*"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
@@ -3949,7 +3950,7 @@ COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") CO
 RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
-until_cap "$RH" "$RHW" '*Board  1 running*' || bad "the board opens on four claudes" "Board  1 running" "$(rh_cap)"
+until_cap "$RH" "$RHW" '*Board  1 working*' || bad "the board opens on four claudes" "Board  1 working" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" d 3 R
 until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
     bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"
@@ -4909,7 +4910,7 @@ ams_board() {                 # <action-dir> -> amsbw, a board on the pane
     amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
         "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
 COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
-    until_cap "$AMS" "$amsbw" '*Board*1 of 1*'
+    until_cap "$AMS" "$amsbw" '*Board*▎*'
 }
 ams_board_gone() {
     local i
@@ -4920,7 +4921,7 @@ ams_board_gone() {
     return 1
 }
 amsa=$(mktmpd)
-ams_board "$amsa" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+ams_board "$amsa" || bad "the board opens on the pane" "Board with an agent selected" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m   # --select shows an idle agent under the done line (#3281)
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
@@ -4932,7 +4933,7 @@ amsb=$(mktmpd)
 for amsk in held none; do
     if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
     else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
-    ams_board "$amsb" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    ams_board "$amsb" || bad "the board opens on the pane" "Board with an agent selected" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
     "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
     if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
         ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"
@@ -5401,10 +5402,10 @@ A=$(kv_win claude); AW=$(kv_id "$A")
 B=$(kv_win claude)
 "$TMUX_REAL" -L "$KV" join-pane -d -s "$A" -t "$B"
 case "$(kv_run "kill $A" "$A $AW")" in
-    "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
+    "--failed cockpit: lbl${A#%} is still open, it moved to another window. Press x again") \
             ok "a pane moved into a window of the same name is refused, naming it by its label" ;;
     *) bad "a pane moved into a window of the same name is refused, naming it by its label" \
-            "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
+            "--failed cockpit: lbl${A#%} is still open, it moved to another window. Press x again" \
             "$(sed -n '3,$p' "$KD/bargv")" ;;
     esac
 
@@ -5442,7 +5443,7 @@ for kvc in none empty link; do
         link) kvn=$(KV_LINK=1 kv_run "kill $V" "$V $VW") ;;
     esac
     case "$kvn" in
-        '--failed cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
+        '--failed cockpit: the pane is still open. Run make tui in '*) kvr="$kvr $kvc:$(kv_alive "$V")" ;;
         *) kvr="$kvr $kvc:[$kvn]:$(kv_alive "$V")" ;;
     esac
 done
@@ -5621,7 +5622,7 @@ is "a session renamed between the print and the kill is not killed" \
 svrun TMUX="$SVD/sock,1,$("$TMUX_REAL" -L "$SVS" display-message -p -t alpha: '#{session_id}' | tr -d '$')" \
     TMUX_PANE=%0 SV_CUT=1 SV_LINE="kill-session $SVG" SV_EXPECT=gamma
 is "#2840: a cut read of the session tm runs in kills nothing, and tm says so" \
-    "alpha beta gamma |1|cockpit: could not read which session tm runs in: tmux cut each of three answers; nothing changed" \
+    "alpha beta gamma |1|cockpit: nothing changed, tmux was too slow. Try again" \
     "$(sv_names)|$(cat "$SVD/rc")|$(cat "$SVD/err")"
 
 svrun SV_LINE="kill-session $SVG" SV_EXPECT=gamma
@@ -5866,17 +5867,17 @@ fe_w=$(( ${#FED} + 120 ))
 "$TMUX_REAL" -L "$FEO" resize-window -t o -x "$fe_w" >/dev/null 2>&1
 until_out "$fe_w" "$TMUX_REAL" -L "$FE" list-clients -F '#{client_width}'
 fe_seen() { "$TMUX_REAL" -L "$FEO" capture-pane -p -t o 2>/dev/null; }
-# review-fleet: the session dir in "could not create" (XDG_STATE_HOME is a file).
+# review-fleet: the session dir in "can't write to" (XDG_STATE_HOME is a file).
 FES="$FED/st##y#[z#(touch \$FEMK)"; : > "$FES"
 TMUX=$FETMUX XDG_STATE_HOME=$FES REVIEW_PANE_ID=$FEP REVIEW_CLIENT=$FEC "$DIR/scripts/tmux-review" \
     </dev/null >/dev/null 2>&1
 # This row pins what is seen, as the one above: it waits for its own message drawn.
-until_cap "$FEO" o "*cockpit: could not create $FES/*"
+until_cap "$FEO" o "*cockpit: no review, can't write to $FES/*"
 case "$(fe_seen)" in
-    *"cockpit: could not create $FES/"*) \
+    *"cockpit: no review, can't write to $FES/"*) \
             ok "review-fleet's could-not-create message shows the path literally" ;;
     *) bad "review-fleet's could-not-create message shows the path literally" \
-            "cockpit: could not create $FES/..." "$(fe_seen | grep -F 'cockpit:' | tail -1)" ;;
+            "cockpit: no review, can't write to $FES/..." "$(fe_seen | grep -F 'cockpit:' | tail -1)" ;;
 esac
 
 # --request: the popup's -T is a format, so a repo folder named x#(touch $FEMK)#S goes through
@@ -5904,10 +5905,10 @@ is "tmux-review --request: the popup title shows a # in the repo path as written
 
 # The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
 # tmux-rename (#1096). rename-window expands a format in the name, and the pane row's refusal
-# is a message, which tmux expands too: a bare #( in either would run the touch.
+# is a message: a bare #( in the name must run no touch.
 # shellcheck disable=SC2016  # $FEMK is the #( job's, read from the server's environment
 fe_nm='w#(touch $FEMK)'
-fe_msg="cockpit: a pane name is up to 32 letters, digits, - _ or /, from a letter or digit: $fe_nm"
+fe_msg="cockpit: not renamed. Use up to 32 letters, digits, - _ or /, and start with a letter or digit"
 "$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
 TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_id}')" </dev/null >/dev/null 2>&1
@@ -5915,7 +5916,7 @@ TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
 TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" \
     "$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)" </dev/null >/dev/null 2>&1
 until_cap "$FEO" o "*$fe_msg*"
-is "a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)" \
+is "a name typed into Rename window or Name this pane shows as written, and neither it nor its message runs anything (#1096)" \
    "$fe_nm|1|none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_name}')|$(fe_seen |
        grep -cF -- "$fe_msg")|$(fe_ran)"
@@ -5972,7 +5973,7 @@ is "a colour is wrong where the bar or the screens do not draw it, and names of 
 is "and an agents list is wrong for the check just when the load refuses it" "" "$(
     for v in '^(claude|a.b)$' claude '^()$' '^(a*b)$'; do
         sek set -g @cockpit_agents "$v"; sek run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-        a=$(sek show -gqv @cockpit_fix_hint | grep -c 'is not a plain')
+        a=$(sek show -gqv @cockpit_fix_hint | grep -c '@cockpit_agents is wrong')
         [ "$a" = "$(se_check | grep -c 'cockpit_agents')" ] || echo "$v"
     done)"
 end_block "$SED" -L "$SEK"
@@ -6341,7 +6342,7 @@ exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF
 chmod +x "$GD/bin/revdiff" "$GD/bin/tmux"
 rf() { env -u TMUX PATH="$GD/bin:$PATH" XDG_STATE_HOME="$RFS" "$@"; }
-RFL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+RFL="cockpit: no review here: this repo's git filter has an unsafe name. See git config -l"
 # Control: the plant fires when git runs unguarded, so the absences below mean something.
 command git -C "$GD/r" add -A >/dev/null 2>&1
 is "control: unguarded git add fires the plant" "yes" "$([ -e "$GD/PWNED" ] && echo yes)"
@@ -6568,13 +6569,10 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
     "0 0 0 start a1" \
    "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay") $(cut -f2,3 "$HRD/state/tmux-cockpit/subs/s1.log" 2>/dev/null |
        tr '\t' ' ')"
-# Each case's error names the exit hook_run got from it.
-for hr_c in 'one:1:exits 1' \
-        'killed:137:is killed (137)' \
-        'missing:127:is missing (127)'; do
-    hr_r=${hr_c#*:}
-    is "a binary that ${hr_r#*:}: status 1, no stdout, one error shown" "1 0 1 exited ${hr_r%%:*}" \
-        "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
+# None of them answers --version, so each error is the one for a board that is missing.
+for hr_c in 'one:exits 1' 'killed:is killed (137)' 'missing:is missing (127)'; do
+    is "a binary that ${hr_c#*:}: status 1, no stdout, one error shown" "1 0 1 cockpit-tui is missing" \
+        "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'cockpit-tui is missing' "$HRD/tmux.log")"
 done
 # #2155: sub-reconcile's Stop on a board that exits 3 at once and does not answer --version within
 # TUI_BOUND. hook_run's checks share one wait, so the Stop ends inside 5 s, the timeout review-gate's
@@ -6583,8 +6581,8 @@ done
 printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> "$HRV"; exec sleep 15; }\nexit 3\n' \
     > "$HRD/fake/vhang"
 chmod +x "$HRD/fake/vhang"
-hr_vh="cockpit-tui at $HRD/fake/vhang did not answer --version within 2 s: $(
-    . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+hr_vh="cockpit-tui didn't answer. Try again, or run make tui in $(
+    . "$DIR/scripts/lib/tui.sh" && plugin_word && printf '%s' "$REPLY")"
 : > "$HRD/tmux.log"; : > "$HRD/v.log"
 feed '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}'$'\n' \
     env HRLOG="$HRD/tmux.log" HRV="$HRD/v.log" PATH="$HRD/bin:$PATH" \
@@ -6594,7 +6592,7 @@ feed '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}'$'\n
     > /dev/null 2>&1
 hr_rc=$?
 is "sub-reconcile's Stop on a board that exits 3 and is silent ends inside 5 s, asks once (#2155, #2112)" \
-   "0|1|display-message -d 0 -l #[nodim]tmux-cockpit: cockpit-tui hook sub-reconcile exited 3; $hr_vh" \
+   "0|1|display-message -d 0 -l #[nodim]cockpit: $hr_vh" \
    "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
@@ -6641,7 +6639,7 @@ if need_tmux "#2901: a hook under the env scrub ends while its tmux server is st
     "$TMUX_REAL" -L "$HRS" kill-server >/dev/null 2>&1
 fi
 unset -f hr hr_odd hr_closed
-unset hr_r hr_f hr_t hr_vh hr_rc hr_p hr_st HRS
+unset hr_c hr_f hr_t hr_vh hr_rc hr_p hr_st HRS
 
 echo "== poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194) =="
 av_setup

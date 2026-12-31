@@ -15,7 +15,7 @@ happening.
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `!` waiting for you, `✕` failed, `▶` running, `‖` running with nothing
+  window's worst agent state: `!` waiting for you, `✕` failed, `▶` works, `‖` works, but nothing
   new for 12 minutes, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
   The circle fills with the time since that work began: `○`, `◔` from 30 minutes, `◑` from 1 hour, `◕` from 3, `●` from 5.
   It is `○` too when the start is not known. A tab with an unread review also shows `◆`. The current tab's
@@ -62,6 +62,8 @@ The layout is the same on every device. A touch client
 - `‹` and `›` at the ends of the window line;
 - tabs at least 5 cells wide;
 - a padded corner on a pane at least 40 columns wide.
+
+The panel opens with its big buttons there too ([On a tablet](panel.md#on-a-tablet)).
 
 ## Session numbers
 
@@ -136,8 +138,9 @@ cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are
 `@thm_surface`, an error of cockpit's is `@thm_needs` there (what kept it from doing what you asked), marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
 `@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
 `message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
-`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
-it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
+`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each
+is set only while it holds tmux's own value or the one that cockpit set last, so one that you set
+stays, before or after cockpit loads. To have tmux's yellow, set it after
 the plugin's `run-shell` line. tmux does not say which client a prompt or copy mode is drawn for, so with a light and a dark
 terminal on one server both have the light pair there.
 

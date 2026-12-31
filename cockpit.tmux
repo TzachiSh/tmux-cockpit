@@ -84,8 +84,9 @@ fix_hint=''
 if cockpit_saved_file; [ -e "$REPLY" ] || [ -n "$cockpit_xdg_wrong" ] ||
     [ -n "$(tmux show-options -gqv @cockpit_saved)" ]; then
     fix_hint=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" settings load 2>&1) ||
-        fix_hint="your saved settings were not loaded: ${fix_hint:-no answer from $COCKPIT_TUI_BIN}"
-    fix_hint=${fix_hint:+tmux-cockpit: ${fix_hint%%$'\n'*}}
+        { err_line "$fix_hint"; [ -n "$REPLY" ] || REPLY="cockpit-tui didn't answer"
+          fix_hint="your saved settings don't count now: $REPLY. Press prefix R"; }
+    fix_hint=${fix_hint:+cockpit: ${fix_hint%%$'\n'*}}
 fi
 
 # The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
@@ -97,7 +98,7 @@ read -r known < "$DIR/scripts/lib/agent-names"
 # the load says that it goes. A list that tmux did not give whole leaves the glob as it is.
 agents_hint='' US=$'\037'
 if ! ag=$(marked_read display-message -p "#{@cockpit_agents}$US#{@cockpit_agents_glob}$US#{@cockpit_agents_made}"); then
-    agents_hint="tmux-cockpit: @cockpit_agents could not be read, so the agents stay as they were: reload"
+    agents_hint="cockpit: tmux didn't answer, so the agents stay as they were. Press prefix R"
     tmux set-option -goq @cockpit_agents_glob "|$known|"
 else
     IFS=$US read -r agents glob made <<< "$ag"
@@ -109,13 +110,13 @@ else
     esac
     if [ -z "$inner" ]; then
         inner=$known
-        agents_hint="tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list, so cockpit's own list counts"
+        agents_hint="cockpit: @cockpit_agents is wrong, so it isn't used. Write it as ^(claude|codex)\$"
     elif [ -n "$glob" ] && [ "$glob" != "$made" ] && [ "$glob" != "|$inner|" ]; then
-        agents_hint="tmux-cockpit: @cockpit_agents_glob is overwritten: its names go in @cockpit_agents, as ^(a|b|c)\$"
+        agents_hint="cockpit: @cockpit_agents_glob isn't used. Write its names in @cockpit_agents, as ^(claude|codex)\$"
     fi
     tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
-[ -z "$agents_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${agents_hint#"${fix_hint:+tmux-cockpit: }"}
+[ -z "$agents_hint" ] || fix_hint=${fix_hint:+$fix_hint · }${agents_hint#"${fix_hint:+cockpit: }"}
 # Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
 # a list or a saved value to fix must not hold the automatic saves.
 tmux set-option -gu @cockpit_fix_hint
@@ -344,6 +345,8 @@ stock_keys() {                # <list-keys argument>...
     fi
     return 1
 }
+# A key or a tap of tmux's own that could not be read stays as it is, and the next load tries again.
+not_back() { dmsg -e "cockpit: one of tmux's own keys isn't back yet: $1. Press prefix R"; }    # <key>
 give_back() {                 # <key> -> 1 when tmux's own binding could not be read
     local key=$1 k out err r note cmd
     # tmux reads an argument that ends in ; as a command separator: ;, M-; and C-; (#1151).
@@ -355,8 +358,7 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
         return 0
     fi
     case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
-    err="tmux-cockpit: could not read tmux's own binding for $key (${err:-no answer})"
-    dmsg -e "$err; left it bound, the next load tries again"
+    not_back "$key"
     return 1
 }
 # Still cockpit's <name> binding: its note, and only its note (#1379). A key with no
@@ -408,7 +410,7 @@ key() {                       # <option> <default> -> the key, empty when off
 refused() {                   # <name> <tmux's error> -> 1
     local opt=@cockpit_${1}_key v e=${2%%$'\n'*} p
     v=$(tmux show-option -gqv "$opt")
-    dmsg -e "tmux-cockpit: $opt [$v] binds nothing ($e); $1 stays unbound until the option is fixed"
+    dmsg -e "cockpit: [$v] is no key, so $opt has none. Choose another in the settings"
     # The move loop gave back any key a record named that differs from this value (#1229). A
     # record left here is this very key: the last load bound it, and this load's bind failed
     # for a reason outside the key. It goes back, as off's would, so the message holds. One
@@ -473,7 +475,7 @@ if [ -z "$(keyopt @cockpit_go_key)" ]; then
     for ((i = 1; i < ${#now[@]}; i += 2)); do [ "${now[i]}" != 0 ] || break; done
     if [ "$(tmux show-option -gv base-index)" = 0 ] || [ "$i" -lt "${#now[@]}" ]; then :
     elif err='' && read_keys go prefix; then ! free_key 0 || gk=0
-    else dmsg -e "tmux-cockpit: could not read tmux's own prefix 0 (${err:-no answer}), so it opens no session; the next load tries again"
+    else not_back 0
     fi
 fi
 now+=(go "$gk")
@@ -611,7 +613,7 @@ if err='' && read_keys clicks root; then
     fi
     tmux set-option -g @cockpit_links "$links"
 else
-    dmsg -e "tmux-cockpit: could not read tmux's own clicks (${err:-no answer}), so they stay as they are; the next load tries again"
+    not_back "a tap on [z]"
 fi
 # A goto moves the pressing client, not the most recently active one (#360): key-popup passes
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
@@ -647,23 +649,14 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
-# Read at load like the key: a strict word, since the binary refuses any other.
-pmode=$(tmux show-option -gqv @cockpit_panel_mode)
-case "$pmode" in
-    ''|auto|pc|tablet) ;;
-    # dmsg: the value went in raw and a #( in it ran (#1096).
-    *) dmsg -e "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
-       pmode=auto ;;
-esac
 # The menu's Skills and MCP servers… row (#3238).
 tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' 'Skills and MCP servers' '' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' Settings '' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Settings '' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") 'COCKPIT_PANEL_MODE=#{E:@cockpit_panel_form}'"
 if [ -n "$pk" ]; then
-    ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
-$(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
+    ckey panel "$pk" run-shell -b "$(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
 fi
 
 # An open panel is in view only while it is the active pane, or a jump to an agent that waits would
@@ -762,11 +755,11 @@ Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads i
 # popup's title has no #{session_name}: it named the client's session, not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
-        ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
+        ckey "$1" "$2" run-shell "tmux new-window -n board \
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' Board '' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Board '' $(fesc "$Q_BOARD")"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
@@ -786,7 +779,7 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620), within TUI_BOUND: a silence is
-# tui_silent's TUI_WHY with the folder and TUI_FIX, as a silent --version's, not TUI_ABI_MSG
+# tui_silent's line, as a silent --version's, not tui_build's
 # (#2666). tui_rc keeps the answer for what
 # the load runs on the board on its own, the bumps below (#1899). A refusal is tui_refusal's words,
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
@@ -806,14 +799,13 @@ case $tui_rc in
            0) km=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" kill-menu 2>&1 >/dev/null); km_rc=$?
               case $km_rc:$km in
                   2:*'close %N'*) kill_ok=1 ;;
-                  2:*) lhint -e "tmux-cockpit: $TUI_BUILD_MSG" ;;
+                  2:*) tui_build; lhint -e "cockpit: $REPLY" ;;
               esac ;;
-           3) tui_silent "hook --abi"; lhint -e "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
-           4) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
-           *) lhint -e "tmux-cockpit: $TUI_ABI_MSG" ;;
+           3) tui_silent "hook --abi"; lhint -e "cockpit: $REPLY" ;;
+           4) tui_refusal 4; lhint -e "cockpit: $REPLY" ;;
+           *) tui_build; lhint -e "cockpit: $REPLY" ;;
        esac ;;
-    4) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
-    *) tui_refusal "$tui_rc" "$tv"; lhint -e "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
+    *) tui_refusal "$tui_rc" "$tv"; lhint -e "cockpit: $REPLY" ;;
 esac
 
 # No client has a session (list-clients skips the rest): a server's first start, or a load on a
@@ -1061,6 +1053,7 @@ fi
 # no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
+    lh_bad="cockpit: the last layout can't be read. Choose another one with tm -r"
     lh_pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -z "$lh_pin" ]; then
@@ -1073,84 +1066,65 @@ set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_deci
                [ -z "$fix_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
 \"display-message -d 0 '#{@cockpit_fix_hint}'\" ; $lh_show"
            else
-               lhint -e "tmux-cockpit: $REPLY"
+               lhint -e "$lh_bad"
            fi ;;
-        124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
-             lhint -e "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
-        125) tui_refusal 4; lhint -e "tmux-cockpit: $REPLY" ;;
-        *) lhint -e "tmux-cockpit: $lh_pin" ;;
+        124) lhint -e "cockpit: layouts aren't saved now, their folder doesn't answer. Later: tm -r restores" ;;
+        125) tui_refusal 4; lhint -e "cockpit: $REPLY" ;;
+        *) lhint -e "$lh_bad" ;;
     esac
 fi
 
 # lh_hooks_said: the hooks hint for the settings.json claude_hooks_read has just read, from its
-# ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
-# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line. lh_unread is
-# set when the file could not be read, so lh_accounts words an account's short hint from the same
-# rule (#2062).
+# ch_ globals, in REPLY: one text for an event with no hook and for a line a release retired that is
+# still installed (#2112), as install.sh --check names them. Returns 1, REPLY empty, when it is wired with no retired line.
 lh_hooks_said() {
-    local fix="Run $DIR/install.sh --hooks"
-    local old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $fix"
-    REPLY='' lh_unread=''
-    case $ch_rc:${ch_n:-0} in
-        0:0) if [ -n "$ch_old" ]; then REPLY=$old
-             else REPLY="tmux-cockpit: $ch_set has no cockpit hooks. $fix"; fi ;;
-        0:*) if [ -n "$ch_lack" ]; then
-                 REPLY="tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $fix"
-             elif [ -n "$ch_old" ]; then REPLY=$old
-             fi ;;
-        *) lh_unread=1
-           REPLY="tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $DIR/install.sh --check says why" ;;
+    REPLY=''
+    case $ch_rc in
+        0) [ "${ch_n:-0}" = 0 ] || [ -n "$ch_lack$ch_old" ] || return 1
+           plugin_word /install.sh; REPLY="Run $REPLY --hooks" ;;
+        *) plugin_word /install.sh; REPLY="To see why: $REPLY --check" ;;
     esac
-    [ -n "$REPLY" ]
+    REPLY="cockpit: agents won't show their state. $REPLY"
+}
+no_jq() {
+    plugin_word /install.sh
+    lhint -e "cockpit: jq is missing. Install it, then run $REPLY --hooks"
 }
 # lh_accounts: the account folders' hooks hint (#2062), once the config dir's own gives none. Each
 # folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
 # is read as it is, in the list's order, each read of its settings.json bounded by TUI_BOUND as
 # the list is (ch_bound). The first that lacks a hook, holds a retired one or cannot be read is
-# named by its account, with how many more do after it, and the one command that names each
+# named by its account, with the one command that names each
 # folder and its fix, install.sh --check: the hint fits a line of about 100 columns, the plugin's
 # folder written from ~ when it is in HOME. A folder whose read gets no answer within the bound
-# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is the hint in
-# accounts_unread's words, as install.sh --check's hooks/accounts row says it. A board too old for
+# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is a hint that names
+# install.sh --check, whose hooks/accounts row says why. A board too old for
 # accounts dirs never gets here: hook_abi_ok holds any board off the hook ABI with its own hint,
 # and every board on it has accounts dirs, so that case is --check's alone. Any other list the
 # board cannot give is the hint, in the board's words. A list with an account and no jq is the jq
 # hint, as the list itself needs no jq. claude_cfg is this function's own, so the dir the server
 # has is left as it was.
 lh_accounts() {
-    local claude_cfg=$claude_cfg ch_bound=$TUI_BOUND k first='' n=0 more='' cmd="$DIR/install.sh --check"
-    # shellcheck disable=SC2088  # a ~ for the user to read, as the shell expands it when pasted
-    case ${HOME:+$DIR} in "$HOME"/*) cmd="~${DIR#"$HOME"}/install.sh --check" ;; esac
+    local claude_cfg=$claude_cfg ch_bound=$TUI_BOUND k
     if ! claude_accounts "$COCKPIT_TUI_BIN"; then
-        if accounts_unread; then
-            lhint -e "tmux-cockpit: account folders not read: $REPLY"
-        else
-            lhint -e "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
-        fi
+        plugin_word /install.sh
+        lhint -e "cockpit: can't read your accounts. To see why: $REPLY --check"
         return
     fi
     [ "${#ca_dirs[@]}" -gt 0 ] || return 0
-    if ! command -v jq >/dev/null 2>&1; then
-        lhint -e "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
-        return
-    fi
+    if ! command -v jq >/dev/null 2>&1; then no_jq; return; fi
     for k in "${!ca_dirs[@]}"; do
         claude_cfg=${ca_dirs[$k]}
         claude_hooks_read "$DIR"
         if [ "$ch_rc" = 124 ]; then
-            folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
-            lhint -e "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
+            lhint -e "cockpit: the folder of account ${ca_names[$k]} doesn't answer. Is its drive connected?"
             return
         fi
         lh_hooks_said || continue
-        if [ -n "$first" ]; then n=$((n + 1))
-        elif [ -n "$lh_unread" ]; then first="account ${ca_names[$k]}'s hooks can't be read"
-        else first="account ${ca_names[$k]} needs cockpit's hooks"
-        fi
+        plugin_word /install.sh
+        lhint -e "cockpit: agents of ${ca_names[$k]} won't show their state: $REPLY --check"
+        return
     done
-    [ -n "$first" ] || return 0
-    [ "$n" = 0 ] || more=" (and $n more)"
-    lhint -e "tmux-cockpit: $first$more: $cmd"
 }
 
 # Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
@@ -1164,19 +1138,20 @@ lh_accounts() {
 # claudedir.sh that did not load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
-    lhint -e "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
+    plugin_word
+    lhint -e "cockpit: a file is missing. Run git status in $REPLY"
 elif ! claude_here; then
     lh_accounts
 elif ! command -v jq >/dev/null 2>&1; then
-    lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
-    lhint -e "$lh_jq Install jq, then run $DIR/install.sh --hooks"
+    no_jq
 else
     claude_hooks_read "$DIR"
     if lh_hooks_said; then lhint -e "$REPLY"; else lh_accounts; fi
 fi
 
 [ -z "$fix_hint" ] || { load_hint=${load_hint#"$ERR_MARK"}
-    load_hint=$fix_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}; }
+    load_hint=${load_hint#tmux-}
+    load_hint=$fix_hint${load_hint:+ · ${load_hint#cockpit: }}; }
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
 # hint once more to the next client. client-session-changed fires for new-session and for an
@@ -1279,8 +1254,11 @@ tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2 
 if [ -n "$kill_ok" ]; then
     border_tap 9 "run-shell -b -t = \"#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'\""
 else
-    tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
-        "${ERR_MARK}tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
+    # from an option, as the load hint is: the text holds a path
+    plugin_word
+    tmux set-option -g @cockpit_close_hint \
+        "$ERR_MARK$(t="cockpit: [x] can't close. Run make tui in $REPLY, then prefix R"; printf '%s' "${t//#/##}")"
+    tmux bind-key -n MouseUp1Control9 display-message -d 4000 '#{@cockpit_close_hint}'
 fi
 # From argv a bare ; would end bind-key itself, so a two-command binding passes '\;'.
 # The key is parsed twice, once here and once as bind-key's command, so a key ending in ;

@@ -92,7 +92,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
-| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns. | on, off or auto | at once |
+| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and the panel's big buttons. Auto is on a terminal under 100 columns. | on, off or auto | at once |
 | `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once where tmux draws it, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
@@ -113,7 +113,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_panel_mode` | `auto` | **Panel layout.** Tablet has bigger buttons, for a finger. Auto is tablet under Termux. | auto, pc or tablet | after a reload |
+| `@cockpit_panel_mode` | `auto` | **Panel layout.** Tablet has bigger buttons, for a finger. Auto is tablet where the bar has its touch buttons, and under Termux. | auto, pc or tablet | at the next panel |
 | `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. | low (an explanation reads no files), medium, high, xhigh or max | at the next panel |
 | `@cockpit_panel_model` | `auto` | **Panel model.** The model the panel starts on. More in the panel picks another. | auto (haiku or sonnet, by the kind of call), haiku, sonnet or opus | at the next panel |
 | `@cockpit_panel_timeout` | `120` | **Panel time limit.** The seconds a panel call may take. A call that reads files, a question about code and "Reuse it" have fixed limits of their own. | a whole number from 1 to 3600 | at the next panel |
@@ -228,7 +228,7 @@ What some of these options do in every case. A row that says (state) is no setti
 | `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate`, `writes` or `used`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
-| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
+| `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet where the bar has its touch buttons (under 100 columns, or as `@cockpit_touch` says) and under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. So a narrow window on a computer gets the big buttons too, unless this is `pc`. Read when the panel opens, for the client that opens it, and handed to the panel as `COCKPIT_PANEL_MODE`. Any other word counts as `auto`, and the check of the settings names it |
 | `@cockpit_panel_effort` | `medium` | the panel's `claude -p --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Read by `scripts/cockpit-panel` at each open, so setting it needs no reload, and handed to the binary as `COCKPIT_PANEL_EFFORT`. It also picks how much a local Explain reads. Which levels a model takes depends on the model |
 | `@cockpit_panel_model` | `auto` | the model the panel starts on: `auto`, `haiku`, `sonnet` or `opus`. `auto` is the panel's own rule by the kind of call, and "Model" in Compose's More picks another. Read when the panel opens. With any other value the panel makes no call and names the option |
 | `@cockpit_panel_timeout` | `120` | seconds before the panel kills its `claude -p` call, from 1 to 3600. Read when the panel opens. With any other value the panel makes no call and names the option. It does not change the calls with a time of their own: a question about code (300 s), a write that explores the folder first (90 s), an Explain that reads the folder (90 s at medium effort, 300 s above it) and "Reuse it" (60 s) |
@@ -298,9 +298,9 @@ describes.
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |
 | `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
 | `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note names as the command that lists the mail (#2672) and that names the pane (#3064). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
-| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_icons`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
+| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_icons`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the `claude` binary cockpit runs: the panel's call, the accounts and restart commands, the agents lookup of the board and the info screen, and the poller's read. Unset or empty is `claude` on `PATH`. The poller reads it from the tmux server's environment |
-| `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
+| `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode` and the client that opens the panel. Unset or empty is `auto`, which is tablet under Termux. Any other value: the panel exits 2 before it draws |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and what an Explain may cost and take. One that reads files, at `medium` 0.15 USD and 90 s, at `high` and up 0.50 USD and 300 s. One that reads none, at `low` or on a pane over ssh, 0.15 USD and `@cockpit_panel_timeout`. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`. Unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work no panel can open, as the pane is gone or the old files make no whole: `%N=<buffer>`, the tmux buffer that has the text now. The panel's note names the buffers. Any other word is ignored. A text that tmux did not take stays in the kept file for the next open, and the log says so |
 | `COCKPIT_PANEL_WD` | set by `scripts/cockpit-panel` for the binary: the work folder of the pane the panel is for, kept with an answer or a filled template. Unset is empty |
@@ -396,7 +396,7 @@ columns each has the whole width. From 100 columns:
 
 | popup | columns | rows |
 |---|---|---|
-| board | 8 fewer than the terminal | 70%, at least 20 |
+| board | 8 fewer than the terminal | as many as it lists |
 | review an agent asks for | 92, or 70% when that is more | 70%, at least 20 |
 | files, and the viewer in it | 92, or 70% when that is more | 26 |
 | settings | 92, or 152 where 160 are free | 34, or 24 at 152 columns |

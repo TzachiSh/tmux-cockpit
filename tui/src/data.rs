@@ -11,7 +11,7 @@ mod fold;
 pub mod gitsafe;
 pub mod info;
 pub mod sessions;
-// the subagent tree (#313)
+// an agent's subagents (#313)
 pub mod subagents;
 pub mod transcript;
 // what a tool call does, in plain words (#3281)
@@ -423,10 +423,52 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
 /// a pane's id as the name of one row (#3046).
 pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
-    let mut rows = slot_listing(label, fields, sep)?;
+    Ok(once(slot_listing(label, fields, sep)?, sep))
+}
+
+/// `rows` without those whose first field an earlier one has.
+fn once(mut rows: Vec<String>, sep: char) -> Vec<String> {
     let mut seen = HashSet::new();
     rows.retain(|row| seen.insert(row.split(sep).next().unwrap_or_default().to_string()));
-    Ok(rows)
+    rows
+}
+
+/// What a popup's size comes from ([`popup_read`]).
+pub(crate) struct PopupRead {
+    /// `@cockpit_popup_width` and `_height` as they are, empty when unset
+    pub width: String,
+    pub height: String,
+    /// tmux's `status` in the target's session: `on`, `off`, or a count of rows
+    pub status: String,
+    /// one row for each pane, as [`pane_listing`] gives them
+    pub panes: Vec<String>,
+}
+
+/// The options that size a popup on `target`, and with `fields` every pane's row of them split by a space
+/// ([`pane_listing`]). One tmux call for all of it, as each holds the popup back.
+pub(crate) fn popup_read(target: &str, fields: Option<&str>) -> Result<PopupRead, String> {
+    let own = format!("#{{s/\n/ /:@cockpit_popup_width}}\u{1f}#{{s/\n/ /:@cockpit_popup_height}}\u{1f}#{{status}}{READ_END}");
+    let row = format!("{NOT_OWN} {}{READ_END}", fields.unwrap_or_default());
+    let mut args = vec!["display-message", "-p", "-t", target, &own];
+    if fields.is_some() {
+        args.extend([";", "list-panes", "-a", "-F", &row]);
+    }
+    let parse = |out: &str| {
+        let cut = || Parsed::Cut(cut_words("popup's size"));
+        let (own, rows) = out.split_once('\n').ok_or_else(cut)?;
+        let own: Vec<&str> = unended(own).ok_or_else(cut)?.split('\u{1f}').collect();
+        let [width, height, status] = own[..] else { return Err(cut()) };
+        Ok(PopupRead {
+            width: width.into(),
+            height: height.into(),
+            status: status.into(),
+            panes: once(shown_rows(rows, ' ')?, ' '),
+        })
+    };
+    reread(&args, "popup size", None, parse).map(|(read, _)| read).map_err(|e| match e {
+        Reread::Tmux(e) => e.to_string(),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
 }
 
 /// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane and
@@ -1077,17 +1119,23 @@ pub(crate) fn roll(f: File, path: &std::path::Path, cap: u64, open: impl FnOnce(
 /// mode as `mkdir -p` makes it, since lib/xdg.sh's tui_log only spells the path (#2699). Any
 /// failure writes nothing and is not said.
 pub fn log(s: &str) {
-    let Ok(p) = std::env::var("COCKPIT_LOG") else { return };
-    let open = || OpenOptions::new().append(true).create(true).open(&p);
+    if let Ok(p) = std::env::var("COCKPIT_LOG") {
+        log_to(std::path::Path::new(&p), s);
+    }
+}
+
+/// [`log`]'s line, in the log `p`.
+fn log_to(p: &std::path::Path, s: &str) {
+    let open = || OpenOptions::new().append(true).create(true).open(p);
     let f = match open() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = std::path::Path::new(&p).parent().map(std::fs::create_dir_all);
+            let _ = p.parent().map(std::fs::create_dir_all);
             open()
         }
         f => f,
     };
     let Ok(f) = f else { return };
-    let mut f = roll(f, std::path::Path::new(&p), LOG_CAP, open);
+    let mut f = roll(f, p, LOG_CAP, open);
     let us = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -1096,6 +1144,45 @@ pub fn log(s: &str) {
     // escaped as restore::escaped escapes it, so a path or a reason that breaks a line stays on its
     // event's line (#2024).
     let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
+}
+
+/// An error on the client's message line, as `cockpit: <said>`, until a key when `held`, else for tmux's
+/// `display-time`.
+pub(crate) fn say(said: &str, held: bool) {
+    let shown = crate::pick::shown_error(&format!("cockpit: {said}"));
+    let hold: &[&str] = if held { &["-d", "0"] } else { &[] };
+    tmux_set(&[&["display-message"], hold, &["-l", &shown]].concat());
+}
+
+/// [`say`] of a hook, with `why` in the log the hook names, or beside it when it names none (hook_log in
+/// scripts/lib/hook.sh).
+pub(crate) fn say_why(said: &str, why: &str) {
+    match std::env::var("COCKPIT_LOG").ok().filter(|p| !p.is_empty()) {
+        Some(p) => say_logged(said, why, std::path::Path::new(&p), true),
+        None => say(&format!("{said}: {why}"), true),
+    }
+}
+
+fn say_logged(said: &str, why: &str, log: &std::path::Path, held: bool) {
+    log_to(log, why);
+    say(
+        &format!("{said}. Why: {}", crate::store::home_path(&log.display().to_string())),
+        held,
+    );
+}
+
+/// Tells the client that the agents' states may be old, with `why` in the log: COCKPIT_LOG, or the one that
+/// `tui_log` in scripts/lib/xdg.sh names, as a tmux hook sets none. state_old in lib/fmt.sh is the hooks' own.
+pub(crate) fn say_state_old(why: &str, held: bool) {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let log = var("COCKPIT_LOG")
+        .map(std::path::PathBuf::from)
+        .or_else(|| crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join("tui.log")));
+    let said = "agents may show an old state. Press prefix R";
+    match log {
+        Some(p) => say_logged(said, why, &p, held),
+        None => say(&format!("{said}: {why}"), held),
+    }
 }
 
 /// #2544: the one line a list read logs ([`log`]) for the `n` rows it dropped because a tmux id
@@ -1214,6 +1301,8 @@ pub enum Part {
     Needs,
     #[default]
     Running,
+    /// the turn ended and something of it still runs
+    Behind,
     /// done, idle or ended
     Done,
 }
@@ -1305,12 +1394,19 @@ pub struct Pane {
     /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
     pub kind: &'static str,
     pub doing: String,
+    /// What a second line may add to `doing`, such as the command behind its description
+    pub doing_more: String,
+    /// Whether that call still runs, and the seconds since it was made
+    pub doing_runs: bool,
+    pub doing_since: Option<u64>,
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
     pub asked: String,
     pub loc: String,
     pub pm: String,
+    /// what the board shows of the work in its folder, none until git has read it
+    pub work: Option<Arc<fleet::Work>>,
     /// seconds since the newest assistant row; not Duration, so the type can Hash
     pub since: Option<u64>,
     pub asked_since: Option<u64>,
@@ -1354,6 +1450,8 @@ pub struct Pane {
     /// #1409: the pane's own name, `@cockpit_role` (Field::Role), cleaned; `""` when it has
     /// none. Shown before the title, never in its place: [`role_title`]
     pub role: String,
+    /// `@cockpit_desc`: what the agent does, as it said itself or as cockpit took it from the session
+    pub desc: String,
     /// #1600: the 5-hour and weekly allowance the status line shim read, `@panestate_rl`
     /// (Field::Allowance), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
@@ -1693,11 +1791,15 @@ impl Hash for Pane {
             panel,
             kind,
             doing,
+            doing_more,
+            doing_runs,
+            doing_since: _,
             said,
             said_all,
             asked,
             loc,
             pm,
+            work,
             since: _,
             asked_since: _,
             idle_since: _,
@@ -1714,6 +1816,7 @@ impl Hash for Pane {
             model,
             ctx,
             role,
+            desc,
             allow: _,
             account,
             state_from_transcript,
@@ -1727,15 +1830,16 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, said_all, asked, loc,
-            pm, win, job, agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, doing_more, said, said_all,
+            asked, loc, pm, win, job, agent_name, model, role, desc,
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
-        (state_from_transcript, turn, behind, quiet_at, spent, other).hash(h);
+        (state_from_transcript, spent, other, work, doing_runs).hash(h);
+        (turn, behind, quiet_at).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
-        // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
+        // Sub hashes only what changes its drawing: never `started`.
         subs.hash(h);
         // #2876: drawn as whether it is read, never by where
         subs_unread.is_some().hash(h);
@@ -1790,7 +1894,7 @@ impl Pane {
     /// #1984: how many of this pane's background subagents run: none once the pane has ended
     /// (#301), as a crash leaves its subagents `Running`; else those its subagent files say run,
     /// or, with no files to read (no transcript, no `subagents/` dir), the hook's count,
-    /// [`Pane::subs_n`]. The one rule for the badge's running count ([`crate::board::sub_counts`])
+    /// [`Pane::subs_n`]. The one rule for the count in the board's frame
     /// and for [`Pane::busy`].
     pub fn subs_running(&self) -> usize {
         if self.ended {
@@ -1887,7 +1991,7 @@ impl Label {
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
-/// confirm or a title. The board's row and tile are `board::row_label`'s, and the live side's header `board::who_line`'s. The name goes
+/// confirm or a title. The board's row is `board::row_label`'s and its tile `board::tile_label`'s. The name goes
 /// first and never stands in for the title. A shell's title is its window's name, which may be the
 /// pane's own (#3064): that is said once.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
@@ -1947,6 +2051,9 @@ struct Facts {
     /// the newest tool call, and how it stands
     call: Option<words::Call>,
     call_end: words::End,
+    /// when it was made, and whether it still has no result
+    call_at: Option<SystemTime>,
+    call_runs: bool,
     /// the API's error that ended the turn, `""` for none
     failed: String,
     /// the calls that have no result yet
@@ -2110,6 +2217,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     (p.ask, p.question) = (fa.ask, fa.question);
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
+        (p.doing_more, p.doing_runs) = (c.more.clone(), fa.call_runs);
+        p.doing_since = fa.call_at.and_then(age);
     }
     p.model = fa.model;
     p.ctx = fa.ctx;
@@ -2407,8 +2516,7 @@ const GIT_FLIP_GAP: Duration = Duration::from_secs(3);
 /// waits for the git scans it starts. Its output is final, with no next read to
 /// fill in counts. A normal scan takes well under a second (gitsafe's `STALE`).
 /// The board's reads do not wait, so its "tmux is not answering" card, at `HUNG`
-/// (board.rs), counts no git time. A dir with no counts yet reads blank there
-/// while its scan is under this old, and `git slow` past it ([`no_counts`]).
+/// (board.rs), counts no git time. A dir whose scan is still running then reads [`fleet::GIT_SLOW`] for its counts.
 const GIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What [`fill_git_at`] runs for each dir that needs facts: where rev-parse
@@ -2422,13 +2530,22 @@ struct GitScan {
 }
 
 /// [`GitScan`]'s `count`: a repo's diff scan, given its root and git dir.
-type CountFn = dyn Fn(&str, &str) -> String + Send + Sync;
+type CountFn = dyn Fn(&str, &str) -> fleet::Counted + Send + Sync;
 
 impl GitScan {
-    fn real() -> Self {
+    /// `work`: the [`fleet::Work`] that the board draws, in place of the `±` string that every other read prints. Only the
+    /// board's reads wait for no scan.
+    fn real(work: bool) -> Self {
+        let count = move |root: &str, gitdir: &str| {
+            if work {
+                (String::new(), Some(Arc::new(fleet::work_of(root, gitdir))))
+            } else {
+                (fleet::stat_of(root, gitdir), None)
+            }
+        };
         GitScan {
             locate: Arc::new(fleet::probe),
-            count: Arc::new(fleet::stat_of),
+            count: Arc::new(count),
         }
     }
 }
@@ -2445,10 +2562,11 @@ struct GitEntry {
     /// a pane here changed state since `at`
     flip: bool,
     /// its counts have landed; false while it holds only rev-parse's loc, whose
-    /// row reads [`no_counts`] for its counts, and its `due` is not read, as its
+    /// row reads [`fleet::GIT_SLOW`] for its counts, and its `due` is not read, as its
     /// dir is in flight
     counted: bool,
     facts: fleet::Facts,
+    work: Option<Arc<fleet::Work>>,
 }
 
 #[derive(Default)]
@@ -2459,17 +2577,42 @@ struct GitCache {
     seen: HashMap<String, State>,
     /// dirs met for the first time so far, the jitter's salt
     firsts: u64,
-    /// dirs whose scan has started and not been taken from `landed` yet, with
-    /// when the read started it, on the real clock, as the wait's `until` is
-    flight: HashMap<String, Instant>,
+    /// dirs that a read asked facts for and that are not taken from `landed` yet
+    flight: HashSet<String>,
+    /// those of them whose scan has not started ([`GitCache::start`])
+    todo: Vec<String>,
     /// what the scan threads found, by path, until a read takes it: a dir's loc,
     /// then its whole facts and how long its scan took, which replace the loc
     /// if no read took it yet; the condvar wakes a read waiting on them
     landed: Landed,
 }
 
+impl GitCache {
+    /// Starts a scan of each dir in `todo`, on threads of their own: one diff scan per dir, so a slow one holds up no
+    /// other, at most PARALLEL at a time, and one per dir across reads.
+    fn start(&mut self, scan: &GitScan) {
+        let todo = std::mem::take(&mut self.todo);
+        if todo.is_empty() {
+            return;
+        }
+        let (scan, landed) = (scan.clone(), Arc::clone(&self.landed));
+        std::thread::spawn(move || {
+            fleet::locate_then_count(&todo, &*scan.locate, &*scan.count, |d, got| {
+                landed.0.lock().unwrap().insert(d.to_string(), got);
+                landed.1.notify_all();
+            });
+        });
+    }
+}
+
+/// Starts the git scans that this thread's last [`list_fleet`] left, as one with no `wait` starts none: the board calls it
+/// once its rows are handed over, so no git holds them back.
+pub fn start_git() {
+    GIT.with(|c| c.borrow_mut().start(&GitScan::real(true)));
+}
+
 thread_local! {
-    /// Five git forks per repo are worth paying every 10 s, not every tick, and
+    /// The git forks for a repo are worth paying every 10 s, not every tick, and
     /// less often for a repo whose scan is slow ([`git_life`]);
     /// a pane changing state is when its diff most likely moved, so it refetches.
     static GIT: std::cell::RefCell<GitCache> = std::cell::RefCell::default();
@@ -2498,7 +2641,7 @@ fn git_life(took: Duration) -> Duration {
 fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
     // the tree each pane works in (#253, #452, #1343)
     let dirs: Vec<String> = dirs.iter().map(|c| workdir::choose(c).dir).collect();
-    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), wait, &GitScan::real()));
+    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), wait, &GitScan::real(wait.is_zero())));
 }
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
@@ -2519,9 +2662,9 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// #2363: one slow repo holds up no read. The scans run on threads of their
 /// own ([`fleet::locate_then_count`]): rev-parse for every dir first, then one
 /// diff scan per dir. The read waits for the scans it started up to `wait`:
-/// [`GIT_WAIT`] for a one-shot read, none for the board's. A dir whose scan is
+/// [`GIT_WAIT`] for a one-shot read. The board's has none, and starts none ([`start_git`]). A dir whose scan is
 /// still running then keeps the facts it had. One with no counts yet reads
-/// [`no_counts`], with its repo and branch once rev-parse answered and with no
+/// [`fleet::GIT_SLOW`], with its repo and branch once rev-parse answered and with no
 /// loc while it has not. The read never kills that scan: its facts land at a
 /// later read, and no second scan of the dir starts while it runs.
 fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant, wait: Duration, scan: &GitScan) {
@@ -2536,7 +2679,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     let mut missing: Vec<String> = dirs
         .iter()
         .filter(|d| {
-            !c.flight.contains_key(*d)
+            !c.flight.contains(*d)
                 && c.facts
                     .get(*d)
                     .is_none_or(|e| now >= e.due || (e.flip && now.duration_since(e.at) >= GIT_FLIP_GAP))
@@ -2546,17 +2689,10 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     missing.sort();
     missing.dedup();
     let start = Instant::now();
-    c.flight.extend(missing.iter().map(|d| (d.clone(), start)));
-    if !missing.is_empty() {
-        let (todo, scan, landed) = (missing.clone(), scan.clone(), Arc::clone(&c.landed));
-        // one diff scan per dir, so a slow one holds up no other; at most
-        // PARALLEL per read, and one per dir across reads
-        std::thread::spawn(move || {
-            fleet::locate_then_count(&todo, &*scan.locate, &*scan.count, |d, got| {
-                landed.0.lock().unwrap().insert(d.to_string(), got);
-                landed.1.notify_all();
-            });
-        });
+    c.flight.extend(missing.iter().cloned());
+    c.todo.extend(missing.iter().cloned());
+    if !wait.is_zero() {
+        c.start(scan);
     }
     let until = start + wait;
     let landed = Arc::clone(&c.landed);
@@ -2576,8 +2712,8 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
         found
     };
     for (d, got) in found {
-        let (facts, took) = match got {
-            fleet::Landing::Done(facts, took) => (facts, took),
+        let (facts, work, took) = match got {
+            fleet::Landing::Done(facts, work, took) => (facts, work, took),
             // only its loc so far: the dir stays in flight, and one with counts
             // keeps them while this refresh runs
             fleet::Landing::Loc(facts) => {
@@ -2588,6 +2724,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
                         flip: false,
                         counted: false,
                         facts,
+                        work: None,
                     };
                     c.facts.insert(d, e);
                 }
@@ -2610,6 +2747,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
                 flip: false,
                 counted: true,
                 facts,
+                work,
             },
         );
     }
@@ -2621,21 +2759,11 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
             got => {
                 // no counts yet: its loc and root once rev-parse answered
                 let (loc, _, root) = got.map(|e| e.facts.clone()).unwrap_or_default();
-                (loc, no_counts(c, d).into(), root)
+                (loc, fleet::GIT_SLOW.into(), root)
             }
         };
+        p.work = c.facts.get(d).and_then(|e| e.work.clone());
         p.dir = d.clone();
-    }
-}
-
-/// What the row of a dir with no counts yet reads for them: [`fleet::GIT_PENDING`],
-/// a blank stat, while its scan is under [`GIT_WAIT`] old, then [`fleet::GIT_SLOW`].
-/// The age is on the real clock, as the wait's is, so a read that waited
-/// [`GIT_WAIT`] for a scan never shows it blank.
-fn no_counts(c: &GitCache, d: &str) -> &'static str {
-    match c.flight.get(d) {
-        Some(t) if t.elapsed() < GIT_WAIT => fleet::GIT_PENDING,
-        _ => fleet::GIT_SLOW,
     }
 }
 
@@ -3065,8 +3193,8 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
-/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
-/// takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
+/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, starts them itself ([`start_git`]), and
+/// its next read takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
 /// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
 /// part took ([`Parts`]), its previews none.
 pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
@@ -3237,6 +3365,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             name_of(f[Field::AgentName.i()])
         },
         role: role_of(f),
+        desc: crate::pick::clean(f[Field::Desc.i()]).trim().to_string(),
         turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
         behind: match state {
             State::Behind => crate::behind::parse(f[Field::Behind.i()]),
@@ -5259,7 +5388,7 @@ fn cap(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// #284: the live side's screen, `n` rows of `w` cells of the selected agent's visible
+/// #284: the screen on the board, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails.
 pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {

@@ -173,7 +173,10 @@ fn pane_command(id: &str, folder: &str, pane: &str, yes: bool) -> Result<String,
         &crate::panel::request::claude_path(),
         &none,
     )?;
-    let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
+    let why = format!(
+        "cockpit: not resumed, its folder is gone: {}. Make it again, then resume",
+        crate::store::home_path(folder)
+    );
     Ok(in_folder(folder, &why, &words))
 }
 

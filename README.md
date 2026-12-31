@@ -20,7 +20,7 @@ phone.
 |-------|--------|--------|-------|
 | blocked | `!` | red | waiting on **you**: a permission prompt |
 | failed | `✕` | red | a turn failed (an API error) |
-| running | `▶` | green | its turn runs |
+| works | `▶` | green | its turn runs |
 | quiet | `‖` | yellow | its turn runs, with nothing new for 12 minutes |
 | still runs | `○ ◔ ◑ ◕ ●` | yellow | its turn ended, and something it started still runs. The circle fills with the time |
 | done | `✓` | grey | finished, and nothing runs any more |

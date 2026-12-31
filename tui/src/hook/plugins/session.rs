@@ -5,7 +5,8 @@
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
-//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064). A Stop plans cockpit's own
+//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) or once the description is 30
+//! minutes old (#3281). A Stop plans cockpit's own
 //! name and description for what the claude and the user did not give (#3112, #3230)
 //! ([`crate::name::Fill`]). It names one
 //! pane read,

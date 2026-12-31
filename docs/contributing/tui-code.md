@@ -230,10 +230,9 @@ the job, as far as the message keeps its 8.
 
 **`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
 `cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
-dropped; `""` for a pane with none. The row and the tile draw it first,
-`name · session`, by `row_label` in `tui/src/board.rs`, and the live side's header `name · session:window`, by `who_line` (#3064,
-[board.md](../board.md)). The
-info screen's border says it as that header does, by `Label::short`. A message names a pane by its label, `session:window
+dropped; `""` for a pane with none. A row of the board has it alone, and
+with the project where two agents share it, by `row_label` in `tui/src/board.rs`. A tile has `name · session`, by
+`tile_label` (#3064, [board.md](../board.md)). The info screen's border has `name · session:window`, by `Label::short`. A message names a pane by its label, `session:window
 · name · title`, place and title cleaned of control and bidi characters. A named
 row's name column keeps the whole name, as far as the message keeps its 8 cells. Find (`/`) reads it. FIELDS is a format, which reads a
 window's or the server's `@cockpit_role` for a pane with none of its own, and the

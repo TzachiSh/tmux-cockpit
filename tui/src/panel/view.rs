@@ -247,13 +247,12 @@ pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
 /// The tablet's buttons take rows of their own: under 12, a result and a question at
-/// 28 columns keep under 2 body rows beside them.
+/// 28 columns keep under 2 body rows beside them. [`App::form`] gives a smaller window the small form.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
 
-pub fn too_small(area: Rect, tablet: bool) -> bool {
-    let (w, h) = if tablet { (TABLET_MIN_W, TABLET_MIN_H) } else { (MIN_W, MIN_H) };
-    area.width < w || area.height < h
+pub fn too_small(area: Rect) -> bool {
+    area.width < MIN_W || area.height < MIN_H
 }
 
 pub(crate) fn plain(s: impl Into<String>) -> Line<'static> {
@@ -334,25 +333,50 @@ fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
 /// Nothing else is read as markdown, as `2**8`, `*args` or `src/**/x` with a mark gone says something else. A table's
 /// row and an indented line of code stay whole.
 fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
+    // with no colour the backticks say that it is code
+    parts(line, th.sky != Color::Reset)
+        .into_iter()
+        .map(|(m, text)| {
+            let now = if m.bold { st.add_modifier(Modifier::BOLD) } else { st };
+            (if m.code { now.fg(th.sky) } else { now }, text)
+        })
+        .collect()
+}
+
+/// [`unmarked`] as plain text, for a line that has no room for styles.
+pub(crate) fn unmark(line: &str) -> String {
+    parts(line, true).into_iter().map(|(_, text)| text).collect()
+}
+
+/// What the marks around a part of a line said of it.
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    bold: bool,
+    code: bool,
+}
+
+/// The parts of a line, for [`unmarked`]. The backticks go only with `ticks`.
+fn parts(line: &str, ticks: bool) -> Vec<(Mark, &str)> {
     let text = line.trim_start();
     let item = text.starts_with(['-', '*', '+']) || text.starts_with(|c: char| c.is_ascii_digit());
     if text.starts_with('|') || (line.starts_with("    ") || line.starts_with('\t')) && !item {
-        return vec![(st, line)];
+        return vec![(Mark::default(), line)];
     }
-    let bold = st.add_modifier(Modifier::BOLD);
     let (mut out, mut from, mut i, mut end) = (vec![], 0, 0, None);
     while i < line.len() {
-        let now = if end.is_some() { bold } else { st };
+        let now = Mark {
+            bold: end.is_some(),
+            code: false,
+        };
         let n = marks(line, i);
         if end == Some(i) {
             out.push((now, &line[from..i]));
             (end, i) = (None, i + n);
             from = i;
         } else if let Some((c, sure)) = code_at(line, i) {
-            // with no colour the backticks say that it is code
-            if sure && th.sky != Color::Reset {
+            if sure && ticks {
                 out.push((now, &line[from..i]));
-                out.push((now.fg(th.sky), &line[c.clone()]));
+                out.push((Mark { code: true, ..now }, &line[c.clone()]));
                 from = c.end + n;
             }
             i = c.end + n;
@@ -364,7 +388,7 @@ fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
             i += n.max(line[i..].chars().next().map_or(1, char::len_utf8));
         }
     }
-    out.push((st, &line[from..]));
+    out.push((Mark::default(), &line[from..]));
     out
 }
 
@@ -2037,7 +2061,7 @@ const BOX_ROWS: (usize, usize) = (5, 4);
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     // no hits under the floor: a tap on the card must not cancel a call that nobody can see
-    if too_small(area, app.tablet) {
+    if too_small(area) {
         crate::chrome::small_card(f, area, th, esc_does(app));
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
@@ -2558,16 +2582,20 @@ pub fn run(app: &mut App) -> bool {
             }
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
-        let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        let (mut page, mut tiny) = ((0, 0, vec![]), false);
         let now = ms();
+        if let Ok(size) = crossterm::terminal::size() {
+            // the rows it asks for are those of the form it will have
+            app.form(size);
+        }
         let sized = sizes(app, &th, tick, now);
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
         }
         let drawn = term.draw(|f| {
-            size = (f.area().width, f.area().height);
-            tiny = too_small(f.area(), app.tablet);
+            app.form((f.area().width, f.area().height));
+            tiny = too_small(f.area());
             page = render(f, f.area(), app, &th, tick);
             if let Some(rows) = app.marked() {
                 app.mark(mark(f.buffer_mut(), app.text_at.get(), rows, &th));
@@ -2580,7 +2608,6 @@ pub fn run(app: &mut App) -> bool {
             break;
         }
         app.shrunk(tiny);
-        app.size = Some(size);
         app.frame(shown);
         if sized {
             // a click aimed at the old place is dropped, but an Enter needs no aim

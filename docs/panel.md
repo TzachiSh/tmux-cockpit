@@ -34,7 +34,6 @@ file and the answer to a private temp file for the paste.
     text comes back or the box is empty.
   - "Model" takes the next one on each `Enter`.
   - "File references" is there with refs in [the prompt basket](#the-prompt-basket).
-  - "Big buttons for touch" is [tablet mode](#on-a-tablet).
   - "Settings…" opens [the settings](reference/options.md) over the panel. The panel goes on under
     them, so its text, its result and a call that is out stay. It is in every More.
 
@@ -149,7 +148,7 @@ file and the answer to a private temp file for the paste.
   call goes on. To close it, `^C` or `esc` in the box. The words in the
   box, also when Claude has written from them, and the text, the answer or the question on screen [come back](#what-a-closed-panel-keeps)
   at the next `prefix + f` on that pane.
-- Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` still acts as on
+- Under 28x7 the panel asks for a larger window. `esc` still acts as on
   the screen underneath and `^C` quits. Other keys are dropped.
 - Some buttons ask first, such as "Save" on a template with a secret in it, and `Enter` again goes
   on. It must be the very next thing you do: any other key, which then does nothing else, `?` or `F1`, a paste, a tap on
@@ -558,8 +557,11 @@ rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the 
 
 ## On a tablet
 
-Under Termux the panel opens in tablet mode: big tiles, and a row of tap buttons
-in place of the keys. Taps are clicks, which the panel takes in every mode. One in the first
+On a phone the panel opens in tablet mode: big tiles, and a row of tap buttons
+in place of the keys. `auto` takes it where the bar shows [its touch buttons](status-bar.md), which is on a terminal
+under 100 columns or as `@cockpit_touch` says, and under Termux. So a phone over ssh has it, and a narrow window
+on a computer too, unless you set `pc`. The terminal that opens the panel decides, and the panel keeps that until it closes.
+While the panel has under 12 rows, as on a phone with its keyboard up, the panel has its small form. Taps are clicks, which the panel takes in every mode. One in the first
 300 ms of a new screen is dropped, so a double tap answers no question. The wheel or a swipe only
 scrolls, it never picks anything. Keys keep working.
 
@@ -567,7 +569,6 @@ scrolls, it never picks anything. Keys keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-"Big buttons for touch" in Compose's More flips it until the panel closes.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1234,11 +1235,8 @@ rows Explain's heading leaves no body row. Tablet mode has its own floor,
 every view keeps its heading, 2 or more body rows, its note and every button
 uncut beside them. A view with a long note keeps 1 body row there and scrolls it. Under 12 rows, a result (heading, line warning, two rows of
 buttons) and a question with a long text at 28 columns fall short; 40x12, a phone in
-portrait, is at the floor. "Big buttons for touch" refuses to flip into tablet mode
-under 28x12 (a warn note says so), since the card would leave only `esc`,
-which closes the panel. Back to pc is always allowed. A panel that
-starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
-card like any other start, and `esc` closes it from the box. Below the floor the
+portrait, is at the floor. Under it a tablet panel draws the small form, and the tablet's again once there is room
+(`App::form`, asked at each draw). Below 28x7 the
 panel draws the card of cockpit's other screens, `Make the window larger or rotate`, and
 under it what `esc` does on the view it covers: `esc close`, `esc cancel` or `esc back`.
 The box closes and keeps its draft.
@@ -1315,9 +1313,10 @@ At 40x12 (a phone in portrait), Steps:
 
 ## The panel in tablet mode
 
-One state machine and one set of views, shown two ways. `pc` is the default off
-Termux. `tablet` is the default on it. "Big buttons for touch" in Compose's More flips it until the panel closes. A step resume opens a new
-process, so it comes back in the `@cockpit_panel_mode` mode.
+One state machine and one set of views, shown two ways. `@cockpit_panel_form` in `scripts/lib/statusbar.conf` is the
+rule for which one: `cockpit-panel --open` asks it for the client that opens the panel, and the menu's "Settings…" for the
+one that opened the menu. The settings over a panel have the panel's. A step resume opens a new
+process, which has the mode that the panel was opened with.
 
 Why two modes and not one layout: a touch screen needs tall tiles, and
 they cost rows a keyboard user has no use for.
@@ -1598,7 +1597,7 @@ end, and what you selected there is no longer selected. A review pasted into a p
 With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
 
 When the last send went through and an earlier text was not sent, the closing note leads with
-that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+that, as `cockpit: sent. An earlier text wasn't: pick it with prefix =`.
 
 ### While Claude asks something
 

@@ -421,7 +421,7 @@ mod tests {
         let (new, old) = (d.join("1000000000002-7.json"), d.join("1000000000001-7.json"));
         [&new, &old].iter().for_each(|f| std::fs::write(f, "").unwrap());
         let mut a = App::new("%0", Capture::default());
-        (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Compose, Some((80, 24)));
+        (a.history, a.view) = (Some(Ok(d.clone())), View::Compose);
         let press = |a: &mut App, act: Do| {
             a.lit = a.buttons(&a.view).iter().position(|b| b.act == act).unwrap();
             a.key(KeyEvent::from(KeyCode::Enter));
