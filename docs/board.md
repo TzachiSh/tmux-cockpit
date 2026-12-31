@@ -618,7 +618,8 @@ note says so, as `jump` and `panel` do. The review's own lines go to the board's
 (#2630). `i` never leaves the board: it draws the info card in-process. `--failed` marks a
 failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
-`· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
+`· esc dismiss`. One that does not fit on the key line takes up to three rows, over the last rows of the
+board: no row moves, and they are back when it goes. Any other note fades after 5 s. A kill that succeeds leaves
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
 after the kill fails (#2718), the note is
 `✕ cockpit: <label> may still be open. Look for it on the board`, and the board's log

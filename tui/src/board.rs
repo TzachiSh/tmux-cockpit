@@ -363,12 +363,15 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         chrome::choice(f, area, body, v.th, &ask, &mut drawn);
         return drawn;
     }
-    let drawn = match v.list {
+    let mut drawn = match v.list {
         Some(nav) => list_board(f, area, v, nav),
         None => grid_board(f, area, v),
     };
     if v.lost {
         lost(f, chrome::room(area).body, v);
+    }
+    if let Some(n) = v.note {
+        draw_note(f, area, v.th, n, &mut drawn);
     }
     drawn
 }
@@ -409,7 +412,7 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    let mut drawn = shell.draw_at(
+    let drawn = shell.draw_at(
         f,
         screen,
         &chrome::Areas {
@@ -426,19 +429,6 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
             ..at.body
         };
         line_above(f, row, v);
-    }
-    if let Some(n) = note {
-        let line = note_line(v.th, n, usize::from(at.keys.width));
-        if n.failed {
-            let wide = DISMISS.len() as u16;
-            let on = Rect {
-                x: at.keys.x + (line.width() as u16).saturating_sub(wide),
-                width: wide,
-                ..at.keys
-            };
-            drawn.add(on.intersection(at.keys), Hit::Key(KeyCode::Esc.into()));
-        }
-        f.render_widget(line, at.keys);
     }
     drawn
 }
@@ -595,21 +585,70 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
 /// The way out of a failure note.
 const DISMISS: &str = "esc dismiss";
 
-/// A failure note ends with its way out, [`DISMISS`], which the cut never
-/// takes (D20). It starts with the glyph tier's cross.
-fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
+/// The most rows of a failure note.
+const NOTE_ROWS: usize = 3;
+
+/// Draws `n` on the key line. A failure that does not fit there takes up to [`NOTE_ROWS`], over what the rows above
+/// show: none of them moves, and all are back when it goes.
+fn draw_note(f: &mut Frame, area: Rect, th: &Theme, n: &Note, drawn: &mut Drawn) {
+    let at = chrome::room(area);
+    let lines = note_lines(th, n, at.keys.width.into(), NOTE_ROWS.min(1 + at.rows()));
+    let rows = lines.len() as u16;
+    let on = Rect {
+        y: at.keys.bottom().saturating_sub(rows),
+        height: rows,
+        ..at.keys
+    };
+    let whole = Rect {
+        x: area.x,
+        width: area.width,
+        ..on
+    };
+    if n.failed {
+        // a tap on the note is none on a row under it
+        drawn.cover(whole, Hit::Key(KeyCode::Esc.into()));
+    }
+    f.render_widget(Clear, whole);
+    f.render_widget(Paragraph::new(lines), on);
+}
+
+/// `n` in rows of `w`, `most` at the most. A failure starts with the glyph tier's cross and ends with its way out,
+/// [`DISMISS`], which the cut never takes (D20).
+fn note_lines(th: &Theme, n: &Note, w: usize, most: usize) -> Vec<Line<'static>> {
     let g = &th.g;
     if !n.failed {
-        return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
+        return vec![Line::styled(g.trunc(&n.text, w), Style::new().fg(th.value))];
     }
     let tail = format!(" {} ", g.dot);
-    let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
-    Line::from(vec![
-        Span::styled(text, Style::new().fg(th.needs)),
+    let out = tail.width() + DISMISS.width();
+    // the rows after the first start under its text
+    let sign = g.error.width() + 1;
+    let mut rows = wrap(&n.text, w.saturating_sub(sign));
+    let cut = rows.len() > most;
+    rows.truncate(most);
+    let mut last = rows.pop().unwrap_or_default();
+    if sign + last.width() + out > w && !cut && rows.len() + 1 < most {
+        rows.push(std::mem::take(&mut last));
+    }
+    if cut {
+        last.push_str(g.ellipsis);
+    }
+    let last = g.trunc(&last, w.saturating_sub(sign + out));
+    let tail = if last.is_empty() { String::new() } else { tail };
+    let red = Style::new().fg(th.needs);
+    let start = |k: usize| if k == 0 { format!("{} ", g.error) } else { " ".repeat(sign) };
+    let mut lines: Vec<Line> = rows
+        .iter()
+        .enumerate()
+        .map(|(k, row)| Line::styled(format!("{}{row}", start(k)), red))
+        .collect();
+    lines.push(Line::from(vec![
+        Span::styled(format!("{}{last}", start(rows.len())), red),
         Span::styled(tail, Style::new().fg(th.value)),
         Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
         Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
-    ])
+    ]));
+    lines
 }
 
 /// The footer's hints on the agent `p` from the key table, in priority order: first `Enter`, then the key that fits the
@@ -3007,7 +3046,7 @@ pub const NOTE_TTL: Duration = Duration::from_secs(5);
 const SHORT_NOTE: Duration = Duration::from_secs(2);
 
 /// A footer note. `ttl: None` stays until a key. `failed`: a failure or a refusal, which
-/// [`note_line`] draws as one.
+/// [`note_lines`] draws as one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub text: String,
