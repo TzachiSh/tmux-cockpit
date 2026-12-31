@@ -1310,7 +1310,7 @@ At 40x12 (a phone in portrait), Steps:
 ## The panel in tablet mode
 
 One state machine and one set of views, shown two ways. `@cockpit_panel_form` in `scripts/lib/statusbar.conf` is the
-rule for which one: `cockpit-panel --open` asks it for the client that opens the panel, and the menu's "Settings..." for the
+rule for which one: `cockpit-panel --open` asks it for the client that opens the panel, and the menu's "Settings…" for the
 one that opened the menu. The settings over a panel have the panel's. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
