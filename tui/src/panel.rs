@@ -221,12 +221,12 @@ pub fn claude_main(args: &[String]) -> i32 {
         return match front {
             Some(true) => 0,
             Some(false) => {
-                crate::out::line("another program is in front of its claude, as a shell after ^Z or a program the claude opened");
+                crate::out::line("another program is in front of its Claude, as a shell after ^Z or a program that Claude opened");
                 1
             }
             None => {
                 crate::out::line(
-                    "its claude's process cannot be read or has no terminal of its own, so cockpit cannot tell what is in front of it",
+                    "its Claude's process cannot be read or has no terminal of its own, so cockpit cannot tell what is in front of it",
                 );
                 1
             }
@@ -234,9 +234,9 @@ pub fn claude_main(args: &[String]) -> i32 {
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
     crate::out::line(if now.is_some() && was == named {
-        "its claude started a new session since this was written, as /clear does"
+        "its Claude started a new session since this was written, as /clear does"
     } else {
-        "it no longer runs the claude its hooks named when this was written"
+        "it no longer runs the Claude its hooks named when this was written"
     });
     1
 }
