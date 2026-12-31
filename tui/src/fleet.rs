@@ -1670,7 +1670,7 @@ struct Moved {
 }
 
 /// What a switch says when tmux did not answer its write or the look after it.
-const MAYBE: &str = "the account may have changed, tmux didn't answer. Look, then try again";
+const MAYBE: &str = "the account may have changed, tmux didn't answer. See the board, then try again";
 
 /// #2695: why [`accounts_switch`] moved nothing: its tmux write's error in `Write`, which may be
 /// one tmux did not answer and may still make, or any other refusal in `Not`. `resume restart`

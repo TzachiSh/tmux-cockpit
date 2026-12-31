@@ -376,7 +376,7 @@ line the switch wrote on stderr, with the name of the agent's row in place of th
 - `✓ cockpit: <label> restarts under the next open account: <why>` after a restart.
 - `✕ cockpit: <what to do>` for a refusal, such as `✕ cockpit: checkout is working. Change its account when it is
   done`. The switch writes two lines then: the exact reason, which the log keeps, and this one for you (#3379).
-- `✕ cockpit: the account may have changed, tmux didn't answer. Look, then try again` when tmux did not answer the
+- `✕ cockpit: the account may have changed, tmux didn't answer. See the board, then try again` when tmux did not answer the
   switch's write, which may still move the pane (#2695).
 
 After a switch that went through, the board's log gets `switched %N (<label>): <lines>`, with each

@@ -528,16 +528,13 @@ the one-target notes. `cockpit-board` restarts the targets in order, one at a ti
 `restarting 2 of 3: <label>...` before each. It goes on only after a refusal (exit 1), which
 wrote nothing. After a resume that failed with the old claude ended (exit 3) it tries no other, as
 a claude that cannot start would end every claude after it, and after exit 4 too, as tmux may be
-stuck, or the account mod may load in none of them (#2868). Its note is one line that counts the restarted panes and names the rest: `✓ cockpit: 3 of
-3 restarted`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed lines> ·
-not tried: <labels>`, each count only when it is not 0 (`not`, `did not resume`, `not known`,
-`not tried`). A failed line names its pane by its label, and the failure that stopped the run
-comes first. A restarted pane's line that says what it went without ends either note as `api:2
-without the env PATH` or `api:2 without its wrapper x`. Past five failed lines, or five panes that
-went without something, the note names the first five and then `and 2 more, see the log`, and
-it cuts each of those past 300 characters with `...`, as the board reads at most 4 KiB of a note.
-The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried,
-as a note on one row may not reach them. A
+stuck, or the account mod may load in none of them (#2868). Its note counts the restarted panes: `✓ cockpit: 3 of
+3 restarted`, or `✕ cockpit: 1 of 4 restarted. checkout is working. Restart it when it is done`, with the reason of
+the failure that stopped the run, else of the first one. When there is more to say, as another failure, a pane not
+tried or one that went without something, it ends with `. The others: <log>`. Where all restarted, the note names what
+each went without, as `api without the env PATH` or `api without its wrapper x`: past five the first five and then
+`and 2 more, see the log`, each cut past 300 characters with `...`, as the board reads at most 4 KiB of a note.
+The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried. A
 HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.

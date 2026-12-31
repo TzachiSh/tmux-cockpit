@@ -221,9 +221,9 @@ join_cut() {
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
 # known, as tmux may be stuck, or resumed and not billed as before, #2868) or any other stops it, and the rest are not tried. A HUP, INT or TERM
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
-# the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
+# the board. The failure that stopped the loop is the one the note gives, else the first one.
 restart_all() {
-    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
+    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() note
     hold
     for ((k = 0; k < n; k++)); do
         t=${tgs[k]}
@@ -246,24 +246,19 @@ restart_all() {
                 rest=${RLINE#"$lbl"}
                 if [[ $rest == *', without '* ]]; then lost+=("$lbl without ${rest#*, without }"); fi
                 ;;
-            1) failed+=("$RLINE") nref=$((nref + 1)) ;;
-            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt="it did not resume" ;;
-            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed, or is billed as before, is not known" ;;
+            1) failed+=("$RLINE") ;;
+            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) halt="it did not resume" ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) halt="whether it resumed, or is billed as before, is not known" ;;
         esac
     done
     if [ -n "$sig" ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
     fi
     release
-    # the note on one row may not reach the panes not tried, so the log names them too
+    # the note names only the first failure, so the log names the panes not tried
     if [ -n "$halt" ] && [ "${#left[@]}" != 0 ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: $halt. Not tried: $(join_by ', ' "${left[@]}")"
     fi
-    [ "$nref" = 0 ] || counts+=", $nref not"
-    [ "$nend" = 0 ] || counts+=", $nend did not resume"
-    [ "$nunk" = 0 ] || counts+=", $nunk not known"
-    [ "${#left[@]}" = 0 ] || counts+=", ${#left[@]} not tried"
-    [ "${#lost[@]}" = 0 ] || wo=" · $(join_cut "${lost[@]}")"
     if [ "$n" = 1 ]; then
         if [ "${#ok[@]}" = 1 ]; then
             printf '✓ cockpit: %s\n' "${ok[0]}" > "$said_f"
@@ -271,11 +266,16 @@ restart_all() {
             printf 'cockpit: %s\n' "${failed[0]}" > "$failed_f"
         fi
     elif [ "${#ok[@]}" = "$n" ]; then
-        printf '✓ cockpit: %d of %d restarted%s\n' "$n" "$n" "$wo" > "$said_f"
+        note="✓ cockpit: $n of $n restarted"
+        [ "${#lost[@]}" = 0 ] || note+=" · $(join_cut "${lost[@]}")"
+        printf '%s\n' "$note" > "$said_f"
     else
-        printf 'cockpit: %d of %d restarted%s · %s%s%s\n' "${#ok[@]}" "$n" "$counts" \
-            "$(join_cut "${failed[@]}")" \
-            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" "$wo" > "$failed_f"
+        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]}"
+        if [ $((${#failed[@]} + ${#left[@]} + ${#lost[@]})) -gt 1 ] && [ -n "$LOG" ]; then
+            home_path "$LOG"
+            note+=". The others: $REPLY"
+        fi
+        printf '%s\n' "$note" > "$failed_f"
     fi
 }
 
