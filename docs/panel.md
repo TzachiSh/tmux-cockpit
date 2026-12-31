@@ -141,7 +141,7 @@ file and the answer to a private temp file for the paste.
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or question. `esc`
-  on an answer goes to the box, and "Last answer" there opens it again.
+  on an answer goes to the box, and "Last answer" there opens it again. While a question of Claude's is open it is in More.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and `?` names where to:
   the box, the answer. In the box the panel opened on it closes the panel and keeps your words.
@@ -889,9 +889,10 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   questions left keeps its first ones, so `rounds` never passes `max`. With
   none left a batch is its first question, and the write is told once to
   write it, as a lone question is.
-- **esc** goes back one question: within a batch to the one before, its answer dropped, and
+- **esc** goes back one question: within a batch to the one before, its answer dropped from the screen, and
   from the first question of a later round to the last question of the batch before it. From
-  the first of all it goes to where the write began, and the draft is kept.
+  the first of all it goes to where the write began, and the draft is kept. The question that the first `esc` was on
+  stays open with the answers given so far, and "Claude's question" beside "More" opens it.
 - **You decide** answers the question on screen and every one after it in
   the batch with the best-guess line, in the one call. A cancelled call comes
   back on the question it was chosen on, with the questions after it still to
@@ -1462,7 +1463,7 @@ pane brings it back, for a day.
   closed or killed from outside, and a terminal that hangs up all keep the screen as it is, with the words in
   the box: a one-line box and its text, a text or steps, an answer, a question of Claude's with the answers
   given, a template with its answers or its changes. Only a panel that holds nothing keeps nothing: one on
-  the box or on the list of questions, with no words and no last answer, or on steps that are all in the pane. One exception: the
+  the box or on the list of questions, with no words, no last answer and no open question, or on steps that are all in the pane. One exception: the
   "Saved prompts" list opens on the box again.
   The words go when you delete them, or when a text that this panel made from them goes to the pane,
   a step too. Any other text leaves them kept, an earlier prompt too. A text that
