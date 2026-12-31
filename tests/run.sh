@@ -4829,7 +4829,7 @@ ams_board() {                 # <action-dir> -> amsbw, a board on the pane
     amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
         "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
 COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
-    until_cap "$AMS" "$amsbw" '*Board*1 of 1*'
+    until_cap "$AMS" "$amsbw" '*Board*▎*'
 }
 ams_board_gone() {
     local i
@@ -4840,7 +4840,7 @@ ams_board_gone() {
     return 1
 }
 amsa=$(mktmpd)
-ams_board "$amsa" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+ams_board "$amsa" || bad "the board opens on the pane" "Board with an agent selected" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m   # --select shows an idle agent under the done line (#3281)
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
@@ -4852,7 +4852,7 @@ amsb=$(mktmpd)
 for amsk in held none; do
     if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
     else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
-    ams_board "$amsb" || bad "the board opens on the pane" "Board and 1 of 1" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    ams_board "$amsb" || bad "the board opens on the pane" "Board with an agent selected" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
     "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
     if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
         ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"

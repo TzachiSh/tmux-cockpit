@@ -253,11 +253,12 @@ pub fn grid(area: Rect, n: usize) -> Grid {
 /// a tile with its border, its header and one row, between the first row and the key line.
 pub const LEAST: (u16, u16) = (40, 8);
 
-/// The rows of a popup that shows a list of `list` rows on a client `w` wide, with four lines of text in the frame over it: its
+/// The rows of a popup `w` wide that shows a list of `list` rows, with four lines of text in the frame over it: its
 /// border, the empty row over and under its body, and the key line are counted.
 pub fn height(list: u32, w: u32) -> u32 {
-    let commit = w < u32::from(COMMIT_W);
-    u32::from(top::MOST - u16::from(!commit)) + list + 5
+    // the border and the two empty columns at each side
+    let body = u16::try_from(w.saturating_sub(6)).unwrap_or(u16::MAX);
+    u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 5
 }
 
 /// How many rows the list of a board that opens now has. One that is as high leaves its done agents as the last board had
@@ -2020,7 +2021,7 @@ impl Nav {
     fn top(&self, ps: &[Pane], area: Rect) -> top::Plan {
         let at = chrome::room(under_line(screen(area), false)).body;
         let list = self::rows(ps, "", self.open()).len().try_into().unwrap_or(u16::MAX);
-        top::Plan::of(at.height, list, at.width < COMMIT_W)
+        top::Plan::of(at.height, list, !commits_in_rows(at.width))
     }
 
     /// The rows on screen: those the filter keeps, and the open trees in the room of the last
@@ -2429,6 +2430,12 @@ const TIME_W: usize = 5;
 const ACTION_FROM: usize = 72;
 const COMMIT_W: u16 = 140;
 
+/// Whether a list `w` wide has a column for each agent's newest commit. In a narrower one the part over the list names the
+/// commit of the agent you are on.
+fn commits_in_rows(w: u16) -> bool {
+    w >= COMMIT_W
+}
+
 /// What each row of the list is drawn with.
 struct Look<'a> {
     ps: &'a [Pane],
@@ -2449,7 +2456,7 @@ fn agent_row(p: &Pane, sel: bool, look: &Look) -> Line<'static> {
     let name_w = if wide { NAME_W } else { (w * 2 / 5).min(NAME_W) };
     let end_w = if wide { ACTION_W + QUIET_W } else { 0 } + TIME_W;
     let left = w.saturating_sub(SIGN_W + name_w + end_w);
-    let commit_w = if w >= usize::from(COMMIT_W) {
+    let commit_w = if commits_in_rows(w.try_into().unwrap_or(u16::MAX)) {
         left.saturating_sub(TASK_W)
     } else {
         0

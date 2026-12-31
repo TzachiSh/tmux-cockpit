@@ -43,7 +43,7 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
     let list = pick::LEAST;
     Some(match screen {
-        "board" => (w.saturating_sub(8), board::height(rows, w), board::LEAST),
+        "board" => (w.saturating_sub(8), board::height(rows, w.saturating_sub(8)), board::LEAST),
         // a diff, and the viewer that opens in the files' popup, are wider than a list
         "review" => (part_w.max(WIDTH), part_h, (1, 1)),
         "files" => (part_w.max(WIDTH), 26, list),
@@ -125,7 +125,7 @@ mod tests {
     fn each_popup_fits_its_screen_and_the_users_size_is_its_most() {
         let at = |screen, size, most, rows| fit(screen, size, most, rows).unwrap();
         for (screen, wide, high) in [
-            ("board", (201, 34), (98, 35)),
+            ("board", (201, 18), (98, 19)),
             ("review", (146, 34), (92, 35)),
             ("files", (146, 26), (92, 26)),
             ("settings", (152, 24), (92, 34)),
@@ -138,8 +138,8 @@ mod tests {
         }
         assert_eq!(at("sessions", (209, 49), ("", ""), 90), (92, 45));
         // a phone: the whole width, and a share of 70% leaves the board and info enough to show their rows
-        assert_eq!(at("board", (44, 26), ("", ""), 0), (44, 20));
-        assert_eq!(at("board", (44, 26), ("70%", "70%"), 0), (42, 18));
+        assert_eq!(at("board", (44, 26), ("", ""), 9), (44, 25));
+        assert_eq!(at("board", (44, 26), ("70%", "70%"), 9), (42, 18));
         assert_eq!(at("info", (44, 26), ("70%", "30%"), 0), (42, 10));
         assert_eq!(at("info", (30, 8), ("", ""), 0), (30, 8));
         assert_eq!(at("files", (209, 49), ("60", "50%"), 0), (60, 24));
