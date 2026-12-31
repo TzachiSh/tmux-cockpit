@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# The fixed work folders work-1 to work-4, shared by the sessions (AGENTS.md):
+#   .claude/work-folder take <session> <branch>   claim a free one, on <branch>
+#   .claude/work-folder give <session> <folder>   hand it back
+# The claim is the file <folder>.held beside the folder, with the holder's name.
+# A check that can't run counts as failed. Nothing is reset, stashed or forced.
+set -u
+usage='usage: work-folder take <session> <branch> | give <session> <folder>'
+root=${XDG_CACHE_HOME:-$HOME/.cache}/cockpit-wt mine=
+say() { printf 'work-folder: %s\n' "$*" >&2; }
+trap '[ -z "$mine" ] || rm -f -- "$mine"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# why_not <dir>: true, with the reason in REPLY, when the folder can't change hands.
+why_not() {
+    local out sha p at real
+    out=$(git -C "$1" status --porcelain --untracked-files=normal 2>&1) ||
+        { REPLY="git status failed: $out"; return 0; }
+    [ -z "$out" ] || { REPLY="it has changed or untracked files: ${out//$'\n'/, }"; return 0; }
+    real=$(cd "$1" && pwd -P) && [ -e /proc/self/cwd ] ||
+        { REPLY="can't check which programs run in it"; return 0; }
+    for p in /proc/[0-9]*; do
+        at=$(readlink "$p/cwd" 2>/dev/null) || continue
+        case $at/ in "$real"/*) REPLY="program ${p#/proc/} runs in it"; return 0 ;; esac
+    done
+    # Asked of GitHub, since a squash merge leaves no trace of the commit in master.
+    sha=$(git -C "$1" rev-parse HEAD 2>&1) &&
+        out=$(cd "$1" && gh api "repos/{owner}/{repo}/commits/$sha" --jq .sha 2>&1) &&
+        [ "$out" = "$sha" ] ||
+        { REPLY="GitHub doesn't know its last commit, or can't be asked: ${out:-$sha}"; return 0; }
+    return 1
+}
+
+# put_on <dir> <branch>: the branch as it is here, else as it is on GitHub, else new from master.
+put_on() {
+    local from=refs/work/${1##*/} at=master
+    if ! git -C "$1" show-ref --verify --quiet "refs/heads/$2"; then
+        at=$(git -C "$1" ls-remote origin "refs/heads/$2") || return 1
+        [ -n "$at" ] && at=$2 || at=master
+        git -C "$1" fetch -q --no-write-fetch-head origin "+refs/heads/$at:$from" &&
+            git -C "$1" switch -q --no-track -c "$2" "$from" || return 1
+    else
+        git -C "$1" switch -q "$2" || return 1
+    fi
+    rm -f -- "$1/bin/cockpit-tui"   # git ignores it, so the last branch's board would stay
+}
+
+[ $# = 3 ] && [ -n "$2" ] || { say "$usage"; exit 2; }
+case $1 in
+take)
+    git check-ref-format --branch "$3" >/dev/null 2>&1 || { say "not a branch name: $3"; exit 2; }
+    for n in 1 2 3 4; do
+        dir=$root/work-$n
+        [ -d "$dir" ] || { say "work-$n is not there"; continue; }
+        # noclobber: of two sessions at the same moment, one creates the file.
+        if ! ( set -C; printf '%s, %s\n' "$2" "$3" > "$dir.held" ) 2>/dev/null; then
+            say "work-$n is not free: held by $(cat "$dir.held" 2>&1)"; continue
+        fi
+        mine=$dir.held
+        if why_not "$dir"; then
+            say "work-$n is not free: $REPLY"; rm -f -- "$mine"; mine=; continue
+        fi
+        put_on "$dir" "$3" || { say "work-$n can't change to $3"; exit 1; }
+        mine=
+        printf '%s\n' "$dir"; exit 0
+    done
+    say "no folder is free. The task waits: only the owner allows one more"; exit 1 ;;
+give)
+    case $3 in work-[1-4]) dir=$root/$3 ;; *) say "$usage"; exit 2 ;; esac
+    holder=$(cat "$dir.held" 2>&1) || { say "$3 has no claim: $holder"; exit 1; }
+    [ "${holder%%, *}" = "$2" ] || { say "$3 is held by $holder"; exit 1; }
+    ! why_not "$dir" || { say "$3 stays yours: $REPLY"; exit 1; }
+    git -C "$dir" switch -q --detach || { say "$3 stays yours: git can't leave the branch"; exit 1; }
+    rm -f -- "$dir.held" ;;
+*) say "$usage"; exit 2 ;;
+esac
