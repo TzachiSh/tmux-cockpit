@@ -3795,7 +3795,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
-/// sandbox, a bill it could not make again ([`bill_again`](crate::fleet::bill_again)), its flags
+/// sandbox, whether it is the claude in front that its hooks named ([`named_front`](crate::data::named_front)), a bill it could not make again ([`bill_again`](crate::fleet::bill_again)), its flags
 /// ([`resume_flags`](crate::layout::resume_flags)) and flags a save cannot pass again
 /// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
 /// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
@@ -3806,6 +3806,7 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
     if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
         return Err(Refusal::Sandbox(crate::fleet::apart(pane, crate::data::agents::APART.into())));
     }
+    crate::data::named_front(&read.pane.claude).map_err(|no| Refusal::Unreadable(no.refused(crate::data::Act::Restart, pane)))?;
     if !read.bill.is_empty() {
         crate::fleet::bill_again(&read.bill, &found.accounts).map_err(Refusal::Billed)?;
     }
