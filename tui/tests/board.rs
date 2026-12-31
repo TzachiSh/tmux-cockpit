@@ -316,7 +316,11 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!(shown(&two, true), ["Part(Running)", "1 %1", "3 %3"]);
     // #3369: the last agents under the done line hide with the chosen one on a lower row, or a word finds none: no agent is
     // left for a key, until one is listed again
-    let mut read = vec![pane("%1", "a:0", "one", "done"), pane("%2", "a:1", "two", "done"), pane("%3", "a:2", "last", "done")];
+    let mut read = vec![
+        pane("%1", "a:0", "one", "done"),
+        pane("%2", "a:1", "two", "done"),
+        pane("%3", "a:2", "last", "done"),
+    ];
     let ps = board::arrange(&[], read.clone(), &mut None);
     let mut nav = board::Nav::new(String::new());
     nav.reveal(&ps, ps[2].id.clone());
