@@ -158,6 +158,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 | `@cockpit_plugin_used` | `on` | **Hook: skills.** Keeps the skills and MCP servers a session used, whose numbers the Claude toolbar shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_ask` | `on` | **Hook: questions.** Waits up to an hour for your answer from the board, while the question stands in the agent's pane too. Off, you answer in the pane alone. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
@@ -514,7 +515,7 @@ span and is counted on stderr. A session of all zeros is refused, as OTLP has no
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are seven: `subagent-log`,
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are eight: `subagent-log`,
 which writes the subagent log (docs/reference/states.md, "Subagent event log"), `session`, which
 keeps a pane's session id, folder and transcript as its options (#2112, docs/reference/states.md,
 "Session identity"), `wake`, which wakes the board's poller when a session starts, takes a prompt or

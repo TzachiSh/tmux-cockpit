@@ -42,11 +42,13 @@ picked it, and R4 names it. Four measured runs are the evidence:
 - A `PermissionRequest` answer fires `PostToolUse`, which clears `!` the usual way.
 - An instant answer shows no dialog, so phase 2's promoted rules use the same channel.
 
-The entry is the one `PermissionRequest` entry that was there, which sets no `timeout`, so Claude
-Code gives it 600 s ([hooks](https://code.claude.com/docs/en/hooks)). The hook ends itself at 590 s
-(`WAIT` in tui/src/ask/answer.rs). A longer wait needs a `timeout` on that entry, and
-`install.sh --hooks` appends any entry that is not deep-equal to one already there, so that change
-must also retire the old line (the merge in install.sh).
+The entry is the one `PermissionRequest` entry that was there, with a `timeout` of 3600 s. The hook ends itself at 3590 s
+(`WAIT` in tui/src/ask/answer.rs). `install.sh --hooks` puts that entry in the place of an older one with no `timeout` or a
+shorter one (`short` in scripts/lib/claudedir.sh). Until then Claude Code ends the hook at its default of 600 s
+([hooks](https://code.claude.com/docs/en/hooks)).
+
+Every 5 s the hook asks tmux once for the pane's state and `@cockpit_plugin_ask`. It ends when the plugin is switched off
+or the state is gone, and after two looks that the server did not answer. In each case the dialog in the pane still takes the answer.
 
 ### What the payload holds
 
@@ -84,24 +86,25 @@ indices only, never agent words (R5).
 | key | writer | value |
 |-----|--------|-------|
 | `ask.<session>.wait` | the hook, while it waits | `{"schema_version": 1, "use_id": "<id>", "until": "<UTC>"}` |
-| `ask.<session>` | the popup, on submit | `{"schema_version": 1, "use_id": "<id>", "picks": [[1], [0, 2]]}` |
+| `ask.<session>` | the board, on a send | `{"schema_version": 1, "use_id": "<id>", "replies": [{"picks": [1]}, {"picks": [0, 2], "own": "<words>"}]}` |
 
 - `use_id` keeps Claude's own shape, `toolu_` and letters and digits. The schemas are
   `contracts/ask-wait.schema.json` and `contracts/ask-answer.schema.json`.
-- The hook writes `.wait` when it has found its `tool_use`, with `until` set to its start plus
-  590 s. `Store` has no delete, so on every way out it ends the key: it sets `until` to that
+- The hook writes `.wait` when it has found its `tool_use`, with `until` 15 s ahead, and again
+  every 5 s, never past its hour. `Store` has no delete, so on every way out it ends the key: it sets `until` to that
   moment, unless another ask's hook has the key by then. A hook that SIGKILL ended leaves `until`
-  as it was.
+  as it was, so the board offers its ask for 15 s at most.
 - The popup offers submit only while `.wait` names the ask on screen and `until` is in the
   future. Otherwise it shows the ask read-only and says to answer in the pane. That covers a
   box without the hook, a hook that timed out, and a board started after the ask.
-- `picks` holds one list per question, in order. A single-select question gets one index, and
-  a multiSelect one its indices in ascending order.
+- `replies` holds one per question, in order. `picks` are option indices, ascending, and `own` the person's own words.
+  A single-select question gets one of the two, and a multiSelect one either or both. Own words stand in the label's
+  place, as measured with Claude Code 2.1.358.
 - The hook maps `picks` to labels from its own payload's `tool_input`, joins a multiSelect
-  answer with `, `, and prints:
+  answer with `, `, the own words last, and prints:
   `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior":
   "allow", "updatedInput": <tool_input with "answers" added>}}}`.
-- A value whose `use_id` is not the hook's, or whose `picks` do not fit the questions, is
+- A value whose `use_id` is not the hook's, or whose `replies` do not fit the questions, is
   stale. The hook ignores it and goes on waiting.
 - The hook does not wait on a payload that names an agent or was cut, and prints nothing for a
   transcript it cannot read. A store it cannot write is the verb's error, which `hook_run` shows

@@ -1,5 +1,5 @@
 //! ask (#1507): the plugin that lets the board answer an AskUserQuestion. On its PermissionRequest
-//! it plans a wait ([`crate::ask::answer::Wait`]), which the dispatcher runs last, so ▲ is on the
+//! it plans a wait ([`crate::ask::answer::Wait`]), which the dispatcher runs last, so `!` is on the
 //! pane and the board is woken before it, and whose answer is the hook's decision on stdout. It
 //! plans none for a subagent's ask, whose rows the board does not read, out of a tmux pane, with no
 //! state folder, or for a payload that was cut or does not read as an ask.
@@ -36,7 +36,7 @@ impl Plugin for Ask {
 }
 
 fn plan(ev: &HookEvent, cx: &Ctx) -> Option<Wait> {
-    let (Body::PermissionRequest(e), Some(_)) = (&ev.body, cx.pane) else {
+    let (Body::PermissionRequest(e), Some(pane)) = (&ev.body, cx.pane) else {
         return None;
     };
     if e.caller != Caller::Main {
@@ -45,6 +45,7 @@ fn plan(ev: &HookEvent, cx: &Ctx) -> Option<Wait> {
     let input = serde_json::from_str(e.input?.get()).ok()?;
     Some(Wait {
         store: cx.root?.join("store"),
+        pane: pane.to_string(),
         session: crate::msg::sid_hex(ev.head.session_id?)?,
         transcript: Path::new(e.transcript_path?).to_path_buf(),
         // the ask's id is in the transcript alone: the payload has none

@@ -11,7 +11,7 @@ amends this page in its own PR and says so in the PR body.
    `PermissionRequest`, about 40 ms apart.
 2. The `PermissionRequest` hook, `agent-state needs-input`, sets `!` and the ask's key
    `/AskUserQuestion` in cockpit-tui's hook (the pane-state plugin, #2112). Then its ask plugin
-   (#1507) waits up to 590 s for an answer from the board.
+   (#1507) waits up to an hour for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that `!` row opens the question window (D1), on the ask the board's transcript
    fold carries for that pane (R5). Until #1507's second PR it is read-only: its footer says
