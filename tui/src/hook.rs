@@ -75,8 +75,9 @@ pub(crate) use review::queued;
 /// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
 /// until `session` asked no more: its prompt prints a line only after a branch change (#3230). It was 18
 /// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238). It was 19
-/// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254).
-pub const ABI: u32 = 20;
+/// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254), and 20 until the state verbs wrote `behind`, `@cockpit_turn` and
+/// `@cockpit_behind`, and no count of held tasks (#3238).
+pub const ABI: u32 = 21;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,8 +296,8 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
 /// How `verb`'s work ends: done, or failed with why on stderr and one line in the log
 /// ([`crate::data::log`], #2699): `hook <verb> <pane>: failed, <kind>`, the pane TMUX_PANE when
 /// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word,
-/// or `hook <verb> <pane>: failed` for a kind with no word. The line holds none of the why's
-/// words, which can name a pane or a folder. A fault of [`Kind::NoServer`] writes no line: the
+/// or the why itself for a kind with no word, its secrets hidden, so a turn's end that was lost can be
+/// explained. A fault of [`Kind::NoServer`] writes no line: the
 /// hook had no work to do and nobody to tell, and with the scrub off it would make the state
 /// folder only to hold that line (#2119).
 fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
@@ -306,8 +307,11 @@ fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
             crate::out::err_line(format_args!("cockpit-tui: hook: {}", f.why));
             if f.kind != Kind::NoServer {
                 let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
-                let kind = f.kind.word().map(|w| format!(", {w}")).unwrap_or_default();
-                crate::data::log(&format!("hook {verb} {}: failed{kind}", pane.as_deref().unwrap_or("-")));
+                let why = f
+                    .kind
+                    .word()
+                    .map_or_else(|| crate::panel::redact::redact_clean(&f.why).0, String::from);
+                crate::data::log(&format!("hook {verb} {}: failed, {why}", pane.as_deref().unwrap_or("-")));
             }
             Exit::Failed
         }

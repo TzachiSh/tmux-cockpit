@@ -288,8 +288,7 @@ pub(crate) enum Parsed {
 }
 
 /// How a hook's fault came about, as the hook's line in the log names it (#2699): one fixed word
-/// each but [`Kind::Failed`] ([`Kind::word`]), so the line holds none of the fault's own words,
-/// which can name a pane or a folder.
+/// each but [`Kind::Failed`] ([`Kind::word`]), whose line has the words of the fault instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// Every try's answer was cut ([`Reread::Cut`]).
@@ -306,8 +305,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// The kind's word in the log's line after `failed`, none for [`Kind::Failed`], which the
-    /// line's `failed` already says.
+    /// The kind's word in the log's line after `failed`, none for [`Kind::Failed`].
     pub(crate) fn word(self) -> Option<&'static str> {
         match self {
             Kind::Cut => Some("cut"),
@@ -1271,6 +1269,8 @@ pub enum State {
     NeedsInput,
     Error,
     Running,
+    /// The turn ended and something it started still runs.
+    Behind,
     Done,
     #[default]
     Unknown,
@@ -1286,6 +1286,7 @@ impl State {
             State::NeedsInput => "needs-input",
             State::Error => "error",
             State::Running => "running",
+            State::Behind => "behind",
             State::Done => "done",
             State::Unknown => "",
         }
@@ -1299,6 +1300,7 @@ impl std::str::FromStr for State {
             "needs-input" => State::NeedsInput,
             "error" => State::Error,
             "running" => State::Running,
+            "behind" => State::Behind,
             "done" => State::Done,
             _ => State::Unknown,
         })
@@ -1407,8 +1409,13 @@ pub struct Pane {
     /// with one account or none, as there is no other to tell it from, none with that dir, or no
     /// hook state on the pane. Set by the fetch only
     pub account: Option<String>,
-    /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
-    pub bg: Count,
+    /// The turn's start, and its end once it is over ([`crate::behind::TURN`])
+    pub turn: Option<(u64, Option<u64>)>,
+    /// What still runs behind a turn that ended, the oldest known start first. Empty in any state but
+    /// [`State::Behind`]
+    pub behind: Vec<crate::behind::Behind>,
+    /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
+    pub quiet_at: Option<u64>,
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
     /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
     pub spent: bool,
@@ -1423,16 +1430,6 @@ pub struct Pane {
     pub other: bool,
 }
 
-/// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
-/// as the Stop hook writes it, or a value that is no such count, kept as read.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Count {
-    #[default]
-    Unset,
-    Held(u32),
-    Bad(String),
-}
-
 /// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
 /// is one auto mode writes, `<end> <claude>`, and its window has not ended at `now`. Its
 /// end is digits alone ([`agents::all_digits`]), and its claude a name the hooks write
@@ -1442,16 +1439,6 @@ pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
         return false;
     };
     agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::names_claude(claude)
-}
-
-/// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
-/// anything else is kept as read. The hook unsets the option for 0 (`panestate::count`).
-fn bg_of(raw: &str) -> Count {
-    match raw.parse::<u32>() {
-        _ if raw.is_empty() => Count::Unset,
-        Ok(n) if n > 0 => Count::Held(n),
-        _ => Count::Bad(raw.to_string()),
-    }
 }
 
 /// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
@@ -1506,10 +1493,8 @@ pub enum Busy {
     NoState,
     /// the pane shows a background job, bound by the poller, not a claude of its own
     Job,
-    /// tasks that hold the turn run, `@cockpit_bg`
-    BgHeld,
-    /// `@cockpit_bg` is no count, as read
-    BgBad(String),
+    /// something still runs behind the turn, and an automatic path asks
+    Behind,
 }
 
 /// #2671: what [`Pane::busy`] finds of a pane's claude: between turns, between turns for all it can
@@ -1523,7 +1508,7 @@ pub enum Verdict {
 }
 
 /// #2671: why [`Pane::busy`] cannot tell that no background work of a claude runs.
-/// Neither state leaves a count of it in `@cockpit_bg`: Esc fires no Stop, nor does a claude
+/// Two of the states say nothing of it: Esc fires no Stop, nor does a claude
 /// that has had no prompt yet, and the turn that ends in an error fires StopFailure, not Stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doubt {
@@ -1532,6 +1517,8 @@ pub enum Doubt {
     NoState,
     /// the hooks' `error`, the end of a turn that failed
     Error,
+    /// the hooks' `behind`: something the turn started still runs
+    Behind,
 }
 
 impl Doubt {
@@ -1541,6 +1528,7 @@ impl Doubt {
         match self {
             Doubt::NoState => "no state from its hooks",
             Doubt::Error => "error",
+            Doubt::Behind => "something it started still running",
         }
     }
 }
@@ -1554,8 +1542,7 @@ impl Busy {
             Busy::Subagents => "background subagents running".to_string(),
             Busy::NoState => "no state from its hooks".to_string(),
             Busy::Job => "a background job's session".to_string(),
-            Busy::BgHeld => "background tasks that hold its turn".to_string(),
-            Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
+            Busy::Behind => "something it started still running".to_string(),
         }
     }
 }
@@ -1775,7 +1762,9 @@ impl Hash for Pane {
             allow: _,
             account,
             state_from_transcript,
-            bg,
+            turn,
+            behind,
+            quiet_at,
             spent,
             ask,
             // it goes with the id of `ask`
@@ -1788,7 +1777,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
-        (state_from_transcript, bg, spent, other).hash(h);
+        (state_from_transcript, turn, behind, quiet_at, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1807,9 +1796,9 @@ impl Pane {
     /// before a restart, and `Auto` restarts none (#2838). With no state from the hooks, or one only
     /// the transcript filled in ([`Pane::state_from_transcript`], which `accounts switch` does not
     /// read), `Auto` holds it ([`Busy::NoState`]), and a `Person` is asked too: such a claude may be
-    /// one that has had no prompt yet, or one whose turn Esc cut. A person's claude is held
-    /// by tasks `@cockpit_bg` counts, or by a value there that is no count, and, unless the hooks
-    /// say done, by a background job the pane shows.
+    /// one that has had no prompt yet, or one whose turn Esc cut. In `behind` something still runs, so
+    /// `Auto` holds it and a `Person` is asked: a dev server never ends. A person's claude is also held,
+    /// unless the hooks say done, by a background job the pane shows.
     pub fn busy(&self, by: Asker) -> Verdict {
         match self.state {
             State::Running => return Verdict::Busy(Busy::Running),
@@ -1818,17 +1807,11 @@ impl Pane {
         }
         let doubt = match by {
             Asker::Auto if self.doubt() == Some(Doubt::NoState) => return Verdict::Busy(Busy::NoState),
+            Asker::Auto if self.doubt() == Some(Doubt::Behind) => return Verdict::Busy(Busy::Behind),
             _ => self.doubt(),
         };
-        if matches!(by, Asker::Person { .. }) {
-            if doubt.is_some() && !self.job.is_empty() {
-                return Verdict::Busy(Busy::Job);
-            }
-            match &self.bg {
-                Count::Unset => {}
-                Count::Held(_) => return Verdict::Busy(Busy::BgHeld),
-                Count::Bad(v) => return Verdict::Busy(Busy::BgBad(v.clone())),
-            }
+        if matches!(by, Asker::Person { .. }) && doubt.is_some() && !self.job.is_empty() {
+            return Verdict::Busy(Busy::Job);
         }
         if self.subs_running() > 0 {
             return Verdict::Busy(Busy::Subagents);
@@ -1844,6 +1827,7 @@ impl Pane {
         match self.state {
             State::Done if !self.state_from_transcript => None,
             State::Error if !self.state_from_transcript => Some(Doubt::Error),
+            State::Behind => Some(Doubt::Behind),
             _ => Some(Doubt::NoState),
         }
     }
@@ -1861,6 +1845,17 @@ impl Pane {
         } else {
             self.subs.iter().filter(|s| s.state == subagents::SubState::Running).count()
         }
+    }
+
+    /// Whether a turn of its own runs now.
+    pub fn works(&self) -> bool {
+        self.state == State::Running && !self.ended
+    }
+
+    /// The sign of its state and its color at `now` ([`crate::theme::Theme::sign`]).
+    pub fn sign(&self, th: &crate::theme::Theme, now: u64) -> (&'static str, ratatui::style::Color) {
+        let since = self.behind.first().and_then(|b| b.start).map(|t| now.saturating_sub(t));
+        th.sign(self.state, self.quiet_at.is_some(), since)
     }
 
     pub fn label(&self) -> &str {
@@ -2887,12 +2882,9 @@ const FIELDS: &str = concat!(
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
     concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
-    // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
-    // Subs to PollErr moves.
-    concat!("\u{1f}", clean_option!("@cockpit_bg")),
     // #2673: Spent auto mode's spent mark (SPENT), only while it names the claude in
-    // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to Bg
-    // moves.
+    // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to
+    // PollErr moves.
     concat!("\u{1f}#{?", spent_mine!(), ",", clean_option!("@cockpit_spent"), ",}"),
     // #2976: ClaudePid the claude the hooks named, `<pid>:<start>`. Last, so no reader of Subs to
     // Spent moves.
@@ -2919,6 +2911,11 @@ const FIELDS: &str = concat!(
     // #3281: Ask the call a permission is asked for, `<subagent>/<tool>`, which the hooks write. Last, so no
     // reader of Subs to DescAuto moves.
     concat!("\u{1f}", clean_option!("@panestate_ask")),
+    // Turn, Behind and Quiet the turn's times, what still runs behind it and since when it is quiet
+    // ([`crate::behind`]). Last, so no reader of Subs to Ask moves.
+    concat!("\u{1f}", clean_option!("@cockpit_turn")),
+    concat!("\u{1f}", clean_option!("@cockpit_behind")),
+    concat!("\u{1f}", clean_option!("@cockpit_quiet")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2971,7 +2968,6 @@ pub enum Field {
     ResumeDir,
     Bill,
     PollErr,
-    Bg,
     Spent,
     ClaudePid,
     AgentCmd,
@@ -2982,6 +2978,9 @@ pub enum Field {
     Beside,
     DescAuto,
     Ask,
+    Turn,
+    Behind,
+    Quiet,
 }
 
 impl Field {
@@ -2991,7 +2990,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Ask.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Quiet.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3283,7 +3282,12 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             name_of(f[Field::AgentName.i()])
         },
         role: role_of(f),
-        bg: if other { Count::Unset } else { bg_of(f[Field::Bg.i()]) },
+        turn: crate::behind::turn(&own(f[Field::Turn.i()].into())),
+        behind: match state {
+            State::Behind => crate::behind::parse(f[Field::Behind.i()]),
+            _ => Vec::new(),
+        },
+        quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
         other,
         ..Default::default()
     };
@@ -4654,14 +4658,17 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
-/// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
-/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude, and auto
+/// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the turn's times
+/// with what runs behind it ([`TURN_RECORD`]), which ends with the claude, and auto
 /// mode's spent mark ([`SPENT`], #2673). The folder
 /// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
 /// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD_RECORD.len()] = joined(
-    &joined::<{ HOOKS_RECORD.len() + HELD.len() + 1 }>(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &[SPENT]),
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + TURN_RECORD.len() + 1 + MOD_RECORD.len()] = joined(
+    &joined::<{ HOOKS_RECORD.len() + TURN_RECORD.len() + 1 }>(
+        &joined::<{ HOOKS_RECORD.len() + TURN_RECORD.len() }>(HOOKS_RECORD, &TURN_RECORD),
+        &[SPENT],
+    ),
     &MOD_RECORD,
 );
 
@@ -4680,12 +4687,13 @@ pub(crate) const SPENT: &str = "@cockpit_spent";
 /// ([`FIELDS`]) and the draft mark's retry (`panestate::auto_when`) test it.
 pub(crate) const SPENT_MINE: &str = spent_mine!();
 
-/// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
-/// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
-/// through this list: `panestate`'s unset inside a guarded body, its clear ahead of a prompt's
-/// guard and its counts with nothing held, and a restart's forget ([`CLAUDE_RECORD`]). A turn
-/// under way with no prompt clears the ids alone (`panestate`).
-pub(crate) const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
+/// What the hooks and the poller keep of a claude's turns ([`crate::behind`]).
+const TURN_RECORD: [&str; 4] = [
+    crate::behind::TURN,
+    crate::behind::BEHIND,
+    crate::behind::MATES,
+    crate::behind::QUIET,
+];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
 /// restart forgets them ([`CLAUDE_RECORD`]) and so does a SessionEnd but a clear's or a resume's
@@ -4792,7 +4800,7 @@ pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
     mark.strip_prefix("loaded ")
 }
 
-/// [`CLAUDE_RECORD`] but [`HELD`] and [`MOD_RECORD`].
+/// [`CLAUDE_RECORD`] but [`TURN_RECORD`] and [`MOD_RECORD`].
 const HOOKS_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",

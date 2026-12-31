@@ -305,7 +305,7 @@ pub fn sub(
     // a turn's edge, about two a turn, and not the tool calls between (#2711)
     let edge = r.state.iter().any(|s| {
         use crate::panestate::Req;
-        matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
+        matches!(s, Req::Prompt(_) | Req::Stopped | Req::Behind(..) | Req::Off(_))
     });
     // auto mode at the end of the main thread's turn, with whether it failed on its rate limit (#1604)
     let ended = s.auto.zip(r.state.iter().find_map(|s| match s {

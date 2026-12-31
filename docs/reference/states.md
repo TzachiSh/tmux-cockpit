@@ -8,22 +8,22 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 |------|-------|
 | `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state. `compact` and `fork` keep it and write the own part alone, so the config folder is always that of the claude whose id is saved (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
+| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running` and the turn's start (see [What still runs](#what-still-runs), #2112) |
 | `UserPromptExpansion` | `session`: a skill or custom command the user typed as `/name`, or a typed prompt of an MCP server, runs no tool, so its used plugin notes the name here for the toolbar's numbers (#3238, see [Context fill and usage: the statusLine](#context-fill-and-usage-the-statusline)). No pane state |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input`: cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489). For `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see [how-it-works.md](../how-it-works.md#the-ask-on-a-waiting-pane)) |
 | `PostToolUse` | `post-tool`, cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part. Over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` its writes plugin adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](../review.md#review-the-agents-changes), #1658). On a `Skill` or MCP tool of the main thread its used plugin notes the name (#3238). A Write past the hook's 256 KB input bound still names its file, which comes before the content. On `TaskStop` its subagent-log plugin records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log), #2112). `install.sh --hooks` strips the retired `running` and `sub-taskstop` lines |
 | `PostToolUseFailure` | `error`, cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part, as for `PostToolUse`. A tool's failure is not the turn's (#1331). So a routine non-zero Bash exit as a turn's last tool call ends the turn `done`, and an approved command that fails answers its ask (#1341). `StopFailure` runs the same `agent-state error`, and the payload's `hook_event_name` tells the two apart. A payload that names neither is the verb's error, said on the hook's client (#2112). Not when `is_interrupt` is true: a tool stopped with Esc writes nothing (#1330). The payload is read up to the hook's 256 KB and 2 s, where agent-state read 4 KB: an `is_interrupt` past that bound, behind a large `tool_input`, is not seen, and the pane goes `running` (#1334). Over an ask with a key it ends the ask only as `PostToolUse` does (#1403) |
-| `SubagentStart` | `sub-start`: appends the event to the session's subagent log (see [Subagent event log](#subagent-event-log)). In a tmux pane its pane-state plugin also writes `running`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403, #2112) |
-| `SubagentStop` | `sub-stop`: the same log. No pane state (see [Deliberately unwired](#deliberately-unwired)) |
-| `TeammateIdle` | `sub-idle`. The subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept (#2112) |
+| `SubagentStart` | `sub-start`: appends the event to the session's subagent log (see [Subagent event log](#subagent-event-log)). In a tmux pane its pane-state plugin also adds the agent to [what still runs](#what-still-runs) and writes `running` while the lead's own turn runs, else `behind`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403, #2112) |
+| `SubagentStop` | `sub-stop`: the same log. In a tmux pane the agent leaves [what still runs](#what-still-runs). `behind` becomes `done` when that was a teammate and nothing else runs. A subagent's end wakes the lead, so the state stays until that turn |
+| `TeammateIdle` | `sub-idle`. The subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` or `behind` → `running`, sticky states and a pending `◆` kept (#2112) |
 | `PreToolUse` | `pre-tool`: cockpit-tui's hook marks the pane busy as a tool begins, with the pane's own part. Over an ask with a key, only from the agent that asked (#1403, #2112). `install.sh --hooks` strips the retired `running` line under this event |
-| `Stop` | `sub-reconcile`: in a tmux pane its pane-state plugin writes `done`, with the pane's own part, and then has tmux start auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow. Then no state changes (see [how-it-works.md](../how-it-works.md#background-work)). Either way `@cockpit_subs` takes the subagent count, `@cockpit_bg` the count of all four, and `@cockpit_bg_ids` the ids of the shells and monitors when no other task that may still run is listed (see [Subagent count](#subagent-count), #2112, #1565). Its review-gate plugin first ends the turn with `{"continue":false}` on stdout on a `/goal` concession or at `@cockpit_rewake_cap` rewakes (see [A goal that will not be met](#a-goal-that-will-not-be-met)). Else it hands a review queued while the agent was busy to the agent, as `additionalContext` on stdout, once, and the pane ends `running`, written in a tmux call of its own after `done`'s, as one call with both would pass the size tmux takes (see [review.md](../review.md#review-the-agents-changes)). Unless such a task runs or a review was handed over, it runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (#52, #2112). The poller's `done` for a held pane whose tasks were killed runs no such check (#1565). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log. An agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Review-gate's own `Stop` entry is retired: `install.sh --hooks` strips it, and `--check` names it while it is installed (#2112) |
-| `StopFailure` | `error`: a turn killed by an API error fires this, **not** `Stop`. Unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and then has tmux start auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
-| `Notification` | `notify`: cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561). With no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
+| `Stop` | `sub-reconcile`: in a tmux pane its pane-state plugin writes `done`, with the pane's own part, and then has tmux start auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists something that still runs. Then it writes `behind` and starts nothing (see [how-it-works.md](../how-it-works.md#background-work)). Either way `@cockpit_subs` takes the subagent count, `@cockpit_behind` what still runs and `@cockpit_turn` the turn's end (see [Subagent count](#subagent-count) and [What still runs](#what-still-runs), #2112). Its review-gate plugin first ends the turn with `{"continue":false}` on stdout on a `/goal` concession or at `@cockpit_rewake_cap` rewakes (see [A goal that will not be met](#a-goal-that-will-not-be-met)). Else it hands a review queued while the agent was busy to the agent, as `additionalContext` on stdout, once, and the pane ends `running`, written in a tmux call of its own after `done`'s, as one call with both would pass the size tmux takes (see [review.md](../review.md#review-the-agents-changes)). Unless such a task runs or a review was handed over, it runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (#52, #2112). The poller's `done` for a pane whose tasks were killed runs no such check (#1565). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log. An agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Review-gate's own `Stop` entry is retired: `install.sh --hooks` strips it, and `--check` names it while it is installed (#2112) |
+| `StopFailure` | `error`: a turn killed by an API error fires this, **not** `Stop`. Unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and then has tmux start auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent leaves the lead's turn as it is (#1704), and takes that agent out of [what still runs](#what-still-runs), as its turn is over. An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
+| `Notification` | `notify`: cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `behind`, `needs-input` or `error` (#1561). With no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create`: `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD. An existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine. Subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
-| `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days, and the `used/` files for 30 (#3238). In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd`, `@cockpit_claude_pid` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A claude that ends with no `SessionEnd`, as after a crash or a killed hook, is ended by the next sweep or poller tick instead, whatever runs in the pane now (#3009): its `@cockpit_claude_pid`, the pid and start time its `SessionStart` wrote, names a pid whose `/proc` stat is not there, or reads another start time, so the sweep or the poller deletes the queued review's buffer and sends `off` with the sums and the mark unset. tmux tests the mark again, and a test that the mark changed, or that tmux's format time limit cut, ends nothing. A `/proc` that does not show the pane's own process under the tmux server, as a container's, ends nothing, except in a dead pane that `remain-on-exit` keeps open. A stat that cannot be read for another reason keeps the state. With `/proc` mounted `hidepid=2` another user's claude reads as gone. A claude in a sandbox with a `/proc` of its own has a `sandbox:` mark, and ends when nothing in its pane runs its `@cockpit_agent_cmd`, or with none saved no other agent of `scripts/lib/agent-names`. A claude brought back with `fg` after a second claude in the pane ended has no mark, as that `SessionEnd` unset it, so a later crash of it is not swept. A hook at a turn's edge in any pane, a `UserPromptSubmit`, a `Stop` or a `SessionStart` that turns its pane off, ends such states the same way when its wake reached no poller, none running or none woken. With the wake plugin `off` or `observe` it makes no wake and ends none. Such a hook leaves alone a live pane whose own pid its `/proc` does not name, as a hook's in a container does for the host's panes. A dead pane that `remain-on-exit` keeps open has no pid, so there it goes by the mark alone. A poller of another config dir, or of another tmux server, that took the wake leaves a gone claude's pane whose config dir no poller of this server serves to the next sweep. With `@cockpit_bg_poll` `off` no poller runs, so only a sweep or such a hook ends such a state, and a sweep has no timer: tmux's pane and window events and the plugin's load run it. The folder and the bill stay (#2711). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
+| `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days, and the `used/` files for 30 (#3238). In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks, the subagent count and what still runs dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd`, `@cockpit_claude_pid` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A claude that ends with no `SessionEnd`, as after a crash or a killed hook, is ended by the next sweep or poller tick instead, whatever runs in the pane now (#3009): its `@cockpit_claude_pid`, the pid and start time its `SessionStart` wrote, names a pid whose `/proc` stat is not there, or reads another start time, so the sweep or the poller deletes the queued review's buffer and sends `off` with the sums and the mark unset. tmux tests the mark again, and a test that the mark changed, or that tmux's format time limit cut, ends nothing. A `/proc` that does not show the pane's own process under the tmux server, as a container's, ends nothing, except in a dead pane that `remain-on-exit` keeps open. A stat that cannot be read for another reason keeps the state. With `/proc` mounted `hidepid=2` another user's claude reads as gone. A claude in a sandbox with a `/proc` of its own has a `sandbox:` mark, and ends when nothing in its pane runs its `@cockpit_agent_cmd`, or with none saved no other agent of `scripts/lib/agent-names`. A claude brought back with `fg` after a second claude in the pane ended has no mark, as that `SessionEnd` unset it, so a later crash of it is not swept. A hook at a turn's edge in any pane, a `UserPromptSubmit`, a `Stop` or a `SessionStart` that turns its pane off, ends such states the same way when its wake reached no poller, none running or none woken. With the wake plugin `off` or `observe` it makes no wake and ends none. Such a hook leaves alone a live pane whose own pid its `/proc` does not name, as a hook's in a container does for the host's panes. A dead pane that `remain-on-exit` keeps open has no pid, so there it goes by the mark alone. A poller of another config dir, or of another tmux server, that took the wake leaves a gone claude's pane whose config dir no poller of this server serves to the next sweep. With `@cockpit_bg_poll` `off` no poller runs, so only a sweep or such a hook ends such a state, and a sweep has no timer: tmux's pane and window events and the plugin's load run it. The folder and the bill stay (#2711). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
 A value that is no pane id is refused in one line, `<who>: <value> is no pane id, so <what was
 not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui through
@@ -60,9 +60,9 @@ dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset 
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
 It goes with UserPromptSubmit, SubagentStart,
-PreToolUse, PostToolUse and its failure, PermissionRequest, StopFailure, a Stop's done,
-each SessionStart, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake, a
-held Stop and a request write none of it, and the agent view's relay writes the view part.
+PreToolUse, PostToolUse and its failure, PermissionRequest, StopFailure, a Stop's done or behind,
+each SessionStart, SessionEnd and a Notification's needs-input or idle. TeammateIdle's wake
+and a request write none of it, and the agent view's relay writes the view part.
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
 read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
@@ -138,10 +138,10 @@ interrupted agent waits for the end of that agent's next turn. Nothing hands it
 over earlier, `prefix r` included.
 
 Esc on a permission prompt fires no `Stop` either, and the idle `off` is
-refused on `needs-input`, so the ▲ stayed until the next prompt. With the
+refused on `needs-input`, so the `!` stayed until the next prompt. With the
 Claude mod, that turn's end clears an ask whose key is the main thread's. An
 ask with another agent's key or none stays (#1332, [docs/mod.md](../mod.md)).
-Without the mod the ▲ still stays until the next prompt.
+Without the mod the `!` still stays until the next prompt.
 
 ## What the core does with each kind
 
@@ -160,16 +160,16 @@ A claude stopped behind that agent keeps its name.
 
 | kind | request | guard |
 |------|---------|-------|
-| `turn.start` | `turn-start` | Lifts `done`, `error` or an unset state to `running` (`Req::TurnStart`), never a waiting ask, and drops the review mark, as the agent works again. It also unsets the task ids a held `Stop` wrote (`@cockpit_bg_ids`) and keeps the count, as a turn under way does (#1565), in a call it makes even when its guard refuses. `error` too: Claude Code starts a turn on its own after a failed one, an auto continuation once a usage limit resets, with no prompt hook (#2799). TeammateIdle's wake (`Req::Wake`) is a different call, which keeps an error and the mark. |
+| `turn.start` | `turn-start` | Lifts `done`, `behind`, `error` or an unset state to `running` (`Req::TurnStart`), never a waiting ask, and drops the review mark, as the agent works again. `error` too: Claude Code starts a turn on its own after a failed one, an auto continuation once a usage limit resets, with no prompt hook (#2799). TeammateIdle's wake (`Req::Wake`) is a different call, which keeps an error and the mark. |
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
-| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane unset as `interrupted` does (`off_unset`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
-| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so no background task holds the pane (a subagent, shell, monitor or workflow): it writes `done`, and it clears `@cockpit_subs`, `@cockpit_bg` and `@cockpit_bg_ids` first (`subs_clear`). |
+| `input.ended` | `input-ended` | An ask that ended with no answer. Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (`Req::InputEnded`): it then leaves the pane idle or `behind` as `interrupted` does (`cut_off`), its ask, key and stamp with it (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`. It never writes `done`, so the hold for background work stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
+| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (`Req::Done`). A request carries no payload, so it knows of nothing that still runs: it writes `done`, and it clears `@cockpit_subs` and `@cockpit_behind` first (`counts`). |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
 | `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (`Req::Error`). The one kind that writes `error`: a failed tool is `running`. |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), no colour: it unsets the state as `off` does (`off_unset`), clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
-| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs`, `@cockpit_bg` and `@cockpit_bg_ids` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (`Req::Interrupted`), unset, or `behind` while something it started still runs (`cut_off`, [What still runs](#what-still-runs)). It clears `needs-input`'s ask and stamp (`ask_unset`, `since_clear`), and keeps the review mark, the queued review's option and `@cockpit_subs`, as the idle body does. |
+| `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs`, `@cockpit_behind` and `@cockpit_turn` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
 config dir and the scrub's note): the pane's hooks write it. No request starts auto
@@ -208,7 +208,7 @@ so a new session shows its model alone. The line stays 4 columns under the width
 cells to 5 where that lets more in, and to the numbers alone where the limits have no room beside bars. Then a model's name that does not fit is cut in the middle, if 24 columns or more are left for it. Then parts go, in this order: `mcp`, `skills`, the thinking level, the account, the model,
 `/compact soon`, the times, the limits that are not low, the week before the 5 hours, and then the low ones. The context stays.
 
-The used part of a bar is in `@thm_done` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
+The used part of a bar is in `@thm_running` and the free part in `@thm_faint`. A part that is low has a `⚠`, the colour
 `@thm_error`, and what comes next: the context from 80% says `/compact soon`, and a limit at or under
 `@cockpit_warn_5h` or `@cockpit_warn_7d` says when it resets, with the day if that is not today. A limit that runs ahead of its
 pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, and the day alone for the week, as one point of its
@@ -337,7 +337,7 @@ that script. `install.sh --hooks --wrap-statusline` makes it do so: `agent-conte
 first and hands the payload on to your command's stdin (#2115, [install.md](../install.md)).
 `install.sh --check` warns on a folder with no `statusLine`, and its row is a skip, no fault, for
 one of your own that is not wrapped. `--hooks --remove` takes cockpit's out again, or the wrap (#1813). Once wired,
-both example configs show a `◔NN%` warning on a window's tab once its active
+both example configs show an `NN%` warning on a window's tab once its active
 pane crosses 80% fill, ahead of the compaction that would otherwise land
 unannounced.
 
@@ -410,14 +410,14 @@ already says who is talking.
 
 **An agent with no state yet:** a pane the board counts as an agent (its
 command, a version-shaped name, its process tree) that no hook has marked and
-whose transcript says nothing draws `○ idle`, with no age, since unknown is never
+whose transcript says nothing draws `· idle`, with no age, since unknown is never
 drawn as done or running. Its row says `idle`. A program other than a shell in front of a
 claude, or an agent after one that ended, says `no known state` in its place (#2976, #3009).
 
 **An agent Esc stopped:** `@panestate` says running, since Esc fires
 no hook, but the transcript's newest turn row is the interrupt marker, a user
 row whose text starts `[Request interrupted by user`.
-The board draws it `○ idle` as well, and `--json` and `--rows` say the same, without
+The board draws it `· idle` as well, and `--json` and `--rows` say the same, without
 writing to tmux. A newer prompt, assistant row, tool_result or `<task-notification>` in the
 transcript makes it running again, and so does a message from another Claude
 session. A caveat, an attachment, a system row, a local command or shell mode
@@ -519,7 +519,7 @@ mid-turn per task-list item and flashed green while the agent kept working;
 writes the wake (#2112). A teammate going idle posts an
 idle notification to its lead, and that message wakes an idle lead with no
 hook of its own, so the lead's pane sat on green `done` (and `◆ done` in the
-fleet) until its first tool call, 6 s on a live team. The wake flips `done` (or
+fleet) until its first tool call, 6 s on a live team. The wake flips `done` or `behind` (or
 no state) to `running` and leaves a blocked or errored lead exactly as it is.
 It writes none of the pane's own part, such as `@cockpit_fg`: the lead's next
 tool call's hook does. A state call tmux refuses or does not answer is shown on
@@ -531,7 +531,7 @@ until its next turn.
 ## Subagent count
 
 At every `Stop` in a pane, the pane-state plugin writes `@cockpit_subs`, the number of
-`background_tasks` entries of type `subagent`, read as the hold above reads them. At 0 the option is unset. It is written whether or not the
+`background_tasks` entries of type `subagent`. At 0 the option is unset. It is written whether or not the
 pane's state changes, so a sticky `needs-input` pane still takes it.
 
 - **Cleared** by the pane-state plugin's `off` at `SessionStart` (`startup`, `resume` or
@@ -543,92 +543,44 @@ pane's state changes, so a sticky `needs-input` pane still takes it.
 - `compact` keeps it: compaction does not stop a subagent, and the next `Stop`
   rewrites the count.
 
-Beside it the same `Stop` writes `@cockpit_bg`, the number of entries that
-hold the pane (see [how-it-works.md](../how-it-works.md#background-work)): subagents, shells,
-monitors and workflows, counted together. It lives from a `Stop` to the
-next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
-`UserPromptSubmit`, a typed prompt or a task's wake, and the `Stop` that ends
-the turn writes it again. With in-process teammates, a lead that a teammate's
-idle message wakes opens its turn with no `UserPromptSubmit` (see
-[Deliberately unwired](#deliberately-unwired)), so it keeps the count until
-that `Stop`. `SessionStart`,
-`SessionEnd` and a restart by `accounts switch` clear it too, and the
-idle notification keeps it. A turn cut
-with Esc fires no `Stop`, so nothing writes the count again after that
-prompt. It has two readers. The idle notification (`idle_prompt`): while
-`@cockpit_bg` is set it leaves the pane as it is, where it would otherwise go
-idle. And the account switch by hand and the board's `m`, through `Field::Bg`
-(#2671): a claude is moved only while the count is unset. Claude Code sends that notification 60 s after a `Stop` while a shell
-still runs (measured), and the shell's end wakes the session after it. Since the count
-takes subagents too, a pane that background subagents hold stays `running`
-through the idle notification as well. Before #1561 it went idle after 60 s.
+## What still runs
 
-The same `Stop` writes `@cockpit_bg_ids` (#1565): the ids its `background_tasks`
-gives the held tasks, `.` apart, when every one of them is a `shell` or a
-`monitor` with a plain id, at most 16. Any other task listed, a `subagent`, a
-`workflow`, a type cockpit does not know or one with no type, leaves it unset.
-A `teammate`, a `cloud session` and an `MCP task` hold nothing and leave the
-ids as they are. It is unset with `@cockpit_bg` at every prompt, a
-`done`, `SessionStart`, `SessionEnd` and a switch's restart, and
-rewritten at every `Stop`. It is
-also unset alone when a turn runs that started with no prompt: at each tool
-call, a teammate's wake, a main turn's start with the mod (`turn-start`,
-#2799), each `running` request and the `running` a held `Stop` writes as it
-hands over a queued review. So the ids never outlive their
-hold into a turn, where a task's kill would read as the turn's end. The count
-stays, as a subagent's tool calls run while it holds the pane. Its reader is
-the poller, which ends the hold once the transcript says each of those tasks
-was killed (see
-[how-it-works.md](../how-it-works.md#background-work)).
+Three pane options say what the state word cannot. `tui/src/behind.rs` has their forms.
 
-The known cost: a prompt typed while a shell still runs, then Esc, leaves no
-count, so the idle notification sends the pane idle while the shell runs on,
-and the shell's end wakes the session and turns it `running` again. That is
-how such a pane behaved before #1561. It shows less than is true, never a pane
-stuck on `running`. For the switch the missing count would read as no task at
-all, so before it restarts a claude with no state the board asks, and the
-switch by hand restarts one only with a yes to the background (#2671).
+`@cockpit_turn` is `<start> <end>` in unix seconds. The end is `-` while the turn runs, and the start is
+`-` when no hook saw it. A prompt writes a new start. The wake by a task that ended keeps the old one,
+as the work goes on. `Stop`, `StopFailure` and an interrupt write the end.
 
-The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
-every agent pane, in the running colour. It is empty at 0 and hidden in touch
-mode. tmux has no sum over panes, so the format repeats a mark N times per pane
-(`#{R:x,N}`) and counts the marks (`#{n:}`). Touch mode belongs to a client, so
-its test is stored escaped and runs when the bar draws. The count is refreshed
-beside every write of `@cockpit_subs`, since a `Stop` that holds the pane or
-meets a sticky state runs no sums of its own. The sweep drops a killed pane's
-count. The mark is `✦` in every glyph tier, like `▲ ✕ ◆`.
+`@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. The kind
+is `shell`, `agent`, `teammate`, `monitor`, `workflow` or, during a turn, `call`. The words are the task's description as
+Claude Code gives it, cut to 40 characters, with secrets hidden. The oldest known start comes first, and unknown ones
+last. It holds 16 entries or 1000 bytes, and then `more - - <number>` for the rest.
 
-The board's subagent tree reads Claude Code's own files, not the hooks:
-`<session>/subagents/agent-<id>.meta.json` and `agent-<id>.jsonl`, beside
-`@cockpit_transcript` (`<sid>.jsonl` -> `<sid>/subagents/`, used when it still
-resolves to a file in the projects tree), else beside the transcript the board
-reads for `@cockpit_session`. `data::subagents` caches each file on (mtime,
-length), and a pane with no such dir costs one failed `opendir`. A transcript
-on a new stamp is read for its first row and its tail: the last 8 KB, read again
-as the last 32 KB and then 256 KB while it lacks the newest usage row, assistant
-row or row timestamp (#2876).
+- A tool call that starts a background shell and a `SubagentStart` add an entry with its start while the
+  turn runs. The `Stop` rewrites the whole list from its `background_tasks` and takes the starts from there.
+- An agent is a `call`, one that the turn waits for, until the result of its `Agent` call says that it is a
+  subagent in the background (`async_launched`) or a teammate (`teammate_spawned`).
+- `SubagentStop`, `TeammateIdle`, a `StopFailure` that names an agent and a `TaskStop` take their task out, and so does the poller for a task stopped
+  in the tasks dialog. When a teammate's end or the poller empties the list, `behind` becomes `done`. After a
+  subagent's own end the pane waits for the wake.
+- `SessionStart`, `SessionEnd` and a restart by `accounts switch` clear it.
+- Esc fires no `Stop`, so no hook lists what is left. It ends the `call`s. Shells, teammates and subagents in the
+  background live on: in recorded sessions (2.1.358) shells and subagents that ran at an Esc reported their end later.
+  Each task whose end the transcript already holds goes too, and the pane is `behind` when an entry is left, else idle.
+  With no mod to tell of the Esc, the idle notification does the same.
 
-| field | from |
-|-------|------|
-| `ty`, `desc` | `agentType`, `description`, cleaned by `pick::clean`: a tab is a space, and control, bidi, line separator and paragraph separator characters are dropped (#1887) |
-| `kind` | `isFork: true` is a fork. A `teamName` is a teammate. Else a subagent |
-| `state` | `stoppedByUser: true` is stopped, even when the newest assistant row is an API error (the user's action wins). Else a TaskStop the [hook log](#subagent-event-log) recorded after the agent's last `start` is stopped, and so is an agent the log has running (a `start` its newest event) that the newest Stop's in-flight set leaves out. Else, when the hook log has the agent, its newest event: `start` is running, but `end-unknown` when its transcript has not been written for 15 minutes (an agent waiting on a permission prompt or a long tool call reads so too). `stop` is done (failed when the newest assistant row is an API error), but idle for a teammate. `idle` is idle. Else (no log, no `start` in its tail, or a `finished: true` written at or after the last `start`): for a finished agent, failed when the newest assistant row is an API error, done otherwise. For any other, `end-unknown` after the same 15 quiet minutes, else running. Finished is `finished: true` |
-| `started` | the first transcript row's `timestamp` |
-| `active_at` | the newest of the newest transcript row's `timestamp` (else the transcript's mtime) and the agent's last hook event. The age of an idle or end-unknown agent. Not part of the hash |
-| `finished_at` | none while running, idle or end-unknown, and for a finished agent with no transcript. Else the `timestamp` of the newest transcript row that has one, else the transcript's mtime. Rows win: a copy or restore moves the mtime, not the rows. A stopped agent takes the later of that and the meta file's mtime (the write that set `stoppedByUser`), since a stop during a long tool call comes after the newest row. With no transcript it is the meta file's mtime alone. On a live session the two agree to the second. Not part of the hash |
-| `tokens` | the newest usage row's input, output and cache tokens summed, the figure Claude Code reports as `totalTokens`, not a sum over turns |
+`@cockpit_mates` holds the ids of the session's teammates. Claude Code lists a teammate at every `Stop`, idle or not and
+under another id, so only a `teammate` entry of `@cockpit_behind` counts as one at work.
 
-Claude Code 2.1.317 sets `finished` when a task leaves `running`, for success and
-failure alike, so a failed run that left no API error row reads as done.
+Read it only in `behind`: in a turn it is a note for the next `Stop`.
 
-Badge semantics (owner decision, #336, and the board draws them, #313):
+`@cockpit_quiet` is the unix second of the last thing a running turn did, once that is 12 minutes ago. Only a pane whose own claude runs in front has one: not one that shows a job or the agent view, or that runs another agent. The poller writes it
+and unsets it. A new state unsets it too. It goes by the time in the newest `user` or `assistant` row of the pane's transcript and
+its subagents', not by the file's time: Claude Code also writes rows of its own while one command runs.
 
-- The board badge counts running and failed subagents only. Done never counts, and
-  stopped is not a failure, so it does not count as failed either.
-- A failed subagent clears from the badge at the agent's next prompt.
-- The tree folds done subagents into one "✓ N done" row. Basis: Claude Code's own UI
-  drops finished rows, and `subagents/` keeps every run for the session's life
-  (`cleanupPeriodDays`).
+The idle notification (`idle_prompt`), which Claude Code sends 60 s after a `Stop` also while a shell runs,
+leaves `behind` as it is. A review for a pane in `behind` is typed at once, as no turn runs. Auto mode restarts no pane
+in `behind`, and the switch by hand asks first.
 
 ## Subagent event log
 
@@ -796,8 +748,8 @@ description is never ended by the set, which cannot name it: Claude Code 2.1.332
 an empty or whitespace-only Agent description, and the set then lists a text cut from the prompt
 (#1474). `end-unknown` is left for an agent
 none of these reaches: a UI stop before the parent's next `Stop`, or a box without the hooks.
-An idle teammate is left alone: no payload has yet shown whether `background_tasks` lists a
-teammate between turns, so its absence proves nothing. An agent with no record that never
+An idle teammate that the set leaves out is left alone. Claude Code 2.1.358 lists teammates
+between their turns too, but whether it always does is not known. An agent with no record that never
 finished ages into `end-unknown` the same way, so a teammate ended before the hooks were
 installed does not read as running for good.
 
@@ -1457,7 +1409,7 @@ a newer hook's write of a different state in between stays. It writes only on a 
 1. Its else body only shows: nothing for a test read whole as 0, and for a cut test a mark with
 `@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the ask's key and text unset,
 as the first call had just unset them: a newer hook's ask writes them before its own needs-input,
-which its guard refuses as already there, and its ▲ stays. A newer write of the state the mark
+which its guard refuses as already there, and its `!` stays. A newer write of the state the mark
 showed, as running again after a lost done, is covered, and the next hook puts it right. A mark
 with no pid at its end was cut and is sent again the same way. A guard that refuses prints no
 mark, and that write is done. Only a third cut is the verb's error `tmux cut the state write of %N
@@ -1466,8 +1418,8 @@ not healed: such a mark, or a mark cut whole, which prints an empty line, cannot
 set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
 and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
 `@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
-the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
-one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
+the new `!` (#2719). When the set's name and the unset of the ask's key or text are both cut in
+one call, the old text still stands, the call sent again refuses, and the `!` stays with no word:
 two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
 the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent
 again that tmux refuses or does not answer, ends nothing: the hook still sends its other state

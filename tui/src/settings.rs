@@ -177,7 +177,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 88] = [
+pub static ALL: [Setting; 90] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -247,9 +247,16 @@ pub static ALL: [Setting; 88] = [
     colour("@thm_accent", "Accent", "The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen.", "#6cb6ff", When::Drawn),
     colour("@thm_needs", "Waiting for you", "An agent that waits, or that failed, and any error.", "#ff5f6d", When::Drawn),
     colour("@thm_error", "Warning", "A limit or a context that runs low, and a line that warns. What failed has the colour of Waiting for you.", "#ff9e3d", When::Drawn),
-    colour("@thm_running", "Running", "An agent that works.", "#e6c84f", When::Drawn),
-    colour("@thm_done", "Done", "An agent that is done.", "#5fd38d", When::Drawn),
-    colour("@thm_review", "Review", "A review that waits.", "#5fd3d3", When::Drawn),
+    colour("@thm_running", "Running", "An agent that works.", "#5fd38d", When::Drawn),
+    colour(
+        "@thm_behind",
+        "Still runs",
+        "Something still runs after the turn, or a turn is quiet.",
+        "#e6c84f",
+        When::Drawn,
+    ),
+    colour("@thm_done", "Done", "An agent that is done.", "#9097a3", When::Drawn),
+    colour("@thm_review", "Review", "Code inside a line of an answer in the panel, and the border of the pane you marked in tmux.", "#5fd3d3", When::Drawn),
     colour("@thm_sel", "Marked text", "Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists.", "#2f5d8f", When::Drawn),
     colour("@thm_faint", "Lines", "Frames, lines, ignored files and names not checked yet.", "#717885", SCREEN),
     colour("@thm_code_text", "Code: text", "What is none of the others, in code that the viewer and the panel show.", "#cad3f5", SCREEN),
@@ -265,8 +272,9 @@ pub static ALL: [Setting; 88] = [
     colour("@thm_accent_light", "Accent, light", "The same on a light terminal.", "#0a5fc2", When::Drawn),
     colour("@thm_needs_light", "Waiting for you, light", "The same on a light terminal.", "#c4122f", When::Drawn),
     colour("@thm_error_light", "Warning, light", "The same on a light terminal.", "#9a4c00", When::Drawn),
-    colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#806200", When::Drawn),
-    colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#1d7439", When::Drawn),
+    colour("@thm_running_light", "Running, light", "The same on a light terminal.", "#1d7439", When::Drawn),
+    colour("@thm_behind_light", "Still runs, light", "The same on a light terminal.", "#806200", When::Drawn),
+    colour("@thm_done_light", "Done, light", "The same on a light terminal.", "#5c626c", When::Drawn),
     colour("@thm_review_light", "Review, light", "The same on a light terminal.", "#00737a", When::Drawn),
     colour("@thm_sel_light", "Marked text, light", "The same on a light terminal.", "#98b8e0", When::Drawn),
     colour("@thm_faint_light", "Lines, light", "The same on a light terminal.", "#7c828c", SCREEN),
@@ -1161,10 +1169,10 @@ mod tests {
     use super::*;
 
     /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
-    const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
-        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
-        sandboxed session spent started subs transcript";
+    const OWN: &str = "agentview attach_line basket basket_sent behind bill bill_file bill_mod bill_said board_wake cfg \
+        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state mates \
+        layout_last made poll_dir poll_err poll_pid quiet restarted resume_dir review review_err review_queued rl_from role_auto role_by titled \
+        sandboxed session spent started subs transcript turn";
     /// The files that write most of cockpit's own options. A name in them is cockpit's.
     const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
     /// How the names begin that cockpit makes while it runs.

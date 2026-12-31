@@ -1,4 +1,4 @@
-//! The question window (#1506, #3238): `a` on a ▲ row whose pane has an open AskUserQuestion shows its questions
+//! The question window (#1506, #3238): `a` on a `!` row whose pane has an open AskUserQuestion shows its questions
 //! in place of the board, to read. The answer is given in the pane, which Enter opens. The ask comes from the board's
 //! snapshot ([`crate::data::Pane::ask`]), so the window reads no transcript and starts no process.
 use crate::ask::model::Ask;

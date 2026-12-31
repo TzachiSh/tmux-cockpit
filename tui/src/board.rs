@@ -138,9 +138,9 @@ fn pane_num(id: &str) -> u64 {
 
 /// Where an agent stands on a board that is sorted now (#3281). One that ended waits on nobody.
 fn part_of(p: &Pane) -> Part {
-    match drawn(p) {
+    match p.state {
         _ if urgent(p) => Part::Needs,
-        State::Running if !p.ended => Part::Running,
+        _ if p.works() || p.state == State::Behind && !p.ended => Part::Running,
         _ => Part::Done,
     }
 }
@@ -446,8 +446,8 @@ const BOARD: &str = "Board";
 /// Who waits, what failed and what runs, for the border, in the `w` cells it has with the name. What does not fit drops
 /// whole, those that run first and those that wait last.
 fn counts(v: &View, w: u16) -> String {
-    let many = |s: State| v.panes.iter().filter(|p| !p.ended && drawn(p) == s).count();
-    let all = [State::NeedsInput, State::Error, State::Running];
+    let many = |s: State| v.panes.iter().filter(|p| !p.ended && p.state == s).count();
+    let all = [State::NeedsInput, State::Error, State::Running, State::Behind];
     let mut says: Vec<String> = all
         .into_iter()
         .map(|s| (many(s), state_word(s)))
@@ -674,19 +674,7 @@ fn tiles(f: &mut Frame, area: Rect, v: &View, g: &Grid, drawn: &mut Drawn) {
 }
 
 fn dimmed(p: &Pane) -> bool {
-    p.ended || drawn(p) >= State::Done
-}
-
-/// #454: the state the row draws. A lead whose turn is done while a teammate or
-/// subagent still runs draws running, as its work goes on; display only, so
-/// @panestate, the row's doing and its age stay the lead's. Whether one runs is
-/// [`Pane::subs_running`], the count the badge shows (#1999).
-fn drawn(p: &Pane) -> State {
-    if p.state == State::Done && p.subs_running() > 0 {
-        State::Running
-    } else {
-        p.state
-    }
+    p.ended || p.state >= State::Done
 }
 
 /// #301: an ended agent waits on nobody, whatever @panestate it was left with.
@@ -696,7 +684,33 @@ fn needs(p: &Pane) -> bool {
 
 /// The row's state glyph: an ended agent has its own, never the `▲` it died on.
 fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
-    if p.ended { (th.g.ended, th.meta) } else { th.glyph(drawn(p)) }
+    if p.ended {
+        (th.g.ended, th.meta)
+    } else {
+        p.sign(th, crate::data::sessions::now())
+    }
+}
+
+/// What still runs behind the turn of `p`, in the agent's words, and since when: `a dev server 35m, 2 more`.
+pub(crate) fn still_runs(p: &Pane, now: u64) -> String {
+    use crate::behind::Kind;
+    let Some(first) = p.behind.first() else { return String::new() };
+    let what = match first.kind {
+        _ if !first.words.is_empty() && first.kind != Kind::More => first.words.clone(),
+        Kind::Shell => "a command".into(),
+        Kind::Agent | Kind::Call => "a subagent".into(),
+        Kind::Teammate => "a teammate".into(),
+        Kind::Monitor => "a monitor".into(),
+        Kind::Workflow => "a workflow".into(),
+        Kind::More => "more than it can list".into(),
+    };
+    let since = first
+        .start
+        .map_or(String::new(), |t| format!(" {}", fmt_age(now.saturating_sub(t))));
+    let count = |b: &crate::behind::Behind| if b.kind == Kind::More { b.words.parse().unwrap_or(1) } else { 1 };
+    let more: usize = p.behind[1..].iter().map(count).sum();
+    let more = if more > 0 { format!(", {more} more") } else { String::new() };
+    format!("{what}{since}{more}")
 }
 
 /// What the agent does, for its row and its tile (#3281), as a kind and its text: the question it waits
@@ -707,6 +721,11 @@ fn doing(p: &Pane) -> (&'static str, String) {
         State::Error if !p.msg.is_empty() => ("Failed", p.msg.clone()),
         State::Error => ("Failed", p.does()),
         State::Done if !p.said.is_empty() => ("Said", p.said.clone()),
+        State::Behind => ("Runs", still_runs(p, crate::data::sessions::now())),
+        State::Running if p.quiet_at.is_some() => {
+            let still = p.quiet_at.map_or(0, |t| crate::data::sessions::now().saturating_sub(t));
+            ("Quiet", format!("nothing new for {}", fmt_age(still)))
+        }
         _ => (p.kind, p.doing.clone()),
     }
 }
@@ -1177,8 +1196,18 @@ fn legend(th: &Theme, list: bool) -> Vec<(Span<'static>, &'static str)> {
         state(State::NeedsInput),
         state(State::Error),
         state(State::Running),
+        (mark(th.sign(State::Running, true, None)), "running, but nothing new for 12 minutes"),
+        (
+            mark(th.glyph(State::Behind)),
+            "the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h",
+        ),
         state(State::Done),
         state(State::Unknown),
+        // the tabs alone show it
+        (
+            Span::styled("82%", Style::new().fg(th.error)),
+            "in a tab: the agent's context is that full, from 80%",
+        ),
         (
             mark(sub_glyph(th, &live, SubState::EndUnknown)),
             if list { "ended. For a subagent: it may still run" } else { "ended" },
@@ -1983,6 +2012,7 @@ pub fn state_word(s: State) -> &'static str {
         State::NeedsInput => WAITS_FOR_YOU,
         State::Error => "failed",
         State::Running => "running",
+        State::Behind => "still running",
         State::Done => "done",
         State::Unknown => "idle",
     }
@@ -2751,7 +2781,7 @@ fn row_extra(p: &Pane, th: &Theme, room: usize, seen: &Seen, apart: bool) -> Vec
     if spent_shown(p) {
         add(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.needs)));
     }
-    let dirty = drawn(p) == State::Done && !p.ended && facts::dirty(&p.pm);
+    let dirty = p.state == State::Done && !p.ended && facts::dirty(&p.pm);
     if apart {
         let br = facts::branch(&p.loc);
         let w = room.saturating_sub(2 + if dirty { DIRTY.width() } else { 0 }).min(16);

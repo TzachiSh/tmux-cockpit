@@ -291,7 +291,7 @@ if [ -n "$stock" ]; then      # one that was not read is left to the next load, 
         "$stock"|*@cockpit_window_name*) tmux set-option -g automatic-rename-format "$ours" ;;
     esac
 fi
-# tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for a running agent. They
+# tmux's messages, prompts, copy mode and lists are yellow, which is cockpit's colour for an agent that left something running. They
 # take the looks of scripts/lib/statusbar.conf where they are as tmux ships them (#3238), or still as an earlier load
 # set them, so an update's new look is there after a reload.
 if [ "$bar" != off ]; then

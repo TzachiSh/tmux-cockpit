@@ -188,7 +188,10 @@ pub fn render(f: &mut Frame, area: Rect, th: &Theme, s: &Screen) -> chrome::Draw
             }
             lines.extend(all[top..last].iter().map(|(k, v)| {
                 let pad = " ".repeat(LABEL_W.saturating_sub(k.width()));
-                let mark = state_of(x).filter(|_| k == STATE).map(|s| th.glyph(s));
+                let mark = state_of(x).filter(|_| k == STATE).map(|s| {
+                    let now = crate::data::sessions::now();
+                    th.sign(s, x.quiet, x.began.map(|t| now.saturating_sub(t)))
+                });
                 let (mark, colour) = mark.unwrap_or(("", th.value));
                 let v = if mark.is_empty() { v } else { &v[1..] };
                 Line::from(vec![

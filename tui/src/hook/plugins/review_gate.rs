@@ -54,8 +54,8 @@ static GRANTS: &[Grant] = &[Grant {
 }];
 
 /// The pane read: the pane's id, which a pane that is gone answers empty (#2336), the mark, its
-/// reason and the queued review's buffer.
-const READ: &str = "#{pane_id}\u{1f}#{@cockpit_review}\u{1f}#{@cockpit_review_err}\u{1f}#{@cockpit_review_queued}";
+/// reason, the queued review's buffer and what ran behind the turn.
+const READ: &str = "#{pane_id}\u{1f}#{@cockpit_review}\u{1f}#{@cockpit_review_err}\u{1f}#{@cockpit_review_queued}\u{1f}#{@cockpit_behind}";
 
 /// How long `tmux-review --delta` may take: 4 s, set under the 5 s Claude Code gave review-gate's
 /// Stop entry (Q5 of #2112's S4 plan) and kept since that entry retired, as sub-reconcile's entry
@@ -112,7 +112,7 @@ impl Plugin for ReviewGate {
         });
         let fx = stop(
             pane,
-            subs::held(e).held > 0,
+            !subs::held(e, &read.behind).record.is_empty(),
             &read,
             drained,
             &|r| delta(r, cx.tmux_review, pane),
@@ -455,12 +455,13 @@ fn named_by(pane: &str, got: Result<crate::data::Label, NoLabel>) -> String {
 }
 
 /// The plugin's read after the pane's id ([`READ`]): the mark, its reason and the queued review's
-/// buffer.
+/// buffer, and `@cockpit_behind`.
 #[derive(Debug, PartialEq)]
 struct Read {
     review: String,
     err: String,
     queued: String,
+    behind: String,
 }
 
 impl Read {
@@ -471,6 +472,7 @@ impl Read {
             review: at(0),
             err: at(1),
             queued: at(2),
+            behind: at(3),
         }
     }
 }

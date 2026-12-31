@@ -24,9 +24,9 @@ tm --save     save the layout now
 tm --saves    the saves, newest first
 ```
 
-Each row reads `1 ▲ api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
-worst agent state in the session (`▲` waiting for you, `✕` failed, `●` running, `✓`
-done, `○` idle, blank for no agent), the name, counts, `◉` when another client
+Each row reads `1 ! api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
+worst agent state in the session (`!` waiting for you, `✕` failed, `▶` running, a circle
+when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions waiting for you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s Enter`
 opens the session you just left. The order holds still while the
@@ -236,17 +236,17 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 
 ```
  Find: ▏
- 5 sessions · ▲1 ✕1 ●1
-▎1 ▲ api                   1 agent    45s │ api · 2 windows
- 2 ✕ ops                   1 agent     5s │  0 ▲ claude (current) waiting for you
- 3 ● web                   1 agent  ◉  1m │       Run rm -rf build/ before the
+ 5 sessions · !1 ✕1 ▶1
+▎1 ! api                   1 agent    45s │ api · 2 windows
+ 2 ✕ ops                   1 agent     5s │  0 ! claude (current) waiting for you
+ 3 ▶ web                   1 agent  ◉  1m │       Run rm -rf build/ before the
  4   docs                  —           4m │       tests?
  5 ✓ cockpit (here)        1 agent        │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
-Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
-you, `✕` failed, `●` running, `✓` done, `○` idle, blank for no agent), the name,
+Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`!` waiting for
+you, `✕` failed, `▶` running, a circle when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name,
 agent and window counts, `◉` when another client is attached, and the time since
 the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). Each column after the name is as wide as its longest text, and the names have the rest.
 The windows stand only where they cut no name, and the agents where a name has 10 cells. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
@@ -272,7 +272,7 @@ preview.
 | `1`-`9` | open the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
 | `Enter` | open the selected session. With nothing matching, create the typed name |
 | `alt-Enter` | create the typed name even when a row matches |
-| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ▲ 1 waiting for you, ● 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
+| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ! 1 waiting for you, ▶ 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the search line becomes `New name: ` with the old name; `Enter` confirms, `esc` goes back |
 | click | select. Click the selected row again to open it (two taps, so a stray one never does) |
 | `F1`, `esc` `^C` | the keys, close |
