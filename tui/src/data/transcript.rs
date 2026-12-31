@@ -416,11 +416,23 @@ pub enum Took {
     Queued,
 }
 
-/// Whether the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, has `text` as a message of the
-/// unix second `since` or later. Measured on 2.1.358: a message to a claude that rests is a row of type `user` with the
-/// text as its content, and one to a claude that works is a `queue-operation` `enqueue` with it.
-pub fn took(roots: &[PathBuf], opt: &str, since: u64, text: &str) -> Option<Took> {
-    let same = |s: &str| s.lines().map(str::trim_end).eq(text.lines().map(str::trim_end));
+/// What was typed or pasted, of a message's text in a transcript. Claude Code 2.1.358 puts a paste that its box folds
+/// between two lines with an id, `<pasted_content id="0b21">` and `</pasted_content id="0b21">`, and empty lines around them.
+fn unfolded(text: &str) -> &str {
+    let inner = || {
+        let (id, rest) = text.trim().strip_prefix("<pasted_content id=\"")?.split_once("\">\n")?;
+        rest.strip_suffix(&format!("\n</pasted_content id=\"{id}\">"))
+    };
+    inner().unwrap_or(text)
+}
+
+/// Whether the transcript `path` has `text` as a message of the unix second `since` or later. Measured on 2.1.358: a
+/// message to a claude that rests is a row of type `user` with the text as its content, and one to a claude that works is
+/// a `queue-operation` `enqueue` with it.
+pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
+    let lines = |s: &str| s.lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
+    let sent = lines(text);
+    let same = |s: &str| lines(s) == sent || lines(unfolded(s)) == sent;
     let of = |l: &str| {
         let v: Value = serde_json::from_str(l).ok()?;
         let said = |c: &Value| match c {
@@ -434,8 +446,8 @@ pub fn took(roots: &[PathBuf], opt: &str, since: u64, text: &str) -> Option<Took
             _ => None,
         }
     };
-    let rows = last_lines(&roots.iter().find_map(|r| under(r, opt))?)?;
-    rows.lines()
+    last_lines(path)?
+        .lines()
         .rev()
         .take_while(|l| row_second(l).is_none_or(|t| t >= since))
         .find_map(of)

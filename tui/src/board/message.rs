@@ -469,12 +469,12 @@ pub fn arrived_main(args: &[String]) -> i32 {
         crate::out::err_line("usage: cockpit-tui message-arrived %N <milliseconds> < <message>");
         return 2;
     };
-    use crate::data::transcript::{Took, roots, took};
-    let roots = roots(&crate::data::accounts::listed());
+    use crate::data::transcript::{Took, file, took};
     let end = std::time::Instant::now() + ARRIVES;
     while std::time::Instant::now() < end {
-        let opt = crate::data::tmux(&["show-option", "-pqv", "-t", pane, "@cockpit_transcript"]).unwrap_or_default();
-        match took(&roots, opt.trim_end_matches('\n'), since / 1000, text.trim_end()) {
+        // a claude writes the file with its first message, so in its first turn no hook has named it on the pane yet
+        let path = file(pane, "").ok().flatten();
+        match path.and_then(|p| took(&p, since / 1000, text.trim_end())) {
             Some(Took::Turn) => return 0,
             Some(Took::Queued) => return 1,
             None => std::thread::sleep(Duration::from_millis(250)),
