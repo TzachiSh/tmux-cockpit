@@ -466,7 +466,7 @@ pub const SHOWN: [Shown; 38] = [
     file("Claude Code settings", claudes, "Claude Code's own, with cockpit's hooks and status line."),
     file("revdiff config", revdiff, "The config of the tool that draws the reviews."),
 
-    fixed("Panel call that reads files first", || caps(app::EXPLORE_BUDGET_USD, app::EXPLORE_TIMEOUT), "What one may cost and how long it may take."),
+    fixed("Panel call that reads files first", || caps(app::EXPLORE_BUDGET_USD, app::EXPLORE_TIMEOUT), "What one may cost and how long it may take. An Explain that reads no files may cost the same."),
     fixed("Explain at high effort", || caps(app::EXPLAIN_DEEP_BUDGET_USD, app::EXPLAIN_DEEP_TIMEOUT), "The same, for the efforts high, xhigh and max."),
     fixed("Question about code", || caps(ask::BUDGET_USD, ask::TIMEOUT), "The same, for a question from the file viewer."),
     fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),

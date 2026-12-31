@@ -171,10 +171,10 @@ fn key(a: &mut App, c: KeyCode) {
     a.key(KeyEvent::new(c, KeyModifiers::NONE));
 }
 
-/// The row "Ask about this screen", then the quick question `n`.
+/// "Ask about this screen", the second row of More, then the quick question `n`.
 fn explain(a: &mut App, n: char) {
-    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Ask).unwrap();
-    key(a, KeyCode::Enter);
+    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::More).unwrap();
+    [KeyCode::Enter, KeyCode::Down, KeyCode::Enter].map(|c| key(a, c));
     assert!(matches!(a.view, View::ExplainAsk { .. }), "{:?}", a.view);
     key(a, KeyCode::Char(n));
     assert_eq!(a.view, View::Busy);

@@ -186,11 +186,6 @@ fn names(dir: &Path) -> Result<Vec<(String, u64)>, String> {
     Ok(all)
 }
 
-/// How many entries [`list`] has, with none of them read.
-pub fn count(dir: &Path) -> Result<usize, String> {
-    names(dir).map(|all| all.len())
-}
-
 /// Every entry in `dir`, in no order.
 pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
     let read = |(name, ms): (String, u64)| {
