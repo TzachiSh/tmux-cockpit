@@ -309,6 +309,7 @@ tui_stale() {
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
             "cockpit-tui: settings takes no argument") return 0 ;;
+            "usage: cockpit-tui fit <screen> <columns> "*) return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
             "usage: cockpit-tui layout save "*) return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
@@ -380,27 +381,20 @@ tui_failed() {
 # a phone would not open. 1, with the reason in REPLY, when the client has no size, the
 # board can't be asked, or an option is no size: then no popup opens, and the caller says REPLY.
 popup_fit() {
-    local pw ph bar said rc
-    if ! popup_client_size "$3" "$4"; then return 1
-    elif ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"
-    else
-        # one call for the three, as each costs the opening 2 ms. An unset option prints no line, so a | ends each.
-        said=$'\n'$(tmux show-option -gqv @cockpit_popup_width \; display-message -p '|' \; \
-            show-option -gqv @cockpit_popup_height \; display-message -p '|' \; show-option -Aqv -t "$2" status)
-        pw=${said%%$'\n|'*} said=${said#*$'\n|'}
-        ph=${said%%$'\n|'*} bar=${said#*$'\n|'}
-        pw=${pw#$'\n'} ph=${ph#$'\n'} bar=${bar#$'\n'}
-        case $bar in off) bar=0 ;; [2345]) ;; *) bar=1 ;; esac
-        said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$3" $((10#$4 > bar ? 10#$4 - bar : 0)) \
-            "$pw" "$ph" ${5:+"$5"} 2>&1)
-        rc=$?
-        case $rc in
-            0) w=${said% *} h=${said#* }; return 0 ;;
-            1) REPLY="the window didn't open: $said" ;;
-            124) tui_silent fit ;;
-            *) tui_failed "$rc" fit "$said" ;;
-        esac
-    fi
+    local said rc v
+    popup_client_size "$3" "$4" || return 1
+    # The answer ends in the version, so the board's age is checked with no call of its own: each program
+    # started here holds the popup back by 2 to 4 ms.
+    said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$2" "$3" "$4" ${5:+"$5"} 2>&1)
+    rc=$?
+    case $rc in
+        0) read -r w h v <<< "$said"
+           semver_ge "$v" "$TUI_MIN" && return 0
+           tui_refusal 2 "$v" ;;
+        1) REPLY="the window didn't open: $said" ;;
+        124) tui_silent fit ;;
+        *) tui_failed "$rc" fit "$said" ;;
+    esac
     return 1
 }
 

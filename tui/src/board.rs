@@ -262,10 +262,12 @@ pub fn height(list: u32, w: u32) -> u32 {
     u32::from(top::MOST - u16::from(commits_in_rows(body))) + list + 4
 }
 
-/// How many rows the list of a board that opens now has. One that is as high leaves its done agents as the last board had
-/// them.
-pub fn listed() -> Result<u32, String> {
-    let said = crate::data::panes_said("the board's height", "#{pane_id} #{@panestate}")?;
+/// The fields of a pane that [`listed`] reads.
+pub(crate) const LISTED: &str = "#{pane_id} #{@panestate}";
+
+/// How many rows the list of a board that opens now has, of the panes in `said`, each its [`LISTED`]. One that is as high
+/// leaves its done agents as the last board had them.
+pub(crate) fn listed(said: &[String]) -> u32 {
     let done = state_path().and_then(|p| read_state(&p).ok().flatten()).is_some_and(|s| s.done);
     let ps: Vec<Pane> = said
         .iter()
@@ -279,7 +281,7 @@ pub fn listed() -> Result<u32, String> {
         .collect();
     // the line that counts the done ones has its place while there are none
     let rest = if ps.iter().any(|p| part_of(p) == Part::Done) { 0 } else { 2 };
-    Ok((rows(&sorted(ps), "", done).len() + rest) as u32)
+    (rows(&sorted(ps), "", done).len() + rest) as u32
 }
 
 /// Under the floor the card hides the board, so only its way out does anything.

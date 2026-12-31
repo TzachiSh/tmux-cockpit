@@ -1,11 +1,10 @@
-//! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN W H WIDTH HEIGHT [ROWS]` prints
-//! the columns and the rows of SCREEN's popup, its border counted, on a client with W by H free, the
-//! status bar left out. WIDTH and HEIGHT are `@cockpit_popup_width` and `_height` as they are, empty when
-//! unset, and ROWS the sessions that the sessions screen lists, or the rows a kill's question takes. The rows of the board's list are
-//! counted here. A popup keeps its size from the opening, so
+//! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN TARGET W H [ROWS]` prints
+//! the columns and the rows of SCREEN's popup, its border counted, on a client of W by H, and cockpit-tui's version. The status bar of
+//! TARGET's session is left out. ROWS is the sessions that the sessions screen lists, or the rows a kill's question takes.
+//! `@cockpit_popup_width`, `_height` and the board's agents are read here, in one tmux call. A popup keeps its size from the opening, so
 //! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
 
-use crate::{board, info, out, pick};
+use crate::{board, data, info, out, pick};
 
 /// Under it a popup has the whole width: a strip of a few columns beside it shows only cut letters.
 const WIDE_FROM: u32 = 100;
@@ -88,26 +87,32 @@ pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> R
 
 pub fn main(args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (screen, w, h, most, rows) = match args[..] {
-        [screen, w, h, pw, ph] => (screen, w, h, (pw, ph), "0"),
-        [screen, w, h, pw, ph, rows] => (screen, w, h, (pw, ph), rows),
+    let (screen, target, w, h, rows) = match args[..] {
+        [screen, target, w, h] => (screen, target, w, h, "0"),
+        [screen, target, w, h, rows] => (screen, target, w, h, rows),
         _ => {
-            out::err_line("usage: cockpit-tui fit <screen> <columns> <rows> <width> <height> [<sessions>]");
+            out::err_line("usage: cockpit-tui fit <screen> <target> <columns> <rows> [<sessions>]");
             return 2;
         }
     };
     let n = |v: &str| v.parse::<u16>().map(u32::from).ok();
     let (Some(w), Some(h), Some(rows)) = (n(w), n(h), n(rows)) else {
-        out::err_line(format_args!(
-            "fit takes the free columns and rows and a count, not {w}, {h} and {rows}"
-        ));
+        out::err_line(format_args!("fit takes the columns, the rows and a count, not {w}, {h} and {rows}"));
         return 1;
     };
     // the board is as high as what it lists, which no launcher knows
-    let rows = if screen == "board" { board::listed() } else { Ok(rows) };
-    match rows.and_then(|rows| fit(screen, (w, h), most, rows)) {
+    let fields = (screen == "board").then_some(board::LISTED);
+    let size = data::popup_read(target, fields).and_then(|read| {
+        let rows = if fields.is_some() { board::listed(&read.panes) } else { rows };
+        let bar = match read.status.as_str() {
+            "off" => 0,
+            n => n.parse().unwrap_or(1),
+        };
+        fit(screen, (w, h.saturating_sub(bar)), (&read.width, &read.height), rows)
+    });
+    match size {
         Ok((w, h)) => {
-            out::line(format_args!("{w} {h}"));
+            out::line(format_args!("{w} {h} {}", env!("CARGO_PKG_VERSION")));
             0
         }
         Err(why) => {

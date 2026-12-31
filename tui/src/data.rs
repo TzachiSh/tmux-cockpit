@@ -423,15 +423,52 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
 /// a pane's id as the name of one row (#3046).
 pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
-    let mut rows = slot_listing(label, fields, sep)?;
-    let mut seen = HashSet::new();
-    rows.retain(|row| seen.insert(row.split(sep).next().unwrap_or_default().to_string()));
-    Ok(rows)
+    Ok(once(slot_listing(label, fields, sep)?, sep))
 }
 
-/// [`pane_listing`] with a space between the fields, or why there is none, in words for the user.
-pub(crate) fn panes_said(label: &str, fields: &str) -> Result<Vec<String>, String> {
-    pane_listing(label, fields, ' ').map_err(listing_why)
+/// `rows` without those whose first field an earlier one has.
+fn once(mut rows: Vec<String>, sep: char) -> Vec<String> {
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(row.split(sep).next().unwrap_or_default().to_string()));
+    rows
+}
+
+/// What a popup's size comes from ([`popup_read`]).
+pub(crate) struct PopupRead {
+    /// `@cockpit_popup_width` and `_height` as they are, empty when unset
+    pub width: String,
+    pub height: String,
+    /// tmux's `status` in the target's session: `on`, `off`, or a count of rows
+    pub status: String,
+    /// one row for each pane, as [`pane_listing`] gives them
+    pub panes: Vec<String>,
+}
+
+/// The options that size a popup on `target`, and with `fields` every pane's row of them split by a space
+/// ([`pane_listing`]). One tmux call for all of it, as each holds the popup back.
+pub(crate) fn popup_read(target: &str, fields: Option<&str>) -> Result<PopupRead, String> {
+    let own = format!("#{{s/\n/ /:@cockpit_popup_width}}\u{1f}#{{s/\n/ /:@cockpit_popup_height}}\u{1f}#{{status}}{READ_END}");
+    let row = format!("{NOT_OWN} {}{READ_END}", fields.unwrap_or_default());
+    let mut args = vec!["display-message", "-p", "-t", target, &own];
+    if fields.is_some() {
+        args.extend([";", "list-panes", "-a", "-F", &row]);
+    }
+    let parse = |out: &str| {
+        let cut = || Parsed::Cut(cut_words("popup's size"));
+        let (own, rows) = out.split_once('\n').ok_or_else(cut)?;
+        let own: Vec<&str> = unended(own).ok_or_else(cut)?.split('\u{1f}').collect();
+        let [width, height, status] = own[..] else { return Err(cut()) };
+        Ok(PopupRead {
+            width: width.into(),
+            height: height.into(),
+            status: status.into(),
+            panes: once(shown_rows(rows, ' ')?, ' '),
+        })
+    };
+    reread(&args, "popup size", None, parse).map(|(read, _)| read).map_err(|e| match e {
+        Reread::Tmux(e) => e.to_string(),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })
 }
 
 /// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane and

@@ -396,7 +396,7 @@ columns each has the whole width. From 100 columns:
 
 | popup | columns | rows |
 |---|---|---|
-| board | 8 fewer than the terminal | 70%, at least 20 |
+| board | 8 fewer than the terminal | as many as it lists |
 | review an agent asks for | 92, or 70% when that is more | 70%, at least 20 |
 | files, and the viewer in it | 92, or 70% when that is more | 26 |
 | settings | 92, or 152 where 160 are free | 34, or 24 at 152 columns |
