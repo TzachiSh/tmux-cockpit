@@ -1026,7 +1026,7 @@ pub struct App {
     pub boxes_at: RefCell<Vec<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
-    /// Which lines of the list of what changed the last frame had, by where they start.
+    /// Which lines of the list of what changed the last frame had, each to its last row.
     pub listed: RefCell<Range<usize>>,
     /// How often a press only showed a row.
     shows: usize,

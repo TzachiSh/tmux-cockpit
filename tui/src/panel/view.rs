@@ -2180,10 +2180,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
-    // the last start is the list's end, which is no line
-    let starts = &b.list[..b.list.len().saturating_sub(1)];
-    let from = starts.partition_point(|s| *s < top);
-    app.listed.replace(from..starts.partition_point(|s| *s < last).max(from));
+    // a line was on screen when its last row was: each start but the first is the end of the line before it
+    let ends = b.list.get(1..).unwrap_or_default();
+    let from = ends.partition_point(|e| *e <= top);
+    app.listed.replace(from..ends.partition_point(|e| *e <= last).max(from));
     // all of an entry, or its first rows at the top when it is longer than the window
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show
