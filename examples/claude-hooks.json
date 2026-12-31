@@ -9,7 +9,7 @@
     "",
     "SubagentStart, SubagentStop, TeammateIdle and SessionEnd also run agent-state sub-*:",
     "they append to a per-session log under $XDG_STATE_HOME/tmux-cockpit/subs/, which the",
-    "board's subagent tree reads (#361). They set no pane state. PostToolUse's post-tool on a",
+    "board's list of subagents reads (#361). They set no pane state. PostToolUse's post-tool on a",
     "TaskStop and Stop's sub-reconcile add a TaskStop mid-turn, which fires no",
     "SubagentStop, and the set still in flight at a turn's end (#403).",
     "Rerun install.sh --hooks after an update to get them.",

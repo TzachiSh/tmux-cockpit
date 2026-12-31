@@ -863,6 +863,152 @@ pub(crate) fn nested_repo(p: &[u8]) -> bool {
     p.ends_with(b"/")
 }
 
+/// A copy of `gitdir`'s index that also holds the untracked paths `fresh` by intent, so that a diff sees them, in a scratch
+/// folder that goes when it is dropped. The real index is not written.
+fn index_with(
+    root: &str,
+    gitdir: &str,
+    filters: &[String],
+    fresh: &[&[u8]],
+    end: Instant,
+    write_pathspec: &dyn Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(Scratch, PathBuf), NoStat> {
+    let scratch = Scratch::new().ok_or(NoStat::Failed)?;
+    let idx = scratch.dir.join("index");
+    if copy_index(&Path::new(gitdir).join("index"), &idx).is_err() {
+        let _ = std::fs::remove_file(&idx); // no index yet: git starts an empty one
+    }
+    // Only the untracked paths go to add, read from a file: a path need not be
+    // UTF-8, and thousands of them would pass ARG_MAX. A gitlink is tracked, so
+    // add never runs a status inside one (#428).
+    if !fresh.is_empty() {
+        let mut list = vec![];
+        for p in fresh {
+            list.extend_from_slice(spec(":(literal)", p).as_bytes());
+            list.push(0);
+        }
+        let ps = scratch.dir.join("pathspec");
+        if write_pathspec(&ps, &list).is_err() {
+            return Err(NoStat::Failed); // never an add without its list
+        }
+        let mut from = OsString::from("--pathspec-from-file=");
+        from.push(&ps);
+        // --sparse (git 2.34): in a sparse checkout an untracked file outside the
+        // cone is added as one inside it is; without it add exits 1 and the count
+        // is lost (RelNotes 2.34.0; git-add(1), --sparse)
+        let (code, _) = run_by(
+            root,
+            filters,
+            Some(&idx),
+            &[
+                OsString::from("add"),
+                "-N".into(),
+                "--sparse".into(),
+                from,
+                "--pathspec-file-nul".into(),
+            ],
+            end,
+        )?;
+        // a path gone since status stops the whole add (git exits 128): no count
+        // from a copy that holds none of them
+        if code != Some(0) {
+            return Err(NoStat::Failed);
+        }
+    }
+    Ok((scratch, idx))
+}
+
+/// The most files that [`Changes`] names, more than a row of any window shows. A tree can hold tens of thousands, and
+/// each draw of the board goes over the names.
+const NAMED: usize = 100;
+
+/// What the tree at a root changed since a commit: how many files and lines, the files that changed most, each with its
+/// lines added and deleted, and how many paths are not committed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Changes {
+    pub files: usize,
+    pub added: u64,
+    pub deleted: u64,
+    /// at most [`NAMED`], the one that changed most first
+    pub most: Vec<(String, u64, u64)>,
+    pub loose: usize,
+}
+
+/// The changes of the tree at `root` since `base`, as `prefix r` shows them against it: committed or not, with the files
+/// git does not know yet, without a nested repo ([`nested_repo`]). All of its git within [`SCAN_WAIT`].
+pub fn changes_since(root: &str, gitdir: &str, base: &str) -> Result<Changes, NoStat> {
+    let end = Instant::now() + SCAN_WAIT;
+    let (filters, listing) = listed(root, end)?;
+    let mut paths = 0;
+    let mut fresh = vec![];
+    for rec in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        paths += 1;
+        if let Some(p) = rec.strip_prefix(b"? ").filter(|p| !nested_repo(p)) {
+            fresh.push(p);
+        }
+    }
+    let (_scratch, idx) = index_with(root, gitdir, &filters, &fresh, end, &write_new)?;
+    let args = [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=dirty",
+        "-M",
+        "--numstat",
+        "-z",
+        base,
+        "--",
+    ];
+    let (Some(0), out) = run_by(root, &filters, Some(&idx), &args, end)? else {
+        return Err(NoStat::Failed);
+    };
+    let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+    let mut files = vec![];
+    let mut recs = out.split(|b| *b == 0);
+    while let Some(rec) = recs.next() {
+        let mut f = rec.splitn(3, |b| *b == b'\t');
+        let (Some(a), Some(d), Some(path)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        // a rename has its two names in the next two records
+        let path = if path.is_empty() { recs.nth(1).unwrap_or_default() } else { path };
+        files.push((String::from_utf8_lossy(path).into_owned(), num(a), num(d)));
+    }
+    files.sort_by_key(|f| std::cmp::Reverse(f.1 + f.2));
+    Ok(Changes {
+        files: files.len(),
+        added: files.iter().map(|f| f.1).sum(),
+        deleted: files.iter().map(|f| f.2).sum(),
+        most: files.into_iter().take(NAMED).collect(),
+        loose: paths,
+    })
+}
+
+/// The last `n` commits in `range` of the repo in `dir` that are no merge and came with none: when, in epoch seconds, and
+/// the subject.
+pub fn last_commits(dir: &str, range: &str, n: usize) -> Result<Vec<(u64, String)>, NoStat> {
+    let n = format!("-{n}");
+    let args = [
+        "log",
+        &n,
+        "--first-parent",
+        "--no-merges",
+        "--no-show-signature",
+        "-z",
+        "--format=%ct %s",
+        range,
+        "--",
+    ];
+    let (code, out) = run_by(dir, &[], None, &args, Instant::now() + SCAN_WAIT)?;
+    if code != Some(0) {
+        return Err(NoStat::Failed);
+    }
+    let out = String::from_utf8_lossy(&out);
+    let rows = out.split('\0').filter_map(|l| l.split_once(' '));
+    Ok(rows.filter_map(|(t, s)| Some((t.trim().parse().ok()?, s.to_string()))).collect())
+}
+
 /// [`tree_stat`] with every git it runs within `wait` of its start, one deadline for them all
 /// (#2367), and the untracked paths' pathspec file written by `write_pathspec`: a test makes
 /// that one write fail, or panic, and nothing else.
@@ -921,48 +1067,7 @@ pub fn tree_stat_with(
         Head::Unborn => true,
         Head::Failed => return Err(NoStat::Failed),
     };
-    let scratch = Scratch::new().ok_or(NoStat::Failed)?;
-    let idx = scratch.dir.join("index");
-    if copy_index(&Path::new(gitdir).join("index"), &idx).is_err() {
-        let _ = std::fs::remove_file(&idx); // no index yet: git starts an empty one
-    }
-    // Only the untracked paths go to add, read from a file: a path need not be
-    // UTF-8, and thousands of them would pass ARG_MAX. A gitlink is tracked, so
-    // add never runs a status inside one (#428).
-    if !fresh.is_empty() {
-        let mut list = vec![];
-        for p in &fresh {
-            list.extend_from_slice(spec(":(literal)", p).as_bytes());
-            list.push(0);
-        }
-        let ps = scratch.dir.join("pathspec");
-        if write_pathspec(&ps, &list).is_err() {
-            return Err(NoStat::Failed); // never an add without its list
-        }
-        let mut from = OsString::from("--pathspec-from-file=");
-        from.push(&ps);
-        // --sparse (git 2.34): in a sparse checkout an untracked file outside the
-        // cone is added as one inside it is; without it add exits 1 and the count
-        // is lost (RelNotes 2.34.0; git-add(1), --sparse)
-        let (code, _) = run_by(
-            root,
-            &filters,
-            Some(&idx),
-            &[
-                OsString::from("add"),
-                "-N".into(),
-                "--sparse".into(),
-                from,
-                "--pathspec-file-nul".into(),
-            ],
-            end,
-        )?;
-        // a path gone since status stops the whole add (git exits 128): no count
-        // from a copy that holds none of them
-        if code != Some(0) {
-            return Err(NoStat::Failed);
-        }
-    }
+    let (scratch, idx) = index_with(root, gitdir, &filters, &fresh, end, write_pathspec)?;
     let specs: Vec<OsString> = tracked
         .iter()
         .chain(&fresh)

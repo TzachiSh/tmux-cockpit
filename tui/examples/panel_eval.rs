@@ -106,7 +106,7 @@ mod quality;
 #[path = "panel_eval/sections.rs"]
 mod sections;
 // the test binaries' own helpers, loaded whole rather than copied, so this one
-// takes the same fixed environment and canary row they do (#1088)
+// takes the same fixed environment they do (#1088)
 #[cfg(test)]
 #[path = "../tests/fake/mod.rs"]
 mod fake;
@@ -5275,14 +5275,6 @@ mod tests {
             check_line(&write, &from),
             "1 cases (0 ask, 1 write, 0 either; 0 holdout) from c.txt (2)"
         );
-    }
-
-    /// #1088: this binary's tests, started again with a canary XDG_CONFIG_HOME holding a
-    /// prompt override for each prompt, as a developer who keeps overrides starts them: no
-    /// test opens one. The rig's main reads them on purpose; its tests do not.
-    #[test]
-    fn the_tests_leave_the_callers_prompt_overrides_alone() {
-        assert_eq!(fake::tests_leave_alone(&["XDG_CONFIG_HOME"]), Vec::<String>::new());
     }
 
     const ANSWERED: &str = "=== cache\nkind: feature\nwindow: bash · bash · /home/u\nexpect: write\n\

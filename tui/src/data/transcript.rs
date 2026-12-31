@@ -4,6 +4,7 @@ use super::TreeClaude;
 use super::words::{Call, End, line, safe};
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
+use crate::panel::view::unmark;
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
@@ -749,7 +750,8 @@ pub(crate) fn typed_prompt(v: &Value) -> Option<String> {
 /// An ask's row text (#453, #1504, #3281): the first line that is not blank of its first question.
 /// `None` when there is no such line.
 pub(crate) fn question(a: &Ask) -> Option<String> {
-    a.questions.first()?.text.lines().map(safe).find(|l| !l.is_empty())
+    let mut lines = a.questions.first()?.text.lines().map(|l| unmark(&safe(l)));
+    lines.find(|l| !l.is_empty())
 }
 
 /// jq reads a lone low-surrogate escape as U+FFFD where serde_json refuses the
@@ -865,7 +867,7 @@ pub fn doing(path: &Path) -> Option<String> {
     let said_of = |r: &Value| {
         items(r)
             .filter(|i| kind(i) == "text")
-            .filter_map(|i| i["text"].as_str().map(super::words::whole))
+            .filter_map(|i| i["text"].as_str().map(super::words::spoken))
             .filter(|s| !s.is_empty())
             .last()
     };

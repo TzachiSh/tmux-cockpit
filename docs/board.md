@@ -3,9 +3,9 @@
 This page is how to use the board, `prefix + w`: open it, read a row, open an agent,
 the tiles, the info screen and the board as the review queue.
 
-`prefix + w` opens every agent pane in one list: who waits for you first, then who runs, then who is
-done. A row has the state glyph, the agent's name and session, what it is doing and how long it has
-been doing it. `v` swaps to the tiles, one live `capture-pane` per agent.
+`prefix + w` opens every agent pane in one list: who waits for you first, then who works, then one line that counts who
+is done. Each agent has one row. Over the list stands more of the agent you are on: what it does or asks, in its own
+words, and its folder. `i` shows all details of it, and `w` its screen. `v` swaps to the tiles, one live `capture-pane` per agent.
 `Enter` opens the agent you are on and closes the board. The popup's border
 names the open view: `Board`, `Keys` for the help, `Info`, or the question before a kill or a restart, `Kill server?`. `/` narrows the list as you type, over the session, window, title,
 state word and last line; `Enter` keeps the filter and `esc` clears it.
@@ -30,10 +30,10 @@ is done by now, the done agents show on this board, and the choice kept for the 
 when the last was killed. A review leaves no note: the client's
 status line says its outcome. `f` ends the board: it opens the pane, and the panel over it
 (#3062). A failure
-(`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
+(`✕`) stays until a key. `i` never leaves it.
 `@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
-board back once to show it (#2583). The last selection, whether the done agents show, whether the live side does, and a kept filter are kept in
+board back once to show it (#2583). The last selection, whether the done agents show, whether the agent's screen does, and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -52,32 +52,35 @@ The board's states: [docs/reference/states.md](reference/states.md#states).
 
 ## The board
 
-The list, shown here 100 columns
-wide: 13 agents, the first `▲` selected. `w` opens the [live side](#the-live-side) beside it at 96 columns and over.
+The list, shown here 97 columns wide, with the first agent selected:
 
 ```
-┌─ Board  2 waiting for you · 1 failed · 5 running ────────────────────────────────────────────────┐
-│ Waiting for you                                                                                  │
-│▎1 ▲ server · api       Ask      Do you want to run npm test?                                ◆ 4m │
-│ 2 ▲ docs · web         Ask      plan ready: approve?                                         38s │
-│ 3 ✕ terraform · infra  Failed   terraform plan: state lock held                               6m │
-│                                                                                                  │
-│ Running                                                                                          │
-│ 4 ● tests · api        Run      cargo test --workspace                                        1m │
-│ 5 ● migrate · api      Edit     migrate.rs                                                   22s │
-│ 6 ● dns · infra        Run      dig +short api.internal                                       9s │
-│ 7 ● train · ml         Run      python train.py --epochs 40                                  41m │
-│ 8 ● ui · web           Run      pnpm test Board                                         ⑂main 3m◂│
-│                                                                                                  │
-│   ✓ 3 done (◆ 2 to review) · 2 idle                                                         Show │
-│──────────────────────────────────────────────────────────────────────────────────────────────────│
-│  ▲ server · api:0 · question 1 of 2                                                              │
-│  Do you want to run npm test?                                                                    │
-│  Yes · Yes, and do not ask again · No                                                            │
-│                                                                                                  │
-│──────────────────────────────────────────────────────────────────────────────────────────────────│
-│  Enter open  a answer  w show live  d show done  f panel  i info  ? keys  esc close       1 of 8 │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+╭─ Board  1 waits for you · 4 working ──────────────────────────────────────────────────────────╮
+│                                                                                               │
+│                                                                                               │
+│  ! Server · waits for you                                                    feat/rate-limit  │
+│    ╭ Asks ───────────────────────────────────────────────────────────────────────────── 4m ╮  │
+│    │ Which limit should an anonymous caller get? The docs name two, and the tests use the  │  │
+│    │ lower one.                                                                            │  │
+│    │ 60 a minute · 100 a minute                                                            │  │
+│    ╰───────────────────────────────────────────────────────────────────────────────────────╯  │
+│    Folder   ~/src/api                                                                         │
+│    Changes  3 files +42 -7                                                                    │
+│    Commit   Add the token bucket                                                         12m  │
+│───────────────────────────────────────────────────────────────────────────────────────────────│
+│▎ ! Server                    Adds a rate limit to the API                                 4m  │
+│                                                                                               │
+│  ▶ Tests                     Runs the API suite on the new limiter            Run         1m  │
+│  ▶ Docs                      Writes the page about limits                     Edit       22s  │
+│  ▶ Builder · shop            Card form: labels for screen readers             Search      9s  │
+│  ‖ Builder · infra           Moves the DNS records                     ‖ 14m  Run        41m  │
+│                                                                                               │
+│  ◑ Site                      Finished, still running: dev server                          1h  │
+│                                                                                               │
+│  ✓ 3 done, 1 to review                                                                  Show  │
+│                                                                                               │
+│  Enter open  i all details  r changes  w live  ? signs and keys  esc close                    │
+╰───────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 The board is drawn in the frame that all of cockpit's screens share: one border, the rows, and the key line. The border
@@ -102,101 +105,67 @@ poll, in red, as the agent states and jobs may be old
 It is cut to fit beside `not updated for 12s`. A failed read keeps the message of the last good one, and
 only `not updated` then says that it may be old.
 
-A row is the selection mark, its digit, the state glyph, the pane's name and its session, what the agent does as a
-kind and a text, what is special about it, the review mark and its age. The digit, the session, the kind and the age
-are dim. The age is in one unit, `22s`, `4m`, `6h` or `2d`, on a waiting agent too.
+**The part over the list.** Its first line has the agent's sign, its name and its branch. Under it a frame says what the
+agent does. The word in the frame's top border is its last action: `Read`, `Edit`, `Write`, `Run`, `Search`, `Web`,
+`Skill`, `MCP`, `Message`, `Agent` or `Thinks`. It is `Asks` for a question, `Allow?` for a permission and `Failed` after
+an error. At the right stands for how long: `now, 4s` for an action that still runs.
 
-**Two lines.** A list under 72 columns, as on a phone or beside the live side, has two lines for an agent: the name
-with all that stands at the end of a row, then the kind and the text. Both are one target for a click. An agent under
-the done line has one line there too, without its kind:
+The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
+question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
+bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
+words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
-```
-│▎1 ▲ server · api         ◆ 4m  │
-│     Ask  Do you want to run n…  │
-│   ✓ 3 done (◆ 2 to review) Hide │
-│ 9 ✓ auth · api  Pushed P…  12m  │
-```
+Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit. Agents that
+work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
+its rows first and asks git after that, so these two come in a moment later.
 
-In a list of one line for each agent, an empty line stands over `Running` and over the done line while all of it fits.
+A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
+on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
+shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
-**What is special.** Between the text and the age a row shows, only where it holds:
+**A row** has the agent's sign, its name, its task, its last action and its time. A done agent whose changes wait for your
+review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
+question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
+gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and
+the part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
-- the subagents that run or failed ([below](#the-board)), and an open panel with what its call does
-- `spent`, for an account that ran out
-- `⑂branch`, when agents work in one repo on different branches
-- `dirty`, on a done agent whose repo has changes that are not committed
-- `◆` when it has changes for you to review, `↵` when it has your review, typed in its box or under work
-
-A cell with no room is left out, and a branch is cut to 16 cells. On one line they take at most a quarter of the row.
-The row does not count lines. Where git gave no answer it says nothing, so no `dirty` is not a promise that all is
-committed: `--json` says why ([What git says](#the-board-as-the-review-queue)).
-
-What it does stands as its kind and then the text itself (`data::words`, #3281), such as `Run  cargo test`. The
-kind is `Run`, `Edit`, `Read`, `Search`, `Web`, `Message`, `Ask`, `Said`, `Skill`, `Helper`, `Plan` or `Failed`, and
-`Tool` for the rest. A shell command shows its description as Claude wrote it, and without one the command, less the `cd`
-and the variables before it. A message says to whom and how it starts. A step that did not end well begins with
+What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
-`in the background:`. A `▲` shows `Ask` and the question, or what it asks a permission for, such as `to edit panel.rs`. Where the
-hook gives no text and nothing tells for what, it says `a permission`.
-With two open calls of the same tool the hooks don't tell which one waits, so it shows what the hook gave, such as `Bash: rm`. A `✕` shows
-`Failed` and the API's error, or the last step when the conversation holds no error. A `✓` shows `Said` and the last thing
-the agent said. Long text is cut at its end, and a password, key or token in it shows as `[hidden]`. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
+`in the background:`. With another program than a shell, such as codex or `vim`, in
 front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
-claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
-`COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
-the pane you came from. The selection is
-`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. The name of an agent or a
-session that has no room is cut at its end, with `…`. A branch is cut in its middle, as two of them often differ only at the end.
+claude that still waits there stays, as `claude, stopped behind it: <question>`. The selection is
+`▎` and the agent's name, both blue and bold as in every list (`chrome::name`), and under `NO_COLOR` bold alone. Text
+with no room is cut at its end, with `…`.
 
-**How a pane is named.** A row and a tile have the name and the session, `Builder · shop`, and the live side the name and the
-window, `Builder · shop:0`. A pane with no name shows its description there, else its title, else its folder. The description, the project and the folder stand in [the info screen](#the-info-screen),
-and find reads them.
-In the list the name's column is as wide as the widest name and session, up to two fifths of the row, or half of it
-where a done agent has one line in a narrow list. The session is cut first, to 6 cells, then it goes, and the name is
-cut last.
+**How a pane is named.** A row has the name alone. Only where two agents have the same name does the project stand after
+it, as in `Builder · shop`, or its first words where they are enough to tell the two apart. A pane with no name shows its description there, else its title, else its folder.
 
-**Order.** The list has three parts: `Waiting for you`, `Running`, and the ones under the done line. `Waiting for you` has
-the agents that wait for you, then the ones that failed. Each part is sorted by session name, then by
+**Order.** The list has four parts with an empty row between them: the agents that wait for you and then the ones that
+failed, the ones that work, the ones that finished but left something running, and the ones under the done line. Each part is sorted by session name, then by
 window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
 The agents under the done line are hidden at first. `d`, or a click anywhere on the line, shows them below it, one
-row each, and hides them again. They get their digits when they show, after the ones above, so no other row
-changes. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to wait for you or to work comes in above the line. Find
-shows a match under the line whether they are hidden or not. It gets a digit when `Enter` keeps the filter, as a digit in
-the field is text, and `esc` on it shows the done agents. A hidden agent's open subagent tree goes with it, and
-is open again when it shows.
+row each, and hides them again. `Show` and `Hide` are always whole: in a narrow list the counts of idle and ended agents are cut first. What you chose is kept for the next board. A hidden agent that starts to wait for you or to work comes in above the line. Find
+shows a match under the line whether they are hidden or not, and `esc` on it shows the done agents.
 
 The order is set when the board opens (`board::sorted`). While it is open no row changes its place
 (`board::arrange`): a row changes its mark, its text and its color. A new agent comes in as the last row
 above the done line, and so does one under that line that starts to wait for you or to work again. The counts
 in the border are always true, and the done line counts only what stands under it. The next time the
-board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, the
-digits start from 1, and the selection stays on its agent, or goes to the first row when that agent is now under a
+board opens, everything is sorted again. On a board that stays open `^L` does it: the next read is sorted, and the selection stays on its agent, or goes to the first row when that agent is now under a
 closed done line.
-
-**The part at the bottom.** Four rows under the list show more of the selected agent than its row does. The first says
-who it is and what the rest is. Then comes the question, what failed, what it does or all of what it said, cut with `…`
-where the rows end. A question has the names of its choices in the row under it, with no numbers, as digits pick agents,
-and of more questions in one call the first shows. For a permission no choices show, as the board does not read them off
-the agent's screen. The whole text stands in [the info screen](#the-info-screen), `i`, up to 2000 characters of it.
-
-The part always has the same height, so the list does not move. It is gone while the [live side](#the-live-side) shows, in
-a window under 20 rows, its border counted, and where the list would have no room for five agents above it. That goes by
-the window's size alone, not by how many agents there are, nor by the line above the list: its row is always counted.
 
 **Selection.** The selection is a pane id, never an index. A refresh finds it by id and keeps it on the
 screen row it had, so the viewport moves and the cursor does not. When its pane is gone the row now at its
 place is selected.
 
-**Digits and scrolling.** The first nine agents that show have the digits `1`-`9` when the board opens, and an agent keeps its
-digit while the board is open. One that comes in above the done line, and one under it the first time it shows, gets the digit after the
-highest one given so far, or none after 9. The digit of an agent that is gone goes to nobody else until the board is sorted again. The right end of the
-key line says which agent is selected, `3 of 13`.
+**Digits.** `1`-`9` go to the agent on that row, counted from the first one in sight. The rows don't show them.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
-`↓ 2 more · ✓ 4 done (◆ 1 to review)`, and after a scroll its first row says what is above. Who waits comes first:
+`↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
 `↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
 such a row scrolls a screenful that way, and the last agent you saw stays in sight.
 
@@ -206,30 +175,26 @@ as fit under the done line, and the selected agent too where there is room for b
 
 **Find.** `/` opens a field at the top of the list, and the list
 narrows as you type. Find reads each agent's session, window index, window
-name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `running`, `done`, `idle`, `no known state`) and its
+name, title, the pane's name, its project, folder and worktree, state word (`waiting for you`, `failed`, `works`, `still running`, `done`, `idle`, `no known state`) and its
 message or doing line. Space-separated terms must all match, each anywhere in
 those fields, ignoring case, and in the state word from the start of one of its words. It is a substring narrowing, with no fuzzy
 ranking. Find also reads each agent's subagents' types and descriptions, so
 `explore` finds the agents running an Explore subagent. A part
-with no match hides. The matches keep the digits they had, and the count at the end of the key line is
-of the agents that match:
+with no match hides. The count at the end of the key line says how many match:
 
 ```
-┌─ Board  2 waiting for you · 1 failed · 5 running ────────────────────────────────────────────────┐
+┌─ Board  1 waits for you · 4 working ─────────────────────────────────────────────────────────────┐
 │                                                                                                  │
 │  Find: test▏                                                                                     │
 │                                                                                                  │
-│ Waiting for you                                                                                  │
-│ 1 ▲ server · api       Ask      Do you want to run npm test?                                ◆ 4m │
+│  ! Server                    Which limit should an anonymous caller get?…                    4m  │
 │                                                                                                  │
-│ Running                                                                                          │
-│▎4 ● tests · api        Run      cargo test --workspace                                        1m │
-│ 8 ● ui · web           Run      pnpm test Board                                               3m◂│
+│▎ ▶ Tests                     Runs the API suite on the new limiter          Run              1m  │
 │                                                                                                  │
-│   ✓ 1 done                                                                                       │
-│   ✓ eval · ml          Said     Wrote eval/test_report.md                                     2h │
+│  ✓ 1 done                                                                                        │
+│  ✓ Evals                     Writes the test report                                          2h  │
 │                                                                                                  │
-│  Enter keep  ↑↓ move  F1 keys  esc clear                                                 2 of 4  │
+│  Enter keep  ↑↓ move  F1 keys  esc clear                                                 3 of 8  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -268,152 +233,45 @@ the job's, as `--json`'s is (#1267). The rule, its residual false bind and how t
 starts are in
 [reference/states.md](reference/states.md#agent-view-and-background-jobs).
 
-**Subagents (#313).** An agent with subagents running or failed carries a
-badge, the first of its row's extra cells, in two widths by the room the row
-has: `✦2·1✕` (running, then failed, the failed count only when there is one), then
-their total, `✦3`, which takes 3 cells. The pane's own name comes first, so
-beside a long name a narrow row has no badge. Done subagents never count: an agent whose subagents
-are all done shows no badge, and its tree still lists them. The badge is
-red while a subagent has failed, else the running role. `&` is the
-badge in the ascii tier.
+**Subagents (#313).** While subagents of an agent work, its row says `Agent` and the frame says how many work and on what.
+[All details](#all-details-i) lists each of them. An agent whose own turn ended while something of it still runs has a row of its own part and
+never counts as done.
 
 Running is the subagents whose `subagents/` files say they run. With no files
 to read, it is the hook's `@cockpit_subs`, the background subagents in flight
-at the agent's last Stop. An ended agent (#301) runs no subagent, whatever its
-files say: its badge counts none running, shows only a failure, in the meta
-role and dim, and its tree draws its running and idle subagents with `◌` and
-no age.
+at the agent's last Stop. An ended agent (#301) runs no subagent, whatever its files say.
 
 The board draws its rows before it reads any subagent file (#2876). A thread
 of its own reads them after the first rows are drawn, one session at a time:
 the selected agent's first, then those waiting for you, then the rest, again
-after every fetch. Until an agent's read lands, its badge is `✦…` in the meta
-role, its tree has no line, a filter keeps it shown, and a done agent whose
-hook counted subagents at its last Stop is drawn running. A read that takes
-over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
-own state, the other sessions go on, and the read is used when it lands.
+after every fetch. A read that takes over 20 s is left to finish on its own: the other sessions go on, and the read is
+used when it lands.
 
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
-lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` after its
-badge, in red, and its tile reads `spent · m switches` after the account's name, while
+lost, its turn ended in an error (#2838) or its claude runs in a sandbox (#3037), reads `spent` in place of
+its action, in red, and its tile reads `spent · m switches` after the account's name, while
 `m` is offered on it. A narrow tile drops the model and the context first, then the allowance, then
-the account's name, and shows the context alone only where not even the notice fits. A row too
-narrow for `spent` leaves it out ([accounts.md](accounts.md#auto-mode)).
+the account's name, and shows the context alone only where not even the notice fits. A row under 72
+columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 
-A subagent's end is its `finished_at` (#338), the newest row of its transcript.
-Without one, the board keeps its own: it stamps each subagent when a read first
-sees it failed or done. A failure that ended before the agent's newest prompt
-is an earlier turn's: it leaves the badge and the
-tree at the same moment, so the two always agree. A background subagent that
-started last turn and failed this one stays, while the board stays open: each
-popup is a new process and starts with no memory (#338). The newest prompt is a human one;
-a subagent's `<task-notification>` report-back does not count. Once the prompt
-is out of the transcript's tail the read has none, and the board keeps the
-newest it saw. On the first read of a pane, when the board opens, a subagent
-already failed or done is stamped old unless it started after the newest
-prompt.
+## All details (`i`)
 
-`s` opens the selected agent's tree under its row.
-Trees never open on their own, and which are open is kept in
-memory only, not in `board.state`, and a tree whose subagents all go (`/clear`)
-shuts, so the next session's do not open it. The footer offers `s subagents`, or
-`s hide` when the tree is open, only where the tree gets a line: not in
-a list too long to leave a row spare. There `s` opens
-nothing and says `no room for its subagents` for 2 seconds:
+`i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
+and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
+newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
+between turns `waits:`. The ones that are done are counted in one row.
 
-```
-│ Waiting for you                                                                                  │
-│▎1 ▲ server · api       Ask      Do you want to run npm test?                                  4m │
-│                                                                                                  │
-│ Running                                                                                          │
-│ 2 ● tests · api        Run      cargo test --workspace                                  ✦2·1✕ 1m │
-│    ├ ✓ 2 done                                                                                    │
-│    ├ ● Explore         find auth callers in src/auth                                 12.4k    2m │
-│    ├ ✓ Explore         map callers                                                      9k    1m │
-│    ├ ✕ general-purpose fix lint in tui/src                                             842    1m │
-│    └ ● Plan            draft the migration plan                                       3.1k   45s │
-│ 3 ● migrate · api      Edit     migrate.rs                                                 ✦1 1m │
-```
+## The agent's screen (`w`)
 
-A tree line is `├` (`|-` in ascii), the subagent's state glyph, its type, its
-description, its tokens (the context of its last request: `842`, `12.4k`,
-`3.1M`) and its age since it started. As the row narrows the tokens go first,
-then the description shortens to 8 cells, then the type to 6. The age stays.
-A done subagent folds into one `✓ N done` line, first in the tree, 2 minutes
-after it ended. Each state has its mark (#361):
+`w` shows the screen of the agent you are on in the place of its details. The list stays where it is. `w` again, or a click on
+`w hide live` in the key line, brings the details back. What you chose is kept for the next board.
 
-| state | mark (ascii) | role | age from | folds |
-|-------|--------------|------|----------|-------|
-| running | `●` (`*`) | running | start | never |
-| failed | `✕` (`x`) | needs, red | start | leaves at the next prompt |
-| done | `✓` (`+`) | done | start | into `✓ N done`, 2 min after its end |
-| stopped by the user | `∎` (`#`), dim | meta | start | as done |
-| idle, a teammate between turns | `◦` (`o`) | meta | last sign of life | never: it is alive |
-| end unknown | `◌` (`~`) | meta | last sign of life | at once, into `◌ N quiet` |
+Its first row is the agent's sign, name and branch. The worker captures as many rows as fit under it, and none while the
+screen is hidden.
 
-Only running and failed count in the badge. End unknown is 15 minutes with no
-transcript write and no recorded end: a TaskStop mid-turn, or a live agent
-waiting on a permission prompt or a long call. It is never red, and as it is
-past the 2 minutes by its definition it folds at once, into a line of its own
-whose age is the newest sign of life among them. One long session once held 16
-done, 51 end unknown and 3 idle subagents: `✓ 16 done`, `◌ 51 quiet` and the three
-teammates. `∎` and `◦` are East Asian Width N, one cell everywhere; `■` is A.
-A tree takes at most 5 lines, the last reading `+N more` when it has more.
-
-Tree lines take only the rows the list leaves empty, and never more than half
-of them, so they never push a row off screen and never make the list scroll. The
-selected agent's tree gets rows first, then the blocked agents', then the rest
-in board order. An agent that gets none keeps its badge.
-
-No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`,
-`n` `p`, `g` `G`, the page keys and find's moves land on agents
-only, so `Enter` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
-top of the list is never a tree line or an agent's second line: the viewport moves down to the next row.
-
-## The live side
-
-`w`, or a click on `w show live` in the key line, shows the selected agent's screen beside the list. `w` again, or a
-click on `Hide`, puts it away, and the list has the whole width. It is hidden at first, and what you chose is kept for
-the next board. It needs a window of 96 columns (D1). In a narrower one the key line does not offer `w`, and the key
-says why.
-
-The list then takes the left of the body, `clamp(w/3 + 8, 40, 64)` wide: 40 at 96, 41 at 100, 48 at 120 and 64 at 180,
-which leaves the live side 116. At 100 columns:
-
-```
-┌─ Board  2 waiting for you · 1 failed · 2 running ────────────────────────────────────────────────┐
-│ Waiting for you                        │ ▲◆ server · api:0 · waiting for you                  4m │
-│▎1 ▲ server · api               ◆ 4m    │ Live                                               Hide │
-│     Ask  Do you want to run npm test?  │ ─────────────────────────────────────────────────────── │
-│ 2 ▲ docs · web                  38s    │ ⏺ I added the token-bucket limiter and wired it into    │
-│     Ask  plan ready: approve?          │   the router.                                           │
-│ 3 ✕ terraform · infra            6m    │                                                         │
-│     Failed  terraform plan: state l…   │ ⏺ Bash(npm test -- --runInBand)                         │
-│ Running                                │                                                         │
-│ 4 ● tests · api                  1m◂   │ Bash command                                            │
-│     Run  cargo test --workspace        │                                                         │
-│ 5 ● migrate · api               22s    │ npm test -- --runInBand                                 │
-│     Edit  migrate.rs                   │ Run the API test suite serially                         │
-│   1 ended                      Show    │                                                         │
-│                                        │ Do you want to proceed?                                 │
-│                                        │ ❯ 1. Yes                                                │
-│                                        │ 2. Yes, and don't ask again for npm test commands in    │
-│                                        │    this folder                                          │
-│                                        │ 3. No, and tell Claude what to do differently (esc)     │
-│                                        │                                                         │
-│  Enter open  a answer  w hide live  d show done  f panel  i info  ? keys  esc close       1 of 5 │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-One line parts it from the list. Its first row is the list row's glyph and review mark, the agent's name,
-`session:window` and the state, `waiting for you` on a `▲` and `ended` on an ended agent. The right end holds the age, which
-an idle agent does not have. The second row is `Live` with `Hide`, and a click anywhere on it hides the side. A rule
-follows. The path, what was asked and what the agent said stand in [the info screen](#the-info-screen), `i`.
-
-It shows as many screen rows as the frame leaves the list, less those three. The worker captures that many, and none
-while the side is hidden.
-
-The rest is the pane's screen: its visible screen (`capture-pane -p -e` with
+The rest is the pane's own screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
 kept, and it is capped at 64 KB. The used part of the screen
@@ -437,7 +295,7 @@ dropped before the colours are read, as the parser loses the rest of a line
 after a link that ends in `ESC \`. When the 64 KB cap cuts inside a line,
 the screen starts at the next one, so no escape is cut in half (one line
 longer than the cap keeps the cut). Both apply to the tiles' previews too.
-A line too long for the side goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
+A line too long for the board goes on in the next row (`data::wrap_row`), which counts as a row in the rules above. It
 breaks at a blank where it can, and the rows after the first of a list's item start under its text. Blanks and frame
 lines at the end of a row are as wide as the agent's own pane, so they are cut and never make a row.
 A border, from a frame line to a frame line, is always one row, also with a title in it.
@@ -449,18 +307,9 @@ failed says `capture failed` in the error role, which is a gone pane. A blank
 screen says `The screen is empty.`, and before the first capture of a newly selected
 agent it is `reading the screen …`.
 
-Under a find with no match, the live side reads `The agent you pick shows here.`
-
 Only the selection is captured: one `capture-pane` per fetch, on the fetch
-thread, and only while the live side shows. A new selection
+thread, and only while the screen shows. A new selection
 asks the worker at once rather than waiting for the next second.
-
-The list column draws what a board of its width would draw: a subagent tree
-(#313) and an ended row (#301) narrow by the list's
-width, not the board's.
-
-Not built here: the panel docked in the live side at 164 columns and over
-(D10); `f` still opens it full-area.
 
 ## The tiles (`v`)
 
@@ -468,9 +317,9 @@ Not built here: the panel docked in the live side at 164 columns and over
 area, not the terminal's.
 
 ```
- Board  1 waiting for you · 2 running
+ Board  1 waits for you · 2 working
 
-┌ 1 ▲ Setup · vpn ─────────────────────────────────────────┐┏▎2 ●◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
+┌ 1 ! Setup · vpn ─────────────────────────────────────────┐┏▎2 ▶◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
 │Ask  to run: sudo openvpn --config                      4m│┃Run  shellcheck cockpit.tmux tests/run.sh              32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log   │┃While the suite runs: shellcheck on the two scripts.      ┃
 │Bash command                                              │┃$ make check                                              ┃
@@ -478,15 +327,15 @@ area, not the terminal's.
 │Do you want to proceed?                                   │┃$ shellcheck cockpit.tmux tests/run.sh                    ┃
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
 └─────────────────────────────────────── main · opus · 46k ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ main · opus · 84k ┛
-┌ 3 ● Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
-│Helper  Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
+┌ 3 ▶ Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
+│Agent   Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
 │The review agent runs. I wait for its report.             ││  ✓ pushed to origin/fix/left-click                       │
 │⏺ Agent (fleet-gate-review)                               ││❯                                                         │
 │  Read tests/fleet.sh, 214 lines                          ││                                                          │
 │  Read scripts/agent-state, 412 lines                     ││                                                          │
 │                                                          ││                                                          │
 └─────────────────────────────────────── work · opus · 61k ┘└─────────────────────────────────────── work · opus · 30k ┘
-┌ 5 ○ Notes · work ────────────────────────────────────────┐
+┌ 5 · Notes · work ────────────────────────────────────────┐
 │idle                                                      │
 │❯                                                         │
 │                                                          │
@@ -521,23 +370,23 @@ Inside the board, the list (the default layout):
 | key | does |
 |-----|------|
 | `j` `k` `↑` `↓` | next / previous agent |
-| `s` | show or hide the selected agent's subagents. See [Subagents](#the-board) |
 | `⇥` `⇧⇥` | next / previous agent, wrapping |
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
-| `1`-`9` | the agent with that digit. Selects, does not open it |
+| `1`-`9` | the agent on that row, counted from the first one in sight. Selects, does not open it |
 | `g` `G` | first / last row |
-| `u` | the next `▲` agent, wrapping |
+| `u` | the next `!` agent, wrapping |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
 | `Enter` | open the selected pane, close the board |
-| `a` `r` `f` `i` `x` `o` `m` | as in the tiles |
+| `i` | [all details](#all-details-i) of the agent |
+| `a` `r` `f` `x` `o` `m` | as in the tiles |
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
-| `w` | show or hide the [live side](#the-live-side), in a window of 96 columns or more |
+| `w` | show or hide the [agent's screen](#the-agents-screen-w) in the place of its details |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
-| `esc` | the first that applies: dismiss a `✕` note, close the info screen or the question window, close the find field (clearing it), clear a kept filter, close the board |
+| `esc` | the first that applies: dismiss a `✕` note, close the details or the question window, close the find field (clearing it), clear a kept filter, close the board |
 | `^C` | close the board from anywhere, the find field included |
 
 In the find field every printable key is text, `q`, `?` and the act and
@@ -571,11 +420,11 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `▲`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
+| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
-| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name>?` in the border, with where it is, what it does now, and `Any unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
+| `m` | on a claude with no turn running or waiting for an answer, and no subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude that left something else running after its turn, and on one whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or subagent running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `Restart <name>?` in the border, with where it is, what it does now, and `Any unsent text is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>/<claude pid>:<start>`, the claude that ran there when the key was pressed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`, and one whose claude changed its session, or is one that `m` leaves alone too (#2986). A pane the account mod bills is billed to the same account again once its new claude has loaded the mod ([accounts.md](accounts.md#r-on-a-billed-pane), #2868). Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or subagent running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | sort again, off a new read |
@@ -589,12 +438,11 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On an agent: `Enter open`, then the key that fits it, `a answer` on a `▲` and
-`r review` on a `◆`. On any other agent that place is empty, so no key after it moves. `a` and `r` still work there, and
-stand under `?`. Then `w show live` or `w hide live` in a window of 96 columns or more,
-`d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
-then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
+shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
+`r changes`, `w live` or `w hide live`, `? signs and keys` and `esc close`. On the tiles: `Enter open`, then the key that fits
+the agent, `a answer` on a `!` and `r review` on a `◆`. On any other agent that place is empty, so no key after it moves.
+`a` and `r` still work there, and stand under `?`. Then `f panel` and `i info`, then `x kill`, `o resume` on an ended agent
+that has a session id, `m switch` on a claude the switch would not refuse, and `R restart`. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
 `Enter keep  ↑↓ move  F1 keys  esc clear`, `↑↓ move`
 left out when nothing matches. The key line,
@@ -722,7 +570,7 @@ sentence alone when nothing runs. The board, the sessions and the menu ask with 
 They don't promise that the agent can be resumed.
 A pane can hold more agents than the one in front: `^Z` stops one behind
 the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
-(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+(#2978): `2 agents close, ▶ 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
 `claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
 too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
 which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
@@ -740,8 +588,7 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
 **Clicks and taps.** A click on a row of the list or on a tile selects it, and one on the selected row does
-what `Enter` does there: it opens the agent. A click on a line of a
-subagent tree is one on its agent. A click on a hint of the key line presses its key. A click that comes
+what `Enter` does there: it opens the agent. A click on a hint of the key line presses its key. A click that comes
 after the window changed its size, and before the screen is drawn again, does nothing. The wheel scrolls
 the list by three rows and the tiles by one, and the selection stays on screen.
 
@@ -836,12 +683,12 @@ The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 plain `prefix w` opens on the same pane while it exists, or on the first row when that one is under a closed done line. A `--select %N` wins over
 the file. Without either, or when
-the pane is gone, the board opens on the first `▲`, else the client's pane,
+the pane is gone, the board opens on the first `!`, else the client's pane,
 else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
 the head `cockpit-board-state 1`, then known `key value` lines: `sel %N` at
-most once, then `done show` when the done agents show, then `live show` when the live side does, then at most one `filter <text>` line, the kept
+most once, then `done show` when the done agents show, then `live show` when the agent's screen does, then at most one `filter <text>` line, the kept
 find filter: at most 200 bytes, more than spaces, no control character. The
 head is required, and each of the `sel`, `done`, `live` and `filter` lines is
 optional. A board before #3281 also wrote `fold <session>` lines: they are read and dropped, so a file it
@@ -858,7 +705,7 @@ filter test
 
 The design's first frame drawn from `board.state` before the first fetch is
 not built: it would need the fleet's rows in the file, and the file keeps the
-selection, the choices for the done agents and the live side, and the filter only. The reopened board shows the loading card for its first fetch.
+selection, the choices for the done agents and the agent's screen, and the filter only. The reopened board shows the loading card for its first fetch.
 
 ## The help
 
@@ -869,25 +716,42 @@ Every screen's `?` is the same code. The list's:
 
 ```
 Keys
+signs
+!         waiting for you
+✕         failed
+▶         works
+‖         works, but nothing new for 12 minutes
+○         the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h
+✓         done
+·         idle
+82%       in a tab: the agent's context is that full, from 80%
+–         ended
+◆         changes for you to review
+5m        for how long, such as waiting or working
+▎         the row you are on
+not updated  tmux does not answer, so what you see is old
+
 move
-j k  ↑ ↓  row
+j k  ↑ ↓  row, or scroll in all details (i)
 ⇥ ⇧⇥      next / previous agent
-1-9       agent by its number, which stays while the board is open
+1-9       the agent on that row, counted from the first one in sight
 g G       first / last
 u         next one that waits for you
 [ ]       scroll a screenful
 n p       next / previous session
+/         find: filter the list as you type
 
 act on the selected agent
 Enter     open this pane, close the board
 a         answer / ask this agent
 r         review its diff
 f         panel for this pane
-i         info for this pane
+i         all details of the agent, with each subagent
 
 view
-?         this help
 d         show / hide the agents that are done
+w         show / hide the agent's screen in the place of its details
+?         this help
 v         tiles / list
 ^L        sort again
 q esc     close the board
@@ -895,20 +759,6 @@ q esc     close the board
 from any pane, after Ctrl+Space
 0 2 5     open window 5 of session 2
 0 2       open session 2
-
-on a row
-▲         waiting for you
-✕         failed
-●         running
-✓         done
-○         idle
-◆         changes for you to review
-↵         it has your review. If it's still in its box, press Enter
-5m        for how long, such as waiting or running
-dirty     done, with uncommitted changes
-▎         the row you are on
-◂         the pane you came from
-not updated  tmux does not answer, so what you see is old
 esc back
 ```
 
@@ -916,7 +766,8 @@ The rows on the numbers stand there only while a key of the prefix table is boun
 ([Session numbers](status-bar.md#session-numbers)), and name your own prefix and key. Each mark has the color that it has on a row.
 
 The tiles' help lists `h l ← →` as columns, `1-9` as tiles by number, `[ ]` as
-pages.
+pages. It has three marks more, which only a tile draws: `↵` for a review that the agent has, `▣` for an open panel, and
+`◂` for the pane you came from.
 
 ## The triage overlay
 
@@ -927,7 +778,7 @@ lane's `ux.md` §2.
 
 ## The question window
 
-`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread shows that
+`a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
 question in place of the board (#1506). It is to read: the answer is given in the pane, which
 `Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
 transcript and starts no process.
@@ -1132,14 +983,13 @@ the store and the exit codes.
 `@cockpit_review_window on` opens it in a window. The fzf fleet queue is gone, and
 `tmux-review --fleet` went with it. `r` on a row opens the review loop as before.
 
-**What git says.** The row says no more than `dirty` and, when agents of one repo differ in it, the branch
-([above](#the-board)). `--json` has the diff stat as `diff`: `+a -d`, the lines added and deleted in tracked files
+**What git says.** The part over the list has the branch, the folder, the changes and the newest commit of the agent you are on, and a row
+has the newest commit in a wide window ([above](#the-board)). `--json` has the diff stat as `diff`: `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only
 untracked files changed, `clean`,
-`no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
-(#2459), or blank while a folder's first scan is
-under 1 s old (#2363, below). The stat of a repo with untracked files needs git
+`no repo`, `unresolved`, `git slow` (#2363, below), `git timed out` (#2367) or `git wait failed`
+(#2459). The stat of a repo with untracked files needs git
 2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
 file outside the cone too. In a sparse-index repo the count and the review write
 their index copy full, as `add -N` in git before 2.56 can crash on a sparse one (#2412).
@@ -1175,11 +1025,9 @@ on git. A new folder's counts reach the board one tick after they land. A
 one-shot read (`--json`, `--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the
 scans it starts, as its output is final, with no next read to fill in counts. A
 folder whose scan is still running then keeps the facts it had. One with no
-counts yet has a blank diff while its scan is under 1 s old, and reads
-`git slow` past it. Either way it shows its repo and branch, `loc` and the
+counts yet reads `git slow`. It shows its repo and branch, `loc` and the
 branch, once its rev-parse answered, and an empty `loc` and no branch
-while that has not answered either. A one-shot read waits that 1 s, so it never
-shows the blank. The read does not kill the scan: its facts land at a later
+while that has not answered either. The read does not kill the scan: its facts land at a later
 read, and no second scan of that folder starts while it runs.
 
 Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`, and a

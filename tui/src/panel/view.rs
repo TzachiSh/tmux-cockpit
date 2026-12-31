@@ -334,25 +334,50 @@ fn answered(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
 /// Nothing else is read as markdown, as `2**8`, `*args` or `src/**/x` with a mark gone says something else. A table's
 /// row and an indented line of code stay whole.
 fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
+    // with no colour the backticks say that it is code
+    parts(line, th.sky != Color::Reset)
+        .into_iter()
+        .map(|(m, text)| {
+            let now = if m.bold { st.add_modifier(Modifier::BOLD) } else { st };
+            (if m.code { now.fg(th.sky) } else { now }, text)
+        })
+        .collect()
+}
+
+/// [`unmarked`] as plain text, for a line that has no room for styles.
+pub(crate) fn unmark(line: &str) -> String {
+    parts(line, true).into_iter().map(|(_, text)| text).collect()
+}
+
+/// What the marks around a part of a line said of it.
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    bold: bool,
+    code: bool,
+}
+
+/// The parts of a line, for [`unmarked`]. The backticks go only with `ticks`.
+fn parts(line: &str, ticks: bool) -> Vec<(Mark, &str)> {
     let text = line.trim_start();
     let item = text.starts_with(['-', '*', '+']) || text.starts_with(|c: char| c.is_ascii_digit());
     if text.starts_with('|') || (line.starts_with("    ") || line.starts_with('\t')) && !item {
-        return vec![(st, line)];
+        return vec![(Mark::default(), line)];
     }
-    let bold = st.add_modifier(Modifier::BOLD);
     let (mut out, mut from, mut i, mut end) = (vec![], 0, 0, None);
     while i < line.len() {
-        let now = if end.is_some() { bold } else { st };
+        let now = Mark {
+            bold: end.is_some(),
+            code: false,
+        };
         let n = marks(line, i);
         if end == Some(i) {
             out.push((now, &line[from..i]));
             (end, i) = (None, i + n);
             from = i;
         } else if let Some((c, sure)) = code_at(line, i) {
-            // with no colour the backticks say that it is code
-            if sure && th.sky != Color::Reset {
+            if sure && ticks {
                 out.push((now, &line[from..i]));
-                out.push((now.fg(th.sky), &line[c.clone()]));
+                out.push((Mark { code: true, ..now }, &line[c.clone()]));
                 from = c.end + n;
             }
             i = c.end + n;
@@ -364,7 +389,7 @@ fn unmarked<'a>(th: &Theme, line: &'a str, st: Style) -> Vec<(Style, &'a str)> {
             i += n.max(line[i..].chars().next().map_or(1, char::len_utf8));
         }
     }
-    out.push((st, &line[from..]));
+    out.push((Mark::default(), &line[from..]));
     out
 }
 

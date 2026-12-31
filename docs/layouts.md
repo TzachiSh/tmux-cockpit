@@ -25,7 +25,7 @@ tm --saves    the saves, newest first
 ```
 
 Each row reads `1 ! api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
-worst agent state in the session (`!` waiting for you, `✕` failed, `▶` running, a circle
+worst agent state in the session (`!` waiting for you, `✕` failed, `▶` works, a circle
 when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions waiting for you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s Enter`
@@ -246,7 +246,7 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 ```
 
 Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`!` waiting for
-you, `✕` failed, `▶` running, a circle when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name,
+you, `✕` failed, `▶` works, a circle when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name,
 agent and window counts, `◉` when another client is attached, and the time since
 the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). Each column after the name is as wide as its longest text, and the names have the rest.
 The windows stand only where they cut no name, and the agents where a name has 10 cells. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
@@ -303,7 +303,7 @@ after a `✕`, and on the client's status line when in a popup) if the session i
 between the print and the act (`that session has another name now: x. Open the list again`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_icons
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
-there, its one glyph of its own being the board's subagent badge.
+there.
 
 ## Layout saves
 
