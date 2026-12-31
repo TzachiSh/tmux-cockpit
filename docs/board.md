@@ -115,7 +115,7 @@ question with its choices. The question comes first: choices that don't fit unde
 bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
 words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
-Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit. Agents that
+Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
@@ -127,8 +127,8 @@ shrinks to one line. Only after that does the list scroll. The popup is as high 
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit. The
-part over the list has it there too, unless the text in the frame needs all its four rows. `spent`, in red, stands in place of the action for an account that ran out.
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
+part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -270,8 +270,9 @@ between turns `waits:`. The ones that are done are counted in one row.
 `w` shows the screen of the agent you are on, and `w` again, or a click on `w hide live` in the key line, hides it. What you
 chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
-- From 150 columns it is at the right, behind a line. The details and the list stay where they are. Only the commits leave the
-  rows of the list. The newest one of the agent you are on still stands under its changes.
+- From 150 columns it is at the right, behind a line. The list stays where it is. The commits leave its rows, and the newest
+  one of the agent you are on comes in under its changes, so the details go up by one row. It gives way when the text in the
+  frame needs all its four rows. In a window of about 280 columns or more the rows keep their commits, and the details stay as they are.
 - In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
   screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, one under 30 rows as with the keyboard
   up, the list keeps three rows and the screen gets the rest. The rows of the find field and of the line above the list come
