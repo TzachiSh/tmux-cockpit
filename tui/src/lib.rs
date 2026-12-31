@@ -18,6 +18,7 @@
 #![deny(clippy::print_stderr)]
 pub mod backend;
 pub mod basket;
+pub mod behind;
 pub mod board;
 pub mod buttons;
 pub mod choose;
