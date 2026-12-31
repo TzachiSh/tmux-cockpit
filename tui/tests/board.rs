@@ -234,11 +234,11 @@ fn who_waits_is_on_top_and_no_row_moves() {
             nav.done = done;
             nav.settle(&ps, room);
             for (edge, want) in [(board::BELOW, all.len()), (board::ABOVE, 0)] {
-                let mut was = nav.view(&all, 1, rows);
+                let mut was = nav.view(&all, Some(1), rows);
                 for _ in 0..60 {
                     nav.tap(edge, &ps, room);
                     nav.settle(&ps, room);
-                    let at = nav.view(&all, 1, rows);
+                    let at = nav.view(&all, Some(1), rows);
                     let gap = if edge == board::BELOW { was.last..at.top } else { at.last..was.top };
                     assert!(!gap.into_iter().any(|k| matches!(all[k], Row::Agent(_))), "{room:?} {was:?} {at:?}");
                     was = at;
@@ -256,7 +256,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
     nav.settle(&ps, room);
     let all = nav.rows(&ps);
     let first = all.iter().position(|r| matches!(r, Row::Part(Part::Done))).unwrap() + 1;
-    let at = nav.view(&all, 1, room.rows);
+    let at = nav.view(&all, Some(1), room.rows);
     assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
     assert_eq!(nav.sel, ps[0].id);
     // scrolled into the done ones, a new agent above moves no row in sight, and when the selected one goes, the first in
@@ -314,4 +314,29 @@ fn who_waits_is_on_top_and_no_row_moves() {
         &mut Some(2),
     );
     assert_eq!(shown(&two, true), ["Part(Running)", "1 %1", "3 %3"]);
+    // #3369: the last agents under the done line hide with the chosen one on a lower row, or a word finds none: no agent is
+    // left for a key, until one is listed again
+    let mut read = vec![pane("%1", "a:0", "one", "done"), pane("%2", "a:1", "two", "done"), pane("%3", "a:2", "last", "done")];
+    let ps = board::arrange(&[], read.clone(), &mut None);
+    let mut nav = board::Nav::new(String::new());
+    nav.reveal(&ps, ps[2].id.clone());
+    nav.settle(&ps, room);
+    let on = |nav: &board::Nav, ps: &[Pane]| nav.pane(ps).map(|p| p.id.clone());
+    nav.open_find(&ps, room);
+    nav.find_act(board::FindKey::Type('~'), &ps, room);
+    assert_eq!(on(&nav, &ps), None);
+    nav.clear_find(&ps, room);
+    assert_eq!(on(&nav, &ps), Some(ps[2].id.clone()));
+    nav.toggle_done(&ps, room);
+    nav.act(board::Act::Down, &ps, room);
+    nav.wheel(true, &ps, room);
+    assert_eq!((nav.rows(&ps).len(), on(&nav, &ps)), (1, None));
+    // a tap on the line shows them, with one chosen
+    nav.tap(0, &ps, room);
+    assert_eq!(on(&nav, &ps), Some(ps[2].id.clone()));
+    nav.tap(0, &ps, room);
+    read[1].state = "running".into();
+    let ps = board::arrange(&[], read, &mut None);
+    nav.settle(&ps, room);
+    assert_eq!(on(&nav, &ps), Some("%2".into()));
 }
