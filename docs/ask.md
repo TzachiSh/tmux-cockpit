@@ -66,7 +66,7 @@ spaces:
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit, and two options or more, not all 0. Each option then gets a line under its
   text: the name, a bar in the label's colour, and the number and unit as written, as in
-  `size ███▊ 3mb`. A `qty` that does not compare has the same line without a bar, as `size 3mb`. The bar takes no accent, since the longest bar may be on the riskiest option. The
+  `size ███▊ 3mb`. A `qty` that does not compare has the same line without a bar, as `size 3mb`. A number with no unit stands before the name, as `3 files`. The bar takes no accent, since the longest bar may be on the riskiest option. The
   largest bar is 10 cells and the others scale to it in eighths of a cell, and every option's
   bar starts at one column: where the name and the largest bar do not fit on one line, each bar
   starts the line under its name.
