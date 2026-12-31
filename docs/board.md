@@ -115,7 +115,7 @@ question with its choices. The question comes first: choices that don't fit unde
 bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
 words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
-Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit. Agents that
+Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit where the rows of the list have none. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
@@ -127,8 +127,8 @@ shrinks to one line. Only after that does the list scroll. The popup is as high 
 review has `◆` in the place of `✓`. The time counts from the start of the turn, or for an agent that waits from its
 question. An agent that did nothing new for 12 minutes has `‖` with the time since its last sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit. The
-part over the list has it there too, unless the text in the frame needs all its four rows. `spent`, in red, stands in place of the action for an account that ran out.
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and the
+part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
 `failed:`, or with `refused:` when you or a permission rule said no, and a command that Claude left running with
@@ -166,8 +166,10 @@ place is selected.
 
 **What is out of sight.** Where the list goes on below the window, its last row says what is there, such as
 `↓ 2 more · ✓ 4 done, 1 to review`, and after a scroll its first row says what is above. Who waits comes first:
-`↑ 2 waiting for you · 1 more`. Agents under the done line count as done where that line is out of sight too. A click on
-such a row scrolls a screenful that way, and the last agent you saw stays in sight.
+`↑ 2 waiting for you · 1 more`. A list of two or three rows has one such line, and
+`↑ ↓ 3 more` there counts both ways. Agents under the done line count as done where that line is out of sight too. A click
+on such a row scrolls a screenful that way, and the last agent you saw stays in sight. On the line for both ways, a click on
+`↑` or beside it scrolls up, and one on the rest scrolls down.
 
 That click and `d` leave the selection where it is, so it can be out of sight. `Enter` and the other keys for an agent still
 mean it, and a key that moves goes on from it and shows it again. `d` shows the first of the done agents, with as many more
@@ -268,8 +270,9 @@ between turns `waits:`. The ones that are done are counted in one row.
 `w` shows the screen of the agent you are on, and `w` again, or a click on `w hide live` in the key line, hides it. What you
 chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
-- From 150 columns it is at the right, behind a line. The details and the list stay where they are. Only the commits leave the
-  rows of the list. The newest one of the agent you are on still stands under its changes.
+- From 150 columns it is at the right, behind a line. The list stays where it is. The commits leave its rows, and the newest
+  one of the agent you are on comes in under its changes, so the details go up by one row. It gives way when the text in the
+  frame needs all its four rows. In a window of about 280 columns or more the rows keep their commits, and the details stay as they are.
 - In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
   screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, one under 30 rows as with the keyboard
   up, the list keeps three rows and the screen gets the rest. The rows of the find field and of the line above the list come
@@ -297,7 +300,11 @@ part that fits the pane is drawn whole from the top, as the pane itself looks
   `choose-tree` preview (`screen_write_preview` in `screen-write.c`), or lower when the used part ends
   before the rows do.
 - with the cursor hidden (Claude Code, htop): the view ends at the last row
-  with text, which keeps Claude Code's input box and the newest output in view.
+  with text, which keeps the newest output in view.
+
+Claude Code's own box and the hints under it are left out while the box is empty or has only Claude's grey suggestion, as the
+board's box stands there. A box with typed words is always shown, by the rule of
+[Send now](panel.md#while-claudes-box-has-text-in-it), and so is a menu or a question of Claude's.
 
 When the 64 KB cap takes rows off a view's top, they come back blank, so the
 newest row stays where it was.

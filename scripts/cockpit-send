@@ -54,7 +54,7 @@ printf '%s' "$text" > "$job" || no "your state folder took no file"
 # shellcheck disable=SC2034  # logs and how are for the panel's log
 reasons=() logs=() front='' paneless='' how='' key='' typed=''
 send_check "$pane" "$claude" "$cmd" "$folder"
-send_typed "$pane" "$claude"
+send_typed "$pane"
 [ -z "$paneless" ] || { say gone; exit 0; }
 [ -z "$typed" ] || { say typed; exit 0; }
 # with no claude that its hooks named, a shell there would run the message

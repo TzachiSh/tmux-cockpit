@@ -277,23 +277,40 @@ fn without_box<'a, 'b>(lines: &'b [&'a str]) -> &'b [&'a str] {
     box_at(lines).map_or(lines, |(top, _)| &lines[..top])
 }
 
-/// Whether Claude Code's box holds words that nobody sent, on a `screen` with its color codes: Claude's own suggestion
-/// there is dim.
-pub fn typed(screen: &str) -> bool {
+/// Where Claude Code's box is on a `screen` with its color codes ([`box_at`]), and whether it holds words that nobody sent.
+/// Claude's own suggestion there is dim, but for its first letter where Claude draws the cursor on it, as one reversed cell.
+fn boxed(screen: &str) -> Option<(usize, bool)> {
     let screen = screen.as_bytes().into_text().unwrap_or_default();
     let text = |dim: bool| -> Vec<String> {
+        let has = |s: &Span, m: Modifier| s.style.add_modifier.contains(m);
+        let grey = |all: &[Span], i: usize| {
+            let cursor = has(&all[i], Modifier::REVERSED) && all[i].content.chars().count() == 1;
+            has(&all[i], Modifier::DIM) || cursor && all.get(i + 1).is_some_and(|s| has(s, Modifier::DIM))
+        };
         let spans = |l: &Line| -> String {
-            let shown = l.spans.iter().filter(|s| dim || !s.style.add_modifier.contains(Modifier::DIM));
-            shown.map(|s| s.content.as_ref()).collect()
+            let shown = (0..l.spans.len()).filter(|i| dim || !grey(&l.spans, *i));
+            shown.map(|i| l.spans[i].content.as_ref()).collect()
         };
         screen.lines.iter().map(|l| spans(l).trim_end().to_string()).collect()
     };
     let (all, own) = (text(true), text(false));
-    let Some((top, low)) = box_at(&all.iter().map(String::as_str).collect::<Vec<_>>()) else {
-        return false;
-    };
+    let (top, low) = box_at(&all.iter().map(String::as_str).collect::<Vec<_>>())?;
     let first = own[top + 1].trim_start_matches(['❯', '>']);
-    std::iter::once(first)
-        .chain(own[top + 2..low].iter().map(String::as_str))
-        .any(|l| !l.trim().is_empty())
+    let words = std::iter::once(first).chain(own[top + 2..low].iter().map(String::as_str));
+    Some((top, words.into_iter().any(|l| !l.trim().is_empty())))
+}
+
+/// Whether Claude Code's box holds words that nobody sent.
+pub fn typed(screen: &str) -> bool {
+    boxed(screen).is_some_and(|(_, typed)| typed)
+}
+
+/// A `screen` with its color codes without Claude Code's box and the hints under it, where that box holds no words that
+/// somebody typed.
+pub fn without_empty_box(screen: &str) -> &str {
+    match boxed(screen) {
+        Some((0, false)) => "",
+        Some((top, false)) => screen.match_indices('\n').nth(top - 1).map_or(screen, |(at, _)| &screen[..at]),
+        _ => screen,
+    }
 }

@@ -3690,14 +3690,15 @@ fi
 
 echo "== cockpit-board: a message goes from the agent's screen to the agent it names, and is never lost =="
 # The stand-in is a python named claude, as its hooks named it. It asks for brackets, shows what it got, and on an Enter
-# writes the row that Claude Code 2.1.358 writes for a message that it takes at rest.
+# writes the row that Claude Code 2.1.358 writes for a message that it takes at rest. As there, the transcript starts with
+# the first message, so no hook named it on the pane, and a folded paste is wrapped, as this one always is.
 if need_tmux "a message from the board"; then :; else
 MB="cockpit-mb-$$"; SOCKS="$SOCKS $MB"; MBD=$(mktmpd); mkdir -p "$MBD/.claude/projects/p" "$MBD/state"
 ln -s "$(command -v python3)" "$MBD/claude"
 cat > "$MBD/agent.py" <<'AGENT'
 import datetime, json, os, sys, tty
 tty.setraw(0)
-text = b''
+text, wrap = b'', '\n\n<pasted_content id="0b21">\n%s\n</pasted_content id="0b21">\n'
 os.write(1, b'\x1b[?2004hready\r\n')
 while True:
     text += os.read(0, 65536)
@@ -3706,21 +3707,20 @@ while True:
         said = text.split(b'\x1b[200~')[1].split(b'\x1b[201~')[0].decode().replace('\r', '\n')
         now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
         with open(sys.argv[1], 'a') as f:
-            f.write(json.dumps({'type': 'user', 'timestamp': now, 'message': {'content': said}}) + '\n')
+            f.write(json.dumps({'type': 'user', 'timestamp': now, 'message': {'content': wrap % said}}) + '\n')
         text = b''
 AGENT
 mb() { "$TMUX_REAL" -L "$MB" "$@"; }
 HOME=$MBD mb -f /dev/null new-session -d -s t -x 160 -y 40 -c "$MBD" 'exec sleep 3600' >/dev/null 2>&1
 mb set-environment -g TMUX_COCKPIT_DIR "$DIR" \; set-environment -g XDG_STATE_HOME "$MBD/state" >/dev/null 2>&1
-MBP=()
+MBP=() MBS=0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5
 for i in 1 2; do
-    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$i.jsonl")")
-    MBP+=("$p"); echo '{}' > "$MBD/.claude/projects/p/$i.jsonl"
+    p=$(mb new-window -d -P -F '#{pane_id}' -t t: -c "$MBD" "exec $(tq "$MBD/claude") $(tq "$MBD/agent.py") $(tq "$MBD/.claude/projects/p/$MBS$i.jsonl")")
+    MBP+=("$p")
     until_cap "$MB" "$p" 'ready*'
     q=$(mb display -p -t "$p" '#{pane_pid}')
     mb set -p -t "$p" @cockpit_role "agent$i" \; set -p -t "$p" @panestate running \; set -p -t "$p" @cockpit_dir "$MBD" \; \
-        set -p -t "$p" @cockpit_session "0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5$i" \; \
-        set -p -t "$p" @cockpit_transcript "$MBD/.claude/projects/p/$i.jsonl" \; \
+        set -p -t "$p" @cockpit_session "$MBS$i" \; \
         set -p -t "$p" @cockpit_claude_pid "$q:$(cut -d' ' -f22 "/proc/$q/stat")" >/dev/null 2>&1
 done
 mb_open() {                   # -> MBW, the board with the box of the first agent
@@ -3730,7 +3730,7 @@ mb_open() {                   # -> MBW, the board with the box of the first agen
     [ -n "${1:-}" ] || mb send-keys -t "$MBW" w
     until_cap "$MB" "$MBW" '*Message to agent1*'
 }
-mb_got() { cat "$MBD"/.claude/projects/p/"$1".jsonl | grep -cF "$2"; }
+mb_got() { cat "$MBD/.claude/projects/p/$MBS$1.jsonl" 2>/dev/null | grep -cF "$2"; }
 mb_open
 mb send-keys -t "$MBW" Tab
 mb send-keys -t "$MBW" -l 'qxsRdwn/?1'
@@ -4358,7 +4358,7 @@ pn_gone "$PNB" || PNC="$PNC, the panel stays"
 until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
 is "#3198: Send now on a menu that opened since pastes nothing, and a yes twice then pastes with no Enter" "0-0|1-0" \
     "$PNC|$(pn_texts)"
-# Claude's box as 2.1.358 draws it, with its own dim suggestion and with words that somebody typed. Send now goes
+# Claude's box as 2.1.358 draws it, with its own dim suggestion under a drawn cursor and with words that somebody typed. Send now goes
 # out with the first, and asks with the second, as its Enter would send both as one message.
 pn_box() {                    # <what the box holds>  Send now over a claude with that box. Text that went shows twice, as typed and as got
     pn_menu_send "$pn_line"
@@ -4367,7 +4367,7 @@ pn_box() {                    # <what the box holds>  Send now over a claude wit
     until_cap "$PN" "$PNA" '*manual mode on*' >/dev/null
     pn_enter
 }
-pn_box '\033[2mrun the tests too'
+pn_box '\033[7mr\033[0m\033[2mun the tests too'
 pn_gone "$PNB" || bad "Send now goes out past a suggestion in Claude's box" "sent" "$(pn_cap)"
 PNC=$(pn_texts)
 pn_box 'typed there'
