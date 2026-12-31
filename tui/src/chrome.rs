@@ -37,10 +37,14 @@ fn drop_one(ps: &mut Vec<(String, String)>) {
     }
 }
 
-/// Drawn as ` k v` hints `gap` apart with a space at each end.
+/// Drawn as ` k v` hints `gap` apart with a space at each end. One without a key is its words alone.
 fn width(ps: &[(String, String)], gap: usize) -> usize {
     let n = ps.len();
-    2 + ps.iter().map(|(k, v)| k.width() + 1 + v.width()).sum::<usize>() + gap * n.saturating_sub(1)
+    2 + ps
+        .iter()
+        .map(|(k, v)| k.width() + usize::from(!k.is_empty()) + v.width())
+        .sum::<usize>()
+        + gap * n.saturating_sub(1)
 }
 
 /// The hints that fit `w`, whole: half a hint is unreadable.
@@ -112,7 +116,7 @@ impl Drawn {
     fn hint(&mut self, f: &mut Frame, at: Rect, th: &Theme, k: &str, v: &str) -> u16 {
         let text = Line::from(vec![
             Span::styled(k.to_string(), Style::new().fg(th.accent)),
-            Span::styled(format!(" {v}"), Style::new().fg(th.meta)),
+            Span::styled(format!("{}{v}", if k.is_empty() { "" } else { " " }), Style::new().fg(th.meta)),
         ]);
         let wide = text.width() as u16;
         let at = Rect {
@@ -291,9 +295,14 @@ pub struct Areas {
     pub keys: Rect,
 }
 
-/// Whether the border around the panel names its view, which `cockpit-panel` says.
+/// Whether the border around the panel names its view, which `cockpit-panel` says. Read-only the panel writes no title there.
 pub fn named() -> bool {
-    std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
+    !crate::data::readonly() && std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
+}
+
+/// Whether a border around this program says the view's name, a popup's or the panel's.
+fn bordered() -> bool {
+    popup().is_some() || named()
 }
 
 /// Between a view's name and its fact.
@@ -655,7 +664,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
         count = format!("{}-{last} of {total}", top + 1);
     }
     let shell = Shell {
-        title: Some(("Keys", Fact::NONE)),
+        title: (!named()).then_some(("Keys", Fact::NONE)),
         hints,
         count,
     };
@@ -684,7 +693,7 @@ pub fn help_marks(f: &mut Frame, area: Rect, th: &Theme, ks: &[(String, String)]
 /// Where [`help`] draws its rows.
 pub fn help_text(area: Rect) -> Rect {
     Rect {
-        y: area.y + u16::from(popup().is_none()),
+        y: area.y + u16::from(!bordered()),
         height: help_room(area) as u16,
         ..room(area).body
     }
@@ -692,7 +701,7 @@ pub fn help_text(area: Rect) -> Rect {
 
 /// The rows of [`help`]: all but the name's and the key line, however high the window is.
 pub fn help_room(area: Rect) -> usize {
-    usize::from(area.height).saturating_sub(1 + usize::from(popup().is_none()))
+    usize::from(area.height).saturating_sub(1 + usize::from(!bordered()))
 }
 
 /// The first `rows` lines of `text`, each cut to `w` columns by
@@ -836,7 +845,7 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
     let (first, rest) = say.split_once('\n').unwrap_or((say, ""));
     let mut out = Vec::new();
     for (part, text) in [first, lost, rest].into_iter().enumerate() {
-        let text = if g.ascii { text.replace('·', g.dot) } else { text.to_string() };
+        let text = g.words(text);
         for l in text.split('\n').filter(|l| !l.is_empty()) {
             let w = usize::from(body.width.min(86));
             // what one agent does stands after its mark, and is cut to one row
@@ -920,8 +929,7 @@ pub fn choice(f: &mut Frame, area: Rect, body: Rect, th: &Theme, c: &Choice, dra
         let lit = lit == Some(i);
         let key = r.key.map(|k| format!("{k}  ")).unwrap_or_default();
         let room = usize::from(body.width).saturating_sub(key.width());
-        let says = if g.ascii { r.text.replace('·', g.dot) } else { r.text.to_string() };
-        let says = g.trunc(&says, room);
+        let says = g.trunc(&g.words(r.text), room);
         let mut row = vec![
             self::lit(th, lit),
             Span::styled(format!("{}{key}{says}", " ".repeat(margin.saturating_sub(1))), name(th, lit)),

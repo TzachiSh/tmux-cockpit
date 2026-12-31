@@ -1102,7 +1102,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             };
             let all = app.more(back);
-            let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), x.line.replace('·', g.dot))).collect();
+            let rows: Vec<(String, String)> = all.iter().map(|x| (g.words(&name(x)), g.words(&x.line))).collect();
             let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
             choices(&mut b, th, &rows, *sel, w, tall);
             b.footer = row_hints(&does, g.key_updown, &[]);
@@ -1456,6 +1456,9 @@ fn what(out: OutType) -> &'static str {
 
 /// The title of the view: its name, and a short fact or the pane it is for.
 pub(super) fn title(app: &App, th: &Theme) -> (String, String) {
+    if app.help.is_some() {
+        return ("Keys".into(), String::new());
+    }
     let (name, fact) = heads(app, th);
     let fact = fact.unwrap_or_else(|| whom(app));
     let name = if app.closed { format!("Closed {} {name}", th.g.dot) } else { name };
@@ -1797,7 +1800,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc", "back to the box, where \"Last answer\" opens it again"),
+            s(
+                "esc",
+                if app.asked.is_some() {
+                    "back to the box, where \"Last answer\" in More opens it again"
+                } else {
+                    "back to the box, where \"Last answer\" opens it again"
+                },
+            ),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
@@ -1976,7 +1986,7 @@ fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
     }
     let rows = text + under + page.chips.0.len();
     let help = app.help.map_or(0, |_| help_rows(app, th, cols).len());
-    crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, true))
+    crate::chrome::rows_for(rows, !app.named).max(crate::chrome::rows_for(help, !app.named))
 }
 
 /// The pane's last lines with the screen for themselves, and the box that goes back.

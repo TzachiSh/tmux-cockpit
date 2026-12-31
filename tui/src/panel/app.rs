@@ -530,7 +530,7 @@ pub struct Run {
     pub pending_turn: bool,
     /// The rounds before a best guess or a change, so a cancelled one can be undone.
     pub guessed_from: Option<usize>,
-    /// The pane that its answer and prompt are for, none before there is an answer.
+    /// The pane that its answer and prompt are for, or its text once Esc left its question open. None before that.
     pub of: Option<Of>,
 }
 
@@ -1447,11 +1447,11 @@ impl App {
         }
     }
 
-    /// The pane that the text on screen is for, when it is an answer's or of a template's answers that
-    /// were left. Any other is for the panel's.
+    /// The pane that the text on screen is for, when it is an answer's, came of a question that Esc left open, or is of a
+    /// template's answers that were left. Any other is for the panel's.
     pub fn of_text(&self) -> Option<&Of> {
         match under(under_box(&self.view)) {
-            View::Answer { .. } => self.run.as_ref()?.of.as_ref(),
+            View::Answer { .. } | View::Result { .. } | View::Steps { .. } => self.run.as_ref()?.of.as_ref(),
             View::Fill => self.fill.as_ref()?.of.as_ref(),
             _ => None,
         }
@@ -3873,7 +3873,7 @@ impl App {
                 now = self.basket.len().to_string();
                 ("File references", "Opens the list, to see them or take one out.".into())
             }
-            Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
+            Do::Settings => ("Settings…", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
             Do::Question => (
                 "Claude's question",
@@ -4188,7 +4188,7 @@ impl App {
                 (name, format!("Goes back to {}. Nothing is sent.", super::view::named(back)))
             }
             Do::More => {
-                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('.')).collect();
+                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('…')).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };
@@ -5457,17 +5457,17 @@ impl App {
                 self.fault("the panel can't take file edits".into(), Some(hint.into()), Cure::Words);
             }
         }
-        if matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. }) {
-            self.asked_all();
-        }
+        let answered = matches!(self.view, View::Result { .. } | View::Steps { .. } | View::Answer { .. });
         // the questions of this run went on or are answered
-        if matches!(
-            self.view,
-            View::Question { .. } | View::Result { .. } | View::Steps { .. } | View::Answer { .. }
-        ) && !led
-            && self.run.as_ref().is_some_and(|r| !r.qstack.is_empty())
-        {
+        if (answered || matches!(self.view, View::Question { .. })) && !led && self.run.as_ref().is_some_and(|r| !r.qstack.is_empty()) {
+            if let Some(p) = self.asked.as_mut().filter(|_| answered) {
+                // what is left in its boxes goes with the answers typed before, each under its question
+                p.asides.extend(self.asides.extract_if(.., |a| a.kind == InputKind::Other));
+            }
             self.leave_open(None);
+        }
+        if answered {
+            self.asked_all();
         }
         if matches!(self.view, View::Result { .. } | View::Steps { .. })
             && matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. } | Flow::Fix { .. }))
@@ -5526,6 +5526,8 @@ impl App {
     fn answer(&mut self, raw: String, text: String, ready: Option<String>) {
         let of = self.of();
         if let Some(r) = self.run.as_mut() {
+            // a question that Esc left open has the pane it was asked for, and so has its answer
+            let open = !r.answered() && r.of.is_some();
             r.turns.push(Turn {
                 role: Role::Assistant,
                 text: raw,
@@ -5533,7 +5535,7 @@ impl App {
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
             // an answer with no prompt leaves an older one on the button, for the pane that one was for
-            if ready.is_some() || r.ready.is_none() {
+            if !open && (ready.is_some() || r.ready.is_none()) {
                 r.of = Some(of);
             }
         }
@@ -5753,7 +5755,8 @@ impl App {
         let first = open.is_some();
         // an Esc more in the same questions keeps the one that the first Esc was on
         let further = |r: &Run| self.asked.as_ref().is_some_and(|p| p.run.qstack.starts_with(&r.qstack));
-        if let Some(run) = open.filter(|r| !further(r)) {
+        if let Some(mut run) = open.filter(|r| !further(r)) {
+            run.of.get_or_insert_with(|| self.of());
             self.leave_open(Some(Past { run, asides: vec![] }));
         }
         let Some(r) = self.run.as_mut() else { return self.leave() };

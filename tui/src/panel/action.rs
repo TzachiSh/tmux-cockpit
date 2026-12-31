@@ -456,11 +456,12 @@ impl Hidden {
         sanitize(&strip_escapes(&all.join("\n\n")))
     }
 
-    /// It holds work for the pane that the panel is for. An answer and the answers to a template have
+    /// It holds work for the pane that the panel is for. An answer, a question left open and the answers to a template have
     /// their own with them ([`Run::of`], [`Fill::of`]), on the screen or left.
     fn for_pane(&self) -> bool {
         let mut own = Self {
             past: None,
+            asked: None,
             unfinished: None,
             ..self.clone()
         };
