@@ -3866,7 +3866,7 @@ impl App {
                 ("Big buttons for touch", "Until this panel closes.".into())
             }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
-            Do::Saved => ("Saved prompts", "Your templates, and what the panel wrote.".into()),
+            Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
             Do::Reopen => (
                 "Last answer",
                 "Opens it again, with no new call. Your words stay in the box.".into(),
@@ -3900,7 +3900,7 @@ impl App {
                 "What you asked",
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
-            Do::Ask => ("Ask about this screen", "What happens here, and what to do next.".into()),
+            Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
