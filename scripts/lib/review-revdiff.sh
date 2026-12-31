@@ -79,7 +79,7 @@ revdiff_colours() {
     local -a names=() values
     COLOURS=()
     for pair in ACCENT:accent BORDER:faint NORMAL:fg MUTED:dim SELECTED_FG:bg SELECTED_BG:accent \
-                CURSOR_FG:accent STATUS_FG:fg STATUS_BG:sel; do
+                CURSOR_FG:accent STATUS_FG:fg STATUS_BG:surface; do
         name=REVDIFF_COLOR_${pair%%:*}
         [ -z "${!name:-}" ] || continue
         names+=("$name")
