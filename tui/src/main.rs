@@ -164,7 +164,7 @@ fn main() {
             }
         },
         // #3238: the size of a popup, asked before it opens
-        Some("fit") => std::process::exit(cockpit_tui::fit::main(&args[1..])),
+        Some("popup-size") => std::process::exit(cockpit_tui::fit::main(&args[1..])),
         // #3238: a script's name for the popup around it
         Some("border") => std::process::exit(cockpit_tui::chrome::border(&args[1..])),
         // #3238: a script's question, as rows

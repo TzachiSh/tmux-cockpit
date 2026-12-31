@@ -4774,7 +4774,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         if fresh {
             // an Err is a list-panes tmux failed, or a listing it cut at each read; keep the
             // last good tile list rather than blanking the board on one failed read
-            // the board waits for no git scan: the next read takes what lands
+            // the board waits for no git scan: they start under this, and the next read takes what lands
             // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
             match list_fleet(Duration::ZERO, false) {
                 Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
@@ -4803,7 +4803,9 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             fresh,
             unread: crate::data::subagents::take_unread(),
         };
-        tx.send(snap).is_ok()
+        let sent = tx.send(snap).is_ok();
+        crate::data::start_git();
+        sent
     });
 }
 

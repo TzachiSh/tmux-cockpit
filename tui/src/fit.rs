@@ -1,4 +1,4 @@
-//! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN TARGET W H [ROWS]` prints
+//! The one size rule of cockpit's popups (#3238): `cockpit-tui popup-size SCREEN TARGET W H [ROWS]` prints
 //! the columns and the rows of SCREEN's popup, its border counted, on a client of W by H, and cockpit-tui's version. The status bar of
 //! TARGET's session is left out. ROWS is the sessions that the sessions screen lists, or the rows a kill's question takes.
 //! `@cockpit_popup_width`, `_height` and the board's agents are read here, in one tmux call. A popup keeps its size from the opening, so
@@ -62,7 +62,7 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
 /// works in, so none of them leaves a phone with the "too small" card alone.
 pub fn fit(screen: &str, (w, h): (u32, u32), most: (&str, &str), rows: u32) -> Result<(u32, u32), String> {
     let Some((wide, high, least)) = asked(screen, w, h, cells(most.0, w).unwrap_or(w), rows) else {
-        return Err(format!("fit knows no screen {screen}"));
+        return Err(format!("popup-size knows no screen {screen}"));
     };
     if w < LEAST || h < LEAST {
         return Err(format!(
@@ -91,13 +91,15 @@ pub fn main(args: &[String]) -> i32 {
         [screen, target, w, h] => (screen, target, w, h, "0"),
         [screen, target, w, h, rows] => (screen, target, w, h, rows),
         _ => {
-            out::err_line("usage: cockpit-tui fit <screen> <target> <columns> <rows> [<sessions>]");
+            out::err_line("usage: cockpit-tui popup-size <screen> <target> <columns> <rows> [<sessions>]");
             return 2;
         }
     };
     let n = |v: &str| v.parse::<u16>().map(u32::from).ok();
     let (Some(w), Some(h), Some(rows)) = (n(w), n(h), n(rows)) else {
-        out::err_line(format_args!("fit takes the columns, the rows and a count, not {w}, {h} and {rows}"));
+        out::err_line(format_args!(
+            "popup-size takes the columns, the rows and a count, not {w}, {h} and {rows}"
+        ));
         return 1;
     };
     // the board is as high as what it lists, which no launcher knows

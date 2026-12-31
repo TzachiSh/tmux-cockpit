@@ -2577,13 +2577,38 @@ struct GitCache {
     seen: HashMap<String, State>,
     /// dirs met for the first time so far, the jitter's salt
     firsts: u64,
-    /// dirs whose scan has started and not been taken from `landed` yet, with
-    /// when the read started it, on the real clock, as the wait's `until` is
-    flight: HashMap<String, Instant>,
+    /// dirs that a read asked facts for and that are not taken from `landed` yet
+    flight: HashSet<String>,
+    /// those of them whose scan has not started ([`GitCache::start`])
+    todo: Vec<String>,
     /// what the scan threads found, by path, until a read takes it: a dir's loc,
     /// then its whole facts and how long its scan took, which replace the loc
     /// if no read took it yet; the condvar wakes a read waiting on them
     landed: Landed,
+}
+
+impl GitCache {
+    /// Starts a scan of each dir in `todo`, on threads of their own: one diff scan per dir, so a slow one holds up no
+    /// other, at most PARALLEL at a time, and one per dir across reads.
+    fn start(&mut self, scan: &GitScan) {
+        let todo = std::mem::take(&mut self.todo);
+        if todo.is_empty() {
+            return;
+        }
+        let (scan, landed) = (scan.clone(), Arc::clone(&self.landed));
+        std::thread::spawn(move || {
+            fleet::locate_then_count(&todo, &*scan.locate, &*scan.count, |d, got| {
+                landed.0.lock().unwrap().insert(d.to_string(), got);
+                landed.1.notify_all();
+            });
+        });
+    }
+}
+
+/// Starts the git scans that this thread's last [`list_fleet`] left, as one with no `wait` starts none: the board calls it
+/// once its rows are handed over, so no git holds them back.
+pub fn start_git() {
+    GIT.with(|c| c.borrow_mut().start(&GitScan::real(true)));
 }
 
 thread_local! {
@@ -2637,7 +2662,7 @@ fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
 /// #2363: one slow repo holds up no read. The scans run on threads of their
 /// own ([`fleet::locate_then_count`]): rev-parse for every dir first, then one
 /// diff scan per dir. The read waits for the scans it started up to `wait`:
-/// [`GIT_WAIT`] for a one-shot read, none for the board's. A dir whose scan is
+/// [`GIT_WAIT`] for a one-shot read. The board's has none, and starts none ([`start_git`]). A dir whose scan is
 /// still running then keeps the facts it had. One with no counts yet reads
 /// [`fleet::GIT_SLOW`], with its repo and branch once rev-parse answered and with no
 /// loc while it has not. The read never kills that scan: its facts land at a
@@ -2654,7 +2679,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     let mut missing: Vec<String> = dirs
         .iter()
         .filter(|d| {
-            !c.flight.contains_key(*d)
+            !c.flight.contains(*d)
                 && c.facts
                     .get(*d)
                     .is_none_or(|e| now >= e.due || (e.flip && now.duration_since(e.at) >= GIT_FLIP_GAP))
@@ -2664,17 +2689,10 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
     missing.sort();
     missing.dedup();
     let start = Instant::now();
-    c.flight.extend(missing.iter().map(|d| (d.clone(), start)));
-    if !missing.is_empty() {
-        let (todo, scan, landed) = (missing.clone(), scan.clone(), Arc::clone(&c.landed));
-        // one diff scan per dir, so a slow one holds up no other; at most
-        // PARALLEL per read, and one per dir across reads
-        std::thread::spawn(move || {
-            fleet::locate_then_count(&todo, &*scan.locate, &*scan.count, |d, got| {
-                landed.0.lock().unwrap().insert(d.to_string(), got);
-                landed.1.notify_all();
-            });
-        });
+    c.flight.extend(missing.iter().cloned());
+    c.todo.extend(missing.iter().cloned());
+    if !wait.is_zero() {
+        c.start(scan);
     }
     let until = start + wait;
     let landed = Arc::clone(&c.landed);
@@ -3175,8 +3193,8 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
-/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
-/// takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
+/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, starts them itself ([`start_git`]), and
+/// its next read takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
 /// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
 /// part took ([`Parts`]), its previews none.
 pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {

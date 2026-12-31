@@ -309,7 +309,6 @@ tui_stale() {
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
             "cockpit-tui: settings takes no argument") return 0 ;;
-            "usage: cockpit-tui fit <screen> <columns> "*) return 0 ;;
             "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
             "usage: cockpit-tui layout save "*) return 0 ;;
             "usage: cockpit-tui state recount %N | state sweep [SEQ]") return 0 ;;
@@ -374,7 +373,7 @@ tui_failed() {
 }
 
 # popup_fit SCREEN TARGET CLIENT_WIDTH CLIENT_HEIGHT [SESSIONS]: the columns and rows of SCREEN's popup, its border
-# counted, into w and h, by cockpit-tui fit, the one size rule (#3238). A popup keeps its size from the opening, so
+# counted, into w and h, by cockpit-tui popup-size, the one size rule (#3238). A popup keeps its size from the opening, so
 # each launcher asks here before popup_open. The user's two options are read now, never at the load, so
 # a new size counts at once (#3114). The rows of the status bar in TARGET's session are left out: tmux master
 # refuses a popup higher than the window (cmd-display-menu.c:495 at a73616d7), so there a popup as high as
@@ -385,15 +384,15 @@ popup_fit() {
     popup_client_size "$3" "$4" || return 1
     # The answer ends in the version, so the board's age is checked with no call of its own: each program
     # started here holds the popup back by 2 to 4 ms.
-    said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" fit "$1" "$2" "$3" "$4" ${5:+"$5"} 2>&1)
+    said=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" popup-size "$1" "$2" "$3" "$4" ${5:+"$5"} 2>&1)
     rc=$?
     case $rc in
         0) read -r w h v <<< "$said"
            semver_ge "$v" "$TUI_MIN" && return 0
            tui_refusal 2 "$v" ;;
         1) REPLY="the window didn't open: $said" ;;
-        124) tui_silent fit ;;
-        *) tui_failed "$rc" fit "$said" ;;
+        124) tui_silent popup-size ;;
+        *) tui_failed "$rc" popup-size "$said" ;;
     esac
     return 1
 }

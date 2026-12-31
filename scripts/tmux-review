@@ -97,8 +97,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
                                         pane's session, or only control-mode ones, its
-                                        terminal's size not read, cockpit-tui fit timed
-                                        out or failed, @cockpit_popup_width or _height
+                                        terminal's size not read, cockpit-tui popup-size
+                                        timed out or failed, @cockpit_popup_width or _height
                                         is no size, tmux refuses it, no review
                                         popup ran, most likely as a popup is already open
                                         where it would show, the pane
