@@ -323,7 +323,8 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     let mut drawn = board(f, area, v);
     // over whatever the board shows, but a question has the key line
     if let Some(n) = v.note.filter(|_| v.confirm.is_none()) {
-        draw_note(f, area, v.th, n, &mut drawn);
+        let most = v.list.map_or(NOTE_ROWS, |nav| nav.note_rows(v.panes));
+        draw_note(f, area, v.th, n, most, &mut drawn);
     }
     drawn
 }
@@ -595,11 +596,11 @@ const DISMISS: &str = "esc dismiss";
 /// The most rows of a failure note.
 const NOTE_ROWS: usize = 3;
 
-/// Draws `n` on the key line. A failure that does not fit there takes up to [`NOTE_ROWS`], over what the rows above
+/// Draws `n` on the key line. A failure that does not fit there takes up to `most` rows, over what the rows above
 /// show: none of them moves, and all are back when it goes.
-fn draw_note(f: &mut Frame, area: Rect, th: &Theme, n: &Note, drawn: &mut Drawn) {
+fn draw_note(f: &mut Frame, area: Rect, th: &Theme, n: &Note, most: usize, drawn: &mut Drawn) {
     let at = chrome::room(area);
-    let lines = note_lines(th, n, at.keys.width.into(), NOTE_ROWS.min(1 + at.rows()));
+    let lines = note_lines(th, n, at.keys.width.into(), most.min(1 + at.rows()));
     let rows = lines.len() as u16;
     let on = Rect {
         y: at.keys.bottom().saturating_sub(rows),
@@ -2291,6 +2292,19 @@ impl Nav {
         self.held = None;
         self.found = None;
         self.settle_again(ps);
+    }
+
+    /// The most rows of a failure note. A list of [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    fn note_rows(&self, ps: &[Pane]) -> usize {
+        if self.page.is_some() || self.room > usize::from(live::LIST_LOW) {
+            return NOTE_ROWS;
+        }
+        let rows = self.rows(ps);
+        let r = self.find(&rows, ps);
+        let shown = self.view(&rows, r, self.room);
+        let over = usize::from(shown.edges(rows.len(), self.room).0);
+        let used = r.filter(|&r| shown.has(r)).map_or(0, |r| over + r - shown.top + 1);
+        (1 + self.room.saturating_sub(used)).min(2)
     }
 
     /// The rows of the list in sight in `room` rows, with the selection on row `r`, where there is one.
