@@ -354,27 +354,33 @@ pub fn own_leaf(dir: &Path, me: u32) -> Result<(), String> {
 /// and makes none of them. A refusal ends with what to do about it ([`flaw`]), and every caller
 /// shows it as it is (#1933).
 pub fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
+    check_dir(dir, me).map_err(|(why, _)| why)
+}
+
+/// [`present_dir`], with whether the refusal is only of a folder of the user's own that others can open.
+pub(crate) fn check_dir(dir: &Path, me: u32) -> Result<bool, (String, bool)> {
     let m = match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        m => m.map_err(|e| format!("cannot read {}: {e}", shown(dir)))?,
+        m => m.map_err(|e| (format!("cannot read {}: {e}", shown(dir)), false))?,
     };
     match flaw(m.file_type().is_symlink(), m.is_dir(), m.uid(), m.mode(), me) {
-        Some(why) => Err(format!("{} is not a private folder: it {why}", shown(dir))),
+        Some((why, open)) => Err((format!("{} is not a private folder: it {why}", shown(dir)), open)),
         None => Ok(true),
     }
 }
 
 /// Why a folder is no private folder of user `me`, then what to do about it, or `None` (#1933).
-/// The owner is checked before the mode, so `chmod 700 it` is said only of the user's own folder.
-fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<String> {
+/// The owner is checked before the mode, so `chmod 700 it` is said only of the user's own folder. With
+/// it, whether that is what to do.
+fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<(String, bool)> {
     if link {
-        Some("is a symbolic link: remove it or pick another path".into())
+        Some(("is a symbolic link: remove it or pick another path".into(), false))
     } else if !dir {
-        Some("is not a folder: remove it or pick another path".into())
+        Some(("is not a folder: remove it or pick another path".into(), false))
     } else if uid != me {
-        Some(format!("belongs to uid {uid}: pick another path"))
+        Some((format!("belongs to uid {uid}: pick another path"), false))
     } else if mode & 0o077 != 0 {
-        Some(format!("has mode {:o}: chmod 700 it", mode & 0o777))
+        Some((format!("has mode {:o}: chmod 700 it", mode & 0o777), true))
     } else {
         None
     }

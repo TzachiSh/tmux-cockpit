@@ -593,9 +593,7 @@ while :; do
                 for w in $YWORDS; do yes+=("--yes=$w"); done
             fi
             hold
-            if [ -n "$yesbad" ]; then
-                old_board 'account not changed'
-            elif [ -z "$want" ]; then
+            if [ -n "$yesbad" ] || [ -z "$want" ]; then
                 old_board 'account not changed'
             elif moved accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"}; then
                 did=${WHY##*$'\n'}
@@ -609,6 +607,7 @@ while :; do
                 esac
                 log "switched $target ($lbl): $WHY"
             else
+                log "not switched $target ($lbl): $WHY"
                 printf 'cockpit: %s\n' "$(pane_as "${WHY##*$'\n'}" "$target" "$lbl")" > "$failed_f"
             fi
             release
@@ -655,9 +654,7 @@ while :; do
                     ywd+=("$YWORDS")
                 done
             fi
-            if [ -n "$yesbad" ]; then
-                old_board 'not restarted'
-            elif [ -n "$wantbad" ]; then
+            if [ -n "$yesbad$wantbad" ]; then
                 old_board 'not restarted'
             else
                 restart_all

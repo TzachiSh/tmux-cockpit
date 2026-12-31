@@ -4598,7 +4598,8 @@ asw_run() {
 }
 aswwhy="cockpit-tui: accounts: $aswr is running a turn:"
 is "accounts switch leaves a pane that is running a turn (#1725)" \
-    "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
+    "$aswwhy switch it once it is done
+$aswr is working. Change its account when it is done" "$(asw_run "$aswr")"
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
 is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \
@@ -4732,14 +4733,14 @@ asw_hand() {
 }
 aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway|$aswp would lose something. Press the key again to see what, then decide" \
     "$(asw_hand '1 own')"
 # #2902: 3 has a copy of its own, the same byte for byte: a resume from main's would make two
 # versions, so a hand switch asks for a yes to a new session, and auto mode leaves the pane.
 rm "$aswh/.claude-3/projects"; cp -r "$aswh/.claude/projects" "$aswh/.claude-3/projects"
 aswlost="a restart would lose its conversation, as main keeps its conversations in a folder of its own"
 is "#2902: a hand switch that would lose the conversation asks first" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: $aswlost: pass --yes=conversation to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: $aswlost: pass --yes=conversation to restart it anyway|$aswp would lose something. Press the key again to see what, then decide" \
     "$(asw_hand '0 own')"
 is "#2902: auto mode leaves a pane whose conversation a restart would lose, and logs why" \
     "kept|$aswleft $aswlost" "$(asw_auto)"
@@ -4751,12 +4752,13 @@ aswn=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 aswo=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
     TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1//' --yes 2>&1 >/dev/null)
 is "#2986: a yes to m's question leaves a claude that came after the question" \
-    "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
+    "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed
+$aswp changed meanwhile, so nothing was done. Look, then try again" \
     "$(asw_kept "$aswn")$aswo"
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first|$aswp wasn't restarted, cockpit doesn't know it yet. Send it a prompt first" \
     "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first

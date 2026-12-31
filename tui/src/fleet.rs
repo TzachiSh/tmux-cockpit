@@ -790,23 +790,21 @@ fn accounts_switch(
     checking: &dyn Fn(&str),
 ) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
-    let not = "account not changed";
-    let unread = |why: String| Refused::see_log(why, format!("{not}, the accounts can't be read"));
-    let (_, cwd, at) = pane_at(pane).map_err(|why| Refused::new(why, format!("nothing done, {pane} is closed or its Claude has ended")))?;
+    let act = crate::data::Act::Switch;
+    let not = act.not();
+    let unread = |why: String| Refused::accounts_unread(act, why);
+    let (_, cwd, at) = pane_at(pane).map_err(|why| Refused::gone(pane, why))?;
     let found = accounts::read().map_err(unread)?;
     let listed = &found.accounts;
     let root = kept_root(listed).map_err(unread)?;
-    let restarting = crate::data::claude_of_read(pane, crate::data::restart_read(pane, listed), |r| &r.pane)?;
+    let restarting = crate::data::claude_of_read(pane, act, crate::data::restart_read(pane, listed), |r| &r.pane)?;
     let (p, on, login) = (&restarting.pane, restarting.on.clone(), restarting.login.clone());
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
     // before `agent_at`, so the reason is that read's first.
     if let Some(why) = crate::data::subagents::take_unread() {
-        return Err(Refused::see_log(
-            format!("{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}"),
-            format!("{pane} may have work in the background"),
-        )
-        .into());
+        let why = format!("{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}");
+        return Err(Refused::maybe_busy(pane, why).into());
     }
     // Only between turns: a restart would lose the turn and end the subagents, and through the
     // account mod one turn's requests go out on one account.
@@ -918,7 +916,6 @@ fn accounts_switch(
         }
     };
     let also = passed_words(&passed);
-    let act = crate::data::Act::Switch;
     seen.insert(0, crate::data::Seen::Claude(claude));
     // #2696: the login check above can wait on claude, so the pane is read once more right before
     // the write, and a pane that started a turn, was restarted by another run or moved to another
@@ -936,11 +933,12 @@ fn accounts_switch(
         if loses.conversation.is_none() {
             let changed = |why: String| {
                 Unswitched::Changed(match crate::data::unchanged(pane, act, &seen) {
-                    Ok(()) => meanwhile(pane, format!("{pane} was not restarted under {next}: {why}")),
-                    Err(said) => said.into(),
+                    Ok(()) => Refused::changed(pane, format!("{pane} was not restarted under {next}: {why}")),
+                    Err(no) => no,
                 })
             };
-            let now = crate::data::claude_of_read(pane, crate::data::restart_read(pane, &found.accounts), |r| &r.pane).map_err(changed)?;
+            let now = crate::data::claude_of_read(pane, act, crate::data::restart_read(pane, &found.accounts), |r| &r.pane)
+                .map_err(|no| changed(no.why))?;
             let talk = conversation_under(pane, &now, &next, set.unwrap_or_default());
             let now = Loses::of(&talk);
             if let Some(why) = now.words().filter(|_| now != *loses) {
@@ -949,7 +947,7 @@ fn accounts_switch(
             *start = start_of(talk).map_err(|no| changed(no.why))?;
         }
     }
-    crate::data::unchanged(pane, act, &seen).map_err(|why| Unswitched::Changed(why.into()))?;
+    crate::data::unchanged(pane, act, &seen).map_err(Unswitched::Changed)?;
     match go {
         Go::Mod => {
             let (file, _) = token_of(&next).map_err(|why| bad_token(why, &next))?;
@@ -1040,12 +1038,6 @@ pub(crate) fn hand_yes(
         .and_then(|r| draft_fields(Some(r.as_str())).map(|(_, _, s)| s.to_string())))
 }
 
-/// The refusal for `why` `pane` is not as it was when the key was pressed.
-fn meanwhile(pane: &str, why: String) -> Refused {
-    let said = format!("{pane} changed meanwhile, so nothing was done. Look, then try again");
-    Refused::new(why, said)
-}
-
 /// The refusal for `why` the token file of account `next` cannot be used.
 fn bad_token(why: String, next: &str) -> Refused {
     Refused::see_log(why, format!("account not changed, {next} has a bad token file"))
@@ -1086,9 +1078,13 @@ pub(crate) fn gated_launch(
     // auto mode holds the restart to a turn that ended well (#2838), and a hand restart with no yes
     // to the background to one that is over; one a person said yes to the background for, to the
     // @panestate its look read, which a claude with no state or a cut turn holds too
-    let not = if verb == "switch" { "account not changed" } else { "not restarted" };
+    let act = if verb == "switch" {
+        crate::data::Act::Switch
+    } else {
+        crate::data::Act::Restart
+    };
     let refused = |why: String| format!("{pane} was not restarted{under}: {why}");
-    let unasked = || Refused::new(refused(NO_DRAFT_WORD.to_string()), format!("{not}, tmux didn't answer. Try again"));
+    let unasked = || Refused::no_answer(act, refused(NO_DRAFT_WORD.to_string()));
     let want = match by {
         Asker::Auto => Some(State::Done.as_str()),
         Asker::Person { yes } if gate && yes.background => Some(state_seen.ok_or_else(unasked)?),
@@ -1103,7 +1099,7 @@ pub(crate) fn gated_launch(
                 "its @panestate reads {:?}, which the draft gate cannot test",
                 want.unwrap_or_default()
             );
-            meanwhile(pane, refused(why))
+            Refused::changed(pane, refused(why))
         })?;
     }
     // the call opens with an if-shell, and what tmux may still make of it is the restart
@@ -1121,8 +1117,7 @@ pub(crate) fn gated_launch(
             Asker::Person { yes } => {
                 let why = refused(hand_left(mark.as_deref(), want, yes, verb));
                 if draft_why(mark.as_deref(), want) == TURN_STARTED {
-                    let said = format!("{pane} works again, so nothing was done. Try again when it is done");
-                    Refused::new(why, said).into()
+                    Refused::works_again(pane, why).into()
                 } else {
                     would_lose(why, pane).into()
                 }
@@ -1545,6 +1540,7 @@ impl Read {
     /// one pick, for the switch's loop and the board's question ([`restarts`], #2671).
     fn pick(&self, pane: &str, passed: &[String]) -> Result<(String, Way), Unswitched> {
         use crate::data::accounts;
+        let act = crate::data::Act::Switch;
         let next = accounts::next_open(&self.pool, &self.on, passed, |n| {
             account_said(&self.root, &self.found.accounts, n, self.now)
         })
@@ -1556,14 +1552,13 @@ impl Read {
             }
         })?;
         let live = || {
-            crate::data::named_front(&self.named)
-                .map(|()| self.named.clone())
-                .map_err(|why| format!("account was not switched: {why}"))
+            crate::data::named_front(&self.named).map(|()| self.named.clone()).map_err(|no| {
+                no.refused(act, pane)
+                    .because(|why| format!("{pane}'s account was not switched: {why}"))
+            })
         };
-        let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| {
-            let said = format!("account not changed, {pane} can't be read. Close it and start it by hand");
-            Refused::new(format!("{pane}'s {e}"), said)
-        })?;
+        let unread = |why: String| Refused::front_unknown(act, pane, format!("{pane}'s {why}"));
+        let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live, unread)?;
         let way = token_kept(way, &next).map_err(|why| bad_token(why, &next))?;
         Ok((next, way))
     }
@@ -1574,13 +1569,14 @@ impl Read {
     /// nor a shell that holds another agent (#2975).
     fn free(&self, pane: &str, by: Asker) -> Result<(), Refused> {
         use crate::data::agents::{APART, mark_apart};
+        let act = crate::data::Act::Switch;
         if mark_apart(&self.named, &self.pid) {
             return Err(apart(pane, APART.into()));
         }
         if matches!(by, Asker::Person { .. }) {
-            crate::data::named_front(&self.named).map_err(|why| Refused::from(why.to_string()))?;
+            crate::data::named_front(&self.named).map_err(|no| no.refused(act, pane))?;
         }
-        Ok(crate::data::alone(&self.pid)?)
+        crate::data::alone(pane, act, &self.pid)
     }
 }
 
@@ -1732,7 +1728,7 @@ impl Unswitched {
             Unswitched::Write(e) => Refused::see_log(e.to_string(), format!("{not}, tmux refused it")),
             Unswitched::Not(no) | Unswitched::Unsure(no) | Unswitched::Changed(no) => no,
             // auto mode's own, which its log says
-            Unswitched::Left(why, _) => why.into(),
+            Unswitched::Left(why, _) => Refused::new(why.clone(), why),
         }
     }
 }
@@ -1794,18 +1790,20 @@ const NOT_ITS: &str = "its claude is not the one that loaded the account mod";
 /// SessionEnd, so its mark stays, and a new claude in the pane is another process: it restarts
 /// ([`NOT_ITS`]). A bare `loaded`, written before the mark named its claude, is no mark. `live`
 /// is read only for a loaded mark, and a read that fails is the switch's error: it cannot tell.
+/// `unread` makes the refusal of what the mod said when it cannot be read.
 fn switch_way(
     next: &str,
     login: Option<&str>,
     mark: &str,
     said: &str,
-    live: impl FnOnce() -> Result<String, String>,
-) -> Result<Way, String> {
+    live: impl FnOnce() -> Result<String, Refused>,
+    unread: impl FnOnce(String) -> Refused,
+) -> Result<Way, Refused> {
     if let Some(r) = said.strip_prefix("refused ") {
         let (bill, why) = r
             .split_once(' ')
             .filter(|(_, why)| !why.is_empty())
-            .ok_or_else(|| format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason"))?;
+            .ok_or_else(|| unread(format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason")))?;
         return Ok(Way::Restart(format!("the account mod refused {bill}'s token: {why}")));
     }
     if let Some(its) = crate::data::loaded_claude(mark) {
@@ -2025,7 +2023,7 @@ fn auto_move(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
             Spent::Unset
         }
         Err(Unswitched::Left(why, claude)) => {
-            stays(Unswitched::Not(why.into()));
+            stays(Unswitched::Left(why, None));
             claude.map_or(Spent::Unset, |claude| Spent::Mark(format!("{} {claude}", now + left), bill))
         }
         Err(why) => {

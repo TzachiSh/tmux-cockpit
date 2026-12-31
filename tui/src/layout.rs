@@ -780,10 +780,7 @@ pub(crate) fn flags_refused(why: String, pane: &str) -> crate::refused::Refused 
 /// #2671: [`Resumed`] of `p`'s claude. `Err` for a pane that runs no claude, and as [`kept_flags`]
 /// refuses.
 pub(crate) fn resume_flags(p: &LayoutPane) -> Result<Resumed, crate::refused::Refused> {
-    let unread = |why: String| {
-        let said = format!("not restarted, how {} was started isn't known. Restart it by hand", p.id);
-        crate::refused::Refused::new(why, said)
-    };
+    let unread = |why: String| crate::refused::Refused::start_unknown(crate::data::Act::Restart, &p.id, why);
     let Runs::Claude(argv) = &p.runs else {
         return Err(unread("it runs no claude a save can read".into()));
     };

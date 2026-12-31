@@ -70,7 +70,7 @@ fn usage() -> i32 {
 }
 
 /// What a resume says when tmux did not answer, or cut its answer.
-const NO_ANSWER: &str = "not resumed, tmux didn't answer. Try again";
+pub(crate) const NO_ANSWER: &str = "not resumed, tmux didn't answer. Try again";
 
 /// The refusal for `why` cockpit's own folder in the state folder cannot be used.
 pub(crate) fn no_folder(why: String) -> Refused {
@@ -396,9 +396,10 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// was done, and what the resume left out.
 fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
-    let found = data::accounts::read().map_err(|why| Refused::see_log(why, "not restarted, the accounts can't be read"))?;
+    let act = data::Act::Restart;
+    let found = data::accounts::read().map_err(|why| Refused::accounts_unread(act, why))?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
-    let read = data::claude_of_read(pane, data::restart_read(pane, &found.accounts), |r| &r.pane)?;
+    let read = data::claude_of_read(pane, act, data::restart_read(pane, &found.accounts), |r| &r.pane)?;
     let p = &read.pane;
     if !p.job.is_empty() {
         return Err(crate::fleet::busy_line(pane, data::Busy::Job, "restart").into());
@@ -414,11 +415,8 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // #1984: nothing in this process reads subagents before restart_read, so the reason is its
     // read's
     if let Some(why) = data::subagents::take_unread() {
-        return Err(Refused::see_log(
-            format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}"),
-            format!("{pane} may have work in the background"),
-        )
-        .into());
+        let why = format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}");
+        return Err(Refused::maybe_busy(pane, why).into());
     }
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
     let told = |no: Refused| no.because(refused);
@@ -428,8 +426,8 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation
-    data::named_front(&p.claude).map_err(refused)?;
-    data::alone(&p.pid).map_err(|why| refused(&why))?;
+    data::named_front(&p.claude).map_err(|no| told(no.refused(act, pane)))?;
+    data::alone(pane, act, &p.pid).map_err(told)?;
     let by = Asker::Person { yes };
     let doubt = match p.busy(by) {
         Verdict::Busy(busy) => return Err(crate::fleet::busy_line(pane, busy, "restart").into()),
@@ -448,7 +446,6 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the session that the resume drops, all in one refusal, after every refusal no yes moves, so
     // a person who says yes is not refused for another reason after all
     let state_seen = crate::fleet::hand_yes(pane, by, doubt, None, &resuming.changes)?;
-    let act = data::Act::Restart;
     // the board's claude at the key press, else this restart's own read
     let pressed = match seen {
         Some(id) => id.to_string(),
@@ -594,18 +591,12 @@ pub(crate) struct Resuming {
 fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result<Resuming, Refused> {
     use crate::layout::restore;
     let id = &read.pane.sess;
-    let layout = read.layout.as_ref().ok_or_else(|| {
-        Refused::new(
-            "tmux's row of it is not one a layout save reads",
-            format!("not restarted, how {pane} was started isn't known. Restart it by hand"),
-        )
-    })?;
+    let layout = read
+        .layout
+        .as_ref()
+        .ok_or_else(|| Refused::start_unknown(data::Act::Restart, pane, "tmux's row of it is not one a layout save reads"))?;
     let resumed = crate::layout::resume_flags(layout)?;
-    if let Some(other) = elsewhere(
-        &panes().map_err(|why| Refused::new(why, "not restarted, tmux didn't answer. Try again"))?,
-        id,
-        pane,
-    ) {
+    if let Some(other) = elsewhere(&panes().map_err(|why| Refused::no_answer(data::Act::Restart, why))?, id, pane) {
         return Err(Refused::new(
             format!("its session {} runs in {other} too", short(id)),
             format!("not restarted, {pane} has the same conversation open twice. Close one"),

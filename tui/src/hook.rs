@@ -37,6 +37,7 @@
 //! tmux options, not files, by the rules [`session`] holds.
 use crate::data::accounts::due::{self, Due};
 use crate::data::{Fault, Kind, Launch, Payer, acts, options_and_reads};
+use crate::refused::Refused;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -213,11 +214,19 @@ impl Call {
 /// whose writer is the review-gate plugin, which keeps no rewake count in a refused one (#2112),
 /// and `msg/`, where the session plugin makes no /clear link in a refused one (#2676).
 /// The board puts the line on its footer (#1921). None while each one is private or missing.
-pub fn refused_dir(root: &std::path::Path) -> Option<String> {
+pub(crate) fn refused_dir(root: &std::path::Path) -> Option<Refused> {
     let me = crate::store::euid();
-    plan::Dir::ALL
-        .iter()
-        .find_map(|d| crate::store::present_dir(&root.join(d.name()), me).err())
+    plan::Dir::ALL.iter().find_map(|d| {
+        let dir = root.join(d.name());
+        let (why, open) = crate::store::check_dir(&dir, me).err()?;
+        let shown = crate::store::home_path(&dir.display().to_string());
+        let said = if open {
+            format!("others can open {shown}. Run chmod 700 on it")
+        } else {
+            format!("{shown} can't be used. It must be a folder of your own")
+        };
+        Some(Refused::new(why, said))
+    })
 }
 
 /// `cockpit-tui trace [%N|<session-id>] [--json|--otlp]`, the hook trace's reader ([`trace::main`],
