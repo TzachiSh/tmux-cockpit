@@ -809,14 +809,16 @@ pub struct Note {
     pub desc: Option<String>,
 }
 
-/// What a prompt is told of its pane, whose name it holds for the command: once, that the branch changed
-/// since the description was written (#3064), with `moved` the marks of the two branches
-/// ([`branch_mark`](crate::name::branch_mark)). No prompt asks for a name: one a claude did not give is
+/// What a prompt is told of its pane, whose name it holds for the command, and its description `desc`: once, that
+/// the branch changed since that was written (#3064), with `moved` the marks of the two branches
+/// ([`branch_mark`](crate::name::branch_mark)), or that it is old. `now` is the hook's second. No prompt asks for a name: one a claude did not give is
 /// cockpit's, from the session's title (#3230).
 #[derive(Debug, PartialEq)]
 pub struct Reminder {
     pub named: crate::name::Named,
-    pub moved: (String, String),
+    pub desc: String,
+    pub moved: Option<(String, String)>,
+    pub now: u64,
 }
 
 impl Reminder {
@@ -825,21 +827,28 @@ impl Reminder {
     pub(crate) fn line(&self, launcher: Option<&str>) -> Result<Value, String> {
         let cmd = launcher_word(
             &Os,
-            launcher.ok_or("COCKPIT_MSG is not set, so the branch reminder cannot name cockpit-msg")?,
+            launcher.ok_or("COCKPIT_MSG is not set, so the reminder of the description cannot name cockpit-msg")?,
         )?;
-        let text = self.named.remind(&cmd);
+        let text = self.named.remind(&cmd, &self.desc, self.moved.is_some());
         Ok(json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}))
     }
 
-    /// Keeps on `pane` that the change was said, while the description is still the one of `was`.
+    /// Keeps on `pane` that it was said now, while an agent's description is there, and after a change the one of `was`.
     pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
-        let (was, now) = &self.moved;
-        let opt = crate::name::DESC_BRANCH;
-        let when = format!("#{{==:#{{{opt}}},{was}}}");
-        let set = crate::data::twice_q(pane, &[(opt, Some(now))]).join(" ");
+        use crate::name::{DESC_AT, DESC_BRANCH, DESC_BY};
+        let at = self.now.to_string();
+        let mut sets = vec![(DESC_AT, Some(at.as_str()))];
+        let when = match &self.moved {
+            Some((was, now)) => {
+                sets.push((DESC_BRANCH, Some(now)));
+                format!("#{{==:#{{{DESC_BRANCH}}},{was}}}")
+            }
+            None => format!("#{{!=:#{{{DESC_BY}}},}}"),
+        };
+        let set = crate::data::twice_q(pane, &sets).join(" ");
         crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, &when, &set])
             .map(drop)
-            .map_err(|e| format!("the branch reminder will be said again: {e}"))
+            .map_err(|e| format!("the reminder of the description will be said again: {e}"))
     }
 }
 
