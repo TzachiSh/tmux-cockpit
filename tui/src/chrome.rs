@@ -129,28 +129,36 @@ impl Drawn {
         }
         wide
     }
-
-    /// Draws in `at` what each of `hints` does as a [`chip`], as on the panel's last line in tablet mode.
-    pub fn chips(&mut self, f: &mut Frame, mut at: Rect, th: &Theme, hints: &[(&str, &str)]) {
-        for (k, v) in hints {
-            let text = chip(v);
-            let on = Rect {
-                width: (text.width() as u16).min(at.width),
-                ..at
-            };
-            f.render_widget(Line::styled(text, Style::new().fg(th.accent)), on);
-            if let Some(k) = pressed(&th.g, k) {
-                self.add(on, Hit::Key(k));
-            }
-            let used = (on.width + 1).min(at.width);
-            (at.x, at.width) = (at.x + used, at.width - used);
-        }
-    }
 }
 
-/// What a hint of the key line is in tablet mode: a word for a finger, with no key.
-pub fn chip(v: &str) -> String {
-    format!("[ {v} ]")
+/// The key line of tablet mode: a `[ verb ]` for a finger per hint that names one key, wrapped to `w`, and where each
+/// is from the top left of the rows.
+pub fn chips(th: &Theme, hints: &[(String, String)], w: usize) -> (Vec<Line<'static>>, Vec<(Rect, KeyEvent)>) {
+    let mut rows: Vec<Line> = vec![];
+    let mut taps = vec![];
+    for (k, v) in hints {
+        // a digit's answer and what Enter does have a place of their own to tap
+        let key = pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
+        let Some(key) = key else { continue };
+        let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
+        let wide = chip.width();
+        if rows.last().is_none_or(|r| r.width() + 1 + wide > w) {
+            rows.push(Line::default());
+        }
+        let y = rows.len() - 1;
+        let row = &mut rows[y];
+        if row.width() > 0 {
+            row.push_span(" ");
+        }
+        taps.push((Rect::new(row.width() as u16, y as u16, wide as u16, 1), key));
+        row.push_span(Span::styled(chip, Style::new().fg(th.accent)));
+    }
+    (rows, taps)
+}
+
+/// Whether the key line of `w` columns has room for `count` beside `used` columns of keys.
+pub fn counts(used: usize, count: &str, w: usize) -> bool {
+    used + GAP + count.width() <= w
 }
 
 /// The key that a hint names. None for one that names several, as the arrows or `1-9`.

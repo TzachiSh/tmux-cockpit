@@ -1693,11 +1693,15 @@ impl Screen {
             &[("esc", "back")]
         };
         hints.extend(ends);
-        let chips = if self.tablet && list { ends } else { &[] };
-        let hints = chrome::pairs(if self.tablet { &[] } else { &hints });
+        let hints = chrome::pairs(match self.tablet {
+            true if list => ends,
+            true => &[],
+            false => &hints,
+        });
         let row = |i: usize, chosen: bool, w: usize| self.nodes.get(i).map_or_else(Line::default, |n| self.row(th, *n, chosen, w));
         let look = Look {
             hints: Some(hints.clone()),
+            chips: self.tablet,
             row: Some(&row),
             ..Look::default()
         };
@@ -1797,7 +1801,6 @@ impl Screen {
             }
         }
         f.render_widget(Paragraph::new(feet), feet_at);
-        drawn.chips(f, chrome::room(area).keys, th, chips);
         drawn
     }
 
@@ -2104,8 +2107,6 @@ pub(super) fn main() -> i32 {
     };
     let start = std::time::Instant::now();
     let ms = || start.elapsed().as_millis() as u64;
-    // an Enter closed it: the next one would land in the pane under the popup
-    let mut leaving = false;
     let code = loop {
         let size = term.size().unwrap_or_default();
         let area = Rect::new(0, 0, size.width, size.height);
@@ -2126,9 +2127,6 @@ pub(super) fn main() -> i32 {
         }
         s.wait.frame(s.shown(), ms(), TAP_GUARD_MS);
         s.wait.list(drawn.list, ms());
-        if leaving && s.wait.over() {
-            break 0;
-        }
         if s.todo.is_some() {
             s.run();
             // a key typed meanwhile was meant for the screen before
@@ -2151,22 +2149,17 @@ pub(super) fn main() -> i32 {
         let closes = match crate::backend::read() {
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                 let enter = k.code == KeyCode::Enter;
-                if enter && !s.wait.takes_enter(ms()) || leaving {
+                if enter && !s.wait.takes_enter(ms()) {
                     continue;
                 }
                 let closes = s.key(&th, k, area);
-                if enter && closes {
-                    s.wait.start(ms());
-                    leaving = true;
-                    continue;
-                }
                 if !enter && s.view.typed().is_some() && matches!(k.code, KeyCode::Char(_)) {
                     s.wait.typed(s.shown());
                 }
                 closes
             }
-            Ok(Event::Mouse(m)) if !leaving => s.mouse(&th, m, area, ms(), &drawn),
-            Ok(Event::Paste(text)) if !leaving => {
+            Ok(Event::Mouse(m)) => s.mouse(&th, m, area, ms(), &drawn),
+            Ok(Event::Paste(text)) => {
                 s.paste(&text);
                 if s.view.typed().is_some() {
                     s.wait.typed(s.shown());
