@@ -35,7 +35,7 @@ file and the answer to a private temp file for the paste.
   - "Model" takes the next one on each `Enter`.
   - "File references" is there with refs in [the prompt basket](#the-prompt-basket).
   - "Big buttons for touch" is [tablet mode](#on-a-tablet).
-  - "Settings..." opens [the settings](reference/options.md) over the panel. The panel goes on under
+  - "Settings…" opens [the settings](reference/options.md) over the panel. The panel goes on under
     them, so its text, its result and a call that is out stay. It is in every More.
 
   On a Claude pane its result says
