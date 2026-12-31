@@ -223,6 +223,9 @@ struct Body {
     count: bool,
     /// A cut-off body ends in "… N more lines".
     more: bool,
+    /// Where each line of the list of what changed under an answer starts, its heading first, and where the list
+    /// ends. Empty with no list.
+    list: Vec<usize>,
     /// How many of the first `lines` give way, from the last one up, where the rest needs the room.
     gives: usize,
     /// Line ranges a tap selects or picks.
@@ -584,41 +587,11 @@ fn push_entry(b: &mut Body, th: &Theme, tall: bool, sel: bool, rows: Vec<Line<'s
     r
 }
 
-fn rect(x: usize, y: usize, w: usize, h: usize) -> Rect {
-    Rect::new(x as u16, y as u16, w as u16, h as u16)
-}
-
-/// A `[ verb ]` chip per footer hint that names a key, wrapped to `w`, for the
-/// bottom rows. Hits are relative to the rows' top left.
+/// The footer's [`crate::chrome::chips`], for the bottom rows.
 fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
-    let (mut lines, mut hits) = (vec![], vec![]);
-    let mut row: Vec<Span<'static>> = vec![];
-    let mut x = 0;
-    for (k, v) in &b.footer {
-        // a digit's answer and what Enter does have a place of their own to tap
-        let key = crate::chrome::pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
-        let Some(tap) = key.map(Tap::Key) else { continue };
-        let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
-        let cw = chip.width();
-        if x > 0 && x + 1 + cw > w {
-            lines.push(Line::from(std::mem::take(&mut row)));
-            x = 0;
-        }
-        if x > 0 {
-            row.push(Span::raw(" "));
-            x += 1;
-        }
-        hits.push(Hit {
-            at: rect(x, lines.len(), cw, 1),
-            tap,
-        });
-        row.push(Span::styled(chip, Style::new().fg(th.accent)));
-        x += cw;
-    }
-    if !row.is_empty() {
-        lines.push(Line::from(row));
-    }
-    (lines, hits)
+    let (rows, taps) = crate::chrome::chips(th, &b.footer, w);
+    let hit = |(at, key)| Hit { at, tap: Tap::Key(key) };
+    (rows, taps.into_iter().map(hit).collect())
 }
 
 /// The key that deletes what is marked, clears the box with the cursor, which holds `text`, or brings back
@@ -833,6 +806,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         footer: vec![],
         count: false,
         more: false,
+        list: vec![],
         gives: 0,
         taps: vec![],
         cells: vec![],
@@ -1389,25 +1363,41 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         View::Answer { scroll } => {
             let Some(r) = run else { return b };
             // drawn from the collector's own lines, never the model's (#1000)
-            if let Some((head, lines)) = app.changes_shown() {
+            let mut list = app.changes_shown();
+            let mut listed = |b: &mut Body| {
+                let Some((head, lines)) = list.take() else { return };
+                b.list.push(b.lines.len());
                 b.lines.extend(many(&head, w, "", label));
                 for l in &lines {
+                    b.list.push(b.lines.len());
                     b.lines.extend(many(l, w, "  ", meta));
                 }
+                b.list.push(b.lines.len());
                 b.lines.push(plain(""));
-            }
-            for (you, t) in &r.log {
+            };
+            for (i, (you, t)) in r.log.iter().enumerate() {
                 if *you {
                     b.lines.extend(many(&format!("you: {t}"), w, "", label));
                 } else {
                     b.lines.extend(answered(th, t, w, value));
                 }
                 b.lines.push(plain(""));
+                // the list came with the first question, so a later answer stands under it
+                if !you && i + 1 < r.log.len() {
+                    listed(&mut b);
+                }
             }
             if let Some(p) = &r.ready {
                 b.lines.push(styled("A prompt you can use", heading));
                 b.lines.extend(many(p, w, "  ", Style::new().fg(th.done)));
+                b.lines.push(plain(""));
             }
+            if let Some(read) = &r.read {
+                b.lines.extend(many(read, w, "", meta));
+                b.lines.push(plain(""));
+            }
+            listed(&mut b);
+            b.lines.pop();
             b.footer = row_hints(&does, g.key_sides, &[(g.key_updown, "scroll")]);
             b.scroll = *scroll;
             b.count = true;
@@ -2022,6 +2012,7 @@ fn alone(
     f.render_widget(Paragraph::new(app.last.alone(th, pane(app), w, lines.height.into())), lines);
     f.render_widget(Paragraph::new(back), low);
     app.last.at.set(lines);
+    app.listed.replace(0..0);
     app.text_at.set(Rect::ZERO);
     app.boxes_at.replace(vec![]);
     if let Some(top) = app.help {
@@ -2130,6 +2121,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         let n = rest.len();
         b.lines.splice(0..0, rest);
         b.sel = b.sel.map(|(s, e)| (s + n, e + n));
+        b.list.iter_mut().for_each(|s| *s += n);
         b.cursor = b.cursor.map(|c| c + n);
         for t in &mut b.typing {
             let (s, e) = t.rows;
@@ -2144,11 +2136,18 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         b.cells.iter_mut().for_each(|c| c.row += n);
     }
+    let room = rows.saturating_sub(b.head.len());
+    // the end of an answer is over the list that closes it
+    if b.scroll == usize::MAX
+        && let [s, .., e] = b.list[..]
+        && e == b.lines.len()
+    {
+        b.scroll = s.saturating_sub(room);
+    }
     let follows = (b.scroll, b.sel, b.cursor);
     if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
-    let room = rows.saturating_sub(b.head.len());
     let over = b.lines.len().saturating_sub(room);
     if b.gives > 0 && over >= b.gives {
         // the empty row under them goes too
@@ -2181,6 +2180,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
+    // a line was on screen when its last row was: each start but the first is the end of the line before it
+    let ends = b.list.get(1..).unwrap_or_default();
+    let from = ends.partition_point(|e| *e <= top);
+    app.listed.replace(from..ends.partition_point(|e| *e <= last).max(from));
     // all of an entry, or its first rows at the top when it is longer than the window
     let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
     // where the window follows the picked row, there is no more of it to show

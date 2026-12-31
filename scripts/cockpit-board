@@ -52,7 +52,7 @@ LOG=''
 ! tui_log || { LOG=$REPLY; log_dir "$LOG"; }
 BIN=$COCKPIT_TUI_BIN
 # The outcome line goes to the client the key was pressed in, or to stderr with none (say_to).
-say() { say_to "$CLIENT" "$1"; }
+say() { say_to -e "$CLIENT" "$1"; }     # each is an error
 # jump, layouts, resume and review tell or move the client, and each calls this first. CLIENT is empty
 # when no -c was given, as in a run by hand, and then the verb runs nothing: a failure note on the
 # board says so, and no client is guessed (#2552, #2567).

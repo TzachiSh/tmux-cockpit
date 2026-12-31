@@ -171,7 +171,8 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let say = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", &pick::shown_text(t)]);
+    let show = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", t]);
+    let say = |t: &str| show(&pick::shown_error(t));
     let what = if pane { "pane" } else { "session" };
     let find = || {
         let (tx, rx) = mpsc::channel();
@@ -180,7 +181,7 @@ pub fn main(args: &[String]) -> i32 {
             let _ = tx.send(read(pane, &of));
         });
         let found = rx.recv_timeout(SHOWN_AFTER).or_else(|_| {
-            say(&format!("cockpit: checking what runs in the {what} ..."));
+            show(&pick::shown_text(&format!("cockpit: checking what runs in the {what} ...")));
             rx.recv()
         });
         match found {
