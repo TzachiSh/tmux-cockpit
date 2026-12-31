@@ -547,7 +547,7 @@ a claude that cannot start would end every claude after it, and after exit 4 too
 stuck, or the account mod may load in none of them (#2868). Its note counts the restarted panes: `✓ cockpit: 3 of
 3 restarted`, or `✕ cockpit: 1 of 4 restarted. checkout is working. Restart it when it is done`, with the reason of
 the failure that stopped the run, else of the first one. When there is more to say, as another failure, a pane not
-tried or one that went without something, it ends with `. The others: <log>`. Where all restarted, the note names what
+tried or one that went without something, it ends with `. The others: <log>`, unless the reason names the log already. Where all restarted, the note names what
 each went without, as `api without the env PATH` or `api without its wrapper x`: past five the first five and then
 `and 2 more, see the log`, each cut past 300 characters with `...`, as the board reads at most 4 KiB of a note.
 The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried. A

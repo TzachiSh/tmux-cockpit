@@ -5012,22 +5012,26 @@ pub(crate) const LEFT: &str = "cockpit-draft-left";
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, a running turn Esc
 /// cut read as the fetch reads it ([`esc_cut`], #2671), and the account
-/// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's. Known gap, `esc_cut`'s own: between Enter and
+/// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `Ok(None)` for
+/// a pane that is not there or not an agent's, and `Err` as [`pane_row`] has it. Known gap, `esc_cut`'s own: between Enter and
 /// Claude Code writing the prompt row, a claude that has started a new turn after an interrupt
 /// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
 /// the new prompt off. The gap lasts until Claude Code writes the row.
-pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
-    let (p, f) = agent_row(pane, listed)?;
-    let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    Some((p, account_of(&f, listed), login_of(&f, listed)))
+pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<AgentAt>, &'static str> {
+    Ok(agent_row(pane, listed)?.map(|(p, f)| {
+        let f: Vec<&str> = f.iter().map(String::as_str).collect();
+        (p, account_of(&f, listed), login_of(&f, listed))
+    }))
 }
 
-/// [`agent_at`]'s agent and the FIELDS row it was read off ([`one_row`]): its subagents filled
+/// An agent, its account and its login account, as [`agent_at`] reads them.
+type AgentAt = (Pane, Option<String>, Option<String>);
+
+/// [`agent_at`]'s agent and the FIELDS row it was read off ([`pane_row`]): its subagents filled
 /// under `listed`'s transcript roots ([`fill_subs`]), and a running turn Esc cut read as no state
 /// ([`esc_cut`]).
-fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Vec<String>)> {
-    let (mut p, row) = one_row(pane)?;
+fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
+    let Some((mut p, row)) = pane_row(pane)? else { return Ok(None) };
     let f: Vec<&str> = row.iter().map(String::as_str).collect();
     let roots = transcript::roots(listed);
     fill_subs(&mut p, &f, &roots, true);
@@ -5035,7 +5039,7 @@ fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pan
     esc_cut(&mut p, || {
         transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
     });
-    Some((p, row))
+    Ok(Some((p, row)))
 }
 
 /// #2671: what `cockpit-tui resume restart` and `accounts switch` (#2902) read of a pane, all off one read of its FIELDS row
@@ -5056,17 +5060,18 @@ pub(crate) struct Restarting {
 }
 
 /// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
-/// them. `None` for a pane that is not there or not an agent's.
-pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<Restarting> {
-    let (p, row) = agent_row(pane, listed)?;
-    let f: Vec<&str> = row.iter().map(String::as_str).collect();
-    Some(Restarting {
-        layout: layout_pane(&f, &mut None),
-        bill: unsentinel(f[Field::Bill.i()]),
-        on: account_of(&f, listed),
-        login: login_of(&f, listed),
-        pane: p,
-    })
+/// them, with its `Ok(None)` and its `Err`.
+pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<Restarting>, &'static str> {
+    Ok(agent_row(pane, listed)?.map(|(p, row)| {
+        let f: Vec<&str> = row.iter().map(String::as_str).collect();
+        Restarting {
+            layout: layout_pane(&f, &mut None),
+            bill: unsentinel(f[Field::Bill.i()]),
+            on: account_of(&f, listed),
+            login: login_of(&f, listed),
+            pane: p,
+        }
+    }))
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
@@ -5172,9 +5177,10 @@ impl NotFront {
 
 /// #3009: `got`, a read of `pane` whose agent `p` takes out, when a claude is in front there, else
 /// why not. A live one that the hooks named is told from none: behind an editor it opened, or in front
-/// but started by a program that tmux names the pane by, as a script or docker.
-pub(crate) fn claude_of_read<T>(pane: &str, act: Act, got: Option<T>, p: impl Fn(&T) -> &Pane) -> Result<T, Refused> {
-    match got {
+/// but started by a program that tmux names the pane by, as a script or docker. A read tmux did not
+/// answer says nothing of the pane.
+pub(crate) fn claude_of_read<T>(pane: &str, act: Act, got: Result<Option<T>, &'static str>, p: impl Fn(&T) -> &Pane) -> Result<T, Refused> {
+    match got.map_err(|why| Refused::no_answer(act, format!("{pane}: {why}")))? {
         Some(g) if agentid::is_claude(&p(&g).cmd, true) => Ok(g),
         Some(g) if agents::alive(&p(&g).claude) || agents::sandboxed(&p(&g).claude) => {
             let p = p(&g);

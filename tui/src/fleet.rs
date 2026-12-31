@@ -714,7 +714,7 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     let (dir, set) = account_run(&found, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
-    let (win, cwd, at) = pane_at(pane)?;
+    let (win, cwd, at) = pane_at(pane)?.ok_or_else(|| not_there(pane))?;
     let work = crate::data::pane_work(pane, &cwd, &at)
         .map_err(|why| format!("no window opened for {name}: {why}"))?
         .0;
@@ -812,7 +812,9 @@ fn accounts_switch(
     let act = crate::data::Act::Switch;
     let not = act.not();
     let unread = |why: String| Refused::accounts_unread(act, why);
-    let (_, cwd, at) = pane_at(pane).map_err(|why| Refused::gone(pane, why))?;
+    let (_, cwd, at) = pane_at(pane)
+        .map_err(|why| Refused::no_answer(act, why))?
+        .ok_or_else(|| Refused::gone(pane, not_there(pane)))?;
     let found = accounts::read().map_err(unread)?;
     let listed = &found.accounts;
     let root = kept_root(listed).map_err(unread)?;
@@ -1607,7 +1609,7 @@ impl Read {
 pub(crate) fn restarts(pane: &str) -> Option<Loses> {
     let found = crate::data::accounts::read().ok()?;
     let root = kept_root(&found.accounts).ok()?;
-    let restarting = crate::data::restart_read(pane, &found.accounts)?;
+    let restarting = crate::data::restart_read(pane, &found.accounts).ok()??;
     let read = Read::new(pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
     let (next, way) = read.pick(pane, &[]).ok()?;
     if matches!(way, Way::Mod | Way::Clear) || read.free(pane, Asker::Person { yes: Default::default() }).is_err() {
@@ -2256,22 +2258,25 @@ fn stderr_note(e: &str) {
 }
 
 /// #1724: the window `pane` is in, tmux's folder for it and its `@cockpit_dir`, which
-/// [`crate::data::pane_work`] takes for a pane that is no agent's (#2467), or that it is not there.
+/// [`crate::data::pane_work`] takes for a pane that is no agent's (#2467), `Ok(None)` when it is not there, or why that can't be told.
 /// A window field that is no window id ([`crate::board::is_window_id`]) is refused with what it held
 /// (#2537). `@cockpit_dir` comes last: a value set by hand may hold anything.
-fn pane_at(pane: &str) -> Result<(String, String, String), String> {
+fn pane_at(pane: &str) -> Result<Option<(String, String, String)>, String> {
     let fmt = "#{window_id}\u{1f}#{pane_current_path}\u{1f}#{@cockpit_dir}";
-    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, fmt]).unwrap_or_default();
-    let (w, rest) = at
-        .trim_end_matches('\n')
-        .split_once('\u{1f}')
-        .filter(|(w, _)| !w.is_empty())
-        .ok_or_else(|| format!("{pane} is not there"))?;
+    let at =
+        crate::data::tmux(&["display-message", "-p", "-t", pane, fmt]).ok_or_else(|| format!("{pane}: {}", crate::data::ROW_UNREAD))?;
+    let Some((w, rest)) = at.trim_end_matches('\n').split_once('\u{1f}').filter(|(w, _)| !w.is_empty()) else {
+        return Ok(None);
+    };
     if !crate::board::is_window_id(w) {
         return Err(format!("tmux named no window for {pane}: {w:?}"));
     }
     let (c, d) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
-    Ok((w.to_string(), c.to_string(), d.to_string()))
+    Ok(Some((w.to_string(), c.to_string(), d.to_string())))
+}
+
+fn not_there(pane: &str) -> String {
+    format!("{pane} is not there")
 }
 
 /// #1815: a new account. The next `~/.claude-<N>` is made
@@ -2283,7 +2288,7 @@ fn pane_at(pane: &str) -> Result<(String, String, String), String> {
 /// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
-    let (win, _, _) = pane_at(pane)?;
+    let (win, _, _) = pane_at(pane)?.ok_or_else(|| not_there(pane))?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());

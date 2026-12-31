@@ -277,7 +277,8 @@ restart_all() {
         note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]}"
         if [ $((${#failed[@]} + ${#left[@]} + ${#lost[@]})) -gt 1 ] && [ -n "$LOG" ]; then
             home_path "$LOG"
-            note+=". The others: $REPLY"
+            # the reason may name the log itself
+            case $note in *". Why: $REPLY") ;; *) note+=". The others: $REPLY" ;; esac
         fi
         printf '%s\n' "$note" > "$failed_f"
     fi
@@ -482,7 +483,7 @@ while :; do
             # cockpit-tui reads the target's account itself, with its session id, and a refusal is
             # exit 1 (#1746), its last line on stderr the note's. Any other exit is a board of another
             # version, and the log has what it said.
-            elif run=$("$BIN" resume command "$want" "$dir" "$target" ${oyes:+"--yes=$oyes"} 2>"$d/why")
+            elif run=$(COCKPIT_LOG=$LOG "$BIN" resume command "$want" "$dir" "$target" ${oyes:+"--yes=$oyes"} 2>"$d/why")
                 orc=$?; [ "$orc" != 0 ]; then
                 cat -- "$d/why" >> "$LOG" 2>/dev/null
                 if [ "$orc" = 1 ]; then

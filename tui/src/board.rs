@@ -2294,12 +2294,13 @@ impl Nav {
         self.settle_again(ps);
     }
 
-    /// The most rows of a failure note. A list of [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    /// The most rows of a failure note. A list cut to [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
     fn note_rows(&self, ps: &[Pane]) -> usize {
-        if self.page.is_some() || self.room > usize::from(live::LIST_LOW) {
+        let rows = self.rows(ps);
+        // a popup is only as high as a short list, which is no low window
+        if self.page.is_some() || self.room > usize::from(live::LIST_LOW) || rows.len() <= self.room {
             return NOTE_ROWS;
         }
-        let rows = self.rows(ps);
         let r = self.find(&rows, ps);
         let shown = self.view(&rows, r, self.room);
         let over = usize::from(shown.edges(rows.len(), self.room).0);
@@ -3541,7 +3542,9 @@ pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
         return Ok(ask_before_restart(p, loses, draft));
     }
     let found = crate::data::accounts::read().map_err(|why| told(p, &Refused::accounts_unread(crate::data::Act::Switch, why)))?;
-    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts).ok_or_else(|| told(p, &Refused::gone(&p.id, NO_AGENT)))?;
+    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
+        .map_err(|why| told(p, &Refused::no_answer(crate::data::Act::Switch, why)))?
+        .ok_or_else(|| told(p, &Refused::gone(&p.id, NO_AGENT)))?;
     Ok(ask_before_restart(&own, loses, draft))
 }
 
@@ -3815,7 +3818,9 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
 fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
     let found =
         crate::data::accounts::read().map_err(|why| Refusal::Unreadable(Refused::accounts_unread(crate::data::Act::Restart, why)))?;
-    let read = crate::data::restart_read(pane, &found.accounts).ok_or_else(|| Refusal::Unreadable(Refused::gone(pane, NO_AGENT)))?;
+    let read = crate::data::restart_read(pane, &found.accounts)
+        .map_err(|why| Refusal::Unreadable(Refused::no_answer(crate::data::Act::Restart, why)))?
+        .ok_or_else(|| Refusal::Unreadable(Refused::gone(pane, NO_AGENT)))?;
     if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
         return Err(Refusal::Sandbox(crate::fleet::apart(pane, crate::data::agents::APART.into())));
     }
