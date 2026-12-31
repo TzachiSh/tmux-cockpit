@@ -316,7 +316,7 @@ asks the worker at once rather than waiting for the next second.
 area, not the terminal's.
 
 ```
- Board  1 waiting for you · 2 running
+ Board  1 waits for you · 2 working
 
 ┌ 1 ! Setup · vpn ─────────────────────────────────────────┐┏▎2 ▶◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
 │Ask  to run: sudo openvpn --config                      4m│┃Run  shellcheck cockpit.tmux tests/run.sh              32s┃
