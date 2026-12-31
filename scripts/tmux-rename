@@ -47,16 +47,17 @@ if [ "$kind" = pane ]; then
         case $? in
             0) exit 0 ;;
             1) say_to -e "$client" "cockpit: $said"; exit 0 ;;
-            124) REPLY="cockpit-tui gave no answer within 3 s; it may still do it" ;;
+            124) if [ -n "$name" ]; then REPLY="not renamed to $name, tmux didn't answer. Try again"
+                 else REPLY="the name stays, tmux didn't answer. Try again"; fi ;;
             *) stale_fix ;;
         esac
     else
         tui_refusal "$TUI_RC" "$TUI_VER"
     fi
-    say_to -e "$client" "cockpit: could not name the pane · $REPLY"
+    say_to -e "$client" "cockpit: $REPLY"
     exit 0
 fi
 
 [ -n "$name" ] || exit 0          # an empty prompt renames nothing
-tmux "rename-$kind" -t "$id" -- "$(fesc "$name")" 2>/dev/null ||
-    say_to -e "$client" "cockpit: could not rename $kind $id to $name"
+said=$(tmux "rename-$kind" -t "$id" -- "$(fesc "$name")" 2>&1) ||
+    { rename_no "$name" "$said"; say_to -e "$client" "cockpit: $REPLY"; }

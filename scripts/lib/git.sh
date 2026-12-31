@@ -221,14 +221,13 @@ copy_git() {                   # <index copy> <git args...>
 # same driver scan and fails the same way. It reads the drivers again each time, and git()
 # keeps that read for the dir's later calls.
 # shellcheck disable=SC2034  # read by the callers
-GIT_REFUSAL_EQ="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
-GIT_REFUSAL=$GIT_REFUSAL_EQ
-GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
-GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
-GIT_REFUSAL_HOOK_EQ="cockpit: refusing this repo: a git hook name contains '=' (see #2895)"
-GIT_REFUSAL_HOOK_UTF8="cockpit: refusing this repo: a git hook name is not valid UTF-8 (see #2895)"
-GIT_REFUSAL_HOOK_NOICONV="cockpit: refusing this repo: a git hook name is not plain ASCII, and no iconv is on PATH to check it (see #2895)"
-GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its config (see #2910)"
+# Each caller puts what it did not do in front. A name with a = (#331, #2895) or that is not UTF-8 (#2887)
+# is unsafe; one past ASCII needs iconv for the check. A read that failed is #2910.
+GIT_REFUSAL_FILTER="this repo's git filter has an unsafe name. See git config -l"
+GIT_REFUSAL=$GIT_REFUSAL_FILTER
+GIT_REFUSAL_HOOK="this repo's git hook has an unsafe name. See git config -l"
+GIT_REFUSAL_NOICONV="this repo's git settings can't be checked. Install the command iconv"
+GIT_REFUSAL_READ="git can't read this repo's settings. Run git config -l to see why"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
     unset _git_dir              # read the drivers now, not from an earlier review (#2887)
@@ -236,12 +235,9 @@ git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 wh
     # shellcheck disable=SC2034  # GIT_REFUSAL is read by git_refused's callers
     case $rc in
         1) case ${_git_bad-}:${_git_hbad-} in                    # what callers say
-               utf8:*) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
-               noiconv:*) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
-               ?*:*) GIT_REFUSAL=$GIT_REFUSAL_EQ ;;
-               :utf8) GIT_REFUSAL=$GIT_REFUSAL_HOOK_UTF8 ;;
-               :noiconv) GIT_REFUSAL=$GIT_REFUSAL_HOOK_NOICONV ;;
-               :?*) GIT_REFUSAL=$GIT_REFUSAL_HOOK_EQ ;;
+               noiconv:* | :noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+               ?*:*) GIT_REFUSAL=$GIT_REFUSAL_FILTER ;;
+               :?*) GIT_REFUSAL=$GIT_REFUSAL_HOOK ;;
                *) GIT_REFUSAL=$GIT_REFUSAL_READ ;;               # no bad name: the read failed
            esac
            return 0 ;;

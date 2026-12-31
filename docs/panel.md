@@ -1598,7 +1598,7 @@ end, and what you selected there is no longer selected. A review pasted into a p
 With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
 
 When the last send went through and an earlier text was not sent, the closing note leads with
-that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+that, as `cockpit: sent. An earlier text wasn't: pick it with prefix =`.
 
 ### While Claude asks something
 
