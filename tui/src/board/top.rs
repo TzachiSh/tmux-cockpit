@@ -67,6 +67,11 @@ impl Plan {
         u16::from(self.air) + FIXED + self.text + self.facts()
     }
 
+    /// Whether it has all its parts, the commit aside.
+    pub fn whole(&self) -> bool {
+        self.text == TEXT && self.folder && self.changes
+    }
+
     fn facts(&self) -> u16 {
         [self.folder, self.changes, self.commit].map(u16::from).iter().sum()
     }
@@ -311,11 +316,11 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
             ..inner
         },
     );
-    f.render_widget(first(p, now, usize::from(at.width), th), row(frame.y - 1, 1));
+    f.render_widget(first(p, now, usize::from(at.width), None, th), row(frame.y - 1, 1));
 }
 
-/// The first line: the sign, the name, whether it waits for you, and the branch at the right, which is cut first.
-pub(super) fn first(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
+/// The first line: the sign, the name, whether it waits for you, and at the right `word` or the branch, which is cut first.
+pub(super) fn first(p: &Pane, now: u64, w: usize, word: Option<&str>, th: &Theme) -> Line<'static> {
     let g = &th.g;
     let (sign, color) = row_sign(th, p, now);
     let waits = if needs(p) {
@@ -328,7 +333,7 @@ pub(super) fn first(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let branch = if left < super::BRANCH_MIN {
         String::new()
     } else {
-        g.trunc_middle(fleet::branch(&p.loc), left)
+        g.trunc_middle(word.unwrap_or(fleet::branch(&p.loc)), left)
     };
     let name_c = if dimmed(p) { th.meta } else { th.value };
     ends(

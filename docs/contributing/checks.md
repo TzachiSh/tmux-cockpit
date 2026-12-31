@@ -273,6 +273,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | Flow | Check | Where |
 |---|---|---|
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
+| board | `the_live_screen_leaves_the_list_and_gives_its_rows_back` | tui/tests/board.rs |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | a `/rename` names the pane | `a /rename in Claude Code names the pane as one typed in tmux does, no agent replaces it, the later of the two typed names wins, and a title that can't be a name or is taken leaves the pane's and says so once, and a session resumed in its pane gets its agent's name back` | tests/run.sh |

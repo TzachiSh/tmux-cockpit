@@ -9,6 +9,7 @@ use cockpit_tui::board::{self, Row};
 use cockpit_tui::data::Pane;
 
 use fake::Scratch;
+use ratatui::layout::Rect;
 
 fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     Pane {
@@ -324,4 +325,38 @@ fn who_waits_is_on_top_and_no_row_moves() {
     let ps = board::arrange(&[], read, &mut None);
     nav.settle(&ps, room);
     assert_eq!(on(&nav, &ps), Some("%2".into()));
+}
+
+/// `w` moves no row where the screen stands beside the list or has the place of the details. A longer list gives rows to it,
+/// keeps three and the agent you are on, and `w` again puts it back.
+#[test]
+fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
+    let many = board::arrange(&[], fleet(), &mut None);
+    for (n, area) in [
+        (many.len(), Rect::new(0, 0, 199, 26)),
+        (3, Rect::new(0, 0, 95, 19)),
+        (many.len(), Rect::new(0, 0, 95, 44)),
+        (many.len(), Rect::new(0, 0, 95, 24)),
+        (many.len(), Rect::new(0, 0, 95, 12)),
+    ] {
+        let ps = &many[..n];
+        let mut nav = board::Nav::new(ps[n - 1].id.clone());
+        nav.done = n > 3;
+        let room = nav.list_room(ps, area);
+        nav.settle(ps, room);
+        let was = nav.clone();
+        nav.toggle_live(ps, area);
+        let less = nav.list_room(ps, area);
+        let rows = nav.rows(ps);
+        let r = nav.find(&rows, ps);
+        let at = nav.view(&rows, r, less.rows);
+        assert!((at.top..at.last).contains(&r.unwrap()), "{area}: {at:?}");
+        if area.width > 150 || n == 3 {
+            assert_eq!(less, room, "{area}");
+        } else {
+            assert!((3..room.rows.max(4)).contains(&less.rows), "{area}: {less:?} of {room:?}");
+        }
+        nav.toggle_live(ps, area);
+        assert_eq!(nav, was, "{area}");
+    }
 }

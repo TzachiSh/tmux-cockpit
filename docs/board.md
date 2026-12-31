@@ -265,13 +265,21 @@ between turns `waits:`. The ones that are done are counted in one row.
 
 ## The agent's screen (`w`)
 
-`w` shows the screen of the agent you are on in the place of its details. The list stays where it is. `w` again, or a click on
-`w hide live` in the key line, brings the details back. What you chose is kept for the next board.
+`w` shows the screen of the agent you are on, and `w` again, or a click on `w hide live` in the key line, hides it. What you
+chose is kept for the next board. Where it stands comes from the board's width (`board/live.rs`):
 
-Its first row is the agent's sign, name and branch. The worker captures as many rows as fit under it, and none while the
-screen is hidden.
+- From 150 columns it is at the right, behind a line. The details and the list stay where they are. The commits leave the
+  rows of the list, and the agent's newest one stands under its changes. It takes one of the four rows of the frame.
+- In a narrower one it takes the place of the details. A list of up to six rows stays as it is. A longer one gives rows to the
+  screen, so that 14 of its rows show, keeps at least six and scrolls. In a low window, as with the keyboard up, the list
+  keeps three rows and the screen gets the rest. The agent you are on stays in view, and `w` again puts the list back as it
+  was.
 
-The rest is the pane's own screen: its visible screen (`capture-pane -p -e` with
+One empty row always stays under the top border. The first row of the screen is the agent's sign and name, with `Live` at the
+right end, or in a narrow window the branch. The worker captures as many rows as fit under it, and none while the screen is
+hidden. When the agent's pane closes, the list goes to the next agent and its screen shows.
+
+Under that is the pane's own screen: its visible screen (`capture-pane -p -e` with
 no `-S`, so the blank rows below the cursor keep their places) and its cursor
 (`#{cursor_flag} #{cursor_y}`), read by one tmux command, so one fork. ANSI is
 kept, and it is capped at 64 KB. The used part of the screen
@@ -382,7 +390,7 @@ Inside the board, the list (the default layout):
 | `L` | as in the tiles |
 | `R` | restart this agent's claude, or every idle claude of its session: the question has a row for each, and `y` there means this agent, whichever row is lit (see Extra actions, #2671, #3281) |
 | `d` | show or hide the agents that are done |
-| `w` | show or hide the [agent's screen](#the-agents-screen-w) in the place of its details |
+| `w` | show or hide the [agent's screen](#the-agents-screen-w) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
