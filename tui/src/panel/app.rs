@@ -1026,8 +1026,8 @@ pub struct App {
     pub boxes_at: RefCell<Vec<BoxAt>>,
     /// The last frame had the whole picked row, or as much as fits, or its screen has none.
     pub seen: Cell<bool>,
-    /// The last frame had the end of the list of what changed.
-    pub listed: Cell<bool>,
+    /// Which lines of the list of what changed the last frame had, by where they start.
+    pub listed: RefCell<Range<usize>>,
     /// How often a press only showed a row.
     shows: usize,
     /// "Reuse it" (#3124), from its button until the template is saved.
@@ -1129,7 +1129,7 @@ impl App {
             boxes_at: RefCell::default(),
             drag: None,
             seen: Cell::new(true),
-            listed: Cell::default(),
+            listed: RefCell::default(),
             shows: 0,
             asks: 0,
             acts: 0,
@@ -1913,10 +1913,11 @@ impl App {
     pub fn frame(&mut self, now: u64) {
         self.wait.frame(self.shown(), now, self.first_guard);
         // the "too small" card and the help overlay are drawn in the body's place (#1269)
-        if self.listed.get()
+        if matches!(self.view, View::Answer { .. })
+            && self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain)
             && !self.tiny
             && self.help.is_none()
-            && let Some(Err(e)) = self.changes.as_mut().and_then(Looks::drawn)
+            && let Some(Err(e)) = self.changes.as_mut().and_then(|l| l.drawn(self.listed.take()))
         {
             crate::out::err_line(format_args!("cockpit-tui: what changed: last seen not saved: {e}"));
         }
@@ -4850,7 +4851,7 @@ impl App {
     }
 
     fn explain(&mut self, question: &str, shown: &str, back: View) {
-        // the screen with the questions started it, unless an answer drew that list since
+        // the screen with the questions started it, unless an answer had that list since
         self.look_ahead();
         self.start(self.explain_run(question, shown), back);
     }
@@ -4994,7 +4995,7 @@ impl App {
         let hidden = l.hidden();
         match l.shown() {
             Some((head, lines)) => Some(ChangesPart::Listed { head, lines, hidden }),
-            None => l.unseen().then_some(ChangesPart::NotIn),
+            None => l.not_in().then_some(ChangesPart::NotIn),
         }
     }
 

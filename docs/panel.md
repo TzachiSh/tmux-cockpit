@@ -1196,11 +1196,14 @@ Explain shows it (`panel::look`):
   end. A list that lands after the answer, which only a call past
   the limit allows, is drawn there when it lands: the panel's loop wakes every
   100 ms while a collect is under way, so it appears with no key pressed.
-- **Seen.** Last-seen is written once a frame has drawn the end of the
-  list, never earlier, so not while it is still below the window: not under the "too small" card or the
-  help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
-  as it was, and a second question shows the same list with no new git or gh
-  call. It takes the head and the time the collect started. With commits left
+- **Seen.** Last-seen is written once each line of the list was on screen, in
+  one frame or over several, never earlier: a jump from one end to the other
+  leaves the middle unseen. The "too small" card and the help overlay, which
+  are drawn in its place, show none of it. The next question in the same panel
+  collects again once an answer had the list, seen or not, and a list that was not seen
+  comes again in it with what is new. A failed or cancelled Explain leaves
+  last-seen as it was, and the question after it shows the same list with no
+  new git or gh call. It takes the head and the time the collect started. With commits left
   out (git took too long or failed) nothing is written. After a passing GitHub failure (a
   timeout, gh failing, the floor, the search limit) the head moves and the
   time stays, so the next look searches GitHub from where the user last saw it.
