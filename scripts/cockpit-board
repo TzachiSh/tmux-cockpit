@@ -36,6 +36,8 @@ done
 . "$DIR/scripts/lib/tui.sh" || exit 1
 # shellcheck source=lib/fmt.sh
 . "$DIR/scripts/lib/fmt.sh" || exit 1
+# shellcheck source=lib/wait.sh
+. "$DIR/scripts/lib/wait.sh" || exit 1
 # shellcheck source=lib/tmpdir.sh
 . "$DIR/scripts/lib/tmpdir.sh" || exit 1
 # shellcheck source=lib/label.sh
@@ -154,11 +156,10 @@ release() {
 # but at once while it waits for one in the background (#3370). So not for a restart or a restore, which
 # must go on. In ( ) with exec, as a plain & would start it with INT and QUIT ignored.
 in_reach() {
-    local int='' pid
-    # Ctrl-C there is not for the board: wait goes on.
-    trap 'int=1' INT
-    (exec "$@") <&0 & pid=$!
-    while int='' && wait "$pid"; [ -n "$int" ]; do :; done
+    # Ctrl-C there is not for the board: wait_end goes on.
+    trap : INT
+    (exec "$@") <&0 &
+    wait_end "$!"
     cleanup_traps board_rm
 }
 

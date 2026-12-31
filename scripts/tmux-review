@@ -47,6 +47,8 @@ LIBDIR=${d%/*}/lib
 . "$LIBDIR/pane.sh" || exit 3
 # shellcheck source=lib/fmt.sh
 . "$LIBDIR/fmt.sh" || exit 3
+# shellcheck source=lib/wait.sh
+. "$LIBDIR/wait.sh" || exit 3
 # shellcheck source=lib/workdir.sh
 . "$LIBDIR/workdir.sh" || exit 3
 # How a message or the prompt names a pane (#1407): label_ask, cockpit-tui's label.

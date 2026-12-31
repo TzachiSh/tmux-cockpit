@@ -320,7 +320,7 @@ review_loop() {
     }
 
     local rc n some key choice to msg note got hrc errf="${store%/*}/revdiff.err"
-    local HID_N HID_ALL UNSAVED="" cut="" int="" rd h hist="${store%/*}/history/$$"
+    local HID_N HID_ALL UNSAVED="" cut="" rd h hist="${store%/*}/history/$$"
     local -A HID_AT
     name_history "$store"
     local -a args rdx COLOURS
@@ -379,19 +379,13 @@ review_loop() {
             # then has back the action it was started with, and the commands that take the file in.
             trap 'trap "" HUP TERM; cut=1; : > "$store.cut"' HUP TERM
             # Ctrl-C in a command of an editor opened from revdiff reaches this script too, and is
-            # not for it: wait goes on. A command and no "", which that editor would inherit.
-            trap 'int=1' INT
+            # not for it: wait_end goes on. A command and no "", which that editor would inherit.
+            trap : INT
             (trap '' HUP; cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
                 exec env ${COLOURS[@]+"${COLOURS[@]}"} revdiff "${args[@]}" 2>"$errf") <&0 & rd=$!
-            while int="" && wait "$rd"; rc=$?; [ -n "$int" ] && [ -z "$cut" ]; do :; done
-            for ((i = 0; i < 100; i++)); do
-                [ -n "$cut" ] && [ -n "$(jobs -rp)" ] || break
-                sleep 0.1
-            done
-            if [ -n "$cut" ]; then
-                [ -z "$(jobs -rp)" ] || { rm -f -- "$store.cut"; exit 0; }
-                wait "$rd"; rc=$?
-            fi
+            wait_end "$rd"
+            [ -n "$END" ] || { rm -f -- "$store.cut"; exit 0; }
+            rc=$END
             if [ "$rc" -eq 0 ] && h=$(find "$hist" -type f -name '*.md' 2>/dev/null) && [ -n "$h" ]; then
                 history_comments "$h" > "$store.rdout" && rc=10
             fi
