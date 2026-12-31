@@ -3,7 +3,7 @@
 //! place of the details.
 
 use super::top::{self, Plan};
-use super::{Nav, Room, View, commits_in_rows, screen};
+use super::{Nav, View, commits_in_rows, screen};
 use crate::chrome::{self, Drawn, Hit};
 use crate::data::Pane;
 use crate::fit::ROOM_FROM;
@@ -145,6 +145,7 @@ impl Nav {
         let at = chrome::room(area).body;
         let air = !chrome::roomy(area);
         let commit = !commits_in_rows(at.width);
+        let low = self.low(area.height);
         let mut plan = Plan::of(at.height, self.asks(ps), air, commit);
         let rows = plan.rows();
         // where the rows of the list have the commits, the agent's own takes a row that the frame leaves free
@@ -157,7 +158,7 @@ impl Nav {
         let shut = Plan::of(at.height, list, air, commit);
         let over = if shut.whole() && list <= LIST {
             shut.rows()
-        } else if self.low(area.height) {
+        } else if low {
             at.height.saturating_sub(LIST_LOW)
         } else {
             (ROWS + u16::from(air)).min(at.height.saturating_sub(LIST))
@@ -165,10 +166,14 @@ impl Nav {
         (plan, rows.max(over).saturating_sub(says))
     }
 
-    /// The rows over the list, without those that the live screen gives to the find field.
+    /// The rows over the list, the line under them counted. With the find field open the live screen gives it rows, so that the
+    /// list keeps [`LIST_LOW`].
     pub(super) fn over(&self, ps: &[Pane], area: Rect) -> u16 {
-        let lent = u16::try_from(self.lent(self.list_room(ps, area))).unwrap_or(0);
-        self.head(ps, area).1.saturating_sub(lent)
+        let rows = self.head(ps, area).1;
+        if !self.field || !self.live || split(screen(area), true).1.is_some() {
+            return rows;
+        }
+        rows.min(chrome::room(area).body.height.saturating_sub(LIST_LOW + 2))
     }
 
     pub(super) fn stands(&self) -> Back {
@@ -180,8 +185,8 @@ impl Nav {
     }
 
     /// Puts the list back where it stood, but with the selection in sight.
-    pub(super) fn stand(&mut self, back: Back, ps: &[Pane], room: Room) {
-        self.set_room(ps, room);
+    pub(super) fn stand(&mut self, back: Back, ps: &[Pane]) {
+        self.place(ps);
         let rows = self.rows(ps);
         (self.top, self.row) = (back.top, self.find(&rows, ps).unwrap_or(self.row));
         self.held = back.held.filter(|_| back.sel == self.sel);
@@ -247,15 +252,14 @@ impl Nav {
     }
 
     /// `w`: shows or hides the agent's screen. Hidden, the list stands as it did before, but with the selection in sight.
-    pub fn toggle_live(&mut self, ps: &[Pane], area: Rect) {
+    pub fn toggle_live(&mut self, ps: &[Pane]) {
         self.live = !self.live;
-        let room = self.list_room(ps, area);
         if self.live {
             self.back = Some(self.stands());
         } else if let Some(back) = self.back.take() {
-            self.stand(back, ps, room);
+            self.stand(back, ps);
         }
-        self.settle(ps, room);
+        self.settle_again(ps);
     }
 }
 
