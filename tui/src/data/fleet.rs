@@ -6,11 +6,15 @@
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
 use super::branches::head_line;
-use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, in_no_repo, is_sha, run_by, tree_stat};
+use super::gitsafe::{
+    BRANCH, Changes, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, changes_since, head, in_no_repo, is_sha, last_commits,
+    run_by, tree_stat,
+};
+use super::info::{BaseRead, own_commits, review_base};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const PARALLEL: usize = 8;
@@ -39,11 +43,6 @@ pub const UNRESOLVED: &str = "unresolved";
 /// and branch; they are empty while rev-parse has not answered either. The
 /// counts land at a later read.
 pub const GIT_SLOW: &str = "git slow";
-
-/// The `±` string of a folder with no counts yet whose scan is under `GIT_WAIT`
-/// old, as on the board's first read, which waits for no scan. Its stat is
-/// blank: it turns [`GIT_SLOW`] once the scan is that old, or its counts land.
-pub const GIT_PENDING: &str = "git pending";
 
 /// The `±` string, and the stat the row shows, of a folder whose git ran past its limit and
 /// was killed (#2367): its rev-parse past [`PROBE_WAIT`], with no loc, or its diff scan past
@@ -100,7 +99,39 @@ impl Located {
 /// the time its own git took.
 pub enum Landing {
     Loc(Facts),
-    Done(Facts, Duration),
+    Done(Facts, Option<Arc<Work>>, Duration),
+}
+
+/// What [`locate_then_count`]'s `count` gives for a repo: the row's `±` string, and its [`Work`] where that was asked for.
+pub type Counted = (String, Option<Arc<Work>>);
+
+/// What the board shows of the work in a tree: its changes since the commit `prefix r` reviews from, none when git gave no
+/// answer, its last commits, newest first, and the folder it is a worktree of, or its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Work {
+    pub changes: Option<Changes>,
+    pub commits: Vec<(u64, String)>,
+    pub main: String,
+}
+
+/// How many commits [`Work`] holds: the info screen's.
+const COMMITS: usize = 2;
+
+/// The [`Work`] in the tree at `root`.
+pub fn work_of(root: &str, gitdir: &str) -> Work {
+    let branch = branch_at(root).unwrap_or_default();
+    let changes = match review_base(root, "auto", &branch, "") {
+        BaseRead::Base(b) => changes_since(root, gitdir, &b.rev).ok(),
+        _ => None,
+    };
+    let commits = own_commits(root, &branch).and_then(|range| last_commits(root, &range, COMMITS).ok());
+    let main = project_at(root).unwrap_or_default();
+    Work {
+        changes,
+        commits: commits.unwrap_or_default(),
+        // a bare repo has no folder but its own
+        main: main.strip_suffix("/.git").unwrap_or(&main).into(),
+    }
 }
 
 /// The diff stat of the repo at `root`: the row's `±` string ([`pm_of`]).
@@ -185,7 +216,7 @@ type Placed<'a> = (&'a str, Located, (String, String), Duration);
 pub fn locate_then_count<L, C, F>(dirs: &[String], locate: L, count: C, land: F)
 where
     L: Fn(&str) -> Located + Sync,
-    C: Fn(&str, &str) -> String + Sync,
+    C: Fn(&str, &str) -> Counted + Sync,
     F: Fn(&str, Landing) + Sync,
 {
     let next = AtomicUsize::new(0);
@@ -202,7 +233,7 @@ where
                         let at = locate(d);
                         let took = t.elapsed();
                         match at.repo().map(|(root, gitdir)| (root.to_owned(), gitdir.to_owned())) {
-                            None => land(d, Landing::Done(at.facts(""), took)),
+                            None => land(d, Landing::Done(at.facts(""), None, took)),
                             Some(repo) => {
                                 land(d, Landing::Loc(at.facts("")));
                                 counts.lock().unwrap().push_back((d, at, repo, took));
@@ -214,8 +245,8 @@ where
                         break;
                     };
                     let t = Instant::now();
-                    let pm = count(&root, &gitdir);
-                    land(d, Landing::Done(at.facts(&pm), took + t.elapsed()));
+                    let (pm, work) = count(&root, &gitdir);
+                    land(d, Landing::Done(at.facts(&pm), work, took + t.elapsed()));
                 }
             });
         }
@@ -442,11 +473,6 @@ fn head_of(loc: &str) -> (&str, &str) {
         Some((h, w)) if h.contains('⑂') => (h, w),
         _ => (loc, ""),
     }
-}
-
-/// Whether `pm`, a `Pane.pm`, is a diff stat: git answered, and something is not committed.
-pub fn dirty(pm: &str) -> bool {
-    pm.starts_with('+')
 }
 
 /// The branch half of `repo⑂branch`, split at the last mark before any
