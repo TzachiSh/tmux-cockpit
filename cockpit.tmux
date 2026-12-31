@@ -201,12 +201,14 @@ for h in window-pane-changed session-window-changed client-session-changed \
     tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
 done
 # When someone opens the pane of an agent that ended its turn with something still running: its circle stops blinking
-# then (@cockpit_calls_pane, and `calls` in tui/src/board.rs). A window that no client shows is not opened. The jump of
-# scripts/cockpit-board runs the same, as no hook fires where that pane was in front already. Index 14.
+# then (CALLS in tui/src/panestate.rs for the tab, `calls` in tui/src/board.rs for the board). A window that no client
+# shows is not opened. The jump of scripts/cockpit-board runs the same, as no hook fires where that pane was in front
+# already. run-shell's -t is only for its formats, so they give each command the pane. Index 14.
 tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{==:#{@panestate},behind}}}' { \
-    set-option -pqF @cockpit_opened '#{T:@cockpit_now}' }"
+    set-option -pqF -t #{pane_id} @cockpit_opened '##{T:@cockpit_now}' ; \
+    set-option -wqF -t #{pane_id} @cockpit_win_calls '##{E:@cockpit_fmt_calls}' }"
 for h in window-pane-changed session-window-changed client-session-changed; do
-    tmux set-hook -g "${h}[14]" "run-shell -C '#{@cockpit_opened_mark}'"
+    tmux set-hook -g "${h}[14]" "run-shell -C '#{E:@cockpit_opened_mark}'"
 done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):

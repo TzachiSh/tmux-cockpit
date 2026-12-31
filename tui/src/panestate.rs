@@ -70,6 +70,9 @@ const SHOWN: &str = "#{?%O%,#{@panestate},} ";
 // The known start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is
 // the window's state. [`summed`] leaves the oldest one.
 const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
+// The same of the panes that nobody opened since their work passed 3 hours: a tab's circle blinks once its start here is 3
+// hours ago. `@cockpit_opened_mark` in cockpit.tmux writes it too, when a pane is opened.
+const CALLS: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{&&:#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}},#{e|<:#{e|-:#{@cockpit_opened},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind}},10800}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -88,8 +91,8 @@ const FLEET: &str = "#{?#{e|>:#{@cockpit_fleet_nb},0},#[fg=themered bold]!#{@coc
 /// The gauge cells the bar's tab budget takes off.
 pub(crate) const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},x#{E:@cockpit_ctx_pct}x,}}}";
 
-/// The eight formats by name, in the order the stamp reads them.
-fn formats() -> [(&'static str, String); 9] {
+/// The formats by name, in the order the stamp reads them.
+fn formats() -> [(&'static str, String); 10] {
     let agent = AGENT.replace("%NP%", NOT_OWN);
     let asks = ASKS.replace("%NP%", NOT_OWN);
     let own = format!("#{{?{agent},#{{!:#{{E:@cockpit_lent}}}},0}}");
@@ -103,6 +106,7 @@ fn formats() -> [(&'static str, String); 9] {
     [
         ("state", a(STATE)),
         ("since", a(SINCE)),
+        ("calls", a(CALLS)),
         ("review", a(REVIEW)),
         ("nb", a(NB)),
         ("ne", a(NE)),
@@ -188,7 +192,7 @@ pub fn tail(pane: &str) -> String {
     quoted(&b)
 }
 
-/// Sends `argv`, a call that writes a window's sums ([`win_sums`]), and then sets each tab's start to the oldest. Every
+/// Sends `argv`, a call that writes a window's sums ([`win_sums`]), and then sets each tab's starts to the oldest. Every
 /// such call goes through here, also one with no answer in time, as it may still land. With `ahead` it can leave its
 /// window in no `behind`, so there is no start to look at.
 fn summed(argv: &[String], ahead: bool) -> Result<String, WriteError> {
@@ -199,14 +203,19 @@ fn summed(argv: &[String], ahead: bool) -> Result<String, WriteError> {
     said
 }
 
-/// Each window's `@cockpit_win_since` that holds more than one start ([`SINCE`]) set to the oldest, as no tmux format
-/// finds the lowest of a list. A list that another write changed meanwhile stays, and that write's own call follows.
+/// Each window's `@cockpit_win_since` and `@cockpit_win_calls` that holds more than one start ([`SINCE`], [`CALLS`]) set
+/// to the oldest, as no tmux format finds the lowest of a list. A list that another write changed meanwhile stays, and that write's own call follows.
 fn oldest() {
-    let Ok(rows) = tmux_said(&["list-windows", "-a", "-F", "#{window_id} #{@cockpit_win_since}"]) else {
+    let each = "#{window_id} @cockpit_win_since #{@cockpit_win_since}\n#{window_id} @cockpit_win_calls #{@cockpit_win_calls}";
+    let Ok(rows) = tmux_said(&["list-windows", "-a", "-F", each]) else {
         return;
     };
     let mut c: Vec<String> = Vec::new();
-    for (w, list) in rows.lines().filter_map(|l| l.split_once(' ')) {
+    for (w, opt, list) in rows.lines().filter_map(|l| {
+        let (w, rest) = l.split_once(' ')?;
+        let (opt, list) = rest.split_once(' ')?;
+        Some((w, opt, list))
+    }) {
         let Some(first) = list
             .split_whitespace()
             .filter_map(|t| t.parse::<u64>().ok())
@@ -218,8 +227,8 @@ fn oldest() {
         if !c.is_empty() {
             c.push(";".into());
         }
-        let same = format!("#{{==:#{{@cockpit_win_since}},{list}}}");
-        let set = format!("set-option -wq -t {w} @cockpit_win_since {first}");
+        let same = format!("#{{==:#{{{opt}}},{list}}}");
+        let set = format!("set-option -wq -t {w} {opt} {first}");
         c.extend(["if-shell", "-F", "-t", w, &same, &set].map(String::from));
     }
     if !c.is_empty() {
@@ -236,6 +245,7 @@ fn ahead(rs: &[Req]) -> bool {
 fn win_sums(t: &str) -> String {
     put(t, "-w", "@cockpit_win_state", "state", false)
         + &put(t, "-w", "@cockpit_win_since", "since", false)
+        + &put(t, "-w", "@cockpit_win_calls", "calls", false)
         + &put(t, "-w", "@cockpit_win_review", "review", false)
 }
 

@@ -726,7 +726,7 @@ fn row_sign(th: &Theme, p: &Pane, now: u64) -> (&'static str, Style) {
 
 /// Whether the sign of `p`, which blinks to call you, is dim at the second `now`: every other second for one that waits
 /// for you, and for what still runs since 3 hours. From 1 hour on that is one second of six. It stops once someone has opened
-/// the pane since it began to blink so. `@cockpit_calls_pane` in statusbar.conf has the same for the tabs.
+/// the pane since it began to blink so. `@cockpit_calls_tab` in statusbar.conf has the same for the tabs.
 fn calls(p: &Pane, now: u64) -> bool {
     use crate::theme::SINCE;
     if needs(p) {
@@ -5201,6 +5201,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
             (checking_drawn, dirty) = (true, true);
         }
+        nav.clock = crate::data::sessions::now();
         match snap_rx.try_recv() {
             Ok(s) => {
                 let t0 = Instant::now();
@@ -5260,7 +5261,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     subs.order(ps, under(list, &nav, &panes, sel).as_deref());
                 }
                 subs.fill(&mut panes);
-                nav.clock = crate::data::sessions::now();
                 let read = nav.page.map(|_| nav.sel.clone());
                 nav.settle(&panes, here);
                 // the page of `i` never turns to another agent by itself
@@ -5312,14 +5312,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
         }
-        // one clock for all signs that blink: it draws only at a second in which one of them changes
-        let second = crate::data::sessions::now();
-        if second != nav.clock {
-            nav.clock = second;
-            let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, second)).collect();
-            dirty |= now_dim != dim;
-            dim = now_dim;
-        }
+        // a sign that blinks draws only at a second in which one of them changes
+        let now_dim: Vec<bool> = panes.iter().map(|p| calls(p, nav.clock)).collect();
+        dirty |= now_dim != dim;
+        dim = now_dim;
         // #284: a new selection needs its screen now, not at the next second
         if dirty {
             let here = here!();

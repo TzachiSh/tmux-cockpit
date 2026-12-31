@@ -91,8 +91,8 @@ These do not count:
 
 The pane keeps what still runs in `@cockpit_behind`, with the start of each
 ([states.md](reference/states.md#what-still-runs)). A start is the moment a hook saw the
-task begin, in this turn or an earlier one. One that no hook saw has no start: the
-sign is then the empty circle and no time is shown.
+task begin, in this turn or an earlier one. For one that no hook saw it
+is when cockpit first saw the task, and the time has a `+`, as in `5m+`.
 
 A task that never ends, such as a dev server, keeps the pane in `behind` until
 the session ends. The circle and the time say how long it has run.
