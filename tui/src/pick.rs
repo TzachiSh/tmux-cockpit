@@ -143,6 +143,15 @@ pub(crate) fn shown_text(s: &str) -> String {
     clean(s).replace('#', "##")
 }
 
+/// What a message starts with that is an error of cockpit's, as scripts/lib/fmt.sh's ERR_MARK: a style that draws nothing,
+/// for which @cockpit_look_error makes tmux's message line red.
+const ERR_MARK: &str = "#[nodim]";
+
+/// [`shown_text`] of an error, what kept cockpit from doing what was asked.
+pub(crate) fn shown_error(s: &str) -> String {
+    format!("{ERR_MARK}{}", shown_text(s))
+}
+
 /// `clean` per line, keeping the line breaks.
 pub(crate) fn clean_lines(s: &str) -> String {
     s.lines().map(clean).collect::<Vec<_>>().join("\n")

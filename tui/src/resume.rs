@@ -766,7 +766,11 @@ pub(crate) fn respawn_args(pane: &str, folder: &str, line: &str) -> Vec<String> 
 /// tmux started the shell, takes `-` for OLDPWD, and in dash takes an empty one for `.`.
 pub(crate) fn in_folder(folder: &str, message: &str, words: &str) -> String {
     let q = crate::msg::sh_quote;
-    let message = crate::pick::shown_text(message);
+    let message = if message.is_empty() {
+        String::new()
+    } else {
+        crate::pick::shown_error(message)
+    };
     format!("exec /bin/sh -c {} sh {} {} {words}", q(GUARD), q(folder), q(&message))
 }
 
