@@ -2810,7 +2810,7 @@ fn list_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav) -> Drawn {
             .map(|&i| &v.panes[i])
             .filter(|p| hidden && p.part == Part::Done)
             .collect();
-        let (up, down, both) = if th.g.ascii { ("^", "v", "^v") } else { ("↑", "↓", "↕") };
+        let (up, down, both) = if th.g.ascii { ("^", "v", "^v") } else { ("↑", "↓", "↑↓") };
         // one line alone speaks for both ends
         let one = more_down && !more_up && top > 0;
         let foot = if one {
