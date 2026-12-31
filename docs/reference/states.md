@@ -67,7 +67,7 @@ held Stop and a request write none of it, and the agent view's relay writes the 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
 read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
 refuses fails the verb with exit 1 and `cockpit-tui: hook: tmux refused the call: <tmux's words>`
-on stderr, which `hook_run` shows. One it does not answer within 2 s fails it the same way with
+on stderr, which `hook_run` writes to the log. One it does not answer within 2 s fails it the same way with
 `cockpit-tui: hook: tmux did not answer <word> in 2 s; it may still do it`, as tmux may still
 make that write (#2695). The session plugin's writes fail the same way, after the files and the
 trace line are written.
@@ -87,19 +87,19 @@ return, with agent-state exiting 0, the code Claude Code documents for JSON on s
 `Stop`'s review-gate plugin plans one, and a `SessionStart`'s session plugin its start note
 (see [Messages between sessions](#messages-between-sessions), #2672). It
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, or one a restart or a switch replaced, #3070, shown nowhere) and 1
-on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
-client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
+on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's client. An
+exit of a binary `tui_state` refuses shows `tui_refusal`'s line, with `--version` asked once a run.
+An exit 3, or an exit 2 that `tui_stale` reads as an older board's, shows `cockpit: cockpit-tui is
+too old. Run make tui in <folder>`. Any other one is a fault nobody but cockpit can cause: the
+client reads `cockpit: an agent's state may be old. To see why: <folder>/install.sh --check`, and
+the log gets `cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
 
-- exit 3 from a binary that meets `TUI_MIN`: `exited 3; <TUI_ABI_MSG>`
 - an exit above 128 that `kill -l` names: `exited <rc>, signal <n> (SIG<NAME>): <first
   stderr line>`
-- an exit 2 that `tui_stale` reads as an older board's: `exited 2; <TUI_BUILD_MSG>`
 - any other exit: `exited <rc>: <first stderr line>`, or `exited <rc>` with no stderr, its
   control characters made spaces
-- a binary `tui_state` refuses: `exited <rc>; <tui_refusal line>`, with `--version` asked
-  once a run
 
-The verbs say a lib that fails to load through `hook_fault` (#2053). The `sub-*` verbs, `session`,
+The verbs say a lib that fails to load with the same line, and the log names it (#2053). The `sub-*` verbs, `session`,
 `pre-tool`, `post-tool`, `needs-input`, `error` and `notify` say it for `lib/tui.sh` and
 `lib/hook.sh`, and a hook on its own pane for `lib/tui.sh`. The sweep says it for `lib/tui.sh`, and the sweep
 still exits with its own status. The sweep runs on each window or pane change, and the pane check
@@ -390,8 +390,7 @@ the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`
 ([Agent view and background jobs](#agent-view-and-background-jobs)): `the diff cannot be
 read` (exit 2: the diff, the pane's work dir or its repo),
 `cockpit-tui panes id,session,runs exited 1: <why>` (exit 2: cockpit-tui's pane listing
-failed, its words after the colon, or `cockpit-tui is older than the plugin: run make tui`
-for a board with no listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
+failed, its words after the colon, or `cockpit-tui is too old. Run make tui in <folder>` for a board with no listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
 board that runs, or one below `TUI_MIN`, #2146),
 or `tmux-review cannot run (exit N)` (4 with no state folder, 126, 127 or a
 signal). With such a board the `◆` no longer follows the pane's tree from `@cockpit_dir` or
@@ -1199,22 +1198,19 @@ workflow task, #1561) writes no state, so none of them runs it.
 
 `agent-state account-auto %N [limit]` exits 0 whatever happens, as nothing reads its output or its
 exit. A second argument that `lib/pane.sh`'s `is_pane`
-refuses (`%` then digits only, so `%1x` too) runs nothing and says, through `hook_fault`,
-`tmux-cockpit: agent-state account-auto: <value> is no pane id, so auto mode moved nothing`
-(#2530). It runs the board only after `tui_state` accepts it and `tui_log` names a
+refuses (`%` then digits only, so `%1x` too) runs nothing: the client reads that an agent's state
+may be old, and the log gets `agent-state account-auto: <value> is no pane id, so auto mode moved
+nothing` (#2530). It runs the board only after `tui_state` accepts it and `tui_log` names a
 log: `COCKPIT_LOG` when it is set, else `tmux-cockpit/tui.log` under the state folder. It runs the
-verb with `COCKPIT_LOG` set to that log and its output dropped. Otherwise it says
-`tmux-cockpit: agent-state account-auto: <reason>, so auto mode moved nothing` through
-`hook_fault`, the reason being the stale line or the missing state folder. A lib that does not
-load says `tmux-cockpit: agent-state account-auto could not load scripts/lib/<file>,` followed by
-`so auto mode moved nothing`. An answer `tui_stale`
-reads as a board older than the plugin says the stale line the same way. Any exit but 0 and 1 puts
-`cockpit-tui accounts <words> exited <rc>: <first stderr line>` in that fault. Exit 1 is the
+verb with `COCKPIT_LOG` set to that log and its output dropped. Otherwise it says the stale line or
+the missing state folder through `hook_fault`. A lib that does not load is said as for the other
+verbs. An answer `tui_stale`
+reads as a board older than the plugin says the stale line the same way. Any exit but 0 and 1 says
+`cockpit: no agent changed its account: <first stderr line>. Change it on the board`. Exit 1 is the
 verb's own refusal, in the log alone. Exit 5, `auto-all`'s first failure for one closing edge, says
-`auto mode stopped, and a later reading tries again: <first stderr line>` (#2952).
+`cockpit: no agent changed its account yet: <first stderr line>. It tries again by itself` (#2952).
 `agent-state account-auto-all <name>` runs
-`accounts auto-all` the same way and passes any word on as one argument. Its faults start
-`tmux-cockpit: agent-state account-auto-all:` in place of `agent-state account-auto:`.
+`accounts auto-all` the same way and passes any word on as one argument.
 
 `cockpit-tui accounts auto` writes these lines to the log:
 

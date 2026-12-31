@@ -133,8 +133,9 @@ cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are
 `@thm_surface`, an error of cockpit's is `@thm_needs` there (what kept it from doing what you asked), marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
 `@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
 `message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
-`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
-it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
+`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each
+is set only while it holds tmux's own value or the one that cockpit set last, so one that you set
+stays, before or after cockpit loads. To have tmux's yellow, set it after
 the plugin's `run-shell` line. tmux does not say which client a prompt or copy mode is drawn for, so with a light and a dark
 terminal on one server both have the light pair there.
 

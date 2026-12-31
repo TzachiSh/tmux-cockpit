@@ -192,18 +192,17 @@ to answer, `TUI_BOUND` (#2152), and so does the load's `hook --abi`. The load's 
 pinned`, asked with no client on a session yet, has 4 s, `TUI_LOCK_BOUND`: it takes the saves
 folder's lock, which waits up to 2 s for another layout command, and a held lock is answered by
 its own line. A call with no answer within its bound ends the load's wait. A silent
-`--version` or `hook --abi` gets `cockpit-tui at <path> did not answer <verb> within 2 s`,
-with the plugin's folder and `TUI_FIX`. A silent `layout pinned` gets `tmux-cockpit: no answer
-from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips
-it` (#2666). The same board has just answered `--version` and `hook --abi`, so a rebuild would
+`--version` or `hook --abi` gets `cockpit: cockpit-tui didn't answer. Try again, or run make tui in
+<the plugin's folder>`. A silent `layout pinned` gets `cockpit: layouts aren't saved now, their
+folder doesn't answer. Later: tm -r restores` (#2666). The same board has just answered `--version` and `hook --abi`, so a rebuild would
 change nothing: the saves folder is likely on a slow or stuck drive. The restore stays
 undecided, as for a refused `layout pinned`, so each automatic save skips and writes nothing.
 `tm -r` restores a save and decides the restore. On a drive that is still stuck it waits as
 long as the drive does, as its read has no bound (#2688). A config reload with a client on a
 session decides the restore at once, without a restore and without asking the drive, and the
 automatic saves start. The save to restore stays in the folder for a later `tm -r <name>`: a
-prune never removes the save `layout pinned` names for the running server. The line is kept
-within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
+prune never removes the save `layout pinned` names for the running server. The line is short, as
+tmux cuts a message at the client's width. `tmux show-messages` holds
 the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for
 it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
 NFS read does since Linux 2.6.25. A read that does not end on that signal holds the call:
@@ -213,14 +212,11 @@ ends on the signal), a FUSE read that the daemon has taken and never answers, an
 whose server answers nothing: the 9p client clears the pending signal, sends a flush
 and waits for its answer (`p9_client_rpc`). WSL mounts the Windows drives over 9p, so a state
 folder there meets that case. `tm`'s offer has the same bound (#2688).
-The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
-old, `TUI_FIX` in
-`scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
-[the reference](reference/cli.md#cockpit-tui-verbs), with the other refusal lines.
+The plugin's scripts take the words for a board that is missing, silent on `--version` or too old
+from one place, `tui_refusal` in `scripts/lib/tui.sh`, with the command to run (#1739). They are in
+[the reference](reference/cli.md#cockpit-tui-verbs).
 With no `timeout` on PATH `tui_check` asks the board nothing, and
-the line is `no timeout on PATH, so cockpit-tui at <path> was not asked --version`, with its own
-fix, `BOUND_FIX` in `scripts/lib/bound.sh`: install coreutils, or put its `timeout` on PATH
-(#2154). A binary that meets `TUI_MIN` but lacks a screen
+the line is `the command timeout is missing. Install the package coreutils` (#2154). A binary that meets `TUI_MIN` but lacks a screen
 or a flag the plugin uses gets `make tui` alone, since tui-fetch keeps it
 (`stale_fix`, #1987).
 

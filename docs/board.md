@@ -1080,14 +1080,11 @@ malformed pane id, with the usage on stderr only. Every shell reader of a pane's
 folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and takes
 its answer, with no rule of its own (#2168, #2467): exit 4 is status 1, a gone pane,
 and exit 3 status 2. A call past its 3 s bound gives status 4 and no folder, and
-`pane_no_dir` says
-`cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
+`pane_no_dir` says `the pane's folder took too long to read. Is its drive slow? Try again` (#2640). Any other exit, exit 1
 included, and an answer that is neither empty nor starts with `/`, give status 5
 and no folder: a board that does not answer as the plugin needs, as an older one
-answers exit 1 for a pane it does not count. `pane_no_dir` says `cockpit-tui
-workdir did not answer as the plugin needs for the pane %N: cockpit-tui is older
-than the plugin: run make tui`, stale_fix's fix (#1987), never that the pane is
-gone. A board
+answers exit 1 for a pane it does not count. `pane_no_dir` says stale_fix's line (#1987), never that
+the pane is closed. A board
 `tui_state` refuses is not asked: for every pane `pane_workdir` then gives
 status 3 and no folder (#2146).
 
@@ -1105,7 +1102,7 @@ answers with another pane's row (`pane_answer`, the test `one_row` and `label_of
 their reads), or when the write fails (`COCKPIT_READONLY` refuses it). Exit 2 with the usage
 for a missing or malformed pane id. It is no hook verb, so the hook ABI stays 5. A board with
 no `--set` answers with its old usage line and exit 2, which `tui_stale` reads as older than
-the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
+the plugin: both callers say `tui_build`'s line, `make tui`.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
