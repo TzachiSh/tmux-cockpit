@@ -1801,7 +1801,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc", "back to the box, where \"Last answer\" opens it again"),
+            s(
+                "esc",
+                if app.asked.is_some() {
+                    "back to the box, where \"Last answer\" in More opens it again"
+                } else {
+                    "back to the box, where \"Last answer\" opens it again"
+                },
+            ),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
