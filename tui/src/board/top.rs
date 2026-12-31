@@ -29,7 +29,7 @@ const NAMES: usize = 9;
 /// The rows of each part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// the empty row over the first line
+    /// the empty row over the first line, which stays in a low window too
     pub air: bool,
     /// the most rows of text in the frame
     pub text: u16,
@@ -39,8 +39,8 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the empty row goes first, then the
-    /// commit, the changes and the folder, and then the frame down to one row of text. The list gives way only after that.
+    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the commit goes first, then
+    /// the changes, then the folder, and then the frame down to one row of text. The list gives way only after that.
     /// `air`: whether the window has no empty row there already. `commit`: whether the rows of the list don't show it.
     pub fn of(rows: u16, list: u16, air: bool, commit: bool) -> Plan {
         let mut plan = Plan {
@@ -51,10 +51,9 @@ impl Plan {
             commit,
         };
         let over = |p: &Plan| p.rows().saturating_add(list) > rows;
-        for part in 0..4 {
+        for part in 0..3 {
             if over(&plan) {
-                let parts = [&mut plan.air, &mut plan.commit, &mut plan.changes, &mut plan.folder];
-                *parts[part] = false;
+                *[&mut plan.commit, &mut plan.changes, &mut plan.folder][part] = false;
             }
         }
         while over(&plan) && plan.text > 1 {

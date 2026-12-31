@@ -120,7 +120,7 @@ work in one folder or on one branch have no changes and no commit there, as noth
 its rows first and asks git after that, so these two come in a moment later.
 
 A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
-on. In a low window the part gets smaller first: the empty row over the name goes, then the commit, then the changes, then the folder, and then the frame
+on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
 shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
 **A row** has the agent's sign, its name, its task, its last action and its time. The time counts from the start of the
