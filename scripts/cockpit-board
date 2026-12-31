@@ -149,6 +149,19 @@ release() {
     [ -z "$sig" ] || kill -s "$sig" "$BASHPID"
 }
 
+# in_reach <command>...: runs what must hear that the terminal is gone. The kernel tells the processes
+# behind this one only when this one ends, and bash runs a trap only after its command in the foreground,
+# but at once while it waits for one in the background (#3370). So not for a restart or a restore, which
+# must go on. In ( ) with exec, as a plain & would start it with INT and QUIT ignored.
+in_reach() {
+    local int='' pid
+    # Ctrl-C there is not for the board: wait goes on.
+    trap 'int=1' INT
+    (exec "$@") <&0 & pid=$!
+    while int='' && wait "$pid"; [ -n "$int" ]; do :; done
+    cleanup_traps board_rm
+}
+
 # #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
 # label. RLINE is its last line for a note: cockpit: or cockpit-tui: resume: dropped, the pane
 # by its label. Returns resume restart's exit.
@@ -323,7 +336,7 @@ while :; do
         # These draw in the board's popup: tmux allows one popup per client.
         # Its status is not a verdict: leaving the queue with esc is non-zero too.
         review)
-            need_client review && "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
+            need_client review && in_reach "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
             ;;
         # over the agent's pane, so this client goes there and the board ends (#3062)
         panel)

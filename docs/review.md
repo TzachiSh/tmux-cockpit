@@ -168,9 +168,10 @@ stays until it has, for 10 s at most, and takes them in as after `q`. So the nex
 review shows them, and what you deleted in the round that was cut stays deleted, unless
 you deleted all of them. A history file that could not be taken in is kept as an unsaved
 file, and the next review says
-`cockpit: a review ended early. What you wrote is in <path>`. Two things are lost: a comment
-you had not ended with `Enter`, and that round's comments when revdiff itself is killed
-with `kill -9` or the machine goes down. A cut at one of the questions changes nothing.
+`cockpit: a review ended early. What you wrote is in <path>`. Two things are lost: words
+you had not ended with `Enter`, or not saved in an editor, and that round's comments when
+revdiff itself is killed, by `kill -9` or `Ctrl-\` in an editor opened from it, or the
+machine goes down. A cut at one of the questions changes nothing.
 An agent's `--request` whose popup is cut exits 0 with nothing on stdout, and your comments
 stay for the next review.
 
