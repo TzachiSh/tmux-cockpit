@@ -1086,6 +1086,37 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             assert_eq!(sent, 1, "{at}: and goes out once");
         }
     }
+    // #3355: Esc leaves a question open, and the box's button opens the one it was on, with the answers
+    // and words given so far and no call, by a later panel too. Its answer closes it
+    for hidden in [false, true] {
+        let mut a = replied(
+            "fix the deploy",
+            "<question>Which host?</question><option>a</option><question>Which port?</question>",
+        );
+        key(&mut a, KeyCode::Char('1'));
+        open_box(&mut a, InputKind::Other);
+        typ(&mut a, "port 80");
+        key(&mut a, KeyCode::Esc);
+        let (run, asides) = (a.run.clone(), a.asides.clone());
+        [KeyCode::Esc, KeyCode::Esc].map(|k| key(&mut a, k));
+        assert_eq!((a.puts_by(), &a.view, asides.len()), (None, &View::Compose, 1), "{hidden}");
+        if hidden {
+            assert_eq!(held(&a).names(), "typed line, words and Claude's question");
+            let d = dir("open");
+            put(&d, &hide_body(&a, NOW).unwrap());
+            a = app("bash");
+            a.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+        }
+        a.pending = false;
+        act(&mut a, Do::Reopen);
+        assert!(matches!(a.view, View::Question { .. }) && !a.pending, "{:?}", a.view);
+        assert_eq!((&a.run, &a.asides), (&run, &asides), "{hidden}");
+        open_box(&mut a, InputKind::Other);
+        key(&mut a, KeyCode::Enter);
+        a.reply(Ok(made.into()));
+        key(&mut a, KeyCode::Esc);
+        assert!(!a.buttons(&a.view).iter().any(|b| b.act == Do::Reopen), "{hidden}");
+    }
     // a round on a written text that asks first: each way out of its question leads to where the
     // round began, the box with its words or the text, and none to the draft
     for round in [Do::Change, Do::Again] {

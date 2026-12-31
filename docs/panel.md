@@ -57,6 +57,8 @@ file and the answer to a private temp file for the paste.
   parts looks like your own `⇥` and `Enter`, and still presses.
 - "Last answer" stands beside "More" once you left an answer. It opens that conversation again, with the
   words you left in its box, and calls nothing. The panel keeps the newest one, also after "Put in pane".
+  While a question of Claude's is open it says "Claude's question" and opens that one: the question you pressed
+  `esc` on, with the answers you gave before it. A new paid call that brings a question takes its place.
 - **Last lines of the pane** are one closed row over the text, each time a panel opens. The row names the pane. `^O` or a
   click on the row opens the pane's last 6 lines, and `^O` again hides them. While they are open, "Larger" and "Hide" stand
   at the right end of the row. "Larger" shows as many lines as fit. `⇥` reaches both words after the last button, and
@@ -1470,7 +1472,7 @@ pane brings it back, for a day.
   the way back, `cockpit: words and text kept · prefix f on api:0`, and the panel that opens again names it too:
   `back where you left it: words and text`. The names are `typed line` (of a one-line box, also after `esc` left it) or `typed lines`, `words` (of the box),
   `text`, `steps`, `earlier text` (the one a "Write it again" asks about), `conversation`, `last answer` (the one
-  "Last answer" opens), `reusable text`, and
+  "Last answer" opens), `Claude's question` (the one that "Claude's question" opens), `reusable text`, and
   `template`, `filled template` or `changed template`. When a call was out the wrapper
   adds `, the call that was out dropped`. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
@@ -1530,13 +1532,13 @@ The state is version 12: a `cockpit-panel-state 12` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `kept` (the text of the run is among the
 earlier prompts), `view`, `run`, `entry` (the work folder and the repo of the earlier prompt that the text is, and the name of its project when that is another one than the pane's, or null) and `asides`, the words left in one-line boxes, each with the box's kind and
-the question it answers, or nothing. Seven more
+the question it answers, or nothing. Eight more
 keys are there only when they say something: `gone`, the words whose box is gone and that tmux did not take; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, what is typed in an open one and for
 the name, and in `left`, if any, the words left in the others, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text, what the window had for its own places and the answers,
 when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from;
-`past`, the last answer's conversation and the words left in its boxes; `unfinished`, the form that `esc` left; and
+`past`, the last answer's conversation and the words left in its boxes; `asked`, the same for the question that `esc` left open; `unfinished`, the form that `esc` left; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 A `run` with an answer has `of`: the program, the folder and the claude that the answer is for. So have the answers to a template. A `reuse` has `prompt` when its text is an earlier prompt.
