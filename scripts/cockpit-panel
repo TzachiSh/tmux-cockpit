@@ -152,9 +152,8 @@ spid=$(marked_read display-message -p '#{pid}') || {
     tell "cockpit: the panel didn't open, tmux didn't answer. Try again"; exit 0; }
 saved="$HDIR/$spid-${PANE#%}.kept"
 if [ -d "$HDIR" ]; then
-    # new.* is one being written, *.message* and *.answer are the board's (tui/src/board/message.rs, tui/src/ask/give.rs), and a text tmux did
-    # not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
-    find "$HDIR" -maxdepth 1 \( -name '*.kept' -o -name 'new.*' -o -name '*.unsent' -o -name '*.message*' -o -name '*.answer' \) \
+    # new.* is one being written, and a text tmux did not take is <spid>-<N>-<time>-<pid>-<k>.unsent (#2875)
+    find "$HDIR" -maxdepth 1 \( -name '*.kept' -o -name 'new.*' -o -name '*.unsent' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
 fi
@@ -521,7 +520,11 @@ box() {
     kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(send_text "$txt" | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")
-    for x in ${reasons[@]+"${reasons[@]}"}; do kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"; done
+    for x in ${reasons[@]+"${reasons[@]}"}; do
+        # a sentence starts with a capital, but not a program's name
+        case $x in tmux* | cockpit*) ;; *) x=${x^} ;; esac
+        kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"
+    done
     if [ -n "$typed" ]; then
         kept_body+=' Your text would go in behind it, and both would go out as one message.'
         kept_body+=$'\n''Send or delete that text first, then go back and press the button again.'

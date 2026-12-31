@@ -230,18 +230,19 @@ fn secs(t: SystemTime) -> u64 {
 fn publish(store: &LocalStore, key: &Key, use_id: &str, until: SystemTime, own: bool) -> Result<(), String> {
     let v = json!({"schema_version": 1, "use_id": use_id, "until": crate::panel::changes::utc(secs(until))});
     write(store, key, &v, |now| !own || now.is_some_and(|v| v["use_id"] == use_id))
+        .map(|_| ())
         .map_err(|e| format!("the ask cannot be answered from the board: {e}"))
 }
 
-/// `v` in `key`, over whatever it holds while `may` takes that.
-fn write(store: &LocalStore, key: &Key, v: &Value, may: impl Fn(Option<&Value>) -> bool) -> Result<(), String> {
+/// `v` in `key`, over whatever it holds while `may` takes that. False when it did not.
+fn write(store: &LocalStore, key: &Key, v: &Value, may: impl Fn(Option<&Value>) -> bool) -> Result<bool, String> {
     loop {
         let now = store.get(key);
         if !may(now.as_ref().map(|(v, _)| v)) {
-            return Ok(());
+            return Ok(false);
         }
         match store.put_if_revision(key, v, now.map(|(_, r)| r)) {
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(true),
             // another writer came between the read and the put
             Err(PutError::Conflict { .. }) => {}
             Err(e) => return Err(e.to_string()),
@@ -290,6 +291,8 @@ pub enum Refused {
     MovedOn,
     /// no hook waits any more
     TooLate,
+    /// another answer went out already, as from a second board. The first one counts
+    Answered,
     Failed(String),
 }
 
@@ -303,5 +306,9 @@ pub fn put(store: &LocalStore, transcript: &Path, use_id: &str, replies: &[Reply
     let session = session_of(transcript).filter(|_| waits).ok_or(Refused::TooLate)?;
     let key = Key::new(&format!("ask.{session}")).map_err(|e| Refused::Failed(e.to_string()))?;
     let v = json!({"schema_version": 1, "use_id": use_id, "replies": replies});
-    write(store, &key, &v, |_| true).map_err(Refused::Failed)
+    match write(store, &key, &v, |now| now.is_none_or(|v| v["use_id"] != use_id)) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Refused::Answered),
+        Err(e) => Err(Refused::Failed(e)),
+    }
 }

@@ -12,6 +12,7 @@ use crate::data::{
     list_fleet, log,
 };
 use crate::push::Push;
+use crate::refused::Refused;
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use ratatui::Frame;
@@ -25,6 +26,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
+pub mod both;
 mod live;
 pub mod message;
 mod top;
@@ -320,6 +322,17 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) -> Drawn {
         return chrome::help_marks(f, area, v.th, &ks, &marks, top).2;
     }
     let area = if v.confirm.is_some() { area } else { under_line(area, v.says()) };
+    let mut drawn = board(f, area, v);
+    // over whatever the board shows, but a question has the key line
+    if let Some(n) = v.note.filter(|_| v.confirm.is_none()) {
+        let most = v.list.map_or(NOTE_ROWS, |nav| nav.note_rows(v.panes));
+        draw_note(f, area, v.th, n, most, &mut drawn);
+    }
+    drawn
+}
+
+/// The board in `area` without its note: no agents, a question, the list or the tiles.
+fn board(f: &mut Frame, area: Rect, v: &View) -> Drawn {
     if v.panes.is_empty() {
         let drawn = frame(f, area, v, vec![], String::new());
         let at = chrome::room(area);
@@ -409,7 +422,7 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
         hints: if note.is_some() { vec![] } else { hints },
         count: if note.is_some() { String::new() } else { count },
     };
-    let mut drawn = shell.draw_at(
+    let drawn = shell.draw_at(
         f,
         screen,
         &chrome::Areas {
@@ -426,19 +439,6 @@ fn frame(f: &mut Frame, area: Rect, v: &View, mut hints: Vec<(String, String)>, 
             ..at.body
         };
         line_above(f, row, v);
-    }
-    if let Some(n) = note {
-        let line = note_line(v.th, n, usize::from(at.keys.width));
-        if n.failed {
-            let wide = DISMISS.len() as u16;
-            let on = Rect {
-                x: at.keys.x + (line.width() as u16).saturating_sub(wide),
-                width: wide,
-                ..at.keys
-            };
-            drawn.add(on.intersection(at.keys), Hit::Key(KeyCode::Esc.into()));
-        }
-        f.render_widget(line, at.keys);
     }
     drawn
 }
@@ -540,7 +540,7 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         parts.push((3, s, not_updated(th).style));
     }
     if !v.poll_err.is_empty() {
-        let why = format!("{} agent view cannot poll: {}", th.g.error, v.poll_err);
+        let why = format!("{} cockpit: {}", th.g.error, old_states().shown());
         parts.push((2, th.g.trunc(&why, w.saturating_sub(stale_w)), Style::new().fg(th.needs)));
     }
     if let Some(nav) = v.list.filter(|n| n.filtering() && !n.field) {
@@ -560,6 +560,11 @@ fn line_above(f: &mut Frame, area: Rect, v: &View) {
         spans.push(Span::styled(t, style));
     }
     f.render_widget(Line::from(spans), area);
+}
+
+/// The sentence for a poller that says it can't watch the agents. [`run`] logs its reason.
+fn old_states() -> Refused {
+    Refused::see_log("", crate::data::STATE_OLD)
 }
 
 /// The hints for what has the keys. `p` is the selected agent, which decides the extras offered (#301).
@@ -600,21 +605,80 @@ fn keys_on(v: &View, p: Option<&Pane>) -> Vec<(String, String)> {
 /// The way out of a failure note.
 const DISMISS: &str = "esc dismiss";
 
-/// A failure note ends with its way out, [`DISMISS`], which the cut never
-/// takes (D20). It starts with the glyph tier's cross.
-fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
+/// The most rows of a failure note.
+const NOTE_ROWS: usize = 3;
+
+/// Draws `n` on the key line. A failure that does not fit there takes up to `most` rows, over what the rows above
+/// show: none of them moves, and all are back when it goes.
+fn draw_note(f: &mut Frame, area: Rect, th: &Theme, n: &Note, most: usize, drawn: &mut Drawn) {
+    let at = chrome::room(area);
+    let lines = note_lines(th, n, at.keys.width.into(), most.min(1 + at.rows()));
+    let rows = lines.len() as u16;
+    let on = Rect {
+        y: at.keys.bottom().saturating_sub(rows),
+        height: rows,
+        ..at.keys
+    };
+    let whole = Rect {
+        x: area.x,
+        width: area.width,
+        ..on
+    };
+    if n.failed {
+        // a tap on the note is none on a row under it
+        drawn.cover(whole, Hit::Key(KeyCode::Esc.into()));
+    }
+    f.render_widget(Clear, whole);
+    f.render_widget(Paragraph::new(lines), on);
+}
+
+/// `n` in rows of `w`, `most` at the most. A failure starts with the glyph tier's cross and ends with its way out,
+/// [`DISMISS`] (D20). What does not fit is cut at its start, as its end says what to do.
+fn note_lines(th: &Theme, n: &Note, w: usize, most: usize) -> Vec<Line<'static>> {
     let g = &th.g;
     if !n.failed {
-        return Line::from(Span::styled(g.trunc(&n.text, w), Style::new().fg(th.value)));
+        return vec![Line::styled(g.trunc(&n.text, w), Style::new().fg(th.value))];
     }
     let tail = format!(" {} ", g.dot);
-    let text = g.trunc(&format!("{} {}", g.error, n.text), w.saturating_sub(tail.width() + DISMISS.width()));
-    Line::from(vec![
-        Span::styled(text, Style::new().fg(th.needs)),
+    // the rows after the first start under its text
+    let sign = g.error.width() + 1;
+    let room = w.saturating_sub(sign);
+    let left = room.saturating_sub(tail.width() + DISMISS.width());
+    // the way out stands behind the text, or on a row of its own
+    let rows_of = |text: &str| {
+        let mut rows = wrap(text, room);
+        if rows.last().is_some_and(|last| last.width() > left) {
+            rows.push(String::new());
+        }
+        rows
+    };
+    let mut rows = rows_of(&n.text);
+    let mut rest = n.text.as_str();
+    while rows.len() > most {
+        let Some((_, after)) = rest.split_once(' ') else {
+            // one word alone is too long
+            rows = vec![g.trunc(rest, left)];
+            break;
+        };
+        rest = after;
+        rows = rows_of(&format!("{}{rest}", g.ellipsis));
+    }
+    let last = rows.pop().unwrap_or_default();
+    let tail = if last.is_empty() { String::new() } else { tail };
+    let red = Style::new().fg(th.needs);
+    let start = |k: usize| if k == 0 { format!("{} ", g.error) } else { " ".repeat(sign) };
+    let mut lines: Vec<Line> = rows
+        .iter()
+        .enumerate()
+        .map(|(k, row)| Line::styled(format!("{}{row}", start(k)), red))
+        .collect();
+    lines.push(Line::from(vec![
+        Span::styled(format!("{}{last}", start(rows.len())), red),
         Span::styled(tail, Style::new().fg(th.value)),
         Span::styled(&DISMISS[..3], Style::new().fg(th.accent)),
         Span::styled(&DISMISS[3..], Style::new().fg(th.value)),
-    ])
+    ]));
+    lines
 }
 
 /// The footer's hints on the agent `p` from the key table, in priority order: first `Enter`, then the key that fits the
@@ -2289,6 +2353,24 @@ impl Nav {
         self.settle_again(ps);
     }
 
+    /// The most rows of a failure note. A list cut to [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    /// While a person writes in the box it has the key line's row alone.
+    fn note_rows(&self, ps: &[Pane]) -> usize {
+        if self.msg.writes().is_some() {
+            return 1;
+        }
+        let rows = self.rows(ps);
+        // a popup is only as high as a short list, which is no low window
+        if self.page.is_some() || self.room > usize::from(live::LIST_LOW) || rows.len() <= self.room {
+            return NOTE_ROWS;
+        }
+        let r = self.find(&rows, ps);
+        let shown = self.view(&rows, r, self.room);
+        let over = usize::from(shown.edges(rows.len(), self.room).0);
+        let used = r.filter(|&r| shown.has(r)).map_or(0, |r| over + r - shown.top + 1);
+        (1 + self.room.saturating_sub(used)).min(2)
+    }
+
     /// The rows of the list in sight in `room` rows, with the selection on row `r`, where there is one.
     pub fn view(&self, rows: &[Row], r: Option<usize>, room: usize) -> Shown {
         match r.filter(|_| self.held.is_none()) {
@@ -2993,7 +3075,7 @@ pub const NOTE_TTL: Duration = Duration::from_secs(5);
 const SHORT_NOTE: Duration = Duration::from_secs(2);
 
 /// A footer note. `ttl: None` stays until a key. `failed`: a failure or a refusal, which
-/// [`note_line`] draws as one.
+/// [`note_lines`] draws as one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub text: String,
@@ -3040,14 +3122,14 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
     true
 }
 
-/// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key,
+/// A hook problem, `why`'s sentence, goes on the footer as a failure, its reason in the log, until a key,
 /// once per run and never over another note; `why` is asked only while it may go. The board has two,
 /// each with its own `told`: the first hook folder the store refuses
 /// ([`crate::hook::refused_dir`], #1921) and the first hook log or `.live` (#1954), `subagents/`
 /// folder or meta file (#1984) or transcript (#2026) a fetch could not read, or `@cockpit_subs`
 /// that is not a count (#2029) ([`Snapshot::unread`]). `told`: whether it went. Whether it went
 /// now.
-pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
+fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<Refused>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
     }
@@ -3055,8 +3137,43 @@ pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -
         return false;
     };
     *told = true;
-    *note = Some(Note::failed(format!("hooks: {why}"), now));
+    log(&format!("cockpit-tui: board: hooks: {why}"));
+    *note = Some(Note::failed(format!("cockpit: {}", why.shown()), now));
     true
+}
+
+/// [`note_hooks`]'s sentence for a file about subagents that a fetch could not read.
+fn subs_missing(why: String) -> Refused {
+    Refused::see_log(why, "some subagents may be missing here")
+}
+
+/// The failure note for `no`, `p`'s refusal at a key press, its exact reason in the log. It names a pane by its
+/// id until [`named`].
+fn told(p: &Pane, no: &Refused) -> String {
+    log(&format!("cockpit-tui: board: {} {}: {no}", p.id, p.wher));
+    format!("cockpit: {}", no.shown())
+}
+
+/// `text` with each pane id of `ps` as its row names it ([`row_label`]).
+fn named(text: &str, ps: &[Pane], g: &Glyphs) -> String {
+    let mut parts = text.split('%');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (id, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
+        match ps.iter().find(|p| !id.is_empty() && p.id.strip_prefix('%') == Some(id)) {
+            Some(p) => out.push_str(&row_label(p, ps, g)),
+            None => out.push_str(&format!("%{id}")),
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+/// `cockpit-tui label --row`: agent `id` as its row names it, for a note of `scripts/cockpit-board`. `None` for a pane
+/// that is no agent's, and why when there is no list to name it from.
+pub(crate) fn row_name(id: &str) -> Result<Option<String>, String> {
+    let ps = crate::data::list_panes()?;
+    Ok(ps.iter().find(|p| p.id == id).map(|p| row_label(p, &ps, &Theme::load().g)))
 }
 
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky
@@ -3336,8 +3453,6 @@ pub struct Extra {
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against, or why it cannot be
     /// read ([`expected`]). With `reads` it is read on that thread too, before the question (#2986).
     pub expect: Option<ExpectRead>,
-    /// what `expect` holds, for the note when it is empty
-    pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
     /// the key acts, only where this holds (#301)
     pub offered: fn(&Pane) -> bool,
@@ -3350,7 +3465,7 @@ pub struct Extra {
     pub all: Option<SessionRead>,
 }
 
-/// [`Extra::expect`]'s read of an agent: the value, or why it cannot be read.
+/// [`Extra::expect`]'s read of an agent: the value, or the note when it cannot be read.
 pub type ExpectRead = fn(&Pane) -> Result<String, String>;
 
 /// #2671: [`Extra::all`]'s read: the session, its panes in list order and the opener's pane id,
@@ -3372,14 +3487,7 @@ pub static EXTRAS: &[Extra] = &[
         // (`claude`). The pane must still be in the window the person saw; and
         // a wrapper from before #301, which kills the window, reads no `@W` here
         // and refuses rather than kill more than was asked.
-        expect: Some(|p| {
-            Ok(if is_window_id(&p.win) && is_pane_id(&p.id) {
-                format!("{} {}", p.id, p.win)
-            } else {
-                String::new()
-            })
-        }),
-        checks: "window id",
+        expect: Some(|p| Ok(format!("{} {}", p.id, p.win))),
         offered: |_| true,
         not_here: "",
         reads: Some("what runs in the pane"),
@@ -3393,7 +3501,6 @@ pub static EXTRAS: &[Extra] = &[
         confirm: resume_ask,
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| Ok(p.sess.clone())),
-        checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
         reads: Some("its last claude"),
@@ -3410,9 +3517,14 @@ pub static EXTRAS: &[Extra] = &[
         // or runs another claude, which the question was not about (#2986). No account, no value.
         expect: Some(|p| match &p.account {
             Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
-            None => Ok(String::new()),
+            None => Err(told(
+                p,
+                &Refused::new(
+                    format!("the board names no account for {}", p.id),
+                    format!("account not changed, the account of {} isn't known. Send it a prompt first", p.id),
+                ),
+            )),
         }),
-        checks: "account",
         offered: switchable,
         not_here: "switch needs a claude with no turn or subagent running",
         reads: Some("the accounts"),
@@ -3427,7 +3539,6 @@ pub static EXTRAS: &[Extra] = &[
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
         expect: Some(|p| Ok(crate::data::claude_id(p))),
-        checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or subagent running",
         reads: Some("the accounts"),
@@ -3435,9 +3546,18 @@ pub static EXTRAS: &[Extra] = &[
     },
 ];
 
+/// The note for an agent `p` whose pane was closed while the question was open.
+fn closed(p: &Pane) -> String {
+    let said = format!("nothing done, {} is closed already", p.id);
+    told(p, &Refused::new("its pane is gone", said))
+}
+
 /// #2978: `x`'s question ([`crate::kill::pane`]).
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (a, _) = crate::kill::pane(&p.id)?.ok_or("its pane is gone, kill not sent")?;
+    let read = crate::kill::pane(&p.id);
+    let (a, _) = read
+        .map_err(|why| told(p, &Refused::new(why, "nothing closed, tmux didn't answer. Try again")))?
+        .ok_or_else(|| closed(p))?;
     Ok(Some(ConfirmAsk {
         title: (a.title(), a.fact.clone()),
         text: a.say(),
@@ -3459,7 +3579,7 @@ pub fn resumable(p: &Pane) -> bool {
 /// the next one outside. `resume command` asks the same of its own read, and refuses without the yes.
 fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let read = crate::layout::pane_read("sandbox read", &p.id, "#{@cockpit_sandboxed}");
-    let trace = read.map_err(|why| format!("not resumed: {}: {why}", p.wher))?;
+    let trace = read.map_err(|why| told(p, &Refused::new(why, crate::resume::NO_ANSWER)))?;
     let why = trace.as_deref().and_then(crate::data::ran_apart);
     Ok(why.map(|why| ConfirmAsk {
         title: Default::default(),
@@ -3484,6 +3604,9 @@ pub fn switchable(p: &Pane) -> bool {
         }
 }
 
+/// Why a read of a pane that a key acts on found nothing to act on.
+const NO_AGENT: &str = "it is gone or runs no agent";
+
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
 /// ([`crate::fleet::restarts`]). A pane whose subagents the board has not read yet (#2876) is asked of its own
@@ -3495,9 +3618,10 @@ pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     if p.subs_unread.is_none() {
         return Ok(ask_before_restart(p, loses, draft));
     }
-    let found = crate::data::accounts::read().map_err(|why| format!("not switched: {}: {why}", p.wher))?;
+    let found = crate::data::accounts::read().map_err(|why| told(p, &Refused::accounts_unread(crate::data::Act::Switch, why)))?;
     let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
-        .ok_or_else(|| format!("not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
+        .map_err(|why| told(p, &Refused::no_answer(crate::data::Act::Switch, why)))?
+        .ok_or_else(|| told(p, &Refused::gone(&p.id, NO_AGENT)))?;
     Ok(ask_before_restart(&own, loses, draft))
 }
 
@@ -3572,7 +3696,7 @@ pub fn restartable(p: &Pane) -> bool {
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
+    let (ask, _) = restart_read_ask(p).map_err(|r| told(p, r.no()))?;
     Ok(Some(ConfirmAsk {
         text: crate::kill::doing(&Theme::load(), p),
         ..ask
@@ -3591,19 +3715,19 @@ fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
 #[derive(Clone, Debug, PartialEq)]
 enum Refusal {
     /// the pane, its tmux row or the accounts could not be read
-    Unreadable(String),
+    Unreadable(Refused),
     /// a restart could not bill it again as it is ([`bill_again`](crate::fleet::bill_again), #2868)
-    Billed(String),
+    Billed(Refused),
     /// flags a restart cannot pass again
-    Flags(String),
+    Flags(Refused),
     /// its claude runs in a sandbox ([`APART`](crate::data::agents::APART), #3037)
-    Sandbox(String),
+    Sandbox(Refused),
 }
 
 impl Refusal {
-    fn why(&self) -> &str {
+    fn no(&self) -> &Refused {
         match self {
-            Self::Unreadable(w) | Self::Billed(w) | Self::Flags(w) | Self::Sandbox(w) => w,
+            Self::Unreadable(no) | Self::Billed(no) | Self::Flags(no) | Self::Sandbox(no) => no,
         }
     }
 }
@@ -3658,10 +3782,8 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         }
         // the claude `resume restart --seen` checks: a pane id the wrapper takes and a process id
         let read = if !is_pane_id(&p.id) || p.pid.is_empty() || !p.pid.bytes().all(|b| b.is_ascii_digit()) {
-            Err(Refusal::Unreadable(format!(
-                "tmux gave no pane id and process id for it: {:?} {:?}",
-                p.id, p.pid
-            )))
+            let why = format!("tmux gave no pane id and process id for it: {:?} {:?}", p.id, p.pid);
+            Err(Refusal::Unreadable(Refused::front_unknown(crate::data::Act::Restart, &p.id, why)))
         } else {
             // with the claude, so the yes is for the one the question is about (#2986)
             restart_read_ask(p).map(|(ask, draft)| (crate::data::claude_id(p), ask, draft))
@@ -3669,7 +3791,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
         let (id, ask, draft) = match read {
             Ok(read) => read,
             Err(r) => {
-                log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.why()));
+                log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.no()));
                 skipped[match r {
                     Refusal::Billed(_) => 5,
                     Refusal::Flags(_) => 6,
@@ -3730,8 +3852,11 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
     }
     let n = targets.len();
     if n == 0 {
-        let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
-        return Err(format!("nothing to restart in {session}: {why}"));
+        return Err(if skip.is_empty() {
+            format!("cockpit: nothing to restart in {session}, no Claude runs there")
+        } else {
+            format!("cockpit: nothing to restart in {session}: {skip}")
+        });
     }
     let lost = match unmarked.as_slice() {
         [] => crate::kill::UNSENT.to_string(),
@@ -3748,7 +3873,7 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
     if over(&exit.expect) || over(&exit.yes) {
-        return Err(format!("too many to restart at once in {session}: {n}"));
+        return Err(format!("cockpit: {n} agents are too many at once. Find fewer with /, then press R"));
     }
     Ok(Some(ConfirmAsk {
         // [`land`] knows if a filter is on
@@ -3763,26 +3888,29 @@ pub fn session_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Ask
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
-/// sandbox, a bill it could not make again ([`bill_again`](crate::fleet::bill_again)), its flags
+/// sandbox, whether it is the claude in front that its hooks named ([`named_front`](crate::data::named_front)), a bill it could not make again ([`bill_again`](crate::fleet::bill_again)), its flags
 /// ([`resume_flags`](crate::layout::resume_flags)) and flags a save cannot pass again
 /// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
 /// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
 fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
-    let found = crate::data::accounts::read().map_err(Refusal::Unreadable)?;
-    let read =
-        crate::data::restart_read(pane, &found.accounts).ok_or_else(|| Refusal::Unreadable(format!("{pane} is gone or runs no agent")))?;
+    let found =
+        crate::data::accounts::read().map_err(|why| Refusal::Unreadable(Refused::accounts_unread(crate::data::Act::Restart, why)))?;
+    let read = crate::data::restart_read(pane, &found.accounts)
+        .map_err(|why| Refusal::Unreadable(Refused::no_answer(crate::data::Act::Restart, why)))?
+        .ok_or_else(|| Refusal::Unreadable(Refused::gone(pane, NO_AGENT)))?;
     if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
-        return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
+        return Err(Refusal::Sandbox(crate::fleet::apart(pane, crate::data::agents::APART.into())));
     }
+    crate::data::named_front(&read.pane.claude).map_err(|no| Refusal::Unreadable(no.refused(crate::data::Act::Restart, pane)))?;
     if !read.bill.is_empty() {
         crate::fleet::bill_again(&read.bill, &found.accounts).map_err(Refusal::Billed)?;
     }
-    let layout = read
-        .layout
-        .as_ref()
-        .ok_or_else(|| Refusal::Unreadable("tmux's row of it is not one a layout save reads".into()))?;
+    let layout = read.layout.as_ref().ok_or_else(|| {
+        let why = "tmux's row of it is not one a layout save reads";
+        Refusal::Unreadable(Refused::start_unknown(crate::data::Act::Restart, pane, why))
+    })?;
     let resumed = crate::layout::resume_flags(layout).map_err(Refusal::Flags)?;
-    crate::layout::restore::check_flags(&Ok(resumed.args)).map_err(Refusal::Flags)?;
+    crate::layout::restore::check_flags(&Ok(resumed.args), &read.pane.id).map_err(Refusal::Flags)?;
     Ok((read.pane, resumed.changes))
 }
 
@@ -3860,17 +3988,9 @@ pub fn is_window_id(s: &str) -> bool {
 }
 
 /// The value `e`'s `.expect` carries for `p`, `None` for an action with none, or the failure note
-/// when `e` cannot go ahead: the value cannot be read, or is empty, which checks nothing.
+/// when `e` cannot go ahead, as the value cannot be read.
 pub fn expected(e: &Extra, p: &Pane) -> Result<Option<String>, String> {
-    let Some(f) = e.expect else { return Ok(None) };
-    let value = f(p).map_err(|why| format!("nothing done: {}: {why}, {} not sent", p.wher, e.verb))?;
-    if value.trim().is_empty() {
-        return Err(format!(
-            "nothing done: {} has no {} to check, {} not sent",
-            p.wher, e.checks, e.verb
-        ));
-    }
-    Ok(Some(value))
+    e.expect.map(|f| f(p)).transpose()
 }
 
 /// What the board exits with: the action line and, when the action names one,
@@ -4155,6 +4275,7 @@ fn in_session<'p>(ps: &'p [Pane], nav: &'p Nav, session: &'p str) -> impl Iterat
 /// pane the board was opened from.
 fn read_session<'p>(
     e: &'static Extra,
+    all: SessionRead,
     session: &str,
     ps: impl Iterator<Item = &'p Pane>,
     seq: u64,
@@ -4162,13 +4283,12 @@ fn read_session<'p>(
     tx: &mpsc::Sender<(u64, Result<KeyRead, String>)>,
 ) -> Confirm {
     let (s, ps, opener) = (session.to_string(), ps.cloned().collect(), opener.to_string());
-    let read = move || match e.all {
-        Some(all) => all(&s, ps, &opener).map(|ask| KeyRead {
+    let read = move || {
+        all(&s, ps, &opener).map(|ask| KeyRead {
             expect: None,
             ask,
             all: vec![],
-        }),
-        None => Err(format!("{} acts on one agent", e.verb)),
+        })
     };
     read_on_thread(seq, read, tx.clone());
     Confirm::session_reading(e, session, seq, Instant::now())
@@ -4227,8 +4347,8 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
         }
         Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
         Ok(None) => Landed::Note(format!(
-            "nothing done: the selected row moved while it was read, {} not sent",
-            o.verb
+            "cockpit: nothing done, the list moved. Select {}, then try again",
+            o.targets.first().map_or(o.target.as_str(), |t| &t.pane)
         )),
         Err(why) => Landed::Note(why),
     };
@@ -4302,8 +4422,7 @@ pub fn confirm_help_rows(both: bool) -> Vec<(String, String)> {
 /// target that is gone closes the confirm: `Err` is the note to show.
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if let Some(t) = c.targets.iter().find(|t| !new.iter().any(|p| p.id == t.pane)) {
-        let who = old.iter().find(|p| p.id == t.pane).map_or(t.pane.as_str(), |p| p.wher.as_str());
-        return Err(format!("nothing done: {who} is gone, {} not sent", c.verb));
+        return Err(format!("cockpit: nothing done, {} is closed already", t.pane));
     }
     Ok(old
         .iter()
@@ -5227,7 +5346,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                     break;
                 }
-                Landed::Note(msg) => note = Some(Note::failed(msg, Instant::now())),
+                Landed::Note(msg) => note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now())),
                 Landed::Asks | Landed::Dropped => {}
             }
         }
@@ -5237,7 +5356,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             nav.settle(&panes, here!());
             dirty = true;
         }
-        dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
+        dirty |= note_hooks(&mut note, &mut reads_told, || unread.map(subs_missing), Instant::now());
         if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
             (checking_drawn, dirty) = (true, true);
         }
@@ -5252,6 +5371,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
                 // tmux answers again, so the counts that the border did not get are written now
                 dirty |= !ok || chrome::border_missed();
+                if s.poll_err != poll_err && !s.poll_err.is_empty() {
+                    log(&format!("cockpit-tui: board: the agent view cannot poll: {}", s.poll_err));
+                }
                 poll_err = s.poll_err;
                 // an agent that ends moves the tiles after it, so the selected one can move
                 let on = panes.get(sel).map(|p| p.id.clone());
@@ -5264,7 +5386,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     Some(Ok(ps)) => panes = arrange(&was, ps, &mut last_num),
                     Some(Err(msg)) => {
                         confirm = None;
-                        note = Some(Note::failed(msg, Instant::now()));
+                        note = Some(Note::failed(named(&msg, &was, &th.g), Instant::now()));
                         panes = arrange(&was, s.panes, &mut last_num);
                         dirty = true;
                     }
@@ -5355,7 +5477,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 last_ok = Some(ok);
                 let refused = || hook_root.as_deref().and_then(crate::hook::refused_dir);
                 dirty |= note_hooks(&mut note, &mut hooks_told, refused, Instant::now());
-                dirty |= note_hooks(&mut note, &mut reads_told, || s.unread.clone(), Instant::now());
+                dirty |= note_hooks(&mut note, &mut reads_told, || s.unread.clone().map(subs_missing), Instant::now());
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
@@ -5363,6 +5485,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if loaded && list {
             let shown = nav.watched(&panes).filter(|_| nav.live).map(|p| p.id.clone());
             dirty |= nav.msg.tick(&panes, shown.as_deref(), &th);
+            if let Some(said) = nav.msg.note() {
+                note = Some(Note::failed(said, Instant::now()));
+            }
         }
         if loaded {
             dirty |= nav.follow_ask(&panes, list);
@@ -5604,13 +5729,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Yes) if tapped && k.code != KeyCode::Enter && c.lit != 1 => c.lit = 1,
                 // #3281: the session's row asks for all of it
                 Some(Answer::Yes) if c.lit == 2 && k.code == KeyCode::Enter => {
-                    if let (Some((s, _)), Some(e)) = (c.all.take(), extra('R')) {
+                    if let (Some((s, _)), Some(e)) = (c.all.take(), extra('R'))
+                        && let Some(all) = e.all
+                    {
                         read_seq += 1;
                         checking_drawn = false;
                         read_runs.push((read_seq, e.reads));
                         confirm = Some(Confirm {
                             filtered: nav.filtering(),
-                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                            ..read_session(e, all, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
                         });
                     }
                 }
@@ -5822,11 +5949,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     read_runs.push((read_seq, e.reads));
                     asked_of = Some(p.clone());
                     // an agent that is busy itself leaves only its session to ask about
-                    if !(e.offered)(p) {
+                    if let (false, Some(all)) = ((e.offered)(p), e.all) {
                         let s = session(p).to_string();
                         confirm = Some(Confirm {
                             filtered: nav.filtering(),
-                            ..read_session(e, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
+                            ..read_session(e, all, &s, in_session(&panes, &nav, &s), read_seq, &active, &read_tx)
                         });
                         continue;
                     }
@@ -5854,7 +5981,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let value = match expected(e, p) {
                     Ok(value) => value,
                     Err(msg) => {
-                        note = Some(Note::failed(msg, Instant::now()));
+                        note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now()));
                         continue;
                     }
                 };
@@ -5865,7 +5992,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                         break;
                     }
-                    Err(msg) => note = Some(Note::failed(msg, Instant::now())),
+                    Err(msg) => note = Some(Note::failed(named(&msg, &panes, &th.g), Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {

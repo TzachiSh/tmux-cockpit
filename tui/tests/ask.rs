@@ -1,5 +1,7 @@
 //! The board's answer to an agent's question (#1507): the keys that give it, its send and the hook's wait over one
 //! store, with a transcript the test writes in Claude Code's place.
+mod fake;
+
 use cockpit_tui::ask::answer::{Open, Refused, Reply, Wait, open, put};
 use cockpit_tui::ask::model;
 use cockpit_tui::ask::popup::{Popup, Step};
@@ -15,8 +17,9 @@ use std::time::{Duration, Instant};
 fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let d = std::env::temp_dir().join(format!("ask-answer-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    // SAFETY: this program has one test, and no thread yet
-    unsafe { std::env::set_var("XDG_STATE_HOME", &d) };
+    let held = fake::env_lock();
+    // SAFETY: this program has one test, and no other thread yet
+    unsafe { fake::set_var(&held, "XDG_STATE_HOME", &d) };
     let root = d.join("tmux-cockpit/store");
     let file = d.join("11111111-2222-4333-8444-555555555555.jsonl");
     let row = |kind: &str, block: Value| {

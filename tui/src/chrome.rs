@@ -98,6 +98,11 @@ impl Drawn {
         self.parts.push((at, hit));
     }
 
+    /// [`Drawn::add`] of what stands over the parts drawn before it.
+    pub fn cover(&mut self, at: Rect, hit: Hit) {
+        self.parts.insert(0, (at, hit));
+    }
+
     /// The hints, each with its key.
     pub fn keys(&self) -> impl Iterator<Item = (Rect, KeyEvent)> {
         self.parts.iter().filter_map(|(at, hit)| match hit {

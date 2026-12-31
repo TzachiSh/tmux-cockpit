@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # cockpit-send <file> <at>: sends the message that a person wrote on the board. The board starts it as a job of the
 # tmux server, so it goes on when the board closes. tui/src/board/message.rs writes <file>: the pane, its claude or
-# nothing, its command, its folder, the time of the send and the message, each with a NUL after it, then the text that
-# is still in the box. How it went goes to <file>.said, as `<at> <word> [<why>]`, which the board reads:
+# nothing, its command, its folder, the time of the send and the message, each with a NUL after it, then its name and the
+# text that is still in the box. How it went goes to <file>.said, as `<at> <word> [<why>]`, which the board reads:
 #   sent     the Enter went. Of a claude one more follows:
 #   arrived  its transcript has the message as a turn, `queued` as one that waits, `unseen` not in time
 #   gone, asks, typed   nothing was pasted: the pane is closed, claude asks something, its box holds text
@@ -66,6 +66,8 @@ send_typed "$pane"
 buf="cockpit-message-${pane#%}-$at"
 send_load "$job" "$buf" || no "${REPLY:-tmux took no text}"
 before=$(tmux capture-pane -p -t "$pane" 2>/dev/null)
+# The board gives up after 30 s and lets the person send again. Ahead of that this one stops, as after a stalled tmux.
+[ $(($(date +%s) - at / 1000)) -lt 20 ] || no "tmux or this machine stood still for too long"
 send_paste "$pane" "$buf" calm
 case $? in
     0) ;;

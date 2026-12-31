@@ -714,7 +714,7 @@ fn start(dir: Option<&str>) -> Result<(), String> {
 /// The board the start and the timed save run: COCKPIT_TUI_BIN, the path lib/tui.sh resolves, which
 /// agent-state passes to cockpit-tui and [`start_cmd`] to the poller. Unset, empty or not UTF-8 is
 /// Err with why.
-pub(crate) fn board() -> Result<String, String> {
+fn board() -> Result<String, String> {
     std::env::var("COCKPIT_TUI_BIN")
         .ok()
         .filter(|b| !b.is_empty())

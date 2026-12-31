@@ -6,6 +6,7 @@ use crate::ask::give::{Given, Went};
 use crate::ask::model::Ask;
 use crate::ask::rules::ActionKind;
 use crate::ask::tags::{self, Action, Risk, Tags};
+use crate::board::both::Both;
 use crate::chrome;
 use crate::panel::view::{cursor_style, many, typed};
 use crate::pick::{clean, clean_lines};
@@ -37,8 +38,8 @@ pub struct Popup {
     pub(super) who: String,
     /// the transcript the ask stands in
     pub(super) at: Option<PathBuf>,
-    /// the file of the words typed
-    pub(super) file: Option<PathBuf>,
+    /// the file of what was typed and picked
+    pub(super) both: Both,
     /// a person is at it. Else it only shows in the box
     pub on: bool,
     /// whether a hook waits for the answer
@@ -250,12 +251,12 @@ impl Popup {
     pub fn open(ask: Ask, pane: &str, who: &str, at: Option<PathBuf>, file: Option<PathBuf>) -> Self {
         let n = ask.questions.len();
         let mut p = Self {
-            given: Given::of(&ask),
+            given: Given::of(&ask, &clean(who)),
             ask,
             pane: pane.into(),
             who: clean(who),
             at,
-            file,
+            both: Both::at(file),
             on: false,
             open: Open::No,
             caret: 0,
@@ -628,7 +629,7 @@ impl Popup {
                 ("esc", back),
             ]
         };
-        hints.retain(|h| !h.1.is_empty() && !(one && h.1 == "question") && (h.1 != "risks" || self.says_risk()));
+        hints.retain(|h| !(h.1.is_empty() || one && h.1 == "question") && (h.1 != "risks" || self.says_risk()));
         chrome::pairs(&hints)
     }
 

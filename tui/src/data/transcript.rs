@@ -416,23 +416,44 @@ pub enum Took {
     Queued,
 }
 
-/// What was typed or pasted, of a message's text in a transcript. Claude Code 2.1.358 puts a paste that its box folds
-/// between two lines with an id, `<pasted_content id="0b21">` and `</pasted_content id="0b21">`, and empty lines around them.
-fn unfolded(text: &str) -> &str {
-    let inner = || {
-        let (id, rest) = text.trim().strip_prefix("<pasted_content id=\"")?.split_once("\">\n")?;
-        rest.strip_suffix(&format!("\n</pasted_content id=\"{id}\">"))
-    };
-    inner().unwrap_or(text)
+/// `t` cut at its paste blocks: each piece with whether it is a paste's inside. A block runs from an opening tag that
+/// begins its line, blanks aside, to the closing tag with the same words in it: Claude Code 2.1.358 repeats the id there.
+/// An unclosed one runs to the end.
+fn pieces(t: &str) -> Vec<(bool, &str)> {
+    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
+    while let Some(i) = paste_at(t, at) {
+        let words = i + PASTE.len();
+        at = words;
+        let Some(end) = t[words..].find('>').map(|j| words + j) else {
+            break;
+        };
+        let tag = &t[words..end];
+        if !(tag.is_empty() || tag.starts_with(' ')) || tag.contains('\n') {
+            continue;
+        }
+        let close = format!("</{}{tag}>", &PASTE[1..]);
+        let (stop, next) = t[end..]
+            .find(&close)
+            .map_or((t.len(), t.len()), |j| (end + j, end + j + close.len()));
+        out.push((false, &t[from..i]));
+        out.push((true, &t[end + 1..stop]));
+        (from, at) = (next, next);
+    }
+    out.push((false, &t[from..]));
+    out
 }
 
 /// Whether the transcript `path` has `text` as a message of the unix second `since` or later. Measured on 2.1.358: a
 /// message to a claude that rests is a row of type `user` with the text as its content, and one to a claude that works is
-/// a `queue-operation` `enqueue` with it.
+/// a `queue-operation` `enqueue` with it. They are compared without the blanks: claude makes
+/// spaces of a tab, and sets a paste that its box folds between tags on lines of their own ([`pieces`]).
 pub fn took(path: &Path, since: u64, text: &str) -> Option<Took> {
-    let lines = |s: &str| s.lines().map(|l| l.trim_end().to_string()).collect::<Vec<_>>();
-    let sent = lines(text);
-    let same = |s: &str| lines(s) == sent || lines(unfolded(s)) == sent;
+    let is = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(text.chars().filter(|c| !c.is_whitespace()))
+    };
+    let same = |s: &str| is(s) || is(&pieces(s).iter().map(|p| p.1).collect::<String>());
     let of = |l: &str| {
         let v: Value = serde_json::from_str(l).ok()?;
         let said = |c: &Value| match c {
