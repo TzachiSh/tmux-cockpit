@@ -2514,7 +2514,7 @@ fn panel_mark(p: &Pane, th: &Theme) -> Option<Span<'static>> {
 const SIGN_W: usize = 2;
 /// The name's column, a space behind it counted, and that of what the agent does where the last commit stands beside it.
 const NAME_W: usize = 26;
-/// The task has 60 characters at most (`cockpit-tui name`), so none is cut there.
+/// A new task has 45 columns at most (`cockpit-tui name`), one from before that limit 60, so neither is cut there.
 const TASK_W: usize = 62;
 /// The last action's column and that of the time. The longest action is `Message`, and two spaces stand after it.
 const ACTION_W: usize = 9;

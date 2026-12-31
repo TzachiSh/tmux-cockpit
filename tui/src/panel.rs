@@ -110,7 +110,7 @@ pub fn is_termux() -> bool {
     std::env::var_os("TERMUX_VERSION").is_some_and(|v| !v.is_empty()) || std::env::var("PREFIX").is_ok_and(|p| p.contains("com.termux"))
 }
 
-/// `COCKPIT_PANEL_MODE` (from `@cockpit_panel_mode`) as tablet or not: `auto`
+/// `COCKPIT_PANEL_MODE` (from `@cockpit_panel_form`, which gives a phone `tablet`) as tablet or not: `auto`
 /// or unset is tablet under Termux. Any other word is refused, never guessed at.
 pub fn tablet_mode(v: Option<&str>, termux: bool) -> Result<bool, String> {
     match v {

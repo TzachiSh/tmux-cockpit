@@ -108,11 +108,13 @@ if [ -n "$open" ]; then
     # a pane's style knows no client, and the panel draws its text in one set: both take the one of its opener
     client_look "$CLIENT" @cockpit_panel_look
     look=''; for w in $REPLY; do look="$look $(shq "$w")"; done
+    client_look "$CLIENT" @cockpit_panel_form
+    form=${REPLY:-auto}
     run=$(popup_cmd "$DIR/scripts/cockpit-panel" -p "$PANE" -c "$CLIENT" ${ask[@]+"${ask[@]}"})
     new=$(tmux if-shell -F -t "$PANE" \
         "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_for},$PANE},x,}}}}#{?pane_id,.,},.}" \
         "new-pane -A -P -F '#{pane_id}' -t $PANE $at -T ' panel '$look \
--c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=${COCKPIT_PANEL_MODE:-auto}") -e COCKPIT_NAMED=$named $(shq "$run") ; \
+-c '#{pane_current_path}' -e $(shq "COCKPIT_PANEL_MODE=$form") -e COCKPIT_NAMED=$named $(shq "$run") ; \
 set-option -p @cockpit_for $PANE ; set-option -p remain-on-exit off" 2>&1)
     if is_pane "$new"; then
         tmux set-option -p -t "$new" @cockpit_for_role "${name%%|*}" \; \

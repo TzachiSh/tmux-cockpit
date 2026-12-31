@@ -247,13 +247,12 @@ pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
 /// The tablet's buttons take rows of their own: under 12, a result and a question at
-/// 28 columns keep under 2 body rows beside them.
+/// 28 columns keep under 2 body rows beside them. [`App::form`] gives a smaller window the small form.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
 
-pub fn too_small(area: Rect, tablet: bool) -> bool {
-    let (w, h) = if tablet { (TABLET_MIN_W, TABLET_MIN_H) } else { (MIN_W, MIN_H) };
-    area.width < w || area.height < h
+pub fn too_small(area: Rect) -> bool {
+    area.width < MIN_W || area.height < MIN_H
 }
 
 pub(crate) fn plain(s: impl Into<String>) -> Line<'static> {
@@ -2062,7 +2061,7 @@ const BOX_ROWS: (usize, usize) = (5, 4);
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     // no hits under the floor: a tap on the card must not cancel a call that nobody can see
-    if too_small(area, app.tablet) {
+    if too_small(area) {
         crate::chrome::small_card(f, area, th, esc_does(app));
         app.text_at.set(Rect::ZERO);
         app.boxes_at.replace(vec![]);
@@ -2583,16 +2582,20 @@ pub fn run(app: &mut App) -> bool {
             }
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
-        let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
+        let (mut page, mut tiny) = ((0, 0, vec![]), false);
         let now = ms();
+        if let Ok(size) = crossterm::terminal::size() {
+            // the rows it asks for are those of the form it will have
+            app.form(size);
+        }
         let sized = sizes(app, &th, tick, now);
         if std::mem::take(&mut app.reopened) {
             // before the draw, as the screen can be read before that is done. One of this very ms came first
             from = ms() + 1;
         }
         let drawn = term.draw(|f| {
-            size = (f.area().width, f.area().height);
-            tiny = too_small(f.area(), app.tablet);
+            app.form((f.area().width, f.area().height));
+            tiny = too_small(f.area());
             page = render(f, f.area(), app, &th, tick);
             if let Some(rows) = app.marked() {
                 app.mark(mark(f.buffer_mut(), app.text_at.get(), rows, &th));
@@ -2605,7 +2608,6 @@ pub fn run(app: &mut App) -> bool {
             break;
         }
         app.shrunk(tiny);
-        app.size = Some(size);
         app.frame(shown);
         if sized {
             // a click aimed at the old place is dropped, but an Enter needs no aim
