@@ -1066,7 +1066,9 @@ fn tmux_draws(v: &str) -> bool {
 
 /// Why `v` names no accounts of this computer.
 fn no_pool(v: &str) -> Option<String> {
-    crate::data::accounts::pool(v, &crate::data::accounts::listed()).err()
+    crate::data::accounts::pool(v, &crate::data::accounts::listed())
+        .err()
+        .map(String::from)
 }
 
 /// `cockpit-tui settings check`'s lines: `warn` or `fail`, the option, what is wrong and what to do, split by tabs.

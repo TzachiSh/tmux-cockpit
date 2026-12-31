@@ -11,6 +11,8 @@ pub(crate) struct Refused {
     /// what did not happen, then the next step. A pane in it is its id, and cockpit-board puts the
     /// pane's label there.
     pub(crate) said: String,
+    /// whether the sentence sends the person to the log for the reason
+    logged: bool,
 }
 
 impl Refused {
@@ -18,13 +20,35 @@ impl Refused {
         Refused {
             why: why.into(),
             said: said.into(),
+            logged: false,
         }
     }
 
-    /// Both on stderr for `cockpit-tui <verb>`: scripts/cockpit-board logs every line and shows the last.
+    /// One whose reason a person needs and the sentence has no room for: it ends with the log's path.
+    pub(crate) fn see_log(why: impl Into<String>, said: impl Into<String>) -> Refused {
+        Refused {
+            logged: true,
+            ..Refused::new(why, said)
+        }
+    }
+
+    /// The same sentence, with `words` put around the reason.
+    pub(crate) fn because(self, words: impl FnOnce(&str) -> String) -> Refused {
+        Refused {
+            why: words(&self.why),
+            ..self
+        }
+    }
+
+    /// Both on stderr for `cockpit-tui <verb>`: scripts/cockpit-board logs every line, in the log it
+    /// names in COCKPIT_LOG, and shows the last. In a run by hand the reason stands right above, so
+    /// no log is named.
     pub(crate) fn tell(&self, verb: &str) {
         crate::out::err_line(format_args!("cockpit-tui: {verb}: {}", self.why));
-        crate::out::err_line(&self.said);
+        match std::env::var("COCKPIT_LOG").ok().filter(|l| self.logged && !l.is_empty()) {
+            Some(log) => crate::out::err_line(format_args!("{}. Why: {}", self.said, crate::store::home_path(&log))),
+            None => crate::out::err_line(&self.said),
+        }
     }
 }
 
@@ -32,6 +56,13 @@ impl Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.why)
+    }
+}
+
+/// Stands in for the reasons data.rs gives as text, whose sentences are not written yet.
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused::new(why.clone(), why)
     }
 }
 

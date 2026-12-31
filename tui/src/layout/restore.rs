@@ -4,6 +4,7 @@
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
 use crate::data::{LayoutPane, Reread, Runs, Unlisted, WriteError, cut_words};
+use crate::refused::Refused;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -335,11 +336,11 @@ fn pane_fate(
                 Ok(dir) => dir,
                 Err(no) => return fail(no.why),
             };
-            if let Err(why) = resumable(&dir, id, &folder) {
-                return fail(why);
+            if let Err(no) = resumable(&dir, id, &folder, &target) {
+                return fail(no.why);
             }
-            if let Err(why) = check_flags(flags) {
-                return fail(why);
+            if let Err(no) = check_flags(flags, &target) {
+                return fail(no.why);
             }
             started.push((id.clone(), target));
         }
@@ -383,28 +384,35 @@ pub(crate) fn folder_reason(folder: &str, home: bool) -> Option<String> {
 /// Each path must be there, and the settings, of a file or JSON typed as the value, may set no
 /// permission mode but `default` or `manual` ([`settings_mode`]) and no `apiKeyHelper`
 /// ([`no_helper`], #2606).
-pub(crate) fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
-    let args = flags.as_ref().map_err(String::clone)?;
+pub(crate) fn check_flags(flags: &Result<Vec<String>, String>, pane: &str) -> Result<(), Refused> {
+    let no = |why: String| super::flags_refused(why, pane);
+    let args = flags.as_ref().map_err(|why| no(why.clone()))?;
     let pass = super::pass_again(args)
         .ok()
         .filter(|pass| pass.args == *args)
-        .ok_or("its saved flags are not ones a save keeps")?;
+        .ok_or_else(|| no("its saved flags are not ones a save keeps".into()))?;
     for p in &pass.paths {
         let at = format!("{} {}", p.flag, p.path);
         if let Some(none) = p.missing() {
-            return Err(format!("{at}: {none}"));
+            let shown = crate::store::home_path(p.path);
+            let said = if p.flag == "--add-dir" || p.flag == "--plugin-dir" {
+                format!("not restarted, a folder {pane} uses is gone: {shown}. Make it again")
+            } else {
+                format!("not restarted, a file {pane} uses is gone: {shown}. Put it back")
+            };
+            return Err(Refused::new(format!("{at}: {none}"), said));
         }
         if p.flag == "--settings" {
             let read = read_settings(Path::new(p.path));
             read.and_then(|text| settings_mode(&text).and_then(|()| no_helper(&text)))
-                .map_err(|why| format!("{at}: {why}"))?;
+                .map_err(|why| no(format!("{at}: {why}")))?;
         }
     }
     // the reason names the flag alone, as the JSON can hold a token (#2008)
     for json in &pass.settings_json {
         settings_mode(json)
             .and_then(|()| no_helper(json))
-            .map_err(|why| format!("--settings: {why}"))?;
+            .map_err(|why| no(format!("--settings: {why}")))?;
     }
     Ok(())
 }
@@ -449,14 +457,20 @@ fn settings_mode(settings: &str) -> Result<(), String> {
 /// The transcript `claude --resume <id>` started in `folder` under the account `cfg` finds, or why
 /// it would find no session, in the words a restore and a restart refuse with
 /// ([`crate::data::transcript::resume_finds`]).
-pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str) -> Result<PathBuf, String> {
+pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str, pane: &str) -> Result<PathBuf, Refused> {
     use crate::data::transcript::Resume;
     match crate::data::transcript::resume_finds(cfg, id, folder) {
         Resume::Found(p) => Ok(p),
-        Resume::Missing => Err(format!("no transcript of {} for {folder}", short(id))),
-        Resume::Several => Err(format!(
-            "more than one project folder holds a transcript of {}, and cockpit cannot tell which one claude --resume takes",
-            short(id)
+        Resume::Missing => Err(Refused::new(
+            format!("no transcript of {} for {folder}", short(id)),
+            format!("not restarted, the saved conversation of {pane} is gone. It would start empty"),
+        )),
+        Resume::Several => Err(Refused::new(
+            format!(
+                "more than one project folder holds a transcript of {}, and cockpit cannot tell which one claude --resume takes",
+                short(id)
+            ),
+            format!("not restarted, the conversation is saved in two places. Restart {pane} by hand"),
         )),
     }
 }
@@ -1300,15 +1314,10 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             config: Some(config),
             flags,
             ..
-        } => crate::resume::resume_line(
-            id,
-            config,
-            flags,
-            folder,
-            &w.claude(),
-            w.var("XDG_STATE_HOME").as_deref(),
-            w.var("HOME").as_deref(),
-        ),
+        } => {
+            let none = crate::data::accounts::no_profile(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+            crate::resume::resume_line(id, config, flags, folder, &w.claude(), &none)
+        }
         Run::Ssh(Some(argv)) => {
             let words = argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ");
             Ok(Some(crate::resume::in_folder(folder, "", &words)))

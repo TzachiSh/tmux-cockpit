@@ -4470,14 +4470,14 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
         return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
     }
     if !read.bill.is_empty() {
-        crate::fleet::bill_again(&read.bill, &found.accounts).map_err(Refusal::Billed)?;
+        crate::fleet::bill_again(&read.bill, &found.accounts).map_err(|no| Refusal::Billed(no.why))?;
     }
     let layout = read
         .layout
         .as_ref()
         .ok_or_else(|| Refusal::Unreadable("tmux's row of it is not one a layout save reads".into()))?;
-    let resumed = crate::layout::resume_flags(layout).map_err(Refusal::Flags)?;
-    crate::layout::restore::check_flags(&Ok(resumed.args)).map_err(Refusal::Flags)?;
+    let resumed = crate::layout::resume_flags(layout).map_err(|no| Refusal::Flags(no.why))?;
+    crate::layout::restore::check_flags(&Ok(resumed.args), &read.pane.id).map_err(|no| Refusal::Flags(no.why))?;
     Ok((read.pane, resumed.changes))
 }
 

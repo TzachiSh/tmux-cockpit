@@ -73,7 +73,7 @@ fn usage() -> i32 {
 const NO_ANSWER: &str = "not resumed, tmux didn't answer. Try again";
 
 /// The refusal for `why` cockpit's own folder in the state folder cannot be used.
-fn no_folder(why: String) -> Refused {
+pub(crate) fn no_folder(why: String) -> Refused {
     let var = |k: &str| std::env::var(k).ok();
     let said = match crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
         Some(d) => format!(
@@ -81,6 +81,25 @@ fn no_folder(why: String) -> Refused {
             crate::store::home_path(&d.display().to_string())
         ),
         None => "it has no folder for its data. Set HOME to a full path, then restart tmux".into(),
+    };
+    Refused::new(why, said)
+}
+
+/// The refusal for `why` no claude can be started, `not` what did not happen: COCKPIT_CLAUDE names no
+/// program that a pane's line can run.
+pub(crate) fn no_claude(why: String, not: &str) -> Refused {
+    Refused::new(why, format!("{not}, COCKPIT_CLAUDE is wrong. Set it to the path of claude"))
+}
+
+/// The refusal for `why` a claude cannot start in `folder`: `not` says what did not happen, and `then`
+/// what to do once the folder is there again.
+pub(crate) fn no_start(why: String, folder: &str, not: &str, then: &str) -> Refused {
+    let shown = crate::store::home_path(folder);
+    let said = match crate::branch::folder_fault(folder) {
+        Some(crate::branch::FolderFault::NoEntry) => {
+            format!("nothing done, you can't open {shown}. Allow it with chmod, then try again")
+        }
+        _ => format!("{not}, its folder is gone: {shown}. Make it again, then {then}"),
     };
     Refused::new(why, said)
 }
@@ -254,7 +273,7 @@ fn pane_words(
     // main has checked the id
     words_under(id, cfg, &Ok(Vec::new()), claude, none)
         .and_then(|w| w.ok_or_else(|| format!("{id:?} is no session id")))
-        .map_err(no_folder)
+        .map_err(|why| no_claude(why, "not resumed"))
 }
 
 /// #2671: the words that resume session `id` under the account whose recorded config dir is
@@ -275,11 +294,10 @@ fn words_under(
 
 /// #2671: the line a pane runs to resume session `id` in `folder` with `flags` passed again, under
 /// the account whose recorded config dir is `config`, `""` for Claude Code's default, as
-/// `accounts start` runs claude, with Anthropic profiles read from the empty folder under the state
-/// folder (#2612) that `state` (`XDG_STATE_HOME`) and `home` name
-/// ([`no_profile`](data::accounts::no_profile)): [`words_under`], then [`in_folder`],
-/// with no message. `None` for an id that is no session id. `Err` for an empty profile folder that
-/// cannot be made or holds anything, a claude program `env` cannot run, and for `flags` that
+/// `accounts start` runs claude, with Anthropic profiles read from the empty folder `none`
+/// ([`no_profile`](data::accounts::no_profile), #2612): [`words_under`], then [`in_folder`],
+/// with no message. `None` for an id that is no session id. `Err` for a claude program `env` cannot
+/// run, and for `flags` that
 /// could not be kept, never a line without them. A layout restore's ([`crate::layout`]) and
 /// `resume restart`'s ([`restart`]).
 pub(crate) fn resume_line(
@@ -288,11 +306,9 @@ pub(crate) fn resume_line(
     flags: &Result<Vec<String>, String>,
     folder: &str,
     claude: &str,
-    state: Option<&str>,
-    home: Option<&str>,
+    none: &std::path::Path,
 ) -> Result<Option<String>, String> {
-    let none = data::accounts::no_profile(state, home)?;
-    let Some(words) = words_under(id, config, flags, claude, &none)? else {
+    let Some(words) = words_under(id, config, flags, claude, none)? else {
         return Ok(None);
     };
     Ok(Some(in_folder(folder, "", &words)))
@@ -304,15 +320,15 @@ pub(crate) fn resume_line(
 /// closes after it, is not known (exit 4).
 #[derive(Debug, PartialEq)]
 enum Unrestarted {
-    Refused(String),
+    Refused(Refused),
     /// the old claude is ended and the new one ended before it showed: the session did not resume
-    Ended(String),
-    Unsure(String),
+    Ended(Refused),
+    Unsure(Refused),
 }
 
-impl From<String> for Unrestarted {
-    fn from(why: String) -> Self {
-        Unrestarted::Refused(why)
+impl<T: Into<Refused>> From<T> for Unrestarted {
+    fn from(no: T) -> Self {
+        Unrestarted::Refused(no.into())
     }
 }
 
@@ -320,7 +336,8 @@ impl From<String> for Unrestarted {
 /// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
 /// `--yes=dropped`: exit 0 restarted, 1 refused with nothing
 /// written, 3 did not resume (the old claude ended, and the new one ended before it showed), 4 not
-/// known, or resumed and not billed as before (#2868), each with one line on stderr,
+/// known, or resumed and not billed as before (#2868). A restart says one line on stderr and the rest two
+/// ([`Refused::tell`]),
 /// whose failed write changes no exit ([`out::err_line`](crate::out::err_line)), so a terminal closed
 /// during the restart leaves the exit true. Nothing goes to stdout.
 fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
@@ -329,17 +346,14 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
             crate::out::err_line(said);
             0
         }
-        Err(Unrestarted::Refused(why)) => {
-            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
-            1
-        }
-        Err(Unrestarted::Ended(why)) => {
-            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
-            3
-        }
-        Err(Unrestarted::Unsure(why)) => {
-            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
-            4
+        Err(e) => {
+            let (no, exit) = match e {
+                Unrestarted::Refused(no) => (no, 1),
+                Unrestarted::Ended(no) => (no, 3),
+                Unrestarted::Unsure(no) => (no, 4),
+            };
+            no.tell("resume");
+            exit
         }
     }
 }
@@ -382,25 +396,34 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// was done, and what the resume left out.
 fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
-    let found = data::accounts::read()?;
+    let found = data::accounts::read().map_err(|why| Refused::see_log(why, "not restarted, the accounts can't be read"))?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
     let read = data::claude_of_read(pane, data::restart_read(pane, &found.accounts), |r| &r.pane)?;
     let p = &read.pane;
     if !p.job.is_empty() {
-        return Err(format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to restart").into());
+        return Err(crate::fleet::busy_line(pane, data::Busy::Job, "restart").into());
     }
     let id = p.sess.clone();
     if !crate::board::is_session_id(&id) {
-        return Err(format!("{pane} holds no session id, so there is nothing to resume").into());
+        return Err(Refused::new(
+            format!("{pane} holds no session id, so there is nothing to resume"),
+            format!("{pane} has no conversation yet. Send it a prompt first"),
+        )
+        .into());
     }
     // #1984: nothing in this process reads subagents before restart_read, so the reason is its
     // read's
     if let Some(why) = data::subagents::take_unread() {
-        return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
+        return Err(Refused::see_log(
+            format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}"),
+            format!("{pane} may have work in the background"),
+        )
+        .into());
     }
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
+    let told = |no: Refused| no.because(refused);
     if data::agents::mark_apart(&p.claude, &p.pid) {
-        return Err(refused(data::agents::APART).into());
+        return Err(crate::fleet::apart(pane, refused(data::agents::APART)).into());
     }
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
@@ -417,10 +440,10 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // whose bill could not be is left as it is
     let bill = match read.bill.as_str() {
         "" => None,
-        to => Some((to, crate::fleet::bill_again(to, &found.accounts).map_err(|why| refused(&why))?)),
+        to => Some((to, crate::fleet::bill_again(to, &found.accounts).map_err(told)?)),
     };
     let config = read.layout.as_ref().and_then(|l| l.cfg.as_deref());
-    let resuming = resuming(pane, &read, config).map_err(|why| refused(&why))?;
+    let resuming = resuming(pane, &read, config).map_err(told)?;
     // #2673: a yes to each thing the restart may lose, the switch's own rule, and to what changes
     // the session that the resume drops, all in one refusal, after every refusal no yes moves, so
     // a person who says yes is not refused for another reason after all
@@ -444,17 +467,17 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     let args = resuming.args(pane);
     let login = read.login.as_deref().unwrap_or("account");
     // the respawn's call unsets the bill, so an end that does not reach billed_again says so
-    let unsure = |why: String| {
+    let unsure = |no: Refused| {
         Unrestarted::Unsure(match &bill {
-            None => why,
-            Some((to, _)) => {
+            None => no,
+            Some((to, _)) => no.because(|why| {
                 format!("{why}. A claude this restart started runs on its login {login} and is no longer billed to {to}: m switches it")
-            }
+            }),
         })
     };
     crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "", "restart").map_err(|e| match e.exit() {
-        4 => unsure(e.to_string()),
-        _ => Unrestarted::Refused(e.to_string()),
+        4 => unsure(Refused::new(e.to_string(), slow(pane))),
+        _ => Unrestarted::Refused(e.refused("not restarted")),
     })?;
     // from here to the last write nothing is printed: a failed print would end the run
     let shown = awaited(pane, &id, &p.claude).map_err(|e| match e {
@@ -464,10 +487,13 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     let billed = match &bill {
         None => String::new(),
         Some((to, file)) => billed_again(pane, to, file, &shown.claude, login)
-            .map_err(|why| Unrestarted::Unsure(format!("{pane} resumed {}, but {why}", short(&id))))?,
+            .map_err(|no| Unrestarted::Unsure(no.because(|why| format!("{pane} resumed {}, but {why}", short(&id)))))?,
     };
     if let Some(why) = shown.stays {
-        return Err(Unrestarted::Unsure(format!("{pane} resumed {}{billed}, but {why}", short(&id))));
+        return Err(Unrestarted::Unsure(Refused::new(
+            format!("{pane} resumed {}{billed}, but {why}", short(&id)),
+            stays_open(pane),
+        )));
     }
     Ok(format!("cockpit: {pane} restarted{billed} and {}", resuming.did()))
 }
@@ -484,9 +510,11 @@ const MOD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// would stay on its login. `Ok` is what the
 /// restart's line says of the bill, a switch that billed the pane meanwhile included, and `Err` why
 /// the pane is not billed to `to`, or that it is not known.
-fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> Result<String, String> {
+fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> Result<String, Refused> {
     use crate::layout::restore::START_POLL;
-    let gone = || format!("its claude ended before it was billed to {to} again");
+    let gone = || Refused::new(format!("its claude ended before it was billed to {to} again"), closed_again(pane));
+    let on_login = || format!("{pane} is back, but on account {login}. Press m to change it");
+    let unknown = || format!("{pane} is back, but maybe on another account. Look, then press m to change it");
     let end = std::time::Instant::now() + MOD_WAIT;
     loop {
         let look = crate::layout::pane_read("restart mod wait", pane, &format!("#{{{}}}", data::DRAFT));
@@ -499,25 +527,50 @@ fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> 
         if std::time::Instant::now() >= end {
             let secs = MOD_WAIT.as_secs();
             return Err(match look {
-                Ok(_) => format!("it runs on its login {login}, not on {to}: its claude showed no account mod in {secs} s. m switches it"),
-                Err(why) => format!(
-                    "which account it runs on is not known, and it was not billed to {to} again: whether its account mod loaded could not be read in {secs} s: {why}"
+                Ok(_) => Refused::new(
+                    format!("it runs on its login {login}, not on {to}: its claude showed no account mod in {secs} s. m switches it"),
+                    on_login(),
+                ),
+                Err(why) => Refused::new(
+                    format!(
+                        "which account it runs on is not known, and it was not billed to {to} again: whether its account mod loaded could not be read in {secs} s: {why}"
+                    ),
+                    unknown(),
                 ),
             });
         }
         std::thread::sleep(START_POLL);
     }
-    if crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| e.to_string())? {
+    if crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| Refused::new(e.to_string(), unknown()))? {
         return Ok(format!(", billed to {to} again"));
     }
     match crate::layout::pane_read("bill read", pane, data::clean_option!("@cockpit_bill")) {
         Ok(Some(now)) if !now.is_empty() => Ok(format!(", billed to {now} by a switch since")),
-        Ok(Some(_)) => Err(format!(
-            "it runs on its login {login}, not on {to}: another claude is there now. m switches it"
+        Ok(Some(_)) => Err(Refused::new(
+            format!("it runs on its login {login}, not on {to}: another claude is there now. m switches it"),
+            on_login(),
         )),
         Ok(None) => Err(gone()),
-        Err(why) => Err(format!("which account it is billed to is not known: {why}")),
+        Err(why) => Err(Refused::new(
+            format!("which account it is billed to is not known: {why}"),
+            unknown(),
+        )),
     }
+}
+
+/// What a restart says of `pane` when whether its claude came back is not known.
+fn slow(pane: &str) -> String {
+    format!("{pane} is slow to come back. Go to it: an error there means it didn't")
+}
+
+/// What it says of a pane that closed.
+fn closed_again(pane: &str) -> String {
+    format!("{pane} closed and didn't come back. Run claude --resume to get it back")
+}
+
+/// What it says of a pane that tmux may keep open after its claude ends.
+fn stays_open(pane: &str) -> String {
+    format!("{pane} is back, but its pane may stay open when Claude ends. Close it with x")
 }
 
 /// A session [`resuming`] found it can resume in its own pane, and what the resume leaves out.
@@ -538,38 +591,46 @@ pub(crate) struct Resuming {
 /// or the account ([`account`]), the start folder
 /// ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript or the flags
 /// ([`check_flags`](crate::layout::restore::check_flags)) refuse. It writes nothing.
-fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result<Resuming, String> {
+fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result<Resuming, Refused> {
     use crate::layout::restore;
     let id = &read.pane.sess;
-    let layout = read.layout.as_ref().ok_or("tmux's row of it is not one a layout save reads")?;
+    let layout = read.layout.as_ref().ok_or_else(|| {
+        Refused::new(
+            "tmux's row of it is not one a layout save reads",
+            format!("not restarted, how {pane} was started isn't known. Restart it by hand"),
+        )
+    })?;
     let resumed = crate::layout::resume_flags(layout)?;
-    if let Some(other) = elsewhere(&panes()?, id, pane) {
-        return Err(format!("its session {} runs in {other} too", short(id)));
+    if let Some(other) = elsewhere(
+        &panes().map_err(|why| Refused::new(why, "not restarted, tmux didn't answer. Try again"))?,
+        id,
+        pane,
+    ) {
+        return Err(Refused::new(
+            format!("its session {} runs in {other} too", short(id)),
+            format!("not restarted, {pane} has the same conversation open twice. Close one"),
+        ));
     }
     let home = std::env::var("HOME").ok();
     let dir = account(config, home.as_deref(), &data::accounts::managed_root(), "not restarted")?;
-    let folder = layout
-        .resume_dir
-        .clone()
-        .ok_or("its hooks recorded no start folder for its session")?;
+    let folder = layout.resume_dir.clone().ok_or_else(|| {
+        Refused::new(
+            "its hooks recorded no start folder for its session",
+            "not restarted, its folder isn't known. Go to it, then run claude --resume",
+        )
+    })?;
     if let Some(why) = restore::folder_reason(&folder, false) {
-        return Err(why);
+        return Err(no_start(why, &folder, "not restarted", "restart it"));
     }
-    let transcript = restore::resumable(&dir, id, &folder)?;
+    let transcript = restore::resumable(&dir, id, &folder, pane)?;
     let flags = Ok(resumed.args);
-    restore::check_flags(&flags)?;
+    restore::check_flags(&flags, pane)?;
     let state = std::env::var("XDG_STATE_HOME").ok();
+    let none = data::accounts::no_profile(state.as_deref(), home.as_deref()).map_err(no_folder)?;
     let claude = crate::panel::request::claude_path();
-    let line = resume_line(
-        id,
-        config.unwrap_or_default(),
-        &flags,
-        &folder,
-        &claude,
-        state.as_deref(),
-        home.as_deref(),
-    )?
-    .ok_or_else(|| format!("{id:?} is no session id"))?;
+    let line = resume_line(id, config.unwrap_or_default(), &flags, &folder, &claude, &none)
+        .and_then(|line| line.ok_or_else(|| format!("{id:?} is no session id")))
+        .map_err(|why| no_claude(why, "not restarted"))?;
     Ok(Resuming {
         id: id.clone(),
         transcript,
@@ -615,13 +676,16 @@ impl Resuming {
 
     /// [`awaited`] for the switch (#2902), `claude` the pane's `@cockpit_claude_pid` before the
     /// restart: `Err` in words that say themselves what became of the pane.
-    pub(crate) fn shown(&self, pane: &str, claude: &str) -> Result<(), String> {
+    pub(crate) fn shown(&self, pane: &str, claude: &str) -> Result<(), Refused> {
         let shown = awaited(pane, &self.id, claude).map_err(|e| match e {
-            Unrestarted::Refused(why) | Unrestarted::Ended(why) | Unrestarted::Unsure(why) => why,
+            Unrestarted::Refused(no) | Unrestarted::Ended(no) | Unrestarted::Unsure(no) => no,
         })?;
-        shown
-            .stays
-            .map_or(Ok(()), |why| Err(format!("{pane} resumed {}, but {why}", short(&self.id))))
+        shown.stays.map_or(Ok(()), |why| {
+            Err(Refused::new(
+                format!("{pane} resumed {}, but {why}", short(&self.id)),
+                stays_open(pane),
+            ))
+        })
     }
 
     /// What the restart did, for the switch's line.
@@ -683,7 +747,7 @@ pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str
     if theirs.is_some_and(|d| data::transcript::never_written(&d, id).is_ok_and(|none| none)) {
         return Conversation::Lost(own_folder(next));
     }
-    let resumes = resuming(pane, read, Some(config)).and_then(|r| Ok((crate::layout::restore::resumable(&own, id, &r.folder)?, r)));
+    let resumes = resuming(pane, read, Some(config)).and_then(|r| Ok((crate::layout::restore::resumable(&own, id, &r.folder, pane)?, r)));
     match resumes.map(|(mine, r)| (data::transcript::one_file(&mine, &r.transcript), r)) {
         Ok((Ok(true), r)) => Conversation::Resumes(Box::new(r)),
         Ok((Ok(false), _)) => Conversation::Lost(own_folder(next)),
@@ -720,9 +784,12 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
         let read = match crate::layout::pane_read("restart wait", pane, field) {
             Ok(Some(read)) => read,
             Ok(None) => {
-                return Err(Unrestarted::Ended(format!(
-                    "{pane} closed before its new claude showed, so session {} did not resume in it: a claude that exits with status 0 closes its pane",
-                    short(id)
+                return Err(Unrestarted::Ended(Refused::new(
+                    format!(
+                        "{pane} closed before its new claude showed, so session {} did not resume in it: a claude that exits with status 0 closes its pane",
+                        short(id)
+                    ),
+                    closed_again(pane),
                 )));
             }
             Err(_) => continue,
@@ -736,9 +803,12 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
             } else {
                 format!("exited with status {status}")
             };
-            return Err(Unrestarted::Ended(format!(
-                "{pane} did not resume {}: claude {ended}. The pane stays open with claude's words: read them, then close it with x on the board",
-                short(id)
+            return Err(Unrestarted::Ended(Refused::new(
+                format!(
+                    "{pane} did not resume {}: claude {ended}. The pane stays open with claude's words: read them, then close it with x on the board",
+                    short(id)
+                ),
+                format!("{pane} didn't come back. Go to it to see why, then close it with x"),
             )));
         }
         if !now.is_empty() && now != claude {
@@ -755,9 +825,12 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
         }
     }
     let secs = START_WAIT.as_secs();
-    Err(Unrestarted::Unsure(format!(
-        "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
-        short(id)
+    Err(Unrestarted::Unsure(Refused::new(
+        format!(
+            "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
+            short(id)
+        ),
+        slow(pane),
     )))
 }
 

@@ -136,7 +136,7 @@ pane_as() {
 # exit returned. It runs with HUP, INT and TERM ignored, which an exec keeps, so neither Ctrl-C
 # nor a closed popup cuts a restart between the respawn and its wait (#2671, #2902). What it prints on
 # stdout goes to this popup as it runs (#2696).
-moved() { { WHY=$(trap '' HUP INT TERM; exec "$BIN" "$@" 2>&1 >&3); } 3>&1; }
+moved() { { WHY=$(trap '' HUP INT TERM; COCKPIT_LOG=$LOG exec "$BIN" "$@" 2>&1 >&3); } 3>&1; }
 
 # A HUP, INT or TERM that comes between hold and release waits in sig, so what moved did is logged first.
 # release then ends the board with it.
@@ -165,7 +165,7 @@ in_reach() {
 }
 
 # #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
-# label. RLINE is its last line for a note: cockpit: or cockpit-tui: resume: dropped, the pane
+# label. RLINE is its last line for a note: cockpit: dropped, the pane
 # by its label. Returns resume restart's exit.
 restart_one() {
     local pane=$1 want=$2 lbl=$4 w rc yes=()
@@ -177,7 +177,6 @@ restart_one() {
         RLINE=${RLINE#cockpit: }
         log "restarted $pane ($lbl): $WHY"
     else
-        RLINE=${RLINE#cockpit-tui: resume: }
         log "not restarted $pane ($lbl): $WHY"
     fi
     RLINE=$(pane_as "$RLINE" "$pane" "$lbl")
@@ -565,14 +564,12 @@ while :; do
             ;;
         # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the
         # next open account of @cockpit_pool, in the same pane, which keeps its id. It checks the
-        # pane, its account and the pool itself, and the last line of its stderr is why it moved
-        # nothing. When it moved the pane, that last line says how (#1817): billed through the
+        # pane, its account and the pool itself, and the last line of its stderr is the note: what
+        # did not happen and what to do. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
         # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
-        # whether an account is logged in, which can take a while, it says so there (#2696). Its
-        # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
-        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
+        # whether an account is logged in, which can take a while, it says so there (#2696). $f.expect is
         # the account the tile showed and the claude that ran, <account>:<claude> (data::claude_id),
         # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
@@ -612,17 +609,7 @@ while :; do
                 esac
                 log "switched $target ($lbl): $WHY"
             else
-                swrc=$?
-                why=${WHY##*$'\n'}
-                why=$(pane_as "$why" "$target" "$lbl")
-                why=${why#cockpit-tui: accounts: }
-                # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
-                # back, which may still move the pane
-                if [ "$swrc" = 4 ]; then
-                    printf 'cockpit: %s\n' "$why" > "$failed_f"
-                else
-                    printf 'cockpit: not switched: %s\n' "$why" > "$failed_f"
-                fi
+                printf 'cockpit: %s\n' "$(pane_as "${WHY##*$'\n'}" "$target" "$lbl")" > "$failed_f"
             fi
             release
             ;;
