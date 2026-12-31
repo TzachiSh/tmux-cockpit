@@ -4768,6 +4768,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
     let mut fleet = Fleet::default();
     // the first job is a fetch (Sched::start), so no capture reads this before one sets it
     let mut fail: Option<ReadFail> = None;
+    let mut first = true;
     work(&mut rx, want, |fresh, want| {
         let t0 = Instant::now();
         let mut parts = Parts::default();
@@ -4804,6 +4805,10 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             unread: crate::data::subagents::take_unread(),
         };
         let sent = tx.send(snap).is_ok();
+        // the first rows are what the user waits for, so they do not wait for the loop's next look
+        if std::mem::take(&mut first) {
+            crate::push::wake_keys();
+        }
         crate::data::start_git();
         sent
     });
