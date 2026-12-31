@@ -37,10 +37,14 @@ fn drop_one(ps: &mut Vec<(String, String)>) {
     }
 }
 
-/// Drawn as ` k v` hints `gap` apart with a space at each end.
+/// Drawn as ` k v` hints `gap` apart with a space at each end. One without a key is its words alone.
 fn width(ps: &[(String, String)], gap: usize) -> usize {
     let n = ps.len();
-    2 + ps.iter().map(|(k, v)| k.width() + 1 + v.width()).sum::<usize>() + gap * n.saturating_sub(1)
+    2 + ps
+        .iter()
+        .map(|(k, v)| k.width() + usize::from(!k.is_empty()) + v.width())
+        .sum::<usize>()
+        + gap * n.saturating_sub(1)
 }
 
 /// The hints that fit `w`, whole: half a hint is unreadable.
@@ -112,7 +116,7 @@ impl Drawn {
     fn hint(&mut self, f: &mut Frame, at: Rect, th: &Theme, k: &str, v: &str) -> u16 {
         let text = Line::from(vec![
             Span::styled(k.to_string(), Style::new().fg(th.accent)),
-            Span::styled(format!(" {v}"), Style::new().fg(th.meta)),
+            Span::styled(format!("{}{v}", if k.is_empty() { "" } else { " " }), Style::new().fg(th.meta)),
         ]);
         let wide = text.width() as u16;
         let at = Rect {
@@ -291,9 +295,9 @@ pub struct Areas {
     pub keys: Rect,
 }
 
-/// Whether the border around the panel names its view, which `cockpit-panel` says.
+/// Whether the border around the panel names its view, which `cockpit-panel` says. Read-only the panel writes no title there.
 pub fn named() -> bool {
-    std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
+    !crate::data::readonly() && std::env::var("COCKPIT_NAMED").as_deref() == Ok("1")
 }
 
 /// Whether a border around this program says the view's name, a popup's or the panel's.

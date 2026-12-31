@@ -119,12 +119,15 @@ fn warning(th: &Theme, tags: &[&Tags]) -> Option<Span<'static>> {
 }
 
 /// An option's bar line: the qty's name, the bar in the label's colour, one for every option, and the number and unit
-/// as the tag wrote them. `eighths` is its bar from [`tags::bars`], `None` where the question's quantities do not
+/// as the tag wrote them. A number with no unit counts the name, and stands before it. `eighths` is its bar from [`tags::bars`], `None` where the question's quantities do not
 /// compare: the line has no bar then.
 /// The bar takes no accent, since the longest bar may be on the riskiest option.
 fn bar(th: &Theme, t: &Tags, eighths: Option<u16>) -> Vec<Span<'static>> {
     let Some(q) = &t.qty else { return vec![] };
     let dim = Style::new().fg(th.meta);
+    if q.unit.is_empty() {
+        return vec![Span::styled(format!("{} {}", q.text, q.name), dim)];
+    }
     let mut out = vec![Span::styled(q.name.clone(), dim)];
     let (e, n) = (&th.g.eighths, usize::from(eighths.unwrap_or(0)));
     let cells = format!("{}{}", e[8].repeat(n / 8), e[n % 8]);
@@ -411,14 +414,13 @@ impl Popup {
         (lines, at)
     }
 
-    /// Whether [`Popup::risk_lines`] has more to say than that no risk is given.
+    /// Whether an answer of the question on screen has a risk, or says whether it can be undone.
     fn says_risk(&self) -> bool {
         let q = &self.ask.questions[self.step];
-        let says = |text: &str| {
-            let (text, t) = tags::option_tags(text);
-            t.risk.is_some() || t.undo.is_some() || t.rec.is_some() || unread(&text)
-        };
-        tags::question_action(&q.text).1.is_some() || q.options.iter().any(|o| says(&o.description))
+        q.options.iter().any(|o| {
+            let (text, t) = tags::option_tags(&o.description);
+            t.risk.is_some() || t.undo.is_some() || unread(&text)
+        })
     }
 
     /// What the agent says of the risk of each answer of the question on screen.
@@ -531,7 +533,7 @@ impl Popup {
         let (updown, sides) = (th.g.key_updown, if th.g.ascii { "left/right" } else { "←→" });
         let i = if self.risks.is_some() { "answers" } else { "risks" };
         let mut hints = vec![
-            ("Enter", "open pane"),
+            ("Enter", "open"),
             (updown, "move"),
             (sides, "question"),
             ("i", i),
