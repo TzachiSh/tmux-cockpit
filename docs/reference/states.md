@@ -210,7 +210,7 @@ The used part of a bar is in `@thm_done` and the free part in `@thm_faint`. A pa
 pace is low too, and says when it runs out: `runs out 15:20` for the 5 hours, and the day alone for the week, as one point of its
 share moves that guess by hours. The rule is the board's `ahead` (#1602, `runs_out` in `tui/src/data.rs`): 15 points or more over the
 share of the time gone, and never in the first 24 hours of the week or the first 30 minutes of the 5 hours. The accounts picker
-goes by the same rules and says `runs out in 2h`. The board says `ahead`, for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
+goes by the same rules and says `5h runs out in 45m` for the chosen account. The board says `ahead`, for the week alone. The guess is as old as the line, which Claude Code does not draw while it rests.
 After the model comes the thinking level, `effort.level`, when it is not `medium`,
 and then, with two accounts or more, the pane's account by the board's rule (docs/accounts.md, "Accounts"). A pane the account mod
 bills to another account (#1817) shows that name and no limit. The name needs `@cockpit_session` to be the payload's `session_id`, so
