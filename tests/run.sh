@@ -3975,6 +3975,14 @@ is "the two idle claudes each run a new process, resumed on their own sessions" 
     "$(rhnew "${RHP[0]}" "${RHWAS[0]}") $(rhnew "${RHP[1]}" "${RHWAS[1]}")|$(cat "$RHD/resumed-${RHP[0]#%}" 2>/dev/null)|$(cat "$RHD/resumed-${RHP[1]#%}" 2>/dev/null)"
 is "the busy one and the one with typed text run as they ran" "${RHWAS[2]} ${RHWAS[3]}|no no" \
     "$(rhpid "${RHP[2]}") $(rhpid "${RHP[3]}")|$(rhran "${RHP[2]}") $(rhran "${RHP[3]}")"
+# the note of an action on the last agent shows on the board that is empty then (#3379)
+for k in 0 1 3; do "$TMUX_REAL" -L "$RH" kill-pane -t "${RHP[k]}"; done
+for k in $(seq 1 "$POLLS"); do case "$(rh_cap)" in *' ended'*) sleep 0.1 ;; *) break ;; esac; done
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" x
+until_cap "$RH" "$RHW" '*Kill*?*' >/dev/null
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
+if until_cap "$RH" "$RHW" '*No agents yet*cockpit: killed*'; then ok "x on the last agent says so on the empty board"
+else bad "x on the last agent says so on the empty board" "No agents yet ... cockpit: killed ..." "$(rh_cap)"; fi
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" q
 "$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
 unset RHW RHENV
@@ -4618,7 +4626,8 @@ asw_run() {
 }
 aswwhy="cockpit-tui: accounts: $aswr is running a turn:"
 is "accounts switch leaves a pane that is running a turn (#1725)" \
-    "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
+    "$aswwhy switch it once it is done
+$aswr is working. Change its account when it is done" "$(asw_run "$aswr")"
 # #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
 # last line says so.
 is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \
@@ -4752,14 +4761,14 @@ asw_hand() {
 }
 aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway|$aswp would lose something. Press the key again to see what, then decide" \
     "$(asw_hand '1 own')"
 # #2902: 3 has a copy of its own, the same byte for byte: a resume from main's would make two
 # versions, so a hand switch asks for a yes to a new session, and auto mode leaves the pane.
 rm "$aswh/.claude-3/projects"; cp -r "$aswh/.claude/projects" "$aswh/.claude-3/projects"
 aswlost="a restart would lose its conversation, as main keeps its conversations in a folder of its own"
 is "#2902: a hand switch that would lose the conversation asks first" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: $aswlost: pass --yes=conversation to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: $aswlost: pass --yes=conversation to restart it anyway|$aswp would lose something. Press the key again to see what, then decide" \
     "$(asw_hand '0 own')"
 is "#2902: auto mode leaves a pane whose conversation a restart would lose, and logs why" \
     "kept|$aswleft $aswlost" "$(asw_auto)"
@@ -4771,12 +4780,13 @@ aswn=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 aswo=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
     TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1//' --yes 2>&1 >/dev/null)
 is "#2986: a yes to m's question leaves a claude that came after the question" \
-    "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
+    "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed
+$aswp changed meanwhile, so nothing was done. Look, then try again" \
     "$(asw_kept "$aswn")$aswo"
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first|$aswp wasn't restarted, cockpit doesn't know it yet. Send it a prompt first" \
     "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
@@ -5108,7 +5118,7 @@ acx_set() {
 acx_bill() {
     "$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_said}' 2>/dev/null
 }
-# <mode> [<CUT_ON> <J>]: the switch through the stand-in; its last line, then |rc=<exit>
+# <mode> [<CUT_ON> <J>]: the switch through the stand-in; what it says, then |rc=<exit>
 acx_run() {
     local out rc
     rm -f "$acxd/once"
@@ -5117,7 +5127,7 @@ acx_run() {
         COCKPIT_LOG="$acxd/tui.log" \
         TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts switch "$acxp" 2>&1)
     rc=$?
-    printf '%s|rc=%s' "${out##*$'\n'}" "$rc"
+    printf '%s|rc=%s' "$out" "$rc"
 }
 # One cut, at the write's tenth clock call. The write's sets go in order: the spent mark, the
 # bill, the file, the said line, then the bill again, each twice. A set's name reads the clock
@@ -5368,6 +5378,7 @@ cat > "$KD/bin" <<KDBIN
 # label (#1407): a fixed lbl<N> while tmux lists the pane, exit 1 once it is gone, as the
 # binary does
 if [ "\$1" = label ]; then
+    [ "\$2" != --row ] || shift
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi

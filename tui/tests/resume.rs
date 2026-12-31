@@ -388,7 +388,8 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     let claude = fake::proc_mark(&was);
     let restarted = format!("{}/{ID}/{claude}", u32::MAX);
     let resumed = format!("{was}/{ID}/{}:1", u32::MAX);
-    let why = format!("cockpit-tui: resume: {p} runs another claude than when it was read: nothing changed\n");
+    let said = format!("{p} changed meanwhile, so nothing was done. Look, then try again\n");
+    let why = format!("cockpit-tui: resume: {p} runs another claude than when it was read: nothing changed\n{said}");
     for other in [&restarted, &resumed] {
         assert_eq!(r.restart(&[&p, "--seen", other]), (Some(1), String::new(), why.clone()));
     }
@@ -396,7 +397,7 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     // the same claude in another session, as after /clear: no other claude, and no restart
     let cleared = format!("{was}/0b5e7c1a-3f2d-4e8b-9a6c-0000000000ff/{claude}");
     let why = format!(
-        "cockpit-tui: resume: {p} is in another session than when it was read, as after /clear or /resume, so it was not restarted: nothing changed, try again\n"
+        "cockpit-tui: resume: {p} is in another session than when it was read, as after /clear or /resume, so it was not restarted: nothing changed, try again\n{said}"
     );
     assert_eq!(r.restart(&[&p, "--seen", &cleared]), (Some(1), String::new(), why));
     let seen = format!("{was}/{ID}/{claude}");
@@ -505,7 +506,7 @@ fn a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text() {
     r.mark(&pane, &r.pid(&pane), "1");
     let was = r.pid(&pane);
     let why = format!(
-        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway\n"
+        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway\n{pane} would lose something. Press the key again to see what, then decide\n"
     );
     assert_eq!(r.restart(&[&pane, "--yes=dropped"]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&pane), was, "nothing restarted");
@@ -527,7 +528,9 @@ fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
         "  *if-shell*) tmux -L {} set-option -p -t {p} @cockpit_draft '1 {m}' ;;",
         r.sock
     ));
-    let why = format!("cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text: pass --yes=text to restart it anyway\n");
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text: pass --yes=text to restart it anyway\n{p} would lose something. Press the key again to see what, then decide\n"
+    );
     assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&p), was, "nothing restarted");
     // #2671: the mark rides the gated respawn, so a pane left as it is gets none

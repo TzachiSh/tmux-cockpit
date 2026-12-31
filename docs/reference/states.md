@@ -1036,8 +1036,8 @@ the poller's own (tui/src/poll/tick.rs): it runs `claude agents --json --all` un
 5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
 read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing. One a
 marked pane waits on is said once in `@cockpit_poll_err`. While it is set, `install.sh --check`
-warns with it on its `poller` row and points here, and the line above the board's list says
-`✕ agent view cannot poll: <message>` (#1738).
+warns with it on its `poller` row and points here, the line above the board's list says
+`✕ cockpit: agents may show an old state. Press prefix R. Why: <log>`, and that log has the message (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 

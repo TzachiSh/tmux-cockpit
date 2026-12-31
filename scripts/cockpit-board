@@ -50,9 +50,9 @@ say() { say_to -e "$CLIENT" "$1"; }     # each is an error
 # jump, layouts, resume and review tell or move the client, and each calls this first. CLIENT is empty
 # when no -c was given, as in a run by hand, and then the verb runs nothing: a failure note on the
 # board says so, and no client is guessed (#2552, #2567).
-need_client() {               # <what> -> 1, with the failure note, when CLIENT is empty
+need_client() {               # -> 1, with the failure note, when CLIENT is empty
     [ -n "$CLIENT" ] && return 0
-    printf 'cockpit: no %s: the board was opened with no client; open it again\n' "$1" > "$failed_f"
+    printf 'cockpit: that needs a terminal. Close the board and open it with its key\n' > "$failed_f"
     return 1
 }
 
@@ -84,12 +84,18 @@ f="$d/act" said_f="$d/said" failed_f="$d/failed"
 # brings the board back once, as it is the only place a refusal is said (#2583).
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
+# old_board: the note for an answer of a board from another version than these scripts.
+old_board() {                 # <what was not done>
+    plugin_word
+    printf 'cockpit: %s. Run make tui in %s\n' "$1" "$REPLY" > "$failed_f"
+}
+
 # let_go: ends once no key came for 750 ms, which is the board's own wait too (QUIET_MS in tui/src/buttons.rs).
 # A popup that closes while the Enter of a yes is still held gives its repeats to the pane under it,
 # and they submit what is typed there.
 let_go() { while IFS= read -rsn1 -t 0.75 _; do :; done; }
 
-# Why x or o could not read its pane, from marked_read's exit (#2933). A pane that is gone is no
+# Why x could not read its pane, from marked_read's exit (#2933). A pane that is gone is no
 # failed read: tmux answers it whole, and empty.
 unread_why() {                # <1 or 2>
     case $1 in
@@ -130,7 +136,7 @@ pane_as() {
 # exit returned. It runs with HUP, INT and TERM ignored, which an exec keeps, so neither Ctrl-C
 # nor a closed popup cuts a restart between the respawn and its wait (#2671, #2902). What it prints on
 # stdout goes to this popup as it runs (#2696).
-moved() { { WHY=$(trap '' HUP INT TERM; exec "$BIN" "$@" 2>&1 >&3); } 3>&1; }
+moved() { { WHY=$(trap '' HUP INT TERM; COCKPIT_LOG=$LOG exec "$BIN" "$@" 2>&1 >&3); } 3>&1; }
 
 # A HUP, INT or TERM that comes between hold and release waits in sig, so what moved did is logged first.
 # release then ends the board with it.
@@ -158,8 +164,12 @@ in_reach() {
     cleanup_traps board_rm
 }
 
+# <exit> <done>: how the log names a restart or switch that did not end well. Exit 4 is one that was made, or may
+# have been, and its reason says which.
+undone() { if [ "$1" = 4 ]; then printf 'in doubt whether %s' "$2"; else printf 'not %s' "$2"; fi; }
+
 # #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
-# label. RLINE is its last line for a note: cockpit: or cockpit-tui: resume: dropped, the pane
+# label. RLINE is its last line for a note: cockpit: dropped, the pane
 # by its label. Returns resume restart's exit.
 restart_one() {
     local pane=$1 want=$2 lbl=$4 w rc yes=()
@@ -171,8 +181,7 @@ restart_one() {
         RLINE=${RLINE#cockpit: }
         log "restarted $pane ($lbl): $WHY"
     else
-        RLINE=${RLINE#cockpit-tui: resume: }
-        log "not restarted $pane ($lbl): $WHY"
+        log "$(undone "$rc" restarted) $pane ($lbl): $WHY"
     fi
     RLINE=$(pane_as "$RLINE" "$pane" "$lbl")
     return "$rc"
@@ -216,9 +225,9 @@ join_cut() {
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
 # known, as tmux may be stuck, or resumed and not billed as before, #2868) or any other stops it, and the rest are not tried. A HUP, INT or TERM
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
-# the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
+# the board. The failure that stopped the loop is the one the note gives, else the first one.
 restart_all() {
-    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
+    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() note
     hold
     for ((k = 0; k < n; k++)); do
         t=${tgs[k]}
@@ -241,24 +250,19 @@ restart_all() {
                 rest=${RLINE#"$lbl"}
                 if [[ $rest == *', without '* ]]; then lost+=("$lbl without ${rest#*, without }"); fi
                 ;;
-            1) failed+=("$RLINE") nref=$((nref + 1)) ;;
-            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt="it did not resume" ;;
-            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed, or is billed as before, is not known" ;;
+            1) failed+=("$RLINE") ;;
+            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) halt="it did not resume" ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) halt="whether it resumed, or is billed as before, is not known" ;;
         esac
     done
     if [ -n "$sig" ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
     fi
     release
-    # the note on one row may not reach the panes not tried, so the log names them too
+    # the note names only the first failure, so the log names the panes not tried
     if [ -n "$halt" ] && [ "${#left[@]}" != 0 ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: $halt. Not tried: $(join_by ', ' "${left[@]}")"
     fi
-    [ "$nref" = 0 ] || counts+=", $nref not"
-    [ "$nend" = 0 ] || counts+=", $nend did not resume"
-    [ "$nunk" = 0 ] || counts+=", $nunk not known"
-    [ "${#left[@]}" = 0 ] || counts+=", ${#left[@]} not tried"
-    [ "${#lost[@]}" = 0 ] || wo=" · $(join_cut "${lost[@]}")"
     if [ "$n" = 1 ]; then
         if [ "${#ok[@]}" = 1 ]; then
             printf '✓ cockpit: %s\n' "${ok[0]}" > "$said_f"
@@ -266,11 +270,17 @@ restart_all() {
             printf 'cockpit: %s\n' "${failed[0]}" > "$failed_f"
         fi
     elif [ "${#ok[@]}" = "$n" ]; then
-        printf '✓ cockpit: %d of %d restarted%s\n' "$n" "$n" "$wo" > "$said_f"
+        note="✓ cockpit: $n of $n restarted"
+        [ "${#lost[@]}" = 0 ] || note+=" · $(join_cut "${lost[@]}")"
+        printf '%s\n' "$note" > "$said_f"
     else
-        printf 'cockpit: %d of %d restarted%s · %s%s%s\n' "${#ok[@]}" "$n" "$counts" \
-            "$(join_cut "${failed[@]}")" \
-            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" "$wo" > "$failed_f"
+        note="cockpit: ${#ok[@]} of $n restarted. ${failed[0]}"
+        if [ $((${#failed[@]} + ${#left[@]} + ${#lost[@]})) -gt 1 ] && [ -n "$LOG" ]; then
+            home_path "$LOG"
+            # the reason may name the log itself
+            case $note in *". Why: $REPLY") ;; *) note+=". The others: $REPLY" ;; esac
+        fi
+        printf '%s\n' "$note" > "$failed_f"
     fi
 }
 
@@ -323,7 +333,7 @@ while :; do
     case "$verb" in
         # need_client first: a bare switch-client would move the most recently active client (#296).
         jump)
-            if need_client "pane opened"; then
+            if need_client; then
                 tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
@@ -334,11 +344,11 @@ while :; do
         # These draw in the board's popup: tmux allows one popup per client.
         # Its status is not a verdict: leaving the queue with esc is non-zero too.
         review)
-            need_client review && in_reach "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
+            need_client && in_reach "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
             ;;
         # over the agent's pane, so this client goes there and the board ends (#3062)
         panel)
-            if need_client panel; then
+            if need_client; then
                 "$DIR/scripts/cockpit-panel" --open -p "$target" -c "$CLIENT"
                 exit 0
             fi
@@ -348,7 +358,7 @@ while :; do
         # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until esc.
         # With no client tm's refusals would reach no one, so need_client's note instead.
         layouts)
-            need_client "saves picker" &&
+            need_client &&
                 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
@@ -371,7 +381,7 @@ while :; do
             # The notes name the pane by its label (#1407), read before the kill: a pane that
             # is gone has none. Only the log keeps the %N and the @W.
             lbl=
-            [ -z "$have" ] || lbl=$(label_ask "$target")
+            [ -z "$have" ] || lbl=$(label_ask "$target" --row)
             if [ "$rc" != 0 ]; then
                 printf 'cockpit: the pane is still open: %s. Try again\n' "$(unread_why "$rc")" > "$failed_f"
             elif [ -z "$have" ]; then
@@ -436,46 +446,53 @@ while :; do
             [ -z "$want" ] || live=$("$BIN" resume running "$want" 2>>"$LOG") || unread=1
             # Each note names a pane by its label, read as the note is written (#1407).
             if [ "$rc" != 0 ]; then
-                printf 'cockpit: nothing resumed: %s. Try again\n' "$(unread_why "$rc")" > "$failed_f"
+                log "resume beside $target: $(unread_why "$rc")"
+                printf "cockpit: not resumed, tmux didn't answer. Try again\n" > "$failed_f"
             elif [ -z "$have" ]; then
-                printf 'cockpit: the pane is gone, nothing resumed\n' > "$failed_f"
+                printf 'cockpit: not resumed, that pane is closed already\n' > "$failed_f"
             elif [ -z "$want" ]; then
-                printf 'cockpit: not resumed: the board named no session id\n' > "$failed_f"
+                old_board 'not resumed'
             elif [ "${have#=}" != "$want" ]; then
-                printf 'cockpit: not resumed: %s no longer holds session %s\n' \
-                    "$(label_ask "$target")" "$want" > "$failed_f"
+                printf 'cockpit: not resumed, %s has another conversation now. Look, then press o again\n' \
+                    "$(label_ask "$target" --row)" > "$failed_f"
             elif [ -n "$unread" ]; then
-                printf 'cockpit: not resumed: cannot tell whether %s is running, see %s\n' \
-                    "${want:0:8}" "$LOG" > "$failed_f"
+                home_path "$LOG"
+                printf 'cockpit: not resumed, it may still run somewhere. Why: %s\n' "$REPLY" > "$failed_f"
             elif [ -n "$live" ]; then
-                printf 'cockpit: %s is already running in %s\n' "${want:0:8}" \
-                    "$(label_ask "$live")" > "$failed_f"
+                printf 'cockpit: not resumed, this conversation runs in %s already. Go there\n' \
+                    "$(label_ask "$live" --row)" > "$failed_f"
             elif [ -z "$dir" ]; then
-                printf 'cockpit: not resumed: %s has no folder its session started in\n' \
-                    "$(label_ask "$target")" > "$failed_f"
+                printf "cockpit: not resumed, its folder isn't known. Go to it, then run claude --resume\n" \
+                    > "$failed_f"
             elif fault=$(folder_fault "$dir"); then
-                printf "cockpit: not resumed: %s's start folder %s\n" \
-                    "$(label_ask "$target")" "$fault" > "$failed_f"
+                err_line "$dir"; home_path "$REPLY"
+                case $fault in
+                    'is gone') printf 'cockpit: not resumed, its folder is gone: %s. Make it again, then resume\n' \
+                        "$REPLY" > "$failed_f" ;;
+                    *) printf "cockpit: nothing done, you can't open %s. Allow it with chmod, then try again\n" \
+                        "$REPLY" > "$failed_f" ;;
+                esac
             # The checks above hold whatever the client is. This one and the listing's below
             # go right before the split.
-            elif ! need_client resume; then
+            elif ! need_client; then
                 :
             # #2746: the resume finds its pane in cockpit-tui panes id,made, so a board that cannot
             # list it splits nothing.
             elif ! tui_panes id,made; then
-                printf 'cockpit: not resumed: %s\n' "$REPLY" > "$failed_f"
+                log "resume beside $target: $REPLY"
+                printf "cockpit: not resumed, tmux didn't answer. Try again\n" > "$failed_f"
             # cockpit-tui reads the target's account itself, with its session id, and a refusal is
-            # exit 1 with one line on stderr (#1746), which goes in the note. Any other failure,
-            # usage from an older binary included, is left to the log.
-            elif ! run=$("$BIN" resume command "$want" "$dir" "$target" ${oyes:+"--yes=$oyes"} 2>"$d/why"); then
-                why=$(head -n 1 -- "$d/why" 2>/dev/null)
+            # exit 1 (#1746), its last line on stderr the note's. Any other exit is a board of another
+            # version, and the log has what it said.
+            elif run=$(COCKPIT_LOG=$LOG "$BIN" resume command "$want" "$dir" "$target" ${oyes:+"--yes=$oyes"} 2>"$d/why")
+                orc=$?; [ "$orc" != 0 ]; then
                 cat -- "$d/why" >> "$LOG" 2>/dev/null
-                case $why in
-                    "cockpit-tui: resume: "?*)
-                        why="$(label_ask "$target"): ${why#cockpit-tui: resume: }" ;;
-                    *) why="cockpit-tui gave no resume command, see $LOG" ;;
-                esac
-                printf 'cockpit: not resumed: %s\n' "$why" > "$failed_f"
+                if [ "$orc" = 1 ]; then
+                    printf 'cockpit: %s\n' "$(pane_as "$(tail -n 1 -- "$d/why" 2>/dev/null)" \
+                        "$target" "$(label_ask "$target" --row)")" > "$failed_f"
+                else
+                    old_board 'not resumed'
+                fi
             else
                 # The line enters the start folder before claude starts (#1796). It covers what
                 # folder_fault can't see: a folder that goes away after the check, and a tmux 3.8
@@ -515,13 +532,13 @@ while :; do
                     set-option -pq remain-on-exit failed-key \; \
                     set-option -pq remain-on-exit failed-key \; \
                     set-option -pq @cockpit_made "$tok" \; \
-                    set-option -pq @cockpit_made "$tok" 2>/dev/null
+                    set-option -pq @cockpit_made "$tok" 2>"$d/why"
                 split=$?
                 new=''
                 if ! tui_panes id,made; then
                     log "resume of $want: the split exited $split, and the listing failed: $REPLY"
-                    printf 'cockpit: cannot tell whether the resume of %s started: %s\n' \
-                        "${want:0:8}" "$REPLY" > "$failed_f"
+                    printf 'cockpit: it may have resumed. Look for a new pane beside %s, then try again\n' \
+                        "$(label_ask "$target" --row)" > "$failed_f"
                 else
                     # Two ids with the token need a reused pid, the same count and a leftover mark:
                     # the last.
@@ -536,27 +553,29 @@ while :; do
                         tmux select-pane -t "$new" 2>/dev/null
                         let_go; exit 0
                     fi
-                    log "resume of $want: no pane holds the mark $tok, and the split exited $split"
-                    if [ "$split" != 0 ]; then
-                        printf 'cockpit: not resumed: tmux would not split %s\n' \
-                            "$(label_ask "$target")" > "$failed_f"
+                    err_line "$(cat -- "$d/why" 2>/dev/null)"
+                    log "resume of $want: no pane holds the mark $tok, and the split exited $split: $REPLY"
+                    if [ "$split" = 0 ]; then
+                        printf 'cockpit: not resumed, Claude closed at once. Try claude --resume in a pane\n' \
+                            > "$failed_f"
+                    elif [[ $REPLY == *'no space for'* ]]; then
+                        printf 'cockpit: not resumed, there is no room beside %s. Make the window larger\n' \
+                            "$(label_ask "$target" --row)" > "$failed_f"
                     else
-                        printf 'cockpit: the resume of %s closed its pane at once\n' \
-                            "${want:0:8}" > "$failed_f"
+                        printf 'cockpit: not resumed: %s. Try again\n' \
+                            "${REPLY:-tmux gave no reason}" > "$failed_f"
                     fi
                 fi
             fi
             ;;
         # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the
         # next open account of @cockpit_pool, in the same pane, which keeps its id. It checks the
-        # pane, its account and the pool itself, and the last line of its stderr is why it moved
-        # nothing. When it moved the pane, that last line says how (#1817): billed through the
+        # pane, its account and the pool itself, and the last line of its stderr is the note: what
+        # did not happen and what to do. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
         # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
-        # whether an account is logged in, which can take a while, it says so there (#2696). Its
-        # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
-        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
+        # whether an account is logged in, which can take a while, it says so there (#2696). $f.expect is
         # the account the tile showed and the claude that ran, <account>:<claude> (data::claude_id),
         # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
@@ -567,7 +586,7 @@ while :; do
         # An account name is letters, digits, - and _, and the claude adds : and /; any other value,
         # or none, is refused.
         switch)
-            lbl=$(label_ask "$target")
+            lbl=$(label_ask "$target" --row)
             want=
             [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 256 -- "$f.expect" 2>/dev/null | head -n 1)
             case $want in *[!A-Za-z0-9_:/-]*) want= ;; esac
@@ -580,10 +599,8 @@ while :; do
                 for w in $YWORDS; do yes+=("--yes=$w"); done
             fi
             hold
-            if [ -n "$yesbad" ]; then
-                printf 'cockpit: not switched: the board wrote a yes the switch does not know\n' > "$failed_f"
-            elif [ -z "$want" ]; then
-                printf 'cockpit: not switched: the board named no account and claude to check\n' > "$failed_f"
+            if [ -n "$yesbad" ] || [ -z "$want" ]; then
+                old_board 'account not changed'
             elif moved accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"}; then
                 did=${WHY##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
@@ -596,17 +613,8 @@ while :; do
                 esac
                 log "switched $target ($lbl): $WHY"
             else
-                swrc=$?
-                why=${WHY##*$'\n'}
-                why=$(pane_as "$why" "$target" "$lbl")
-                why=${why#cockpit-tui: accounts: }
-                # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
-                # back, which may still move the pane
-                if [ "$swrc" = 4 ]; then
-                    printf 'cockpit: %s\n' "$why" > "$failed_f"
-                else
-                    printf 'cockpit: not switched: %s\n' "$why" > "$failed_f"
-                fi
+                log "$(undone "$?" switched) $target ($lbl): $WHY"
+                printf 'cockpit: %s\n' "$(pane_as "${WHY##*$'\n'}" "$target" "$lbl")" > "$failed_f"
             fi
             release
             ;;
@@ -629,7 +637,7 @@ while :; do
             tgs=("$target" ${more[@]+"${more[@]}"})
             n=${#tgs[@]}
             lbls=()
-            for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t")"); done
+            for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t" --row)"); done
             wants=()
             if [ -f "$f.expect" ] && [ ! -L "$f.expect" ]; then
                 read -ra wants <<< "$(head -c "$EXPECT_MAX" -- "$f.expect" 2>/dev/null | head -n 1)"
@@ -652,10 +660,8 @@ while :; do
                     ywd+=("$YWORDS")
                 done
             fi
-            if [ -n "$yesbad" ]; then
-                printf 'cockpit: not restarted: the board wrote a yes the restart does not know\n' > "$failed_f"
-            elif [ -n "$wantbad" ]; then
-                printf 'cockpit: not restarted: the board named no claude to check\n' > "$failed_f"
+            if [ -n "$yesbad$wantbad" ]; then
+                old_board 'not restarted'
             else
                 restart_all
             fi

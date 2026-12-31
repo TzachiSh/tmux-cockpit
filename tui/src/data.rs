@@ -21,6 +21,7 @@ pub mod workdir;
 use workdir::Candidates;
 
 use crate::panel::capture::is_shell;
+use crate::refused::Refused;
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1178,12 +1179,14 @@ pub(crate) fn say_state_old(why: &str, held: bool) {
     let log = var("COCKPIT_LOG")
         .map(std::path::PathBuf::from)
         .or_else(|| crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()).map(|d| d.join("tui.log")));
-    let said = "agents may show an old state. Press prefix R";
     match log {
-        Some(p) => say_logged(said, why, &p, held),
-        None => say(&format!("{said}: {why}"), held),
+        Some(p) => say_logged(STATE_OLD, why, &p, held),
+        None => say(&format!("{STATE_OLD}: {why}"), held),
     }
 }
+
+/// What the client and the board say when the agents' states may be old.
+pub(crate) const STATE_OLD: &str = "agents may show an old state. Press prefix R";
 
 /// #2544: the one line a list read logs ([`log`]) for the `n` rows it dropped because a tmux id
 /// in them breaks its rule ([`crate::board::is_pane_id`], [`crate::board::is_window_id`],
@@ -4236,7 +4239,7 @@ fn other_in_front(f: &[&str]) -> bool {
     if named.is_empty() && stored.is_empty() {
         return empty(Field::State) && !empty(Field::Sess) && !agentid::claude_cmd(cmd);
     }
-    lent(named, stored, cmd) || !agentid::claude_cmd(cmd) && named_front(named) == Err(BEHIND)
+    lent(named, stored, cmd) || !agentid::claude_cmd(cmd) && named_front(named) == Err(NotFront::Behind)
 }
 
 /// The agents cockpit knows by name, `a|b|c`, which cockpit.tmux reads from the same file. The
@@ -4300,8 +4303,8 @@ fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[TreeAgent]) ->
 /// itself is its own. When the tree holds no claude by name, as one started by `exec -a claude`,
 /// nothing says which claude runs an agent there, so each one refuses. `Err` too when the agent
 /// list, the tree or the agent in front cannot be told, as the write that follows cannot be undone.
-pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
-    agents_read()?;
+pub(crate) fn alone(pane: &str, act: Act, pane_pid: &str) -> Result<(), Refused> {
+    agents_read().map_err(|why| Refused::no_answer(act, why))?;
     let procs_t = &mut None;
     let beside = match tree_claude(pane_pid, procs_t) {
         TreeClaude::One(_, beside) => beside,
@@ -4309,16 +4312,18 @@ pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
             let agent = lineage(pane_pid, procs_t).into_iter().map(|(_, c)| c).find(|c| agentish(c));
             agent.into_iter().collect()
         }
-        TreeClaude::Guess(_) => return Err(NONE_IN_FRONT.into()),
-        TreeClaude::CannotTell(why) => return Err(why.into()),
+        TreeClaude::Guess(_) => return Err(Refused::front_unknown(act, pane, NONE_IN_FRONT)),
+        TreeClaude::CannotTell(why) => return Err(Refused::front_unknown(act, pane, why)),
     };
     if beside.is_empty() {
         return Ok(());
     }
-    Err(format!(
+    let why = format!(
         "its shell also holds {}, stopped or in the background, which a restart would end too: bring it to the front with fg and close it, then try again",
         beside.join(" and ")
-    ))
+    );
+    let said = format!("{pane} has a second agent in the background. Type fg, close it, then try again");
+    Err(Refused::new(why, said))
 }
 
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
@@ -5029,22 +5034,26 @@ pub(crate) const LEFT: &str = "cockpit-draft-left";
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, a running turn Esc
 /// cut read as the fetch reads it ([`esc_cut`], #2671), and the account
-/// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's. Known gap, `esc_cut`'s own: between Enter and
+/// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `Ok(None)` for
+/// a pane that is not there or not an agent's, and `Err` as [`pane_row`] has it. Known gap, `esc_cut`'s own: between Enter and
 /// Claude Code writing the prompt row, a claude that has started a new turn after an interrupt
 /// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
 /// the new prompt off. The gap lasts until Claude Code writes the row.
-pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
-    let (p, f) = agent_row(pane, listed)?;
-    let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    Some((p, account_of(&f, listed), login_of(&f, listed)))
+pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<AgentAt>, &'static str> {
+    Ok(agent_row(pane, listed)?.map(|(p, f)| {
+        let f: Vec<&str> = f.iter().map(String::as_str).collect();
+        (p, account_of(&f, listed), login_of(&f, listed))
+    }))
 }
 
-/// [`agent_at`]'s agent and the FIELDS row it was read off ([`one_row`]): its subagents filled
+/// An agent, its account and its login account, as [`agent_at`] reads them.
+type AgentAt = (Pane, Option<String>, Option<String>);
+
+/// [`agent_at`]'s agent and the FIELDS row it was read off ([`pane_row`]): its subagents filled
 /// under `listed`'s transcript roots ([`fill_subs`]), and a running turn Esc cut read as no state
 /// ([`esc_cut`]).
-fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Vec<String>)> {
-    let (mut p, row) = one_row(pane)?;
+fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
+    let Some((mut p, row)) = pane_row(pane)? else { return Ok(None) };
     let f: Vec<&str> = row.iter().map(String::as_str).collect();
     let roots = transcript::roots(listed);
     fill_subs(&mut p, &f, &roots, true);
@@ -5052,7 +5061,7 @@ fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pan
     esc_cut(&mut p, || {
         transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
     });
-    Some((p, row))
+    Ok(Some((p, row)))
 }
 
 /// #2671: what `cockpit-tui resume restart` and `accounts switch` (#2902) read of a pane, all off one read of its FIELDS row
@@ -5073,17 +5082,18 @@ pub(crate) struct Restarting {
 }
 
 /// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
-/// them. `None` for a pane that is not there or not an agent's.
-pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<Restarting> {
-    let (p, row) = agent_row(pane, listed)?;
-    let f: Vec<&str> = row.iter().map(String::as_str).collect();
-    Some(Restarting {
-        layout: layout_pane(&f, &mut None),
-        bill: unsentinel(f[Field::Bill.i()]),
-        on: account_of(&f, listed),
-        login: login_of(&f, listed),
-        pane: p,
-    })
+/// them, with its `Ok(None)` and its `Err`.
+pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Result<Option<Restarting>, &'static str> {
+    Ok(agent_row(pane, listed)?.map(|(p, row)| {
+        let f: Vec<&str> = row.iter().map(String::as_str).collect();
+        Restarting {
+            layout: layout_pane(&f, &mut None),
+            bill: unsentinel(f[Field::Bill.i()]),
+            on: account_of(&f, listed),
+            login: login_of(&f, listed),
+            pane: p,
+        }
+    }))
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
@@ -5134,48 +5144,85 @@ pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
 
 /// #3009: `Ok` when the claude `named`, a pane's `@cockpit_claude_pid`, still runs and is in front
 /// there ([`in_front`]): the one test before an act on the claude of a pane. A launcher that started it
-/// is in its process group, so it is no other program (#2984). `Err` with why not, and what the person
-/// can do.
-pub(crate) fn named_front(named: &str) -> Result<(), &'static str> {
+/// is in its process group, so it is no other program (#2984). `Err` with why not.
+pub(crate) fn named_front(named: &str) -> Result<(), NotFront> {
     let Some((pid, _)) = agents::split_key(named) else {
-        return Err("no hook named its claude to cockpit: send it a prompt first, or close it and start it again by hand");
+        return Err(NotFront::Unnamed);
     };
     if !agents::alive(named) {
-        return Err("the claude its hooks last named has ended: send the one in front a prompt first");
+        return Err(NotFront::Ended);
     }
     match in_front(pid) {
         Some(true) => Ok(()),
-        Some(false) => Err(BEHIND),
-        None => Err("what is in front of its claude cannot be read: close the claude and start it again by hand"),
+        Some(false) => Err(NotFront::Behind),
+        None => Err(NotFront::Unread),
     }
 }
 
-/// #3009: a claude that runs in its pane, but not in front.
-const BEHIND: &str =
-    "another program is in front of its claude: close it or bring the claude back with fg, or send it a prompt if it is a claude";
+/// #3009: why the claude a pane's hooks named is not in front there ([`named_front`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotFront {
+    /// no hook named one
+    Unnamed,
+    Ended,
+    /// it runs in its pane, but not in front
+    Behind,
+    /// what is in front cannot be read
+    Unread,
+}
+
+impl NotFront {
+    /// The refusal to `act` on `pane` for it.
+    pub(crate) fn refused(self, act: Act, pane: &str) -> Refused {
+        let unknown = || format!("{pane} wasn't restarted, cockpit doesn't know it yet. Send it a prompt first");
+        match self {
+            NotFront::Unnamed => Refused::new(
+                "no hook named its claude to cockpit: send it a prompt first, or close it and start it again by hand",
+                unknown(),
+            ),
+            NotFront::Ended => Refused::new(
+                "the claude its hooks last named has ended: send the one in front a prompt first",
+                unknown(),
+            ),
+            NotFront::Behind => Refused::new(
+                "another program is in front of its claude: close it or bring the claude back with fg, or send it a prompt if it is a claude",
+                format!("another program is open in {pane}. Close it, or type fg, then try again"),
+            ),
+            NotFront::Unread => Refused::front_unknown(
+                act,
+                pane,
+                "what is in front of its claude cannot be read: close the claude and start it again by hand",
+            ),
+        }
+    }
+}
 
 /// #3009: `got`, a read of `pane` whose agent `p` takes out, when a claude is in front there, else
 /// why not. A live one that the hooks named is told from none: behind an editor it opened, or in front
-/// but started by a program that tmux names the pane by, as a script or docker.
-pub(crate) fn claude_of_read<T>(pane: &str, got: Option<T>, p: impl Fn(&T) -> &Pane) -> Result<T, String> {
-    match got {
+/// but started by a program that tmux names the pane by, as a script or docker. A read tmux did not
+/// answer says nothing of the pane.
+pub(crate) fn claude_of_read<T>(pane: &str, act: Act, got: Result<Option<T>, &'static str>, p: impl Fn(&T) -> &Pane) -> Result<T, Refused> {
+    match got.map_err(|why| Refused::no_answer(act, format!("{pane}: {why}")))? {
         Some(g) if agentid::is_claude(&p(&g).cmd, true) => Ok(g),
         Some(g) if agents::alive(&p(&g).claude) || agents::sandboxed(&p(&g).claude) => {
             let p = p(&g);
             let why = if agents::sandboxed(&p.claude) {
-                lent(&p.claude, &p.claude_cmd, &p.cmd).then_some(BEHIND)
+                lent(&p.claude, &p.claude_cmd, &p.cmd).then_some(NotFront::Behind)
             } else {
                 named_front(&p.claude).err()
             };
             Err(match why {
-                Some(why) => format!("{pane}: {why}"),
-                None => format!(
-                    "{pane}: {} runs its claude, and cockpit cannot start it again that way: close the claude and start it again by hand",
-                    crate::pick::clean(&p.cmd)
-                ),
+                Some(no) => no.refused(act, pane).because(|why| format!("{pane}: {why}")),
+                None => {
+                    let why = format!(
+                        "{pane}: {} runs its claude, and cockpit cannot start it again that way: close the claude and start it again by hand",
+                        crate::pick::clean(&p.cmd)
+                    );
+                    Refused::start_unknown(act, pane, why)
+                }
             })
         }
-        _ => Err(format!("{pane} is gone or runs no claude")),
+        _ => Err(Refused::gone(pane, format!("{pane} is gone or runs no claude"))),
     }
 }
 
@@ -5207,6 +5254,14 @@ impl Act {
             Act::Restart => ("the restart", "it was not restarted"),
         }
     }
+
+    /// What did not happen, as a sentence for the person starts.
+    pub(crate) fn not(self) -> &'static str {
+        match self {
+            Act::Switch => "account not changed",
+            Act::Restart => "not restarted",
+        }
+    }
 }
 
 /// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
@@ -5220,57 +5275,60 @@ impl Act {
 /// #2671: `act` names who read it first, and what it did not do, in each refusal. #2969: another
 /// claude stopped with ^Z in the same shell may have written the session and the state the pane
 /// holds, so both go only when the claude the hooks named is the one in front ([`named_front`], #3009).
-pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
+pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Refused> {
     let (reader, undone) = act.words();
-    let found = accounts::read()?;
-    let (p, on, _) =
-        claude_of_read(pane, agent_at(pane, &found.accounts), |g| &g.0).map_err(|why| format!("{why}; {undone}: nothing changed"))?;
+    let found = accounts::read().map_err(|why| Refused::accounts_unread(act, why))?;
+    let (p, on, _) = claude_of_read(pane, act, agent_at(pane, &found.accounts), |g| &g.0)
+        .map_err(|no| no.because(|why| format!("{why}; {undone}: nothing changed")))?;
     // a move of one in a sandbox through the account mod restarts nothing, so it goes
     if act == Act::Restart || !agents::sandboxed(&p.claude) {
-        named_front(&p.claude).map_err(|why| format!("{pane}: {why}; {undone}: nothing changed"))?;
+        named_front(&p.claude).map_err(|no| {
+            no.refused(act, pane)
+                .because(|why| format!("{pane}: {why}; {undone}: nothing changed"))
+        })?;
     }
     let unread = subagents::take_unread();
     for s in seen {
         match s {
             Seen::Idle { by, free } => {
                 if let Some(why) = &unread {
-                    return Err(format!(
-                        "{pane}'s background subagents cannot be read now ({why}), so {undone}: nothing changed"
-                    ));
+                    let why = format!("{pane}'s background subagents cannot be read now ({why}), so {undone}: nothing changed");
+                    return Err(Refused::maybe_busy(pane, why));
                 }
-                let now = match p.busy(*by) {
-                    Verdict::Busy(busy) => Some(busy.now(p.state)),
-                    Verdict::Ask(doubt) if *free => Some(doubt.now().to_string()),
-                    _ => None,
-                };
-                if let Some(now) = now {
-                    return Err(format!(
-                        "{pane} started working ({now}) after {reader} read it, so {undone}: nothing changed"
-                    ));
+                let why = |now: &str| format!("{pane} started working ({now}) after {reader} read it, so {undone}: nothing changed");
+                match p.busy(*by) {
+                    Verdict::Busy(busy) => return Err(Refused::works_again(pane, why(&busy.now(p.state)))),
+                    Verdict::Ask(doubt) if *free => return Err(Refused::changed(pane, why(doubt.now()))),
+                    _ => {}
                 }
             }
             Seen::Claude(id) => {
                 let now = claude_id(&p);
                 if now != *id {
-                    return Err(if session_moved(&now, id) {
+                    let why = if session_moved(&now, id) {
                         format!(
                             "{pane} is in another session than when it was read, as after /clear or /resume, so {undone}: nothing changed, try again"
                         )
                     } else {
                         format!("{pane} runs another claude than when it was read: nothing changed")
-                    });
+                    };
+                    return Err(Refused::changed(pane, why));
                 }
             }
             Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
                 let was = a.as_deref().unwrap_or("no account");
-                return Err(found.with_pool_note(format!("{pane} is on {now}, not {was} as when {reader} read it: nothing changed")));
+                let why = format!("{pane} is on {now}, not {was} as when {reader} read it: nothing changed");
+                return Err(Refused::changed(pane, found.with_pool_note(why)));
             }
             Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
+                let why = format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed");
+                return Err(Refused::changed(pane, found.with_pool_note(why)));
             }
-            Seen::Alone => alone(&p.pid).map_err(|why| format!("{pane}: {why}: nothing changed"))?,
+            Seen::Alone => {
+                alone(pane, act, &p.pid).map_err(|no| no.because(|why| format!("{pane}: {why}: nothing changed")))?;
+            }
             Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }

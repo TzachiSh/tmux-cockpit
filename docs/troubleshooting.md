@@ -263,7 +263,7 @@ it still run. A pane gone before the call has no count to keep (#2774). The boar
 (`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
 with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
-then says the resume closed its pane at once. The load hint's one-shot in `cockpit.tmux` sets
+then says that Claude closed at once. The load hint's one-shot in `cockpit.tmux` sets
 `@cockpit_restore_decided` twice with `-q` the same way: one plain set failed on a cut, dropped
 the rest of the hook and left the restore undecided, so every automatic save skipped until the
 next session change (#2774). A cut in the one-shot's `if-shell -F` test shows no line, but

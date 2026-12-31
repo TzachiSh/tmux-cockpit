@@ -10,6 +10,7 @@
 //! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives main's
 //! trust values to it, to each account `accounts start` opens a window on, and to the account
 //! `accounts switch` moves a pane to (#1815, #1816, #1725).
+use crate::refused::Refused;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod due;
@@ -210,7 +211,7 @@ pub(crate) fn no_profile(state: Option<&str>, home: Option<&str>) -> Result<Path
 }
 
 /// #2541: the name of [`no_profile_dir`]'s folder in the state folder's `tmux-cockpit/`.
-const NO_PROFILE: &str = "anthropic-none";
+pub(crate) const NO_PROFILE: &str = "anthropic-none";
 
 /// #2541: the folder the login checks ([`auth_status`]) and, #2612, the claudes [`run_under`]
 /// starts read Anthropic profiles from, [`NO_PROFILE`] under `root`, the state folder's `tmux-cockpit/`. Claude Code reads the
@@ -271,7 +272,11 @@ pub(crate) fn managed_root() -> PathBuf {
 /// settings are left out, by the owner's call on #2606. A missing file sets nothing. One that sets
 /// the key is the error that names it, and so is one that cannot be read or is no JSON. The one
 /// rule for `accounts start`, the switch's restart, the board's `o` and a layout restore.
-pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
+pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), Refused> {
+    let unread = |p: &Path, why: String| {
+        let shown = crate::store::home_path(&p.display().to_string());
+        Refused::new(why, format!("nothing done, {shown} can't be read. Correct it, then try again"))
+    };
     let mut files = vec![dir.join("settings.json"), managed.join("managed-settings.json")];
     let drop_in = managed.join("managed-settings.d");
     let listed = match std::fs::read_dir(&drop_in) {
@@ -281,16 +286,25 @@ pub(crate) fn api_key_helper(managed: &Path, dir: &Path) -> Result<(), String> {
     };
     files.extend(listed.map_err(|e| {
         let shown = crate::store::shown(&drop_in);
-        format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}")
+        unread(
+            &drop_in,
+            format!("cannot tell whether {shown} holds a file that sets apiKeyHelper: {e}"),
+        )
     })?);
     for file in files {
         let shown = crate::store::shown(&file);
-        let cannot = |why: String| format!("cannot tell whether {shown} sets apiKeyHelper: {why}");
+        let cannot = |why: String| unread(&file, format!("cannot tell whether {shown} sets apiKeyHelper: {why}"));
         if !file.try_exists().map_err(|e| cannot(e.to_string()))? {
             continue;
         }
         if read_settings(&file).and_then(|text| sets_api_key_helper(&text)).map_err(cannot)? {
-            return Err(format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"));
+            return Err(Refused::new(
+                format!("{shown} sets apiKeyHelper, whose key outranks the account's sign-in"),
+                format!(
+                    "{} sets apiKeyHelper, so a key would pay. Remove it there",
+                    crate::store::home_path(&file.display().to_string())
+                ),
+            ));
         }
     }
     Ok(())
@@ -608,23 +622,33 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .max()
 }
 
+/// What a switch says when `@cockpit_pool` names no account to change to.
+const NO_OTHER: &str = r#"no accounts to change to. Set them: set -g @cockpit_pool "main work""#;
+
 /// #1725: the accounts `@cockpit_pool`, `raw`, names for the switch, in its order, each one of
 /// `listed`. Unset or blank, a name no account has, or a name given twice is refused with why:
 /// the switch moves no pane until the pool names where it may go, so an account left out, such as a
 /// work login, never takes a pane.
-pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String>, String> {
+pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String>, Refused> {
     let names: Vec<String> = raw.split_whitespace().map(String::from).collect();
     if names.is_empty() {
-        return Err(
-            r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#.into(),
-        );
+        return Err(Refused::new(
+            r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#,
+            NO_OTHER,
+        ));
     }
     for (i, n) in names.iter().enumerate() {
         if !listed.iter().any(|(l, _)| l == n) {
-            return Err(format!("@cockpit_pool names {n:?}, no account (see the accounts picker)"));
+            return Err(Refused::new(
+                format!("@cockpit_pool names {n:?}, no account (see the accounts picker)"),
+                format!("@cockpit_pool has {n}, which is no account. Correct it in tmux.conf"),
+            ));
         }
         if names[..i].contains(n) {
-            return Err(format!("@cockpit_pool names {n:?} twice"));
+            return Err(Refused::new(
+                format!("@cockpit_pool names {n:?} twice"),
+                format!("@cockpit_pool has {n} twice. Correct it in tmux.conf"),
+            ));
         }
     }
     Ok(names)
@@ -637,28 +661,38 @@ pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String
 /// account is open. #2696: an account in `passed`, which the switch passed over as not logged in,
 /// is not picked. With none open, each other account and how long it stays closed, or that it is
 /// not logged in.
-pub(crate) fn next_open(pool: &[String], current: &str, passed: &[String], said: impl Fn(&str) -> Said) -> Result<String, String> {
-    let mut closed = Vec::new();
+pub(crate) fn next_open(pool: &[String], current: &str, passed: &[String], said: impl Fn(&str) -> Said) -> Result<String, Refused> {
+    let (mut closed, mut free) = (Vec::new(), Vec::new());
     for n in pool.iter().filter(|n| *n != current) {
         if passed.contains(n) {
             closed.push(format!("{n} not logged in"));
+            free.push(format!("{n} isn't logged in"));
             continue;
         }
         match said(n) {
             s @ (Said::Unreadable(_) | Said::NotReading(_)) => {
                 let why = s.words().unwrap_or_default();
-                return Err(format!("account {n}: {why}, so the switch cannot tell whether it is open"));
+                return Err(Refused::see_log(
+                    format!("account {n}: {why}, so the switch cannot tell whether it is open"),
+                    format!("the limits of {n} can't be read"),
+                ));
             }
             s => match s.closed() {
                 None => return Ok(n.clone()),
-                Some(left) => closed.push(format!("{n} closed {}", super::fmt_dur(left))),
+                Some(left) => {
+                    closed.push(format!("{n} closed {}", super::fmt_dur(left)));
+                    free.push(format!("{n} in {}", super::fmt_dur(left)));
+                }
             },
         }
     }
     if closed.is_empty() {
-        Err(format!("@cockpit_pool names no account but {current}"))
+        Err(Refused::new(format!("@cockpit_pool names no account but {current}"), NO_OTHER))
     } else {
-        Err(format!("no other account in @cockpit_pool is open: {}", closed.join(", ")))
+        Err(Refused::new(
+            format!("no other account in @cockpit_pool is open: {}", closed.join(", ")),
+            format!("no other account is free: {}", free.join(", ")),
+        ))
     }
 }
 
