@@ -2082,9 +2082,10 @@ impl Nav {
     /// The top part's rows on a board of `area`. They come from the window and from all the agents there are, not from the
     /// filter nor from the line above the list, so that the list stays where it is.
     fn top(&self, ps: &[Pane], area: Rect) -> top::Plan {
-        let at = chrome::room(under_line(screen(area), false)).body;
+        let area = under_line(screen(area), false);
+        let at = chrome::room(area).body;
         let list = self::rows(ps, "", self.open()).len().try_into().unwrap_or(u16::MAX);
-        top::Plan::of(at.height, list, !commits_in_rows(at.width))
+        top::Plan::of(at.height, list, !chrome::roomy(area), !commits_in_rows(at.width))
     }
 
     /// The rows on screen: those the filter keeps, and the open trees in the room of the last

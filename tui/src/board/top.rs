@@ -41,10 +41,10 @@ pub struct Plan {
 impl Plan {
     /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the empty row goes first, then the
     /// commit, the changes and the folder, and then the frame down to one row of text. The list gives way only after that.
-    /// `commit`: whether the rows of the list don't show it.
-    pub fn of(rows: u16, list: u16, commit: bool) -> Plan {
+    /// `air`: whether the window has no empty row there already. `commit`: whether the rows of the list don't show it.
+    pub fn of(rows: u16, list: u16, air: bool, commit: bool) -> Plan {
         let mut plan = Plan {
-            air: true,
+            air,
             text: TEXT,
             folder: true,
             changes: true,

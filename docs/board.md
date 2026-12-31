@@ -111,15 +111,16 @@ agent does. The word in the frame's top border is its last action: `Read`, `Edit
 an error. At the right stands for how long: `now, 4s` for an action that still runs.
 
 The frame has up to four lines, in the agent's own words: the description that Claude wrote for a command, or the
-question with its choices. The command itself stands there only when Claude wrote no words for it. While subagents work,
-the frame says how many and on what. A password, key or token shows as `[hidden]`.
+question with its choices. The question comes first: choices that don't fit under it are counted in the frame's
+bottom border, as `2 choices, i`, and `i` shows them all. The command itself stands there only when Claude wrote no
+words for it. While subagents work, the frame says how many and on what. A password, key or token shows as `[hidden]`.
 
 Under the frame stand the folder, the changes since the commit that `r` compares with, and the newest commit. Agents that
 work in one folder or on one branch have no changes and no commit there, as nothing tells whose they are. The board draws
 its rows first and asks git after that, so these two come in a moment later.
 
 A short text leaves free rows over the name, so the list never moves, whatever the agent says and whichever agent you are
-on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
+on. In a low window the part gets smaller first: the empty row over the name goes, then the commit, then the changes, then the folder, and then the frame
 shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
 **A row** has the agent's sign, its name, its task, its last action and its time. The time counts from the start of the
