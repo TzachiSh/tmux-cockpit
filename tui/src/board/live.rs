@@ -148,9 +148,11 @@ impl Nav {
         let low = self.low(area.height);
         let mut plan = Plan::of(at.height, self.asks(ps), air, commit);
         let rows = plan.rows();
-        // where the rows of the list have the commits, the agent's own takes a row that the frame leaves free
-        plan.commit |= !commit && plan.whole();
-        if !self.live || split(area, true).1.is_some() {
+        let (left, side) = split(area, self.live);
+        // where the screen at the right takes the commits from the rows of the list, the agent's own takes a row that the
+        // frame leaves free
+        plan.commit |= !commit && plan.whole() && !commits_in_rows(chrome::room(left).body.width);
+        if side.is_some() || !self.live {
             return (plan, rows);
         }
         // the agents under the done line don't count, or the list would get shorter when they come
