@@ -1476,6 +1476,8 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The question window opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #1507: the transcript [`Pane::ask`] was read from, which names the session its answer goes to
+    pub ask_in: Option<std::path::PathBuf>,
     /// The first question of `ask`, as it may be shown
     pub question: Option<words::Asked>,
     /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
@@ -1825,6 +1827,8 @@ impl Hash for Pane {
             quiet_at,
             spent,
             ask,
+            // where the ask is read from is never drawn
+            ask_in: _,
             // it goes with the id of `ask`
             question: _,
             other,
@@ -2214,6 +2218,7 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     } else if p.state == State::Error && !fa.failed.is_empty() {
         p.msg = fa.failed;
     }
+    p.ask_in = fa.ask.is_some().then_some(t);
     (p.ask, p.question) = (fa.ask, fa.question);
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());

@@ -13,19 +13,17 @@ amends this page in its own PR and says so in the PR body.
    `/AskUserQuestion` in cockpit-tui's hook (the pane-state plugin, #2112). Then its ask plugin
    (#1507) waits up to an hour for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that `!` row opens the question window (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507's second PR it is read-only: its footer says
-   `read-only · answer in the pane · ↵ jump`, and `↵` jumps to the pane. It offers submit
-   only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
-   to answer in the pane: a box without the hook, a hook that timed out, or a board started
-   after the ask.
+4. On the board, `a` on that `!` row opens the question (D1), in the question window or in the box beside the agent's
+   screen ([board.md](board.md#the-question-window)), on the ask the board's transcript fold carries for that pane (R5). It
+   takes an answer only while the hook waits on that ask. Otherwise it is to read, and `Enter` opens the pane: with the
+   plugin off, with a hook that timed out, and on a claude without the hook.
 5. The user answers in one of two places:
-   - **The popup.** The answer goes to the hook through the store (see
+   - **The board.** The answer goes to the hook through the store (see
      [contributing/ask.md](contributing/ask.md#the-answer-channel)).
      The hook prints its decision, the dialog closes, and `PostToolUse` clears `!` through
      the keyed guard of its running (`panestate::ask_test`), as after a pane answer.
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
-     `tool_result`. The popup closes with "the question is no longer open", and the hook
+     `tool_result`. The board closes the question and says so, and the hook
      exits with no output (see
      [contributing/ask.md](contributing/ask.md#a-pane-answer-while-the-hook-waits)).
 

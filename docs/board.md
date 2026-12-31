@@ -821,9 +821,19 @@ lane's `ux.md` §2.
 ## The question window
 
 `a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
-question in place of the board (#1506). It is to read: the answer is given in the pane, which
-`Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
-transcript and starts no process.
+question in place of the board (#1506) and takes the answer (#1507). Beside the agent's screen (`w`) the answers stand in
+the box at its bottom instead, where they fit: one question, one answer to pick, no preview. The same keys work in both.
+
+The question is open in the agent's pane all the time. The first answer counts, and the other place closes. The board takes
+an answer for up to an hour, while the agent's hook waits for it ([ask.md](ask.md#the-flow)). When none waits, the window is
+to read and `Enter` opens the pane: with `@cockpit_plugin_ask` off, after the hour (`Too late to answer here. Enter opens it`),
+and after ten minutes in a Claude Code whose settings still have the hook without its `timeout`, until `install.sh --hooks`
+brings it. A permission takes no answer on the board, and its box says `It asks for your OK. Enter opens it`.
+
+An answer goes only to the question you saw. When the agent has moved on, nothing is sent and the board says so. After a
+send it says `Sending`, and `<agent> has your answer` once the agent's transcript has it. What you type is in
+`$XDG_STATE_HOME/tmux-cockpit/panel/<server pid>-<N>.answer` until then, or for a day, so `esc` or a closed board loses none of
+it. When the question goes without your words, or you go to the pane, they are in tmux's paste list.
 
 The title says which question it is and who asks, as `Question 1 of 3 · from Lead`. With several
 questions the first row has the header of each, and the one on screen is blue and bold. Below
@@ -848,15 +858,20 @@ well formed, an action tag included, stays in the text.
 
 | key | does |
 |-----|------|
-| `Enter` | open the pane and close the board, as `Enter` on its row does |
-| `↑` `↓` `j` `k` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
-| `←` `→` `⇥` `⇧⇥` | the previous / next question |
-| `i` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
-| `esc` `q` | back to the answers, or to the board |
-| `?` | the keys |
+| `Enter` | give the answer you are on. With several questions the next one without an answer follows, and the last one sends them all |
+| `1` to `9` | go to that answer, or pick it where you can choose several |
+| `space` | pick the answer you are on, where you can choose several |
+| any letter | your own answer, in the last row. There a number is text too, and `^J` or `Shift+Enter` is a new line |
+| `↑` `↓` | move between the answers. One taller than the window scrolls a line at a time before the cursor leaves it, and `↑` on the first one scrolls up to the question |
+| `⇥` `⇧⇥` | the next / previous question |
+| `F2` | the risks of the answers, why the agent suggests one and the action it names, and back. The key line has it only where an answer has a risk, can't be undone or has a tag that could not be read |
+| `esc` | back to the answers, or to the board. What you typed stays |
+| `F1` | the keys |
 
-A click on an answer moves to it, on any of its lines. A second one there does what `Enter` does: it opens the pane. A
-click on a question's name shows that question. No click answers anything. A click on a
+Where the window is only to read, `Enter` opens the pane, `j` and `k` move too, `i` shows the risks, `?` the keys and `q` goes back.
+
+A click on an answer moves to it, on any of its lines, and picks it where you can choose several. A second one there does
+what `Enter` does. A click on a question's name shows that question. A click on a
 hint, and one that comes after the window changed its size, are as in the list ("Clicks and taps" under [Keys](#keys)).
 The wheel does nothing here.
 

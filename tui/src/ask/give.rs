@@ -1,0 +1,368 @@
+//! Giving the answer (#1507): what a person chose or typed for each question of a [`Popup`], in the window and in the box
+//! beside the agent's screen alike, its send with [`answer::put`], and what became of it. Typed words are in a file from the
+//! first letter on, so they outlive the board, and go to tmux's paste list when their question went without them.
+use super::answer::{self, Open, Refused, Reply};
+use super::model::Ask;
+use super::popup::{Popup, Step};
+use crate::panel::app::{edit, pasted, put};
+use crate::panel::view::vertical;
+use crate::store::LocalStore;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long a hook and Claude Code have to take an answer. The hook looks twice a second.
+const TAKEN: Duration = Duration::from_secs(10);
+
+/// What a person gave so far, one for each question.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Given {
+    use_id: String,
+    /// the options picked where several may be
+    pub(super) picked: Vec<Vec<usize>>,
+    pub(super) own: Vec<String>,
+    /// what Enter took
+    pub(super) chosen: Vec<Option<Reply>>,
+}
+
+/// How the send went.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Went {
+    #[default]
+    None,
+    Sending(Instant),
+    /// nothing was sent, or nobody took it, and why
+    Not(String),
+}
+
+impl Given {
+    pub(super) fn of(ask: &Ask) -> Self {
+        let n = ask.questions.len();
+        Self {
+            use_id: ask.use_id.clone(),
+            picked: vec![vec![]; n],
+            own: vec![String::new(); n],
+            chosen: vec![None; n],
+        }
+    }
+
+    fn words(&self) -> String {
+        let own = self.own.iter().map(|o| o.trim()).filter(|o| !o.is_empty());
+        own.collect::<Vec<_>>().join("\n\n")
+    }
+}
+
+/// `words` into tmux's paste list, as the end of a line that says so.
+fn keep(words: &str, pane: &str) -> Result<&'static str, String> {
+    if words.is_empty() {
+        return Ok("");
+    }
+    match crate::data::tmux_keep(words, pane) {
+        Ok(_) => Ok(". Your words are kept in tmux's paste list"),
+        Err(e) => Err(format!(", and tmux took no copy of your words: {e}")),
+    }
+}
+
+impl Popup {
+    /// Reads what was typed for this question before. Words for the one before it go to the paste list.
+    pub(super) fn load(&mut self) {
+        let read = self.file.as_ref().and_then(|f| std::fs::read(f).ok());
+        let Some(kept) = read.and_then(|t| serde_json::from_slice::<Given>(&t).ok()) else {
+            return;
+        };
+        let n = self.ask.questions.len();
+        if kept.use_id == self.ask.use_id && [kept.picked.len(), kept.own.len(), kept.chosen.len()] == [n; 3] {
+            self.given = kept;
+            for (i, q) in self.ask.questions.iter().enumerate() {
+                if !self.given.own[i].is_empty() {
+                    self.cur[i] = q.options.len();
+                }
+            }
+            self.caret = self.given.own[self.step].len();
+        } else if !kept.words().is_empty()
+            && let Ok(_) = keep(&kept.words(), &self.pane)
+        {
+            self.went = Went::Not("Your words for its last question are in tmux's paste list".into());
+            self.forget();
+        }
+    }
+
+    fn save(&self) {
+        let Some(file) = self.file.as_ref().filter(|_| !crate::data::readonly()) else {
+            return;
+        };
+        if self.given == Given::of(&self.ask) {
+            return self.forget();
+        }
+        let line = serde_json::to_vec(&self.given).unwrap_or_default();
+        if let Err(e) = crate::board::write_own(file, &line) {
+            crate::out::err_line(format_args!("cockpit-tui: board: an answer is not kept: {e}"));
+        }
+    }
+
+    fn forget(&self) {
+        if let Some(f) = self.file.as_ref().filter(|_| !crate::data::readonly()) {
+            let _ = std::fs::remove_file(f); // none there is as good
+        }
+    }
+
+    /// Whether an answer given here reaches the agent.
+    pub(super) fn takes(&self) -> bool {
+        self.open == Open::Yes
+    }
+
+    /// Whether the row for own words has the cursor.
+    pub(super) fn on_own(&self) -> bool {
+        self.takes() && self.cur[self.step] == self.ask.questions[self.step].options.len()
+    }
+
+    /// Whether an Enter now gives the last answer that is missing.
+    pub(super) fn last(&self) -> bool {
+        let others = self.given.chosen.iter().enumerate();
+        others.filter(|(i, _)| *i != self.step).all(|(_, c)| c.is_some())
+    }
+
+    /// Looks whether a hook waits for the answer.
+    pub(super) fn look(&mut self) {
+        let store = LocalStore::at_default_root();
+        self.open = match (&store, &self.at) {
+            (Some(s), Some(at)) => answer::open(s, at, &self.ask.use_id),
+            _ => Open::No,
+        };
+        if matches!(self.went, Went::Sending(at) if at.elapsed() > TAKEN) {
+            self.went = Went::Not("The agent did not take it yet. Look at its pane".into());
+        }
+    }
+
+    /// The board read the agent again, and it asks `now`; `there`: it is in the list. None while it is the same question,
+    /// else what to say of the end of this one, which is empty where nobody was at it.
+    pub fn over(&mut self, now: Option<&Ask>, there: bool) -> Option<String> {
+        if now.is_some_and(|a| a.use_id == self.ask.use_id) {
+            self.look();
+            return None;
+        }
+        let took = self
+            .at
+            .as_deref()
+            .and_then(|f| crate::data::transcript::answers(f, &self.ask.use_id));
+        let ours = self.sent.is_some() && took == self.sent;
+        if ours {
+            for (own, chosen) in self.given.own.iter_mut().zip(&self.given.chosen) {
+                if chosen.as_ref().is_some_and(|c| !c.own.is_empty()) {
+                    own.clear();
+                }
+            }
+        }
+        let words = self.given.words();
+        if !self.on && self.sent.is_none() && words.is_empty() {
+            return Some(String::new());
+        }
+        let who = &self.who;
+        let says = match () {
+            _ if ours => format!("{who} has your answer"),
+            _ if !there => format!("{who} is gone"),
+            _ if self.sent.is_some() && took.is_some() => format!("{who} was answered in its pane first, so your answer did not count"),
+            _ if now.is_some() => format!("{who} has moved on to another question"),
+            _ => format!("{who} has moved on: the question is no longer open"),
+        };
+        Some(match keep(&words, &self.pane) {
+            Ok(more) => {
+                self.forget();
+                says + more
+            }
+            Err(more) => says + &more,
+        })
+    }
+
+    /// The person goes to the agent's pane, so the words go where they can be pasted.
+    pub fn hand_over(&mut self) {
+        let words = self.given.words();
+        if !words.is_empty() && keep(&words, &self.pane).is_ok() {
+            self.forget();
+        }
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut String, &mut usize) -> usize) {
+        let s = self.step;
+        let left = f(&mut self.given.own[s], &mut self.caret);
+        self.given.chosen[s] = None;
+        self.went = match left {
+            0 => Went::None,
+            n => Went::Not(format!("The answer is full: {n} characters were left out")),
+        };
+        self.save();
+    }
+
+    /// The cursor goes to row `i` of the question, the one for own words being the last.
+    pub(super) fn point(&mut self, i: usize) {
+        if std::mem::replace(&mut self.cur[self.step], i) != i {
+            self.given.chosen[self.step] = None;
+            self.went = Went::None;
+        }
+    }
+
+    fn point_own(&mut self) {
+        self.point(self.ask.questions[self.step].options.len());
+        self.caret = self.given.own[self.step].len();
+    }
+
+    pub(super) fn pick(&mut self, i: usize) {
+        let s = self.step;
+        let picked = &mut self.given.picked[s];
+        match picked.binary_search(&i) {
+            Ok(at) => {
+                picked.remove(at);
+            }
+            Err(at) => picked.insert(at, i),
+        }
+        (self.given.chosen[s], self.went) = (None, Went::None);
+        self.save();
+    }
+
+    /// `s` pasted while the question is open: it goes to the own words.
+    pub fn paste(&mut self, s: &str) {
+        if !self.takes() || self.sending() {
+            return;
+        }
+        if !self.on_own() {
+            self.point_own();
+        }
+        let s = pasted(s, true);
+        self.change(|text, cur| put(text, cur, &s));
+    }
+
+    /// Whether an answer went out for this question.
+    pub fn sent(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    pub(super) fn sending(&self) -> bool {
+        matches!(self.went, Went::Sending(_))
+    }
+
+    /// A key that gives an answer, with `w` columns for own words. None for one that is not for that.
+    pub(super) fn give(&mut self, k: KeyEvent, w: usize) -> Option<Step> {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if self.sending() {
+            return (!matches!(k.code, KeyCode::Esc | KeyCode::F(_))).then_some(Step::Stay);
+        }
+        let options = self.ask.questions[self.step].options.len();
+        match k.code {
+            KeyCode::Enter if k.modifiers.is_empty() => return Some(self.enter()),
+            KeyCode::Esc | KeyCode::F(_) | KeyCode::Tab | KeyCode::BackTab => return None,
+            KeyCode::Up | KeyCode::Down if self.on_own() => {
+                let own = &self.given.own[self.step];
+                let to = vertical(own, self.caret, w, k.code == KeyCode::Up);
+                if to == self.caret || own.is_empty() {
+                    return (k.code == KeyCode::Down).then_some(Step::Stay);
+                }
+                self.caret = to;
+            }
+            _ if self.on_own() => {
+                self.change(|text, cur| edit(text, cur, k, ctrl, true));
+                return Some(Step::Chose);
+            }
+            KeyCode::Char(c @ '1'..='9') if !ctrl => {
+                let i = c as usize - '1' as usize;
+                if i < options {
+                    self.point(i);
+                    if self.ask.questions[self.step].multi {
+                        self.pick(i);
+                    }
+                    return Some(Step::Chose);
+                }
+            }
+            KeyCode::Char(' ') if self.ask.questions[self.step].multi => self.pick(self.cur[self.step]),
+            KeyCode::Char(c) if !ctrl && !c.is_whitespace() && !k.modifiers.contains(KeyModifiers::ALT) => {
+                self.point_own();
+                self.change(|text, cur| edit(text, cur, k, ctrl, true));
+                return Some(Step::Chose);
+            }
+            _ => return None,
+        }
+        Some(Step::Stay)
+    }
+
+    /// Takes the answer of the question on screen, and goes to the next one without, or sends them all.
+    pub(super) fn enter(&mut self) -> Step {
+        let s = self.step;
+        let q = &self.ask.questions[s];
+        let own = self.given.own[s].trim().to_string();
+        let reply = match (q.multi, self.on_own()) {
+            (true, _) => Reply {
+                picks: self.given.picked[s].clone(),
+                own,
+            },
+            (false, true) => Reply { picks: vec![], own },
+            (false, false) => Reply {
+                picks: vec![self.cur[s]],
+                own: String::new(),
+            },
+        };
+        if reply == Reply::default() {
+            let what = if q.multi {
+                "Pick one or more first: a number, or space"
+            } else {
+                "Type your answer first, or pick one"
+            };
+            self.went = Went::Not(what.into());
+            return Step::Stay;
+        }
+        self.given.chosen[s] = Some(reply);
+        let n = self.ask.questions.len();
+        if let Some(next) = (1..n).map(|i| (s + i) % n).find(|&i| self.given.chosen[i].is_none()) {
+            self.save();
+            self.go(next);
+            return Step::Next;
+        }
+        self.send();
+        Step::Next
+    }
+
+    fn send(&mut self) {
+        let replies: Vec<Reply> = self.given.chosen.iter().flatten().cloned().collect();
+        let sent: Option<Map<String, Value>> = answer::answers(&self.ask, &replies);
+        // the words are kept before anything is sent
+        self.save();
+        let store = LocalStore::at_default_root();
+        let done = match (&sent, &store, &self.at) {
+            _ if crate::data::readonly() => Err(Refused::Failed("COCKPIT_READONLY is set".into())),
+            (Some(_), Some(store), Some(at)) => answer::put(store, at, &self.ask.use_id, &replies),
+            (None, ..) => Err(Refused::Failed(
+                "two of its questions have the same text. Answer in the pane".into(),
+            )),
+            _ => Err(Refused::Failed("cockpit has no state folder".into())),
+        };
+        self.went = match done {
+            Ok(()) => {
+                self.sent = sent;
+                Went::Sending(Instant::now())
+            }
+            Err(Refused::MovedOn) => Went::Not("It has moved on, so nothing was sent".into()),
+            Err(Refused::TooLate) => {
+                self.open = Open::Over;
+                Went::None
+            }
+            Err(Refused::Failed(why)) => Went::Not(format!("Not sent: {why}")),
+        };
+    }
+
+    /// What stands under the answers, and whether it is bad news.
+    pub(super) fn says(&self) -> (&str, bool) {
+        match (&self.went, self.open) {
+            (Went::Sending(_), _) => ("Sending", false),
+            (Went::Not(why), _) => (why, true),
+            (Went::None, Open::Yes) => ("", false),
+            (Went::None, Open::Over) => ("Too late to answer here. Enter opens it", false),
+            (Went::None, Open::No) => ("Answer it in its pane. Enter opens it", false),
+        }
+    }
+
+    /// Where the words of agent `pane` are kept, in the folder and for the server that the message box has.
+    pub fn file_of(kept: Option<&(PathBuf, String)>, pane: &str) -> Option<PathBuf> {
+        let (dir, server) = kept?;
+        Some(dir.join(format!("{server}-{}.answer", pane.trim_start_matches('%'))))
+    }
+}

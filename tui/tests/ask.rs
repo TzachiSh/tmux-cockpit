@@ -1,8 +1,12 @@
-//! The board's answer to an agent's question (#1507): the board's send and the hook's wait over one
+//! The board's answer to an agent's question (#1507): the keys that give it, its send and the hook's wait over one
 //! store, with a transcript the test writes in Claude Code's place.
 use cockpit_tui::ask::answer::{Open, Refused, Reply, Wait, open, put};
 use cockpit_tui::ask::model;
+use cockpit_tui::ask::popup::{Popup, Step};
 use cockpit_tui::store::LocalStore;
+use cockpit_tui::theme::Theme;
+use crossterm::event::KeyCode;
+use ratatui::layout::Rect;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -11,6 +15,9 @@ use std::time::{Duration, Instant};
 fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     let d = std::env::temp_dir().join(format!("ask-answer-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
+    // SAFETY: this program has one test, and no thread yet
+    unsafe { std::env::set_var("XDG_STATE_HOME", &d) };
+    let root = d.join("tmux-cockpit/store");
     let file = d.join("11111111-2222-4333-8444-555555555555.jsonl");
     let row = |kind: &str, block: Value| {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file).unwrap();
@@ -32,7 +39,7 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
         own: own.into(),
     };
     let replies = [reply(&[], " $(id) "), reply(&[0, 2], "Fig")];
-    let store = LocalStore::new(d.join("store")).unwrap();
+    let store = LocalStore::new(&root).unwrap();
     // an equal ask, answered before
     ask("toolu_old");
     row("user", json!({"type": "tool_result", "tool_use_id": "toolu_old"}));
@@ -44,7 +51,7 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
     );
 
     let wait = Wait {
-        store: d.join("store"),
+        store: root,
         // looked at only after 5 s
         pane: "%none".into(),
         session: "11111111222243338444555555555555".into(),
@@ -63,7 +70,16 @@ fn a_board_answer_reaches_its_own_ask_and_a_stale_one_does_not() {
         Err(Refused::MovedOn),
         "the older ask is closed"
     );
-    put(&store, &file, "toolu_new", &replies).unwrap();
+    let th = Theme::fixed();
+    let asks = model::parse("toolu_new", &input).unwrap();
+    let mut window = Popup::open(asks, "%none", "Lead", Some(file.clone()), None);
+    window.on = true;
+    // typed and picked, and not one Enter too many: the second question has nothing picked at the second
+    for k in "$(id)\n\n13Fig\n".chars() {
+        let code = if k == '\n' { KeyCode::Enter } else { KeyCode::Char(k) };
+        let step = window.key(&th, code.into(), Rect::new(0, 0, 97, 48), None);
+        assert!(matches!(step, Step::Chose | Step::Next | Step::Stay), "{k:?}: {step:?}");
+    }
     let said = hook.join().unwrap().unwrap().expect("a decision");
     let d1 = &said["hookSpecificOutput"]["decision"];
     assert_eq!(d1["behavior"], "allow");

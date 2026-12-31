@@ -262,8 +262,9 @@ fn names(c: &Changes, w: usize) -> String {
 }
 
 /// Draws the top for agent `p` in `at`, with the parts of `plan`. `line` is `at` with the window's margins, for the line
-/// under it, and `now` is the clock in epoch seconds.
-pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Plan, now: u64, th: &Theme) {
+/// under it, and `now` is the clock in epoch seconds. `beside`: the choices of its question stand in the box beside it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Plan, beside: bool, now: u64, th: &Theme) {
     let row = |y: u16, h: u16| Rect { y, height: h, ..at };
     let end = at.bottom();
     let inside = |r: Rect| Rect {
@@ -272,6 +273,9 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], mut plan: Pla
         ..r
     };
     let mut s = says(p, now, th);
+    if beside {
+        (s.more, s.choices) = (String::new(), 0);
+    }
     let w = usize::from(inside(at).width).saturating_sub(4);
     let most = usize::from(plan.text);
     // the question comes first, and choices that don't all fit under it are only counted

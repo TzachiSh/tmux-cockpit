@@ -155,6 +155,11 @@ impl Message {
         self.files = root.zip(server).map(|(r, s)| (r.join("panel"), s));
     }
 
+    /// The folder that keeps what is typed, and the server's pid.
+    pub(crate) fn files(&self) -> Option<&(PathBuf, String)> {
+        self.files.as_ref()
+    }
+
     /// The agent a person writes to, whose screen stays.
     pub fn writes(&self) -> Option<&str> {
         self.writes.then_some(self.kept.pane.as_str())
