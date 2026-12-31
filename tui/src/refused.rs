@@ -8,7 +8,7 @@
 pub(crate) struct Refused {
     /// names ids, paths and what tmux or the system said
     pub(crate) why: String,
-    /// what did not happen, then the next step. A pane in it is its id, and cockpit-board puts the
+    /// what did not happen, then the next step, in one line whatever a name or a path in it holds. A pane in it is its id, and cockpit-board puts the
     /// pane's label there.
     pub(crate) said: String,
     /// whether the sentence sends the person to the log for the reason
@@ -19,7 +19,7 @@ impl Refused {
     pub(crate) fn new(why: impl Into<String>, said: impl Into<String>) -> Refused {
         Refused {
             why: why.into(),
-            said: said.into(),
+            said: crate::pick::clean(&said.into()),
             logged: false,
         }
     }

@@ -1231,7 +1231,7 @@ fn bill_held(pane: &str, want: &str, rest: Option<(&str, &[&str])>, next: &str, 
             };
             Err(Refused::new(
                 format!("{pane} is not {is}: tmux holds bill {bill:?}, file {file:?}, said {was:?}; {help}"),
-                "the account may not have changed. Look, then try again",
+                "the account may not have changed. See its account on the board, then try again",
             )
             .into())
         }
