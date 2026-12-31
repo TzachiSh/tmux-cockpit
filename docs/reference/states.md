@@ -595,7 +595,7 @@ beside every write of `@cockpit_subs`, since a `Stop` that holds the pane or
 meets a sticky state runs no sums of its own. The sweep drops a killed pane's
 count. The mark is `✦` in every glyph tier, like `▲ ✕ ◆`.
 
-The board's subagent tree reads Claude Code's own files, not the hooks:
+The board's list of an agent's subagents reads Claude Code's own files, not the hooks:
 `<session>/subagents/agent-<id>.meta.json` and `agent-<id>.jsonl`, beside
 `@cockpit_transcript` (`<sid>.jsonl` -> `<sid>/subagents/`, used when it still
 resolves to a file in the projects tree), else beside the transcript the board
@@ -617,15 +617,6 @@ row or row timestamp (#2876).
 
 Claude Code 2.1.317 sets `finished` when a task leaves `running`, for success and
 failure alike, so a failed run that left no API error row reads as done.
-
-Badge semantics (owner decision, #336, and the board draws them, #313):
-
-- The board badge counts running and failed subagents only. Done never counts, and
-  stopped is not a failure, so it does not count as failed either.
-- A failed subagent clears from the badge at the agent's next prompt.
-- The tree folds done subagents into one "✓ N done" row. Basis: Claude Code's own UI
-  drops finished rows, and `subagents/` keeps every run for the session's life
-  (`cleanupPeriodDays`).
 
 ## Subagent event log
 

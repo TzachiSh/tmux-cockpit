@@ -11,7 +11,7 @@ mod fold;
 pub mod gitsafe;
 pub mod info;
 pub mod sessions;
-// the subagent tree (#313)
+// an agent's subagents (#313)
 pub mod subagents;
 pub mod transcript;
 // what a tool call does, in plain words (#3281)
@@ -1825,7 +1825,7 @@ impl Pane {
     /// #1984: how many of this pane's background subagents run: none once the pane has ended
     /// (#301), as a crash leaves its subagents `Running`; else those its subagent files say run,
     /// or, with no files to read (no transcript, no `subagents/` dir), the hook's count,
-    /// [`Pane::subs_n`]. The one rule for the badge's running count ([`crate::board::sub_counts`])
+    /// [`Pane::subs_n`]. The one rule for the count in the board's frame
     /// and for [`Pane::busy`].
     pub fn subs_running(&self) -> usize {
         if self.ended {
@@ -1911,7 +1911,7 @@ impl Label {
 }
 
 /// `role · title`, or `title` alone for a pane with no name (#1409), for a [`Label`]: a message, a
-/// confirm or a title. The board's row and tile are `board::row_label`'s, and the live side's header `board::who_line`'s. The name goes
+/// confirm or a title. The board's row is `board::row_label`'s and its tile `board::tile_label`'s. The name goes
 /// first and never stands in for the title. A shell's title is its window's name, which may be the
 /// pane's own (#3064): that is said once.
 pub fn role_title(role: &str, title: &str, dot: &str) -> String {
@@ -5285,7 +5285,7 @@ fn cap(text: &str) -> String {
     text[start..].to_string()
 }
 
-/// #284: the live side's screen, `n` rows of `w` cells of the selected agent's visible
+/// #284: the screen on the board, `n` rows of `w` cells of the selected agent's visible
 /// screen, as [`view`] picks them. One fork: the capture, then the cursor, in
 /// one tmux command, so the two describe the same moment. `None` when it fails.
 pub fn screen(id: &str, n: usize, w: usize) -> Option<String> {

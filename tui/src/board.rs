@@ -287,7 +287,7 @@ pub fn too_small(area: Rect) -> bool {
 }
 
 /// The whole screen of the board that has `area` of it ([`under_line`]). The line above the list comes and goes, so what
-/// must not change with it asks the screen: the floor, the help, a window over the board and [`Nav::foot`].
+/// must not change with it asks the screen: the floor, the help, a window over the board and [`Nav::top`].
 fn screen(area: Rect) -> Rect {
     Rect {
         y: 0,
@@ -1250,7 +1250,7 @@ pub enum Act {
     Extra(char),
     /// `d`: show or hide the agents that are done (#3281)
     Done,
-    /// `w`: show or hide the live side (#3281)
+    /// `w`: show or hide the agent's screen (#3281)
     Live,
 }
 
@@ -3030,7 +3030,7 @@ pub const STATE_MAX: u64 = 64 * 1024;
 pub const NOTE_MAX: u64 = 4 * 1024;
 
 /// What `board.state` version 1 keeps, each line optional: the selection, whether the done agents show and
-/// whether the live side does, then the kept find filter (D7).
+/// whether the agent's screen does, then the kept find filter (D7).
 /// A board before #3281 also wrote `fold <session>` lines, which are read and dropped: the owner's saved
 /// state still loads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3038,7 +3038,7 @@ pub struct Saved {
     pub sel: Option<String>,
     /// `done show`: the agents under the done line show
     pub done: bool,
-    /// `live show`: the live side shows
+    /// `live show`: the agent's screen shows
     pub live: bool,
     pub filter: Option<String>,
 }
@@ -4225,7 +4225,7 @@ pub struct Want {
 
 /// The captures one fetch makes, `(pane id, rows)`, for the panes `ps` the
 /// read gave (`ok`: the read worked). Each is a fork, so only what is on
-/// screen: the visible tiles, or the list's selection when its live side
+/// screen: the visible tiles, or the list's selection when its screen
 /// shows (#284), one capture at most. A server that did not answer
 /// list-panes fails every capture too, and the last ones stay.
 pub fn captures(ps: &[Pane], ok: bool, want: &Want) -> Vec<(String, usize)> {
@@ -4885,13 +4885,13 @@ fn under(list: bool, nav: &Nav, ps: &[Pane], sel: usize) -> Option<String> {
     }
 }
 
-/// The list's pick, when the read worked, still has it, and the live side shows:
+/// The list's pick, when the read worked, still has it, and its screen shows:
 /// the one pane the list captures.
 fn split_pick<'a>(ps: &[Pane], ok: bool, want: &'a Want) -> Option<&'a String> {
     want.pick.as_ref().filter(|id| ok && ps.iter().any(|p| p.id == **id))
 }
 
-/// The agent whose screen the board wants: the list's selection when the live side
+/// The agent whose screen the board wants: the list's selection when that
 /// shows on `area`; `None` with no agent selected, and in the tiles.
 pub fn pick_of(list: bool, nav: &Nav, ps: &[Pane]) -> Option<String> {
     (list && nav.live).then(|| nav.pane(ps).map(|p| p.id.clone())).flatten()
@@ -5089,7 +5089,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             want: Want { area, tiles, pick },
         });
     };
-    // #284: the agent whose screen the live side shows, as last asked for
+    // #284: the agent whose screen the list shows, as last asked for
     let mut pick: Option<String> = None;
     // the tiles on screen, as last asked for
     let mut tiles: Vec<(String, usize)> = vec![];
