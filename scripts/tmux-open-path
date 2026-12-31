@@ -72,11 +72,12 @@ PICK=0 DRY=0 FOLDER=0 BROWSE=0 VIEW=0
 
 # display-message expands formats: a clicked name like x#(cmd).txt must show, not run (#289)
 note() { [ "$DRY" -eq 1 ] || say_to "$client" "$*"; }
+fail() { [ "$DRY" -eq 1 ] || say_to -e "$client" "$*"; }
 
 # What a read that decides where a file opens says when marked_read gives no whole answer (#3008).
 # Its caller opens nothing: a cut answer is empty, which reads as "no client", "not touch" or "no
 # editor set", and each of those goes on to VS Code on the PC's screen.
-unread() { note "cockpit: $(pane_no_dir 2 "$pane"), so nothing opens: try again"; }
+unread() { fail "cockpit: nothing opened, tmux didn't answer. Try again"; }
 
 # The editor @cockpit_editor names, or nothing. Not show-options: tmux expands the option's name as
 # a format (cmd-show-options.c:123 in 3.8 and 3.8a), and -q hides the empty name a cut leaves.
@@ -89,7 +90,7 @@ set_editor() { marked_read display-message -p -t "$pane" '#{@cockpit_editor}'; }
 # its one caller runs right after lib/workdir.sh, which brings in lib/tui.sh, and before the
 # pane's folder is read, so every run but --dry-run asks once and first (#2146).
 tui_ready() {
-    tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; note "cockpit: $REPLY"; return 1; }
+    tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; fail "cockpit: $REPLY"; return 1; }
 }
 
 # err: the file a cockpit-tui run writes its stderr to, so a binary older than this script is told
@@ -106,7 +107,7 @@ tui_err() {
     tui_err_rm
     cleanup_traps tui_err_rm
     own_tmpfile err 2>/dev/null && return 0
-    note "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
+    tmp_refused; fail "cockpit: $REPLY"
     err=/dev/null
 }
 # tui_err's one remover: the file err names, unless it names none or /dev/null.
@@ -133,7 +134,7 @@ open_one() {
         at=$(at_line "$editor" "$ln")
         tmux new-window -t "$win" -a -c "$(fesc "$dir")" -n "$(fesc "$wn")" \
              "$editor ${at:+$at }$(shq "$file")" \
-            || note "cockpit: tmux could not open a window for ${wn:-a file}"
+            || fail "cockpit: ${wn:-the file} didn't open, tmux made no window. Try again"
         return
     fi
     if command -v code >/dev/null 2>&1; then
@@ -146,7 +147,7 @@ open_one() {
             tmux run-shell -b \
                 "$(fesc "code --goto $(shq "$file:${ln:-1}:${col:-1}") >/dev/null 2>&1")"
         fi
-        note "cockpit: opened ${file/#"$H"/\~}${ln:+:$ln}"
+        home_path "$file"; note "cockpit: opened $REPLY${ln:+:$ln}"
         return
     fi
     # Remote-SSH and Coder: the CLI is not on tmux's PATH. Re-entered via
@@ -158,10 +159,10 @@ open_one() {
             tmux run-shell -b "$(fesc "$(shq "$0") --vscode --goto \
 $(shq "$file:${ln:-1}:${col:-1}") >/dev/null 2>&1")"
         fi
-        note "cockpit: opened ${file/#"$H"/\~}${ln:+:$ln}"
+        home_path "$file"; note "cockpit: opened $REPLY${ln:+:$ln}"
         return
     fi
-    note "cockpit: no editor · set @cockpit_editor, \$VISUAL or install code"
+    fail "cockpit: no editor is set. Choose one in the settings: Editor"
 }
 
 # --- markdown (#283) ---------------------------------------------------------
@@ -191,7 +192,7 @@ md_view() {
         # its place.
         popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc "$title")" '' \
             -x P -y P -d "$(fesc "$dir")" -- "$0" --view "$client" "$pane" "$file" "$ln" ||
-            note "cockpit: $REPLY"
+            fail "cockpit: $REPLY"
         return 0
     fi
     # the viewer's c (#365): the panel opens over the pane, and the viewer ends (#3062)
@@ -211,8 +212,8 @@ md_view() {
     if tui_stale "$rc" "$err"; then rc=stale; fi
     case $rc in
         0) ;;
-        stale) stale_fix; note "cockpit: $REPLY"; return 1 ;;
-        *) note "cockpit: the viewer exited $rc · opening the editor"; return 1 ;;
+        stale) stale_fix; fail "cockpit: $REPLY"; return 1 ;;
+        *) fail "cockpit: the viewer crashed, so your editor opens the file"; return 1 ;;
     esac
     # what the viewer printed is untrusted until it is `edit <digits>` or
     # `ask <a> <b>`, two line numbers, a <= b; the file and the pane are this script's own
@@ -318,13 +319,13 @@ term_edit() {
         if command -v nvim >/dev/null 2>&1; then editor=nvim
         elif command -v vim >/dev/null 2>&1; then editor=vim; fi
     fi
-    [ -n "$editor" ] || { note "cockpit: no terminal editor · set @cockpit_editor, \$VISUAL or \$EDITOR"; return 1; }
+    [ -n "$editor" ] || { fail "cockpit: no editor is set. Choose one in the settings: Editor"; return 1; }
     at=$(at_line "$editor" "$ln")
     fd=${file%/*}; fd=${fd:-/}
     wn=$(plain_name "${file##*/}")
     tmux new-window -t "$win" -a -c "$(fesc "$fd")" -n "$(fesc "$wn")" \
          "$editor ${at:+$at }$(shq "$file")" \
-        || { note "cockpit: tmux could not open a window for ${wn:-a file}"; return 1; }
+        || { fail "cockpit: ${wn:-the file} didn't open, tmux made no window. Try again"; return 1; }
 }
 
 # The one line cockpit-tui files printed. It lists names anyone can create, so
@@ -333,7 +334,7 @@ term_edit() {
 # browser's leaf sends only such a path (#1887).
 browse_act() {
     local line=$1 verb path
-    case $line in *$'\n'*) note "cockpit: the browser printed something that is not one line"; return 1 ;; esac
+    case $line in *$'\n'*) fail "cockpit: that file can't be opened. Is it still there? Open the list again"; return 1 ;; esac
     verb=${line%% *}; path=${line#* }
     case $verb in open|view|copy|add) ;; *) verb='' ;; esac
     if [ "$verb" = "$line" ] || [ -z "$verb" ] \
@@ -341,21 +342,22 @@ browse_act() {
        || { [ "$verb" = view ] && [ ! -f "$path" ]; } \
        || { [ "$verb" = add ] \
             && { [ ! -f "$path" ] || [ "$(plain_name "$path")" != "$path" ]; }; }; then
-        note "cockpit: the browser named something that is not a file here"; return 1
+        fail "cockpit: that file can't be opened. Is it still there? Open the list again"; return 1
     fi
     # alt-a (#365 child 5): a regular file to the basket of this script's own
     # pane, and only one is_pane takes (#2530)
     if [ "$verb" = add ]; then
-        local bp='' msg
+        local bp='' msg no_add="the file wasn't added. Open the list from the agent's pane, then try again"
         is_pane "$pane" && bp=$pane
-        [ -n "$bp" ] || { note "cockpit: no pane to add the file for"; return 1; }
-        msg=$("$COCKPIT_TUI_BIN" basket add "$bp" "$path" 2>/dev/null)
-        note "cockpit: ${msg:-could not add the file}"; return 0
+        [ -n "$bp" ] || { fail "cockpit: $no_add"; return 1; }
+        if msg=$("$COCKPIT_TUI_BIN" basket add "$bp" "$path" 2>/dev/null); then note "cockpit: $msg"
+        else fail "cockpit: ${msg:-$no_add}"; fi
+        return 0
     fi
     if [ "$verb" = copy ]; then
         printf '%s\n' "$path" | tmux load-buffer -w -t "$client" - ||
-            { note "cockpit: could not copy"; return 1; }
-        note "cockpit: copied ${path/#"$H"/\~}"; return 0
+            { fail "cockpit: not copied, tmux refused. Try again"; return 1; }
+        home_path "$path"; note "cockpit: copied $REPLY"; return 0
     fi
     # view: any regular file goes to the viewer, a touch client included (#406);
     # when the viewer cannot take it the file opens as `open` would
@@ -410,7 +412,7 @@ browse_folder() {
         # exit over the note.
         client_fit files "$client" "$pane" &&
             popup_open "$client" "$pane" "$w" "$h" Files "$(fesc "$dirlast")" -- \
-            "$0" --browse "$client" "$pane" || note "cockpit: $REPLY"
+            "$0" --browse "$client" "$pane" || fail "cockpit: $REPLY"
         return 0
     fi
     while :; do
@@ -432,7 +434,7 @@ browse_folder() {
             key=$(COCKPIT_FILES_STATE=1 "$COCKPIT_TUI_BIN" files "$at" 2>"$err"); rc=$?
             [ ! -s "$err" ] || cat "$err" >&2
             if tui_stale "$rc" "$err"; then
-                stale_fix; note "cockpit: $REPLY"; return 1
+                stale_fix; fail "cockpit: $REPLY"; return 1
             fi
         fi
         # a second line is the state; anything else after the answer stays in
@@ -477,7 +479,7 @@ else
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed (status 4, 5) gives no folder: that is
     # said, and nothing opens on a folder the board did not give (#2640). 0, as above.
-    case $rc in 4|5) note "cockpit: $(pane_no_dir "$rc" "$pane")"; exit 0 ;; esac
+    case $rc in 4|5) fail "cockpit: $(pane_no_dir "$rc")"; exit 0 ;; esac
     # popup titles name the folder used through folder_title (#1887). -T is a format, so each
     # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
     dirlast=$(folder_title "$dir")
@@ -486,9 +488,9 @@ else
     # active client's session and switch that device's screen: nothing opens then (#2632), nor
     # when tmux failed or cut the read (#3008). 0, as above.
     win=$(marked_read display-message -p -t "$pane" '#{window_id}') || { unread; exit 0; }
-    [ -n "$win" ] || { note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0; }
+    [ -n "$win" ] || { fail "cockpit: $(pane_no_dir 1)"; exit 0; }
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
-        [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 0; }   # 0, as above
+        [ -n "$dir" ] || { fail "cockpit: $(pane_no_dir 0)"; exit 0; }   # 0, as above
         browse_folder; exit $?
     fi
     [ "$VIEW" -eq 0 ] || { open_one "${3:-}" "${4:-}" ""; exit 0; }
@@ -648,7 +650,7 @@ if [ "$PICK" -eq 0 ]; then
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
     client_fit paths "$client" "$pane" &&
         popup_open "$client" "$pane" "$w" "$h" "Open path" "$(fesc "$dirlast")" -- \
-        "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
+        "$0" --pick "$client" "$pane" "$clicked" || fail "cockpit: $REPLY"
     exit 0
 fi
 
@@ -658,7 +660,7 @@ rows=''
 for i in "${!FILES[@]}"; do
     case "${FILES[$i]}" in
         "$dir"/*) disp=${FILES[$i]#"$dir"/} ;;
-        *)        disp=${FILES[$i]/#"$H"/\~} ;;
+        *)        home_path "${FILES[$i]}"; disp=$REPLY ;;
     esac
     disp="$disp${LINES[$i]:+:${LINES[$i]}}"
     # pick strips control characters from a display; a tab would split it.
@@ -669,7 +671,7 @@ done
 tui_err
 key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --title "Open path" --fact "$dirlast" 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
-if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
+if tui_stale "$rc" "$err"; then stale_fix; fail "cockpit: $REPLY"; exit 1; fi
 case "$rc" in
     0|10) ;;
     1)    exit 0 ;;
@@ -679,11 +681,11 @@ esac
 # The picker is untrusted text until proven an index into FILES.
 # [0123456789], not [0-9]: in a UTF-8 locale [0-9] also matches ² and ١ (#842)
 [[ $key =~ ^[0123456789]+$ ]] && [ "$key" -lt "${#FILES[@]}" ] \
-    || { note "cockpit: the picker named something that is not a candidate"; exit 1; }
+    || { fail "cockpit: that file can't be opened. Is it still there? Open the list again"; exit 1; }
 if [ "$rc" -eq 10 ]; then
     # alt-c: the path, absolute, to the client's clipboard and the paste buffer.
     printf '%s\n' "${FILES[$key]}" | tmux load-buffer -w -t "$client" - \
-        || { note "cockpit: could not copy"; exit 1; }
-    note "cockpit: copied ${FILES[$key]/#"$H"/\~}"; exit 0
+        || { fail "cockpit: not copied, tmux refused. Try again"; exit 1; }
+    home_path "${FILES[$key]}"; note "cockpit: copied $REPLY"; exit 0
 fi
 open_one "${FILES[$key]}" "${LINES[$key]}" "${COLS[$key]}"

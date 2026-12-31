@@ -65,8 +65,22 @@ keep_hint() {
     # $SELF, not "tmux-review": that is on $PATH only after install.sh. The client is '': the
     # command is pasted into a terminal later, where the client the refusal went to may be gone,
     # and where its answer is read on stderr.
+    local self
+    # shellcheck disable=SC2153  # tmux-review's own path
+    home_word "$SELF"; self=$REPLY
+    home_word "$store"
     printf "; comments kept at %s — deliver later with: %s --deliver '' %s %s && %s --done %s" \
-        "$store" "$(shq "$SELF")" "$pane" "$(shq "$store")" "$(shq "$SELF")" "$(shq "$store")"
+        "$REPLY" "$self" "$pane" "$REPLY" "$self" "$REPLY"
+}
+
+# A review that did not go, said with the reason and the way to send it.
+review_unsent() {             # <client> <pane> <store> [<why>]
+    say_to -e "$1" "cockpit: review not sent, comments kept. Review again to send it${4:+. $4}$(keep_hint "$2" "$3")"
+}
+
+# The words for one that may have gone.
+review_maybe() {              # <pane>
+    printf 'look into %s: the review may be there. If not, review again to send it' "$(label_ask "$1")"
 }
 
 # Whether the check's answer came whole: each row ends in \037 and a number, the server's pid,
@@ -106,7 +120,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # tmux prefix-matches -t against session names: a non-%N id could resolve
     # onto someone else's pane.
     is_pane "$pane" || {
-        say_to "$client" "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")"
+        review_unsent "$client" '' "$store" "[$pane] is no pane"
         return 1; }
 
     # A board tui_state refuses is said to the client in a line that names the store, as each
@@ -114,7 +128,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # status. 5, as in each mode of tmux-review that reads a pane (#2146).
     tui_state || {
         tui_refusal "$TUI_RC" "$TUI_VER"
-        say_to "$client" "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")"
+        review_unsent "$client" "$pane" "$store" "$REPLY"
         return 5; }
 
     # A read tmux failed or cut is no "not an agent" (#2945): each has its own words.
@@ -123,17 +137,15 @@ deliver() {                   # <client> <pane> <store> [root]
         '#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}')
     case $? in
         0) ;;
-        2) unread='tmux cut each of three answers' ;;
-        *) unread='tmux did not answer' ;;
+        *) unread=1 ;;
     esac
     [ -z "$unread" ] || {
-        say_to "$client" "cockpit: could not read whether $(label_ask "$pane") runs an agent: $unread, refusing to deliver$(
-            keep_hint "$pane" "$store")"
+        review_unsent "$client" "$pane" "$store" "tmux didn't answer"
         return 1
     }
     [ "$is_agent" = 1 ] || {
         # the pane by its label (#1407); the command to deliver later keeps its id
-        say_to "$client" "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
+        say_to -e "$client" "cockpit: review not sent, no agent runs in $(label_ask "$pane"). Start it, then review again$(
             keep_hint "$pane" "$store")"
         return 1
     }
@@ -158,18 +170,17 @@ deliver() {                   # <client> <pane> <store> [root]
     # file of the user's, as printf overwrites it. The X run ends the template,
     # so the ?????? glob below finds the older ones.
     if [ "$bytes" -gt 2048 ]; then
-        local runtime file why key
+        local runtime file key
         # the server too, as another one's pane can have this number (#3357)
         review_name "$pane" || {
-            say_to "$client" "cockpit: $REPLY, refusing to deliver$(keep_hint "$pane" "$store")"
+            review_unsent "$client" "$pane" "$store" "$REPLY"
             return 1
         }
         key=$REPLY
         runtime=${XDG_RUNTIME_DIR:-/tmp}
         own_tmpfile file "$runtime/tmux-cockpit-review-$key-XXXXXX" || {
-            why="own_tmpfile: $own_tmpfile_why"
-            say_to "$client" "cockpit: could not create the review file ($why), refusing to deliver$(
-                keep_hint "$pane" "$store")"
+            home_path "$runtime"
+            review_unsent "$client" "$pane" "$store" "Can't write to $REPLY"
             return 1
         }
         printf '%s' "$payload" > "$file"
@@ -193,16 +204,14 @@ deliver() {                   # <client> <pane> <store> [root]
     local bufname qbuf='' queued="cockpit-review-${pane#%}"
     bufname="$queued-$$"
     if ! deliver_stage "$bufname" "$payload"; then
-        say_to "$client" \
-            "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
+        review_unsent "$client" "$pane" "$store" "tmux refused it"
         return 1
     fi
     if [ "$bytes" -gt 2048 ]; then
         qbuf="$bufname-q"
         if ! deliver_stage "$qbuf" "$whole"; then
             tmux delete-buffer -b "$bufname" 2>/dev/null
-            say_to "$client" \
-                "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
+            review_unsent "$client" "$pane" "$store" "tmux refused it"
             return 1
         fi
     fi
@@ -293,11 +302,11 @@ deliver() {                   # <client> <pane> <store> [root]
     while :; do
         if ! seen=$(tmux -u list-buffers -F "b:#{buffer_name}$us#{pid}" \; \
             display-message -p -t "$pane" "$mark" 2>/dev/null); then
-            why='did not answer whether it pasted or queued'
+            why=1
             break
         fi
         deliver_whole "$seen" && break
-        [ $((tries += 1)) -lt 3 ] || { why='cut each of three answers to whether it pasted or queued'; break; }
+        [ $((tries += 1)) -lt 3 ] || { why=1; break; }
     done
     if [ -z "$why" ]; then
         seen=$(printf '%s\n' "$seen" | sed "s/${us}[0-9]*\$//")
@@ -317,19 +326,18 @@ deliver() {                   # <client> <pane> <store> [root]
         # store.
         if [ "$opt" = "$queued" ] && ! printf '%s\n' "$seen" | grep -qxF "b:$queued"; then
             tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
-            [ -n "$failed" ] || why='left the queue mark with no buffer after handing over'
+            [ -n "$failed" ] || why=1
             failed=1
         fi
     fi
     if [ -n "$why" ]; then
         for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
-        say_to "$client" "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane or queued for it: look there before sending it again$(
+        say_to -e "$client" "cockpit: $(review_maybe "$pane")$(
             keep_hint "$pane" "$store")"
         return 1
     fi
     if [ -n "$failed" ]; then
-        say_to "$client" "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
-            keep_hint "$pane" "$store")"
+        review_unsent "$client" "$pane" "$store" "tmux refused it"
         return 1
     fi
     # Which arm ran, told by the option the queue arm set and the paste arm unset, in the read above

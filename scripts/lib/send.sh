@@ -17,16 +17,13 @@ claude_ask() {                # <pane> [<seen>]
     bound "$PANEL_CLAUDE_BOUND" "$COCKPIT_TUI_BIN" panel-claude "$@" </dev/null 2>/dev/null
 }
 # Why claude_ask gave no answer, from its status: past its bound is a refusal, never a yes.
-claude_no() {                 # <status> <pane>
+claude_no() {                 # <status>
     case $1 in
-        4) printf 'the pane %s is gone' "$2" ;;
-        3) printf 'tmux did not say which claude the pane %s runs' "$2" ;;
-        124) printf 'cockpit-tui panel-claude took over %s s for the pane %s' \
-                 "$PANEL_CLAUDE_BOUND" "$2" ;;
+        4) printf 'that pane is closed' ;;
+        3 | 124) printf "tmux didn't answer" ;;
         # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
         *) stale_fix
-           printf 'cockpit-tui panel-claude did not answer as the plugin needs for the pane %s: %s' \
-               "$2" "$REPLY" ;;
+           printf '%s' "$REPLY" ;;
     esac
 }
 
@@ -44,7 +41,7 @@ send_check() {                # <pane> <claude, or ''> <command> <folder>
         # folder now: a working claude moves its folder with each cd.
         how='same claude'
         why=$(claude_ask "$1" "$2"); rc=$?
-        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$1")
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc")
         if [ "$rc" -ne 0 ]; then
             reasons+=("$why") logs+=("$why")
             [ "$rc" -ne 4 ] || paneless=1
@@ -78,7 +75,7 @@ send_check() {                # <pane> <claude, or ''> <command> <folder>
     if [ -z "$paneless" ]; then
         nwd=$(pane_workdir "$1"); nrc=$?
         if [ "$nrc" -ne 0 ]; then
-            why=$(pane_no_dir "$nrc" "$1")
+            why=$(pane_no_dir "$nrc")
             reasons+=("$why") logs+=("$why")
             [ "$nrc" -ne 1 ] || paneless=1
         elif [ "$nwd" != "$4" ]; then

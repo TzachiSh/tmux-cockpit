@@ -171,8 +171,10 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let say = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", &pick::shown_text(t)]);
+    let show = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", t]);
+    let say = |t: &str| show(&pick::shown_error(t));
     let what = if pane { "pane" } else { "session" };
+    let open = |why: &str| format!("cockpit: the {what} is still open: {why}. Try again");
     let find = || {
         let (tx, rx) = mpsc::channel();
         let of = id.clone();
@@ -180,14 +182,14 @@ pub fn main(args: &[String]) -> i32 {
             let _ = tx.send(read(pane, &of));
         });
         let found = rx.recv_timeout(SHOWN_AFTER).or_else(|_| {
-            say(&format!("cockpit: checking what runs in the {what} ..."));
+            show(&pick::shown_text(&format!("cockpit: checking what runs in the {what} ...")));
             rx.recv()
         });
         match found {
             Ok(Ok(Some(ask))) => return Some(ask),
-            Ok(Ok(None)) => say(&format!("cockpit: that {what} is gone, nothing killed")),
-            Ok(Err(why)) => say(&format!("cockpit: nothing killed: {why}")),
-            Err(_) => say(&format!("cockpit: nothing killed: the read of the {what} failed")),
+            Ok(Ok(None)) => say(&format!("cockpit: that {what} is closed already")),
+            Ok(Err(why)) => say(&open(&why)),
+            Err(_) => say(&open("tmux didn't answer")),
         }
         None
     };
@@ -197,8 +199,10 @@ pub fn main(args: &[String]) -> i32 {
         if seen.as_ref() == Some(&now) || (close && seen.is_none() && idle) {
             let verb = if pane { "kill-pane" } else { "kill-session" };
             if let Err(why) = data::tmux_write_said(&[verb, "-t", id]) {
-                let said = why.named_as(&format!("the kill of the {what}"), |e| format!("the {what} was not killed: {e}"));
-                say(&format!("cockpit: {said}"));
+                say(&match why {
+                    data::WriteError::Late(_) => format!("cockpit: the {what} may still be open, tmux didn't answer. Look, then try again"),
+                    data::WriteError::Refused(e) => open(&e),
+                });
             }
             break;
         }
@@ -220,9 +224,7 @@ pub fn main(args: &[String]) -> i32 {
             Ok(true) => seen = Some(now),
             Ok(false) => break,
             Err(why) => {
-                say(&format!(
-                    "cockpit: the {what} was not killed: the question could not be asked: {why}"
-                ));
+                say(&open(&why));
                 break;
             }
         }

@@ -34,6 +34,13 @@
 # name leaves it: no name reaches the shell.
 own_tmpdir_why='' own_tmpfile_why='' own_tmpdir_new='' own_tmpfile_new=''
 
+# tmp_refused: the line for a refusal of either, in REPLY. The caller has lib/fmt.sh. The check that refused is
+# for the caller's log: a full disk is what a person meets.
+tmp_refused() {
+    home_path "${TMPDIR:-/tmp}"
+    REPLY="can't write to $REPLY. Is the disk full? Free some space, then try again"
+}
+
 # <caller> <var>: 0 when <var> names a variable own_tmpdir or own_tmpfile can set. Their own
 # locals start with _ot_, so such a name would set the local, not the caller's variable.
 _own_tmp_var() {

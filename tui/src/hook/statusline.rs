@@ -189,7 +189,7 @@ pub struct Look {
 
 impl Look {
     /// The roles the line draws in.
-    const ROLES: [&str; 4] = ["@thm_done", "@thm_faint", "@thm_error", "@thm_needs"];
+    const ROLES: [&str; 4] = ["@thm_running", "@thm_faint", "@thm_error", "@thm_needs"];
 
     /// The options [`Look::from_said`] reads first, in its order, before [`Payer::OPTIONS`].
     const OPTIONS: [&str; 5] = ["@cockpit_icons", "@cockpit_warn_5h", "@cockpit_warn_7d", "@cockpit_links", "mouse"];

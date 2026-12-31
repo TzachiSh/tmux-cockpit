@@ -452,7 +452,7 @@ impl View {
     /// The agents that wait for you, failed or run. None beside a note.
     fn counts(&self) -> Vec<(State, usize)> {
         let many = |s| self.sess.iter().filter(|x| x.state() == Some(s)).count();
-        let all = [State::NeedsInput, State::Error, State::Running].map(|s| (s, many(s)));
+        let all = [State::NeedsInput, State::Error, State::Running, State::Behind].map(|s| (s, many(s)));
         all.into_iter().filter(|(_, n)| *n > 0 && self.note.is_none()).collect()
     }
 
@@ -517,7 +517,7 @@ impl View {
             let (glyph, word) = if w.agents == 0 {
                 (" ", "no agent".to_string())
             } else {
-                let (glyph, c) = th.glyph(w.state);
+                let (glyph, c) = crate::data::sessions::sign(&[w], w.state, th, crate::data::sessions::now());
                 marks.push((out.len() as u16, idx.width() as u16 + 2, c));
                 (glyph, board::state_word(w.state).to_string())
             };
@@ -633,10 +633,7 @@ impl View {
         let s = &self.sess[i];
         let here = self.mine(s);
         let meta = Style::new().fg(th.meta);
-        let (glyph, gc) = match s.state() {
-            Some(st) => th.glyph(st),
-            None => (" ", th.meta),
-        };
+        let (glyph, gc) = s.sign(th, crate::data::sessions::now()).unwrap_or((" ", th.meta));
         let digit = s.num.unwrap_or(' ');
         let c = self.cells(s, th);
         let att = match (cols.others, c.others) {
@@ -712,6 +709,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let cols = OnceCell::new();
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, cols.get_or_init(|| v.cols(w, th)), th);
     let look = Look {
+        chips: false,
         hints: Some(v.hints(area)),
         row: Some(&row),
         note: v.note.is_some(),

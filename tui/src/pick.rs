@@ -143,6 +143,15 @@ pub(crate) fn shown_text(s: &str) -> String {
     clean(s).replace('#', "##")
 }
 
+/// What a message starts with that is an error of cockpit's, as scripts/lib/fmt.sh's ERR_MARK: a style that draws nothing,
+/// for which @cockpit_look_error makes tmux's message line red.
+const ERR_MARK: &str = "#[nodim]";
+
+/// [`shown_text`] of an error, what kept cockpit from doing what was asked.
+pub(crate) fn shown_error(s: &str) -> String {
+    format!("{ERR_MARK}{}", shown_text(s))
+}
+
 /// `clean` per line, keeping the line breaks.
 pub(crate) fn clean_lines(s: &str) -> String {
     s.lines().map(clean).collect::<Vec<_>>().join("\n")
@@ -551,6 +560,8 @@ pub type RowFn<'a> = &'a dyn Fn(usize, bool, usize) -> Line<'static>;
 #[derive(Default)]
 pub struct Look<'a> {
     pub hints: Option<Vec<(String, String)>>,
+    /// the hints as the words of tablet mode, [`chrome::chips`]
+    pub chips: bool,
     pub row: Option<RowFn<'a>>,
     pub empty: Option<String>,
     /// whether the header says what happened, so that a mark at its start gives its colour
@@ -570,12 +581,35 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
     if let Some(top) = p.help {
         return chrome::help(f, area, th, &p.keys, top).2;
     }
+    let mut hints = look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy));
+    let mut count = p.count();
+    let keys = chrome::room(area).keys;
+    let (mut words, mut taps) = (vec![], vec![]);
+    if look.chips {
+        let w = usize::from(keys.width);
+        (words, taps) = chrome::chips(th, &std::mem::take(&mut hints), w);
+        if words.first().is_some_and(|r| !chrome::counts(r.width(), &count, w)) {
+            count.clear();
+        }
+    }
     let shell = Shell {
         title: p.titled(),
-        hints: look.hints.clone().unwrap_or_else(|| hints(&th.g, p.copy)),
-        count: p.count(),
+        hints,
+        count,
     };
     let mut drawn = shell.draw(f, area, th);
+    if let Some(row) = words.into_iter().next() {
+        let w = row.width() as u16;
+        f.render_widget(row, Rect { width: w, ..keys });
+    }
+    for (at, key) in taps.into_iter().filter(|(at, _)| at.y == 0) {
+        let at = Rect {
+            x: keys.x + at.x,
+            y: keys.y,
+            ..at
+        };
+        drawn.add(at, Hit::Key(key));
+    }
     let g = geo(area, p);
     let value = Style::new().fg(th.value);
     if p.filter {

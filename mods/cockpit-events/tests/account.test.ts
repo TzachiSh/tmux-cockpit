@@ -29,8 +29,8 @@ const NO_KEEP = 'world has no keep for token-kept'
 const UNSURE = 'agent-state account-mod: tmux cut the pane listing three times, so held could not be checked'
 // what agent-state account-mod says under a nested claude (#2797)
 const NESTED_SAID = 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so held was not written'
-// what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
-const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run make tui'
+// what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, tui_build)
+const STALE = 'agent-state token-kept: cockpit-tui is too old. Run make tui in ~/tmux-cockpit'
 
 type Answer = { status: number; headers?: Record<string, string> }
 type World = {

@@ -131,6 +131,36 @@ impl Drawn {
     }
 }
 
+/// The key line of tablet mode: a `[ verb ]` for a finger per hint that names one key, wrapped to `w`, and where each
+/// is from the top left of the rows.
+pub fn chips(th: &Theme, hints: &[(String, String)], w: usize) -> (Vec<Line<'static>>, Vec<(Rect, KeyEvent)>) {
+    let mut rows: Vec<Line> = vec![];
+    let mut taps = vec![];
+    for (k, v) in hints {
+        // a digit's answer and what Enter does have a place of their own to tap
+        let key = pressed(&th.g, k).filter(|_| !(k == "Enter" || k.starts_with(|c: char| c.is_ascii_digit())));
+        let Some(key) = key else { continue };
+        let chip = format!("[ {} ]", th.g.trunc(v, w.saturating_sub(4)));
+        let wide = chip.width();
+        if rows.last().is_none_or(|r| r.width() + 1 + wide > w) {
+            rows.push(Line::default());
+        }
+        let y = rows.len() - 1;
+        let row = &mut rows[y];
+        if row.width() > 0 {
+            row.push_span(" ");
+        }
+        taps.push((Rect::new(row.width() as u16, y as u16, wide as u16, 1), key));
+        row.push_span(Span::styled(chip, Style::new().fg(th.accent)));
+    }
+    (rows, taps)
+}
+
+/// Whether the key line of `w` columns has room for `count` beside `used` columns of keys.
+pub fn counts(used: usize, count: &str, w: usize) -> bool {
+    used + GAP + count.width() <= w
+}
+
 /// The key that a hint names. None for one that names several, as the arrows or `1-9`.
 pub fn pressed(g: &Glyphs, k: &str) -> Option<KeyEvent> {
     let one = |s: &str| s.chars().next().filter(|c| c.is_ascii_graphic() && s.len() == 1);
@@ -862,8 +892,8 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
 }
 
 /// The marks of an agent's state.
-fn marks(g: &Glyphs) -> [&'static str; 5] {
-    [g.needs, g.error, g.running, g.done, g.idle]
+fn marks(g: &Glyphs) -> [&'static str; 6] {
+    [g.needs, g.error, g.running, g.since[0], g.done, g.idle]
 }
 
 /// `l` in `style`, a state's mark in it in the state's own colour.
@@ -875,8 +905,17 @@ fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
         }
         let state = marks(&th.g).iter().position(|m| *m == word);
         let c = state.map(|i| {
-            th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i])
-                .1
+            th.glyph(
+                [
+                    State::NeedsInput,
+                    State::Error,
+                    State::Running,
+                    State::Behind,
+                    State::Done,
+                    State::Unknown,
+                ][i],
+            )
+            .1
         });
         out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }

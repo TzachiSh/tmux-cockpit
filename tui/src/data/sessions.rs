@@ -28,6 +28,8 @@ fn format() -> String {
         msg,
         // a separator in a hand-set value must not shift the name fields after it
         "#{s/\u{1f}//:#{@panestate_since}}",
+        "#{?#{@cockpit_quiet},1,}",
+        "#{E:@cockpit_since_pane}",
         "#{@cockpit_num}",
         "#{window_name}",
         "#{session_name}",
@@ -48,6 +50,10 @@ pub struct Win {
     pub waiting: usize,
     /// Agent panes at work.
     pub running: usize,
+    /// Of those, the ones whose turn is quiet.
+    pub quiet: usize,
+    /// The oldest known start of what still runs behind an agent's turn.
+    pub began: Option<u64>,
     /// The worst agent state in the window; `Unknown` with `agents > 0` is idle.
     pub state: State,
     /// The worst pane's message, when it waits for you or failed.
@@ -135,6 +141,13 @@ impl Sess {
         self.wins.iter().filter(|w| w.agents > 0).map(|w| w.state).min()
     }
 
+    /// The sign of [`Sess::state`] and its color at `now`. None when there is no agent.
+    pub fn sign(&self, th: &crate::theme::Theme, now: u64) -> Option<(&'static str, ratatui::style::Color)> {
+        let state = self.state()?;
+        let all: Vec<&Win> = self.wins.iter().filter(|w| w.agents > 0 && w.state == state).collect();
+        Some(sign(&all, state, th, now))
+    }
+
     /// Waiting for you, or failed: the band that sorts first.
     pub fn urgent(&self) -> bool {
         matches!(self.state(), Some(State::NeedsInput | State::Error))
@@ -165,6 +178,16 @@ impl Sess {
     }
 }
 
+/// The sign of the windows `all`, whose worst agent is in `state`: quiet when each running turn is.
+pub fn sign(all: &[&Win], state: State, th: &crate::theme::Theme, now: u64) -> (&'static str, ratatui::style::Color) {
+    let since = all.iter().filter_map(|w| w.began).min();
+    th.sign(
+        state,
+        all.iter().all(|w| w.quiet == w.running),
+        since.map(|t| now.saturating_sub(t)),
+    )
+}
+
 /// `^[$][0-9]+$`: the only shape a session target takes on the action line.
 pub fn is_sid(s: &str) -> bool {
     s.strip_prefix('$')
@@ -176,17 +199,35 @@ pub fn is_sid(s: &str) -> bool {
 /// counted, in one line for the read ([`super::skipped_rows`], #2544).
 pub fn parse(out: &str) -> Vec<Sess> {
     let (mut v, mut skipped): (Vec<Sess>, usize) = (vec![], 0);
-    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.splitn(14, US).collect()).collect();
+    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.splitn(16, US).collect()).collect();
     // each window, and a session it is in
     let mut homes = std::collections::HashMap::new();
     let mut shared = std::collections::HashSet::new();
-    for f in rows.iter().filter(|f| f.len() == 14) {
+    for f in rows.iter().filter(|f| f.len() == 16) {
         if *homes.entry(f[5]).or_insert(f[0]) != f[0] {
             shared.insert(f[5]);
         }
     }
     for f in &rows {
-        let [id, att, last, widx, wact, wid, pid, agent, st, msg, since, num, wname, name] = f[..] else {
+        let [
+            id,
+            att,
+            last,
+            widx,
+            wact,
+            wid,
+            pid,
+            agent,
+            st,
+            msg,
+            since,
+            quiet,
+            began,
+            num,
+            wname,
+            name,
+        ] = f[..]
+        else {
             continue;
         };
         let (Ok(att), Ok(last)) = (att.parse(), last.parse()) else {
@@ -227,6 +268,8 @@ pub fn parse(out: &str) -> Vec<Sess> {
                     agents: 0,
                     waiting: 0,
                     running: 0,
+                    quiet: 0,
+                    began: None,
                     state: State::Unknown,
                     ask: String::new(),
                     since: None,
@@ -251,6 +294,10 @@ pub fn parse(out: &str) -> Vec<Sess> {
         w.agents += 1;
         w.waiting += usize::from(st == State::NeedsInput);
         w.running += usize::from(st == State::Running);
+        w.quiet += usize::from(st == State::Running && quiet == "1");
+        if let Some(t) = began.parse::<u64>().ok().filter(|_| st == State::Behind) {
+            w.began = Some(w.began.map_or(t, |o| o.min(t)));
+        }
         if st == State::NeedsInput
             && let Ok(t) = since.parse::<u64>()
         {
