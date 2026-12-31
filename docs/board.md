@@ -258,7 +258,7 @@ columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 
 `i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
 and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
-page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, and `/` closes the page for the find field. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, `/` closes the page for the find field, and `d` does nothing there. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.

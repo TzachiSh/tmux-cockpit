@@ -649,12 +649,16 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 /// rendered text, which changes only when the printed age does. The allowance's
 /// countdown goes in the same way, as printed (#1600). Each part of it also says
 /// whether it warns, which changes its colour and not its text (#1709). Each preview,
-/// then each pane's ages, since its last words and [`lasts`], and its allowance, is one entry opened by `\u{2}`, in pane order,
+/// then each pane's ages, since its last words, [`lasts`] and since it is quiet, and its allowance, is one entry opened by `\u{2}`, in pane order,
 /// so text that moves to another pane changes the gate's (#1855).
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
     let panes = ps.iter().map(|p| {
-        let mut e: String = [p.since, lasts(p, now)].into_iter().flatten().map(fmt_age).collect();
+        let mut e: String = [p.since, lasts(p, now), p.quiet_at.map(|t| now.saturating_sub(t))]
+            .into_iter()
+            .flatten()
+            .map(fmt_age)
+            .collect();
         e.extend(
             p.allow
                 .iter()
@@ -5690,9 +5694,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 ask(Kind::Now, here, &pick, &tiles);
             }
             (Act::Find, _) => nav.open_find(&panes, room),
-            (Act::Done, _) => {
-                nav.toggle_done(&panes, room);
-            }
+            // on the page of `i` it does nothing, as it could hide the agent of the page
+            (Act::Done, _) if nav.page.is_some() => {}
+            (Act::Done, _) => nav.toggle_done(&panes, room),
             (Act::Live, _) => {
                 nav.live = !nav.live;
                 // no screen from before it was hidden shows as live
