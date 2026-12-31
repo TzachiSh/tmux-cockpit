@@ -75,8 +75,9 @@ pub(crate) use review::queued;
 /// for a name and a description at a prompt, and Stop's `sub-reconcile` gave the pane those left out (#3112). It was 17
 /// until `session` asked no more: its prompt prints a line only after a branch change (#3230). It was 18
 /// until `post-tool` and `session` kept the skills and MCP servers a session used, in `used/` (#3238). It was 19
-/// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254).
-pub const ABI: u32 = 20;
+/// until `statusline` wrote `@cockpit_rl_from`, and the limits only for the login (#3254), and 20 until the state verbs wrote `behind`, `@cockpit_turn` and
+/// `@cockpit_behind`, and no count of held tasks (#3238).
+pub const ABI: u32 = 21;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
