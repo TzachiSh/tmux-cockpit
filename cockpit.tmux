@@ -649,23 +649,14 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
 
-# Read at load like the key: a strict word, since the binary refuses any other.
-pmode=$(tmux show-option -gqv @cockpit_panel_mode)
-case "$pmode" in
-    ''|auto|pc|tablet) ;;
-    # dmsg: the value went in raw and a #( in it ran (#1096).
-    *) dmsg -e "cockpit: @cockpit_panel_mode is [$pmode]. Use auto, pc or tablet. It is auto for now"
-       pmode=auto ;;
-esac
 # The menu's Skills and MCP servers… row (#3238).
 tmux bind-key -T cockpit u run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' 'Skills and MCP servers' '' $(fesc "$(shq "$DIR/scripts/cockpit-used")")"
 # The menu's Settings… row (#3130).
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' Settings '' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Settings '' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") 'COCKPIT_PANEL_MODE=#{E:@cockpit_panel_form}'"
 if [ -n "$pk" ]; then
-    ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
-$(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
+    ckey panel "$pk" run-shell -b "$(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
 fi
 
 # An open panel is in view only while it is the active pane, or a jump to an agent that waits would
@@ -764,11 +755,11 @@ Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads i
 # popup's title has no #{session_name}: it named the client's session, not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
-        ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
+        ckey "$1" "$2" run-shell "tmux new-window -n board \
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' Board '' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' Board '' $(fesc "$Q_BOARD")"
     fi
 }
 # Bound even without the binary, so the wrapper can say "not installed".
