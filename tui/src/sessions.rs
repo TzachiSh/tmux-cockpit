@@ -712,6 +712,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
     let cols = OnceCell::new();
     let row = |i: usize, sel: bool, w: usize| v.line(i, sel, w, cols.get_or_init(|| v.cols(w, th)), th);
     let look = Look {
+        chips: false,
         hints: Some(v.hints(area)),
         row: Some(&row),
         note: v.note.is_some(),
