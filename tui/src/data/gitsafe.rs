@@ -364,7 +364,7 @@ pub const WRITE_SAFE: usize = 9;
 /// itself has no time limit (#2367): a git killed in the middle of a write can leave
 /// index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
-    let drv = no_filters(dir).map_err(|e| format!("cockpit: refusing this repo: {}", e.why()))?;
+    let drv = no_filters(dir).map_err(|e| format!("cockpit: the branch stays: {}", e.why()))?;
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
@@ -430,15 +430,16 @@ pub enum NoFilters {
 }
 
 impl NoFilters {
-    /// The words after "refusing", for a name those of `scripts/lib/git.sh`.
+    /// Why no git runs here, in the words of `scripts/lib/git.sh`'s GIT_REFUSAL.
     pub fn why(&self) -> String {
         match self {
-            NoFilters::Planted(Named::Filter) => "a git filter driver name contains '=' (see #331)".into(),
-            NoFilters::Planted(Named::Hook) => "a git hook name contains '=' (see #2895)".into(),
-            NoFilters::NotUtf8(Named::Filter) => "a git filter driver name is not valid UTF-8 (see #2887)".into(),
-            NoFilters::NotUtf8(Named::Hook) => "a git hook name is not valid UTF-8 (see #2895)".into(),
-            NoFilters::Unread(Some(c)) => format!("git config could not read the repo's config (exit {c})"),
-            NoFilters::Unread(None) => "git config could not read the repo's config (no exit code)".into(),
+            NoFilters::Planted(Named::Filter) | NoFilters::NotUtf8(Named::Filter) => {
+                "this repo's git filter has an unsafe name. See git config -l".into()
+            }
+            NoFilters::Planted(Named::Hook) | NoFilters::NotUtf8(Named::Hook) => {
+                "this repo's git hook has an unsafe name. See git config -l".into()
+            }
+            NoFilters::Unread(_) => "git can't read this repo's settings. Run git config -l to see why".into(),
             NoFilters::NotRun(why) => why.clone(),
         }
     }

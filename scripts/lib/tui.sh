@@ -111,7 +111,7 @@ HOOK_ABI=21
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
-# The load and install.sh --check word 1 with TUI_ABI_MSG, 3 with tui_silent and 4 with
+# The load words 1 with tui_build and install.sh --check with TUI_ABI_MSG, and both word 3 with tui_silent and 4 with
 # tui_refusal (#2666). They ask it after tui_check gave 0, so timeout was on PATH a moment before.
 hook_abi_ok() {
     local a
@@ -119,9 +119,9 @@ hook_abi_ok() {
     case $? in 124) return 3 ;; 125) return 4 ;; esac
     [ "$a" = "$HOOK_ABI" ]
 }
-# The fix for a binary that meets TUI_MIN and refuses HOOK_ABI (#1949), which the load, hook_run's
-# exit 3 and the doctor give. Unpinned, tui-fetch keeps a binary that meets TUI_MIN, whatever ABI
+# The fix for a binary that meets TUI_MIN and refuses HOOK_ABI (#1949), which the doctor gives. Unpinned, tui-fetch keeps a binary that meets TUI_MIN, whatever ABI
 # it answers, so the fix is a build from this tree.
+# shellcheck disable=SC2034  # read by install.sh
 TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui"
 
 # tui_glyphs reads @cockpit_icons into TUI_GLYPHS, and tui_glyphs_export passes it on as the
@@ -159,12 +159,13 @@ pinned_fields() {
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
 # hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
 # it is dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 3, another ABI or
-# verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that signal, as the
-# verb's exit set is closed (tui/src/hook.rs): it is shown with the signal's number and name and
+# verb, gets stale_fix's line. An exit above 128 that kill -l names is a death by that signal, as the
+# verb's exit set is closed (tui/src/hook.rs): the log gets it with the signal's number and name and
 # the first line of its stderr, when there is one (#2120). kill -l runs in a subshell, on that
 # path alone. An exit 2 that tui_stale reads as an older board's gets stale_fix's line, make tui
-# (#1987). Any other exit, exit 1 the verb's own failure (Exit::Failed) among them, is shown with
-# that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
+# (#1987). Any other exit, exit 1 the verb's own failure (Exit::Failed) among them, is logged with
+# that line of stderr, and with none its words end at the exit (#1986, #2124). The client is then told
+# that the state may be old, in hook_broke's words.
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 12), which tui-fetch replaces, for one that is missing or whose
@@ -174,7 +175,7 @@ pinned_fields() {
 # faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays
 # as it was.
 hook_run() {
-    local rc said err msg sig
+    local rc said err msg='' sig what
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
         sub-reconcile|session|statusline) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
@@ -185,7 +186,7 @@ hook_run() {
     err_line "$said"
     err=$REPLY
     if [ "$rc" = 3 ] && tui_state; then
-        msg="exited 3; $TUI_ABI_MSG"
+        stale_fix
     elif [ "$rc" -gt 128 ] && sig=$(kill -l "$rc" 2>/dev/null) && [ -n "$sig" ] &&
         tui_state; then
         msg="exited $rc, signal $((rc - 128)) (SIG$sig)${err:+: $err}"
@@ -193,9 +194,10 @@ hook_run() {
         msg="exited $rc${err:+: $err}"
     else
         stale_fix
-        msg="exited $rc; $REPLY"
     fi
-    hook_fault "cockpit-tui hook $1 $msg"
+    # the status line's writes are the context, the limits and the title
+    case $1 in statusline) what="an agent's numbers may be old" ;; *) what='' ;; esac
+    if [ -n "$msg" ]; then hook_broke "cockpit-tui hook $1 $msg" "$what"; else hook_fault "$REPLY"; fi
     return 1
 }
 
@@ -208,9 +210,10 @@ hook_run() {
 # that sends a verb the plugin does not know gets make tui (cockpit-board).
 TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 
-# The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
+# tui_build: the line for a board that meets TUI_MIN and still answers as one older than the plugin (#1987),
+# or on another hook ABI, in REPLY.
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
-TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
+tui_build() { plugin_word; REPLY="cockpit-tui is too old. Run make tui in $REPLY"; }
 # tui_ended WHAT RC: a picker that ended with a status of no answer, after it said why on stderr. The
 # line in REPLY says what to do about it.
 tui_ended() { REPLY="cockpit: $1 exited $2, for the reason above. Open it again, and if that fails too, run ./install.sh --check"; }
@@ -224,21 +227,22 @@ tui_ended() { REPLY="cockpit: $1 exited $2, for the reason above. Open it again,
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
-    REPLY="$TUI_WHY: $TUI_HOW"
+    plugin_word
+    REPLY="cockpit-tui didn't answer. Try again, or run make tui in $REPLY"
 }
 # folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
 # which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
 # --version first, so the drive is the likely cause, not the board (#2705). Each caller adds its
-# own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
-# saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
-# (lib/claudedir.sh) and tm's restore offer, which do not use FOLDER_FIX.
+# own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY
+# accounts_unread's no-answer words (lib/claudedir.sh) and tm's restore offer, which do not use FOLDER_FIX.
 folder_silent() {
     REPLY="no answer from $1 in $2 s"
     # shellcheck disable=SC2034  # read by install.sh
     FOLDER_FIX="the drive under it may be slow or stuck"
 }
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
-# says what is wrong, TUI_HOW is the fix, and REPLY is the line, TUI_WHY then TUI_HOW. One below
+# says what is wrong and TUI_HOW is the fix, for the doctor, and REPLY is the line a message shows, with the
+# command to paste. One below
 # TUI_MIN (2), which tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when
 # the caller gives the version. One that is missing or will not run (1) is that no cockpit-tui
 # runs at its path. One that gave no answer within TUI_BOUND (3) is named by its path and the
@@ -246,22 +250,25 @@ folder_silent() {
 # asked, and the fix is BOUND_FIX, since a build leaves the box with no timeout (#2154). tm,
 # cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109), tmux-review and
 # its deliver, review-gate, tmux-rename and pane_no_dir (#2146), and stale_fix print REPLY.
-# cockpit.tmux's load hint lays out TUI_WHY with the plugin's folder and TUI_FIX, and prints REPLY
-# for 4, whose fix runs in no folder. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
+# The load hint prints REPLY too. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
 # columns. tui-fetch's refused close puts TUI_WHY after the build it installed (#2205).
+# shellcheck disable=SC2034  # TUI_WHY and TUI_HOW are read by install.sh and tui-fetch
 tui_refusal() {
     TUI_HOW=$TUI_FIX
+    plugin_word /scripts/tui-fetch
     case ${1:-} in
-        2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
+        2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}"
+           REPLY="cockpit-tui is too old. Run $REPLY" ;;
         3) tui_silent --version ;;
         4) TUI_WHY="$BOUND_MISS, so cockpit-tui at $COCKPIT_TUI_BIN was not asked --version"
-           TUI_HOW=$BOUND_FIX ;;
-        *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;
+           TUI_HOW=$BOUND_FIX
+           REPLY="the command timeout is missing. Install the package coreutils" ;;
+        *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN"
+           REPLY="cockpit-tui is missing. Run $REPLY" ;;
     esac
-    REPLY="$TUI_WHY: $TUI_HOW"
 }
 # stale_fix: the fix for a board that answered as one older than the plugin, or that tui_state
-# refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
+# refused, in REPLY: tui_build's line for one that meets TUI_MIN, and tui_refusal's line for any
 # other, so a board that has gone missing is not told it is older (#2099). It reads the answer
 # tui_state keeps for the run, so after a check it forks nothing (#2155). tm, tmux-branch,
 # tmux-open-path, hook_run, and agent-state's account arms and its dir print it.
@@ -269,7 +276,7 @@ stale_fix() {
     local c
     tui_state
     c=$?
-    if [ "$c" = 0 ]; then REPLY=$TUI_BUILD_MSG; else tui_refusal "$c"; fi
+    if [ "$c" = 0 ]; then tui_build; else tui_refusal "$c"; fi
 }
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
@@ -336,8 +343,7 @@ tui_panes() {
         return 1
     fi
     if ! own_tmpfile tui_panes_err; then
-        # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
-        REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
+        tmp_refused
         return 1
     fi
     out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$tui_panes_err")
@@ -353,13 +359,14 @@ tui_panes() {
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
-# as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
-# exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
+# as a board older than the plugin, and for a board tui_state refuses. Otherwise that cockpit-tui failed,
+# with ERR's first line (err_line), or VERB and RC when there is none. agent-state's state
 # verbs say it (#2112), and tui_panes (#2718).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
         err_line "$3"
-        REPLY="cockpit-tui $2 exited $1${REPLY:+: $REPLY}"
+        REPLY=${REPLY#cockpit-tui: }
+        REPLY="cockpit-tui failed: ${REPLY:-$2 exited $1}. Try again, or press prefix R"
     else
         stale_fix
     fi
@@ -374,7 +381,7 @@ tui_failed() {
 # board can't be asked, or an option is no size: then no popup opens, and the caller says REPLY.
 popup_fit() {
     local pw ph bar said rc
-    if ! popup_client_size "$3" "$4"; then REPLY="the popup $REPLY"
+    if ! popup_client_size "$3" "$4"; then return 1
     elif ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"
     else
         pw=$(tmux show-option -gqv @cockpit_popup_width)
@@ -386,12 +393,11 @@ popup_fit() {
         rc=$?
         case $rc in
             0) w=${said% *} h=${said#* }; return 0 ;;
-            1) REPLY=$said ;;
+            1) REPLY="the window didn't open: $said" ;;
             124) tui_silent fit ;;
             *) tui_failed "$rc" fit "$said" ;;
         esac
     fi
-    REPLY="no popup opened: $REPLY"
     return 1
 }
 
@@ -400,7 +406,7 @@ popup_fit() {
 client_fit() {
     local size
     size=$(marked_read display-message -p -c "$2" -t "$3" '#{client_width} #{client_height}') ||
-        { REPLY="no popup opened: tmux did not say the terminal's size"; return 1; }
+        { popup_client_size '' ''; return 1; }
     popup_fit "$1" "$3" "${size% *}" "${size#* }"
 }
 
