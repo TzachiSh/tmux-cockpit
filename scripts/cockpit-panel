@@ -39,6 +39,8 @@ STATE='' LOG=''
 . "$DIR/scripts/lib/workdir.sh" || exit 1
 # shellcheck source=lib/label.sh
 . "$DIR/scripts/lib/label.sh" || exit 1
+# shellcheck source=lib/send.sh
+. "$DIR/scripts/lib/send.sh" || exit 1
 # shellcheck source=lib/claudeenv.sh
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
 BIN=$COCKPIT_TUI_BIN
@@ -203,12 +205,6 @@ read_kept() {                 # <file> [<text to>]
     { IFS= read -r _ && IFS= read -r _ && IFS= read -r own && IFS= read -r -d '' wd && cat > "${2:-/dev/null}"; } < "$1" &&
         cid=${own#pane:}
 }
-# true when tmux lists its panes and the pane given is not among them, false when tmux gives no
-# answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
-pane_gone() {
-    bound_tmux "$FAULT_BOUND" list-panes -a -F '#{pane_id}' &&
-        ! printf '%s\n' "$REPLY" | grep -qxF -- "$1"
-}
 # #2900: what the binary kept as it left: all of it with no action (Esc in the box, ^C, a hangup), or
 # a draft beside an action on another text. It goes to the pane's kept file, which the next panel
 # key brings back. When that cannot be, as another panel left one there, or the pane is gone, so nothing can
@@ -328,8 +324,8 @@ act() {
     # One line, `<verb> <pane-id>`, and `stay` when the panel opens again after it; see cockpit-board for why the read is shaped so. #2875: after
     # a refusal the panel reopens on the same view, a box over it, and its send anyway and Copy answer
     # `anyway` and `copy` for the text kept beside it.
-    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
-    local anyway='' key='' front='' paneless='' menu='' asks='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
+    local verb='' target='' rest='' bad='' want='' before='' how='' err n rc x
+    local anyway='' key='' front='' paneless='' menu='' asks='' name bk="$f.basket" reasons=() logs=()
     local ocid=$cid owd=$wd
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
@@ -392,61 +388,13 @@ act() {
             [ "$x" = "$txt" ] || ! cmp -s -- "$x" "$txt" || rm -f -- "$x"
         done
     fi
-    n=$(strip | wc -m)
+    n=$(send_text "$txt" | wc -m)
     # a text with a pane of its own is checked against that one, any other against the panel's
     if [ -f "$f.from" ]; then { IFS= read -r ocid; IFS= read -r -d '' owd; } < "$f.from"; fi
     # Every check runs, and each reason goes in the one box. A send anyway goes on when the pane
     # reads as the box said: the same status, program in front and folder (key).
-    if [ -n "$ocid" ]; then
-        # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
-        # pastes into that claude in the same session while it is still in front, whatever its
-        # folder now: a working claude moves its folder with each cd.
-        how='same claude'
-        why=$(claude_ask "$target" "$ocid"); rc=$?
-        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc")
-        if [ "$rc" -ne 0 ]; then
-            reasons+=("$why") logs+=("$why")
-            [ "$rc" -ne 4 ] || paneless=1
-            front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
-            # the claude the pane runs now, so a pane on yet another session asks again
-            ncid=$(claude_ask "$target")
-        fi
-        key="claude|$rc|$why|$front|$ncid"
-    else
-        how='old checks'
-        # The answer was written for what the pane ran at capture time; a Claude Code
-        # that exited since would take the prose as shell input.
-        read -r want 2>/dev/null < "$f.cmd"
-        now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
-        front=$now
-        if [ -z "$now" ]; then
-            # no command: a pane gone, when tmux lists its panes without it, or tmux silent
-            if pane_gone "$target"; then
-                why="the pane $target is gone" paneless=1
-            else
-                why="tmux did not say what the pane $target runs"
-            fi
-            reasons+=("$why") logs+=("$why")
-        elif [ -z "$want" ] || [ "$now" != "$want" ]; then
-            reasons+=("the pane now runs $now, not ${want:-?}") logs+=("it now runs [$now], not [$want]")
-        fi
-        # The same command in another folder is another session or repo (#1344). The folder is the
-        # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
-        # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
-        # (#2640).
-        if [ -z "$paneless" ]; then
-            nwd=$(pane_workdir "$target"); nrc=$?
-            if [ "$nrc" -ne 0 ]; then
-                why=$(pane_no_dir "$nrc")
-                reasons+=("$why") logs+=("$why")
-                [ "$nrc" -ne 1 ] || paneless=1
-            elif [ "$nwd" != "$owd" ]; then
-                reasons+=("the pane's folder is now ${nwd:-?}, not ${owd:-?}")
-                logs+=("its folder is now [$nwd], not [$owd]")
-            fi
-        fi
-        key="old|$now|$nrc|$nwd"
-    fi
+    [ -n "$ocid" ] || read -r want 2>/dev/null < "$f.cmd"
+    send_check "$target" "$ocid" "$want" "$owd"
     if [ "${#reasons[@]}" -gt 0 ]; then
         if [ -n "$anyway" ] && [ "$key" = "$kept_key" ]; then
             log "send $target: the pane reads as the box said, so it is sent anyway"
@@ -456,32 +404,22 @@ act() {
             return 0
         fi
     fi
-    if ! err=$(strip | tmux load-buffer -b "$buf" - 2>&1); then
+    if ! send_load "$txt" "$buf"; then
         refused "could not load the paste buffer for $(label_ask "$target")" \
-            "load-buffer failed: ${err:-no error text}"
+            "load-buffer failed: ${REPLY:-no error text}"
         return 0
     fi
-    # -p brackets the paste when the program asked for it; -d drops the buffer after. While Claude asks
-    # something the text goes in too, with no Enter (#3218), but not with no brackets (#3198), unless
-    # the box said so and the person wants the text there.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     # a hangup from here until the text went finds the text kept, though it may have arrived
     unsent "the panel closed as the text was pasted, so it may have arrived"
-    x="paste-buffer -p -d -b $buf -t $target"
-    if [ -n "$anyway" ] && [ -n "$kept_menu" ]; then
-        err=$(tmux if-shell -F 1 "$(to_program "$target" "$x")" 2>&1) && rc=0 || rc=3
-    else
-        off_menu "$target" "$x" "$x"; rc=$? err=$REPLY
-        # decided here for the Enter too: the text can move Claude off the menu's rows, to its text field
-        [ "$rc" -ne 4 ] || asks=1 rc=0
-    fi
+    send_paste "$target" "$buf" "${anyway:+${kept_menu:+menu}}"; rc=$? err=$REPLY
+    [ "$rc" -ne 4 ] || asks=1 rc=0
     case $rc in
         1) menu=1 reasons=("Claude is on a menu there, and the text may answer the menu") ;;
         2) reasons=("tmux did not say whether Claude is on a menu there") ;;
     esac
     # by rc: after a send anyway, reasons still holds what the box said
     if [ "$rc" -eq 1 ] || [ "$rc" -eq 2 ]; then
-        tmux delete-buffer -b "$buf" 2>/dev/null
         front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
         refused "${reasons[0]}"
         # a yes puts the text of a send there all the same, but no Enter goes to a menu
@@ -490,7 +428,6 @@ act() {
         return 0
     fi
     if [ "$rc" -ne 0 ]; then
-        tmux delete-buffer -b "$buf" 2>/dev/null
         lbl=$(label_ask "$target")
         refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
@@ -517,17 +454,10 @@ act() {
         said "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
     fi
-    # Ink apps (Claude Code) can drop an Enter that lands in the same read as the
-    # paste, so wait for the paste to show first: at most 20 x 50 ms.
-    i=0
-    while [ "$i" -lt 20 ] && [ "$(tmux capture-pane -p -t "$target" 2>/dev/null)" = "$before" ]; do
-        sleep 0.05; i=$((i + 1))
-    done
-    # A menu may have opened since the paste (#3198), and may have dropped the text: a buffer keeps it.
+    send_shown "$target" "$before"
+    # a menu may have dropped the text: a buffer keeps it
     unsent "pasted into the pane, Enter may be pressed, as the panel closed at that moment"
-    # The Enter is a paste too, with no brackets: with synchronize-panes on, tmux gives a key to every pane
-    # of the window, and a paste to this one alone (#3236).
-    if ! off_menu "$target" "set-buffer -b $buf \"\\n\" ; paste-buffer -d -b $buf -t $target"; then
+    if ! send_enter "$target" "$buf"; then
         no_enter "the text is in the pane, Enter not pressed: Claude is on a menu there or tmux did not answer"
         return 0
     fi
@@ -536,32 +466,7 @@ act() {
     said "cockpit: sent to $(label_ask "$target")"
     return 0
 }
-# Stripped again on the way: the binary already did, but this is what reaches the pane. The line ends
-# after the text go too, with the blanks between them: a program that does not bracket a paste would
-# run its last line (#3215).
-strip() {
-    local s
-    s=$(LC_ALL=C tr -d '\000-\010\013-\037\177' < "$txt")
-    while [[ $s =~ $'\n'[[:blank:]]*$ ]]; do s=${s%$'\n'*}; done
-    printf '%s' "$s"
-}
 txt=''   # the text act() moved aside, unsent.<k>
-# #2875: cockpit-tui panel-claude, bounded as workdir is: the claude the pane runs as the panel
-# opens, or with that line, whether it still runs it at the send, its why on stdout when not.
-PANEL_CLAUDE_BOUND=3
-claude_ask() {                # <pane> [<seen>]
-    bound "$PANEL_CLAUDE_BOUND" "$BIN" panel-claude "$@" </dev/null 2>/dev/null
-}
-# Why claude_ask gave no answer, from its status: past its bound is a refusal, never a yes.
-claude_no() {                 # <status>
-    case $1 in
-        4) printf 'that pane is closed' ;;
-        3 | 124) printf "tmux didn't answer" ;;
-        # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
-        *) stale_fix
-           printf '%s' "$REPLY" ;;
-    esac
-}
 # #2875: act's text went, and an older copy of it went when it was set aside.
 went() {
     rm -f -- "$txt"
@@ -611,7 +516,7 @@ box() {
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_menu=$menu kept_basket=$bk
     # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok), and a menu, on which
     # a yes asks once more
-    kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')${menu:+$'\t'menu}"
+    kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(send_text "$txt" | awk 'END { print NR }')${menu:+$'\t'menu}"
     copied_why=''
     kept_body=$(esc_line "$l")
     for x in ${reasons[@]+"${reasons[@]}"}; do kept_body+="${kept_body:+$'\n'}$(esc_line "$x.")"; done
@@ -753,7 +658,7 @@ while :; do
     act || exit 0
     if [ -n "$reopen" ]; then
         # what a send anyway puts in the pane, so the question over it shows that and nothing else
-        (txt=$kept_txt; strip) > "$d/back.text"
+        send_text "$kept_txt" > "$d/back.text"
         # the draft beside the send stays until the binary holds it, and then the binary deletes it
         resume=(--resume "$d/back" --last "$reopen")
         continue

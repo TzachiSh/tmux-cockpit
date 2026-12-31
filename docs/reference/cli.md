@@ -455,7 +455,8 @@ kept text and its kept basket. When the pane reads as the box said, the text is 
 otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
 session and program in front, and for any other pane the same command and folder. On a menu, with
 a shell in front, a front tmux did not name, or a text of several lines for a program that may
-run each one, a yes asks once more. The paste and the Enter each run in one tmux command
+run each one, a yes asks once more. The checks, the paste and the Enter are in
+`scripts/lib/send.sh`. The paste and the Enter each run in one tmux command
 with the test for a menu (`off_menu` in `scripts/lib/pane.sh`, #3198). On a menu the paste runs while
 `bracket_paste_flag` is 1, and then no Enter follows, whatever a later test says (#3218). A send refused on a
 menu comes back as the verb `paste`, so its yes presses no Enter. A send anyway from the
