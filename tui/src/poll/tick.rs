@@ -66,17 +66,21 @@ fn pane_fmt(slot: &str) -> String {
 }
 
 /// The second of the last thing a running turn did, `turn` its times, once that is
-/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest write to its transcript, or to one of its
-/// subagents, whose files are looked at only while the lead's own is still. None before that, and for a pane with no
+/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest step in its transcript, or in one of its
+/// subagents', whose files are looked at only while the lead's own is still. None before that, and for a pane with no
 /// transcript to go by.
 fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64) -> Option<u64> {
     let start = crate::behind::turn(turn)?.0;
     let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
-    let last = start.max(crate::data::transcript::written(roots, transcript)?);
+    // most turns end before this, so their transcripts are not read here
+    if !old(start) {
+        return None;
+    }
+    let last = start.max(crate::data::transcript::stepped(roots, transcript)?);
     if !old(last) {
         return None;
     }
-    let agents = crate::data::subagents::written(roots, transcript).unwrap_or(0);
+    let agents = crate::data::subagents::stepped(roots, transcript).unwrap_or(0);
     Some(last.max(agents)).filter(|t| old(*t))
 }
 
@@ -618,4 +622,33 @@ fn list_title(title: &str) -> bool {
 fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
     sig.iter()
         .any(|p| !last.contains(p) && (!p.1.is_empty() || !last.iter().any(|(id, _)| *id == p.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude Code adds rows with no time while a command runs, and the row of a message it queues: neither ends a quiet
+    /// turn (seen with 2.1.358). A row of the turn does.
+    #[test]
+    fn a_turn_stays_quiet_while_only_records_are_written() {
+        let dir = std::env::temp_dir().join(format!("cockpit-quiet-{}", std::process::id()));
+        let t = dir.join("projects/-p/s.jsonl");
+        std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+        let row = |ty: &str, ts: &str| format!("{{\"type\":\"{ty}\"{ts}}}\n");
+        let at = |m: u32| format!(",\"timestamp\":\"2026-12-31T08:{m:02}:00.000Z\"");
+        let quiet = |rows: &str, now: u64| {
+            std::fs::write(&t, rows).unwrap();
+            quiet_since(std::slice::from_ref(&dir), t.to_str().unwrap(), "1798704000 -", now)
+        };
+        // 08:01:00, and 08:14:00
+        let (began, now) = (1_798_704_060, 1_798_704_840);
+        let mut rows = row("user", &at(0)) + &row("assistant", &at(1)) + &row("mode", "") + &row("last-prompt", "");
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("queue-operation", &at(13));
+        assert_eq!(quiet(&rows, now), Some(began));
+        rows += &row("user", &at(13));
+        assert_eq!(quiet(&rows, now), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

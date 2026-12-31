@@ -385,11 +385,20 @@ pub fn task_notes(roots: &[PathBuf], opt: &str, last: Option<&Notes>) -> Option<
     Some(Notes { modified, len, tasks })
 }
 
-/// The second in which the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`, was written last.
-pub fn written(roots: &[PathBuf], opt: &str) -> Option<u64> {
-    let path = roots.iter().find_map(|r| under(r, opt))?;
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(modified.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
+/// The second of the newest `user` or `assistant` row in the transcript at `path`, from its last lines ([`last_lines`]).
+/// Not the file's time: while one command runs, Claude Code adds rows with no time, such as `mode` and `last-prompt`,
+/// and a `queue-operation` for a message that waits (2.1.358).
+pub(crate) fn last_step(path: &Path) -> Option<u64> {
+    last_lines(path)?.lines().rev().find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        matches!(v["type"].as_str(), Some("user" | "assistant")).then_some(())?;
+        u64::try_from(epoch(v["timestamp"].as_str()?)?).ok()
+    })
+}
+
+/// [`last_step`] of the transcript at `opt`, a pane's `@cockpit_transcript` under one of `roots`.
+pub fn stepped(roots: &[PathBuf], opt: &str) -> Option<u64> {
+    last_step(&roots.iter().find_map(|r| under(r, opt))?)
 }
 
 /// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls

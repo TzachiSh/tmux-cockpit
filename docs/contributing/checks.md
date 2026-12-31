@@ -165,6 +165,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
+| 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
 | 7 | A pane does not stay in `behind` after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |

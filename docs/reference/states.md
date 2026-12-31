@@ -564,7 +564,8 @@ entries, and then `more - - <number>` for the rest.
 Read it only in `behind`: in a turn it is a note for the next `Stop`.
 
 `@cockpit_quiet` is the unix second of the last thing a running turn did, once that is 12 minutes ago. The poller writes it
-and unsets it. A new state unsets it too.
+and unsets it. A new state unsets it too. It goes by the time in the newest `user` or `assistant` row of the pane's transcript and
+its subagents', not by the file's time: Claude Code also writes rows of its own while one command runs.
 
 The idle notification (`idle_prompt`), which Claude Code sends 60 s after a `Stop` also while a shell runs,
 leaves `behind` as it is. A review for a pane in `behind` is typed at once, as no turn runs. Auto mode restarts no pane
