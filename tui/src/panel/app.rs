@@ -756,7 +756,7 @@ pub enum Do {
     Settings,
     /// Back to the last answer.
     Reopen,
-    /// The rows under the box: the saved prompts, and the questions about the screen.
+    /// The saved prompts, and the questions about the screen.
     Saved,
     Ask,
     /// Opens the picked saved prompt: a template to fill in, any other as its text.
@@ -784,16 +784,6 @@ pub enum Do {
     Retry,
     /// Back to where that call came from.
     Return,
-}
-
-/// How many templates and earlier prompts there are, or why that is not known.
-type Counts = (Result<usize, String>, Result<usize, String>);
-
-impl Do {
-    /// A place to start from, under the first box's own buttons.
-    pub fn starts(self) -> bool {
-        matches!(self, Do::Reopen | Do::Saved | Do::Ask)
-    }
 }
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
@@ -919,11 +909,6 @@ pub struct App {
     unhid: Vec<PathBuf>,
     /// The last key or tap asked for the settings popup.
     popped: bool,
-    /// How many templates and earlier prompts there are, once git told the project: what the rows under
-    /// the box say.
-    counts: Option<Counts>,
-    /// Counting them, on a thread of its own: a folder may be slow.
-    counting: Option<std::sync::mpsc::Receiver<Counts>>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
     pub hide_taken: bool,
     /// The pane's prompt basket (#365 child 5), read at open: the refs a send
@@ -1127,8 +1112,6 @@ impl App {
             closed: false,
             unhid: vec![],
             popped: false,
-            counts: None,
-            counting: None,
             watch: None,
             own: None,
             asked_rows: None,
@@ -1922,9 +1905,8 @@ impl App {
     pub fn ticks(&self) -> bool {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         let out = self.req.is_some() || self.building.is_some() || (self.pending && self.list_wait);
-        let counts = self.view == View::Compose && (self.counts.is_none() || self.counting.is_some());
         let lists = self.view == View::Saved && self.saved.as_ref().is_some_and(|l| l.waits);
-        out || lists || counts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
+        out || lists || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -2365,7 +2347,6 @@ impl App {
         if std::mem::discriminant(&self.view) != was {
             self.lit = self.first_lit();
             self.last.lit = None;
-            self.count_rows();
             if self.said == said {
                 self.note = None;
             }
@@ -3690,7 +3671,7 @@ impl App {
             KeyCode::Enter if k.modifiers.is_empty() => self.row_key(k.code, View::Compose),
             KeyCode::Tab | KeyCode::BackTab => self.row_key(k.code, View::Compose),
             KeyCode::Left | KeyCode::Right if self.lit > 0 => self.row_key(k.code, View::Compose),
-            // from More on they move the light, and not past the last row
+            // from More on they move the light, and not past the last button
             KeyCode::Up | KeyCode::Down if self.lit > 0 => {
                 let last = self.buttons(&View::Compose).len() - 1;
                 self.lit = if k.code == KeyCode::Up {
@@ -3885,23 +3866,11 @@ impl App {
                 ("Big buttons for touch", "Until this panel closes.".into())
             }
             Do::Settings => ("Settings…", "Opens over this panel, which stays as it is.".into()),
-            Do::Saved => {
-                now = self.counts.as_ref().map(counted).unwrap_or_default();
-                (
-                    "Saved prompts",
-                    "Opens the list, to use, change or delete one. Your words stay in the box.".into(),
-                )
-            }
-            Do::Reopen => {
-                let asked = self.past.as_ref().and_then(|p| p.run.log.first());
-                now = asked
-                    .map(|(_, q)| q.split_whitespace().collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default();
-                (
-                    "Back to the answer",
-                    "Opens the last answer again. Your words stay in the box.".into(),
-                )
-            }
+            Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
+            Do::Reopen => (
+                "Last answer",
+                "Opens it again, with no new call. Your words stay in the box.".into(),
+            ),
             Do::Use => match self.saved.as_ref().and_then(List::selected) {
                 Some(Item::Template(s)) => {
                     let (n, title) = (s.form.as_ref().map_or(0, |f| f.rows().len()), s.id.title());
@@ -3931,10 +3900,7 @@ impl App {
                 "What you asked",
                 "Opens your words, each question with your answer, and the text.".into(),
             ),
-            Do::Ask => {
-                now = "what is happening here, and what to do next".into();
-                ("Ask about this screen", "Opens the questions. Your words stay in the box.".into())
-            }
+            Do::Ask => ("Ask about this screen", "What happens here, and what is next.".into()),
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -4222,8 +4188,6 @@ impl App {
             whole,
             twice,
             opens,
-            // a finger needs a button's height
-            row: !self.tablet && act.starts(),
         }
     }
 
@@ -4321,10 +4285,9 @@ impl App {
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
-            // a box over an answer goes back there, so it starts nothing else
-            View::Compose if self.compose_back.is_some() => &[Do::Write, Do::More],
-            View::Compose if self.past.is_some() => &[Do::Write, Do::More, Do::Reopen, Do::Saved, Do::Ask],
-            View::Compose => &[Do::Write, Do::More, Do::Saved, Do::Ask],
+            // a box over an answer goes back there
+            View::Compose if self.past.is_some() && self.compose_back.is_none() => &[Do::Write, Do::More, Do::Reopen],
+            View::Compose => &[Do::Write, Do::More],
             View::Saved => match self.saved.as_ref().and_then(List::selected) {
                 Some(Item::Template(s)) if self.unfinished.as_ref().is_some_and(|f| f.changes(&s.id)) => &[Do::Rework, Do::Use, Do::Delete],
                 Some(Item::Template(s)) if s.form.is_ok() => &[Do::Use, Do::Rework, Do::Delete],
@@ -4344,14 +4307,15 @@ impl App {
             View::Error { .. } => &[Do::Retry, Do::Return],
             _ => &[],
         };
-        let all = row.iter().map(|act| self.button(*act, view));
-        all.filter(|b| !(self.last.hides.get() && b.act.starts())).collect()
+        row.iter().map(|act| self.button(*act, view)).collect()
     }
 
     /// What More on `view` holds.
     pub fn more(&self, view: &View) -> Vec<Button<Do>> {
         if *view == View::Compose {
             let all = [
+                Do::Saved,
+                Do::Ask,
                 Do::Fix,
                 Do::AsIs,
                 Do::Explore,
@@ -4361,8 +4325,13 @@ impl App {
                 Do::Touch,
                 Do::Settings,
             ];
-            let there = all.into_iter().filter(|a| *a != Do::Refs || !self.basket.is_empty());
-            return there.map(|act| self.button(act, view)).collect();
+            let there = |a: &Do| match a {
+                Do::Refs => !self.basket.is_empty(),
+                // a box over an answer goes back there, so it starts nothing else
+                Do::Saved | Do::Ask => self.compose_back.is_none(),
+                _ => true,
+            };
+            return all.into_iter().filter(there).map(|act| self.button(act, view)).collect();
         }
         if let View::Answer { .. } = view {
             return [Do::Copy, Do::Edit, Do::Settings].map(|act| self.button(act, view)).into();
@@ -4409,7 +4378,6 @@ impl App {
         let name = match b.act {
             _ if matches!(self.view, View::More { .. }) => "pick",
             Do::Write => "write",
-            Do::Ask => "ask",
             Do::Reopen => "open it",
             Do::Prompt => "write it",
             Do::Name if self.edits().is_none() => "name it",
@@ -4759,14 +4727,17 @@ impl App {
 
     /// What the call for `flow` may use: [`Profile::TEXT`], or for a call that explores a
     /// read-only one on the pane's folder under its [`App::read_caps`], per call; the
-    /// viewer's ask reads its repo and the web under the owner's caps (#365 D7).
+    /// viewer's ask reads its repo and the web under the owner's caps (#365 D7). An Explain
+    /// that reads no files may cost what one at medium effort may (#3317).
     pub fn profile_for(&self, flow: &Flow) -> Profile {
         use super::ask::{BUDGET_USD, TIMEOUT};
-        match (flow, self.read_caps(flow)) {
+        let caps = self.read_caps(flow).and_then(|caps| Some((caps, self.explore_dir().ok()?)));
+        match (flow, caps) {
             (Flow::Ask(a), _) => Profile::read_only(a.repo.clone(), true, BUDGET_USD, TIMEOUT),
-            (_, Some((budget, timeout))) => match self.explore_dir() {
-                Ok(d) => Profile::read_only(d, false, budget, timeout),
-                Err(_) => Profile::TEXT,
+            (_, Some(((budget, timeout), dir))) => Profile::read_only(dir, false, budget, timeout),
+            (Flow::Explain, None) => Profile {
+                budget_usd: Some(EXPLORE_BUDGET_USD),
+                ..Profile::TEXT
             },
             _ => Profile::TEXT,
         }
@@ -5159,36 +5130,8 @@ impl App {
         self.lit = self.first_lit();
     }
 
-    /// Counts what the rows under the box open, by the names of the files alone. It waits for git, which
-    /// tells whose templates these are. No frame waits for it, and a row has no number until it is there.
-    fn count_rows(&mut self) {
-        if self.view != View::Compose || !self.git_ended() {
-            return;
-        }
-        let (templates, history, project) = (self.templates.clone(), self.history.clone(), self.project().ok());
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.counting = Some(rx);
-        std::thread::spawn(move || {
-            let templates = match templates {
-                Some(d) => shelf::count(&d, project.as_deref()),
-                None => Err("no folder".into()),
-            };
-            let earlier = match history {
-                Some(Ok(d)) => history::count(&d),
-                Some(Err(why)) => Err(why),
-                None => Ok(0),
-            };
-            let _ = tx.send((templates, earlier));
-        });
-    }
-
     /// Takes a finished call's answer, if one has arrived.
     pub fn poll(&mut self) -> bool {
-        if let Some(n) = self.counting.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            (self.counts, self.counting) = (Some(n), None);
-        } else if self.counts.is_none() && self.counting.is_none() {
-            self.count_rows();
-        }
         // the project's own come first once git told the project
         if self.view == View::Saved
             && self.saved.as_ref().is_some_and(|l| l.waits)
@@ -6005,18 +5948,6 @@ impl App {
             }
             _ => {}
         }
-    }
-}
-
-/// What the row of the saved prompts says it has.
-fn counted((templates, earlier): &Counts) -> String {
-    let one = |n: &Result<usize, String>, what: &str| match n {
-        Ok(n) => saved::count(*n, what),
-        Err(_) => format!("{what}s that cannot be read"),
-    };
-    match (templates, earlier) {
-        (Ok(0), Ok(0)) => "none yet".into(),
-        (t, e) => format!("{}, {}", one(t, "template"), one(e, "earlier prompt")),
     }
 }
 

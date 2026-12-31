@@ -33,8 +33,6 @@ pub struct Button<A> {
     pub twice: bool,
     /// It opens a list, which a mark after its name says.
     pub opens: bool,
-    /// A row of the list under the buttons, where there is room for it. These come last.
-    pub row: bool,
 }
 
 /// Two halves of a double tap come within this long.
@@ -200,7 +198,7 @@ struct Shape {
     gap: usize,
     /// A button's rows: three for a box, else one.
     high: usize,
-    /// With the line under them, an empty row before each, and the list if there is one.
+    /// With the line under them, and an empty row before each.
     rows: usize,
 }
 
@@ -210,15 +208,7 @@ pub struct Row {
     names: Vec<String>,
     /// The longest line's rows, so that no button moves or changes its form with the light.
     long: usize,
-    /// How many are buttons in every window. The others are a list where there is room for one.
-    own: usize,
-    listed: Option<Shape>,
     whole: Option<Shape>,
-}
-
-/// The rows of a list of `n` buttons: an empty one and its heading are over it.
-fn list_rows(n: usize) -> usize {
-    if n > 0 { n + 2 } else { 0 }
 }
 
 fn said<A>(th: &Theme, b: &Button<A>, w: usize) -> Vec<Line<'static>> {
@@ -256,22 +246,14 @@ pub fn measure<A>(th: &Theme, all: &[Button<A>], w: usize, touch: bool) -> Row {
     };
     let names: Vec<String> = all.iter().map(name).collect();
     let long = all.iter().map(|b| said(th, b, w).len()).max().unwrap_or(0);
-    let own = all.iter().take_while(|b| !b.row).count();
     let (extra, gap, high) = if touch { (6, 3, 3) } else { (SLIM.0, SLIM.1, 1) };
-    let shape = |n: usize| {
-        let (wide, gap) = columns(&names[..n], extra, gap, w);
-        let rows = high * n.div_ceil(wide.len()) + long + 2 + list_rows(all.len() - n);
-        names[..n]
-            .iter()
-            .all(|n| n.width() + extra <= w)
-            .then_some(Shape { wide, gap, high, rows })
-    };
+    let (wide, gap) = columns(&names, extra, gap, w);
+    let rows = high * names.len().div_ceil(wide.len()) + long + 2;
+    let whole = names.iter().all(|n| n.width() + extra <= w);
     Row {
         w,
         long,
-        own,
-        listed: if own < all.len() { shape(own) } else { None },
-        whole: shape(all.len()),
+        whole: whole.then_some(Shape { wide, gap, high, rows }),
         names,
     }
 }
@@ -285,7 +267,7 @@ impl Row {
 
     /// The rows the buttons take with room for all, whichever of them is lit. None when a name is cut at this width.
     pub fn rows(&self) -> Option<usize> {
-        self.listed.as_ref().or(self.whole.as_ref()).map(|b| b.rows)
+        self.whole.as_ref().map(|b| b.rows)
     }
 }
 
@@ -297,24 +279,14 @@ impl Row {
 /// the buttons away from the lit one: the lit one and a row of its line stay from two rows on. A paid
 /// button's line comes before the other buttons.
 ///
-/// Those that are rows are a list under the line when all of it fits, and buttons like the others
-/// when it does not, so the lit one is on the screen at every size.
-///
 /// With `lit` past the last one none is lit, and the line is the first one's.
 pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize, room: usize) -> (Vec<Line<'static>>, Vec<(Rect, usize)>) {
     let Some(on) = all.get(lit).or(all.first()) else {
         return (vec![], vec![]);
     };
-    let Row {
-        w, ref names, long, own, ..
-    } = *m;
-    let free = room.saturating_sub(text.min(TEXT));
-    let fits = |b: &&Shape| b.rows <= free;
-    let listed = m.listed.as_ref().filter(fits);
-    let list = listed.is_some();
-    let (n, under) = if list { (own, list_rows(all.len() - own)) } else { (all.len(), 0) };
-    let shape = listed.or(m.whole.as_ref().filter(fits));
-    let (room, free) = (room - under, free - under);
+    let Row { w, ref names, long, .. } = *m;
+    let (n, free) = (all.len(), room.saturating_sub(text.min(TEXT)));
+    let shape = m.whole.as_ref().filter(|b| b.rows <= free);
     let whole = shape.is_some();
     let (wide, gap) = shape.map_or_else(|| columns(names, SLIM.0, SLIM.1, w), |b| (b.wide.clone(), b.gap));
     let cols = wide.len();
@@ -361,28 +333,7 @@ pub fn place<A>(th: &Theme, all: &[Button<A>], lit: usize, m: &Row, text: usize,
     }
     let most = most.max(rows.len() + 1);
     cut(th, &mut said, w, most - rows.len());
-    let end = rows.len() + long;
     rows.extend(said);
-    if list {
-        rows.resize(end + 1, Line::default());
-        rows.push(Line::styled("Or start from", Style::new().fg(th.label)));
-        let name = names[own..].iter().map(|n| n.width()).max().unwrap_or(0);
-        for (i, b) in all.iter().enumerate().skip(own) {
-            let (mark, st, note) = if i == lit {
-                (th.lit_mark(), th.lit(), th.lit())
-            } else {
-                (" ", Style::new().fg(th.value), Style::new().fg(th.meta))
-            };
-            let head = format!("{mark} {:<name$}   ", names[i]);
-            let left = w.saturating_sub(head.width());
-            // of a note with no room only its count is left
-            let count = |s: &str| s.split(' ').next().filter(|n| n.parse::<usize>().is_ok()).unwrap_or("").to_string();
-            let now = if b.now.width() > left { count(&b.now) } else { b.now.clone() };
-            let now = th.g.trunc(&format!("{now:<left$}"), left);
-            at.push((Rect::new(0, rows.len() as u16, w as u16, 1), i));
-            rows.push(Line::from(vec![Span::styled(head, st), Span::styled(now, note)]));
-        }
-    }
     (rows, at)
 }
 

@@ -4003,7 +4003,7 @@ until_cap "$PN" "$PNB" '*type what you want*' ||
 sleep 0.1                     # a Tab right after them is one more key of a paste
 pn_enter Tab
 until_cap "$PN" "$PNB" '*as they are*No model*' >/dev/null
-pn_enter Down
+pn_enter Down Down Down
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*echo a line*'
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" ' of mine' Enter
@@ -4114,7 +4114,7 @@ until_cap "$PN" "$PNB" '*as typed here*' ||
     bad "#2875: the draft comes back" "as typed here" "$(pn_cap)"
 pn_enter Tab
 until_cap "$PN" "$PNB" '*as they are*No model*' >/dev/null
-pn_enter Down
+pn_enter Down Down Down
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*as typed here*'
 is "#2875: a draft kept and brought back pastes into its claude, its folder moved meanwhile" "1" \

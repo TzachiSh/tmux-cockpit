@@ -1802,7 +1802,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&ud, "scroll"),
             scroll,
             help,
-            s("esc", "back to the box, where \"Back to the answer\" opens it again"),
+            s("esc", "back to the box, where \"Last answer\" opens it again"),
             s("^C", "close the panel"),
         ],
         View::Ask { back, .. } => vec![
@@ -1959,7 +1959,6 @@ impl Page {
 
 /// The rows that hold all of the view on a panel `w` wide, the help card too while it is open.
 fn needs(app: &App, th: &Theme, w: u16, tick: u64) -> usize {
-    app.last.hides.set(false);
     // more than any window has, so nothing gives way
     const ALL: usize = 1000;
     let cols = crate::chrome::areas(Rect::new(0, 0, w, 1), false).cols();
@@ -2079,7 +2078,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     if app.last.size() == Size::Alone {
         return alone(f, area, app, th, &frame, heading);
     }
-    let (mut left, mut keep) = page.leaves(app, th, w, room);
+    let (left, keep) = page.leaves(app, th, w, room);
     if app.tablet && left == 0 && app.last_wants(w) > 0 {
         // no room for the row: a word at the bottom opens them, but takes no button its box
         page.body.footer.push(("^O".into(), "last lines".into()));
@@ -2095,12 +2094,6 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             room -= taken;
             pads += taken;
         }
-    }
-    let on_row = page.buttons.get(app.lit).is_some_and(|b| b.act.starts());
-    if app.last.size() != Size::Closed && left < app.last_wants(w) && !on_row && !app.tablet {
-        app.last.hides.set(true);
-        page = measure(app, th, w, tick, tall);
-        (left, keep) = page.leaves(app, th, w, room);
     }
     let (last_rows, last_at) = app.last.draw(th, pane(app), w, left);
     let last_n = last_rows.len();
@@ -2648,7 +2641,7 @@ fn compose_help(app: &App, g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(
     vec![
         s(ret, "press the lit button: it writes the text"),
         s("^J", "new line, as alt-Enter does"),
-        s(g.key_tab, "the next button, then the rows under them"),
+        s(g.key_tab, "the next button"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all of it"),
         s("a drag", "marks: a key deletes that or writes over it"),
         s("^Z", "bring back what ^U or a mark deleted"),
