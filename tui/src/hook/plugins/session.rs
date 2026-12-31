@@ -5,7 +5,8 @@
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
 //! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064), and a
-//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064). A Stop plans cockpit's own
+//! prompt the reminder ([`crate::msg::Reminder`]), after a branch change (#3064) or once the description is 30
+//! minutes old (#3281). A Stop plans cockpit's own
 //! name and description for what the claude and the user did not give (#3112, #3230)
 //! ([`crate::name::Fill`]). It names one
 //! pane read,
@@ -133,11 +134,18 @@ impl Plugin for Session {
         let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
-            // #3064: a prompt on another branch than the description's says so once. Only of a description
+            // #3064: a prompt says once that the description is of another branch, or is old. Only of one
             // a claude wrote: cockpit's own is made again at the next Stop
-            Body::UserPromptSubmit(_) if held == Desc::Given && session::desc(&seen, &had).is_some() => {
+            Body::UserPromptSubmit(_) if held == Desc::Given => {
                 let moved = session::moved(&seen, &had);
-                remind = moved.map(|moved| crate::msg::Reminder { named, moved });
+                remind = session::desc(&seen, &had)
+                    .filter(|_| moved.is_some() || session::old(&had, cx.now))
+                    .map(|desc| crate::msg::Reminder {
+                        named,
+                        desc,
+                        moved,
+                        now: cx.now,
+                    });
             }
             Body::Stop(_) => {
                 let has = !matches!(named, Named::No);
