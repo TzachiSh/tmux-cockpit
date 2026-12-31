@@ -917,11 +917,19 @@ fn index_with(
     Ok((scratch, idx))
 }
 
-/// What the tree at a root changed since a commit: each file with its lines added and deleted, and how many paths are not
-/// committed.
+/// The most files that [`Changes`] names, more than a row of any window shows. A tree can hold tens of thousands, and
+/// each draw of the board goes over the names.
+const NAMED: usize = 100;
+
+/// What the tree at a root changed since a commit: how many files and lines, the files that changed most, each with its
+/// lines added and deleted, and how many paths are not committed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Changes {
-    pub files: Vec<(String, u64, u64)>,
+    pub files: usize,
+    pub added: u64,
+    pub deleted: u64,
+    /// at most [`NAMED`], the one that changed most first
+    pub most: Vec<(String, u64, u64)>,
     pub loose: usize,
 }
 
@@ -966,7 +974,14 @@ pub fn changes_since(root: &str, gitdir: &str, base: &str) -> Result<Changes, No
         let path = if path.is_empty() { recs.nth(1).unwrap_or_default() } else { path };
         files.push((String::from_utf8_lossy(path).into_owned(), num(a), num(d)));
     }
-    Ok(Changes { files, loose: paths })
+    files.sort_by_key(|f| std::cmp::Reverse(f.1 + f.2));
+    Ok(Changes {
+        files: files.len(),
+        added: files.iter().map(|f| f.1).sum(),
+        deleted: files.iter().map(|f| f.2).sum(),
+        most: files.into_iter().take(NAMED).collect(),
+        loose: paths,
+    })
 }
 
 /// The last `n` commits in `range` of the repo in `dir` that are no merge and came with none: when, in epoch seconds, and

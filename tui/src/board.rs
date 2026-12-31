@@ -649,12 +649,12 @@ pub(crate) fn names(g: &Glyphs, s: &str) -> String {
 /// rendered text, which changes only when the printed age does. The allowance's
 /// countdown goes in the same way, as printed (#1600). Each part of it also says
 /// whether it warns, which changes its colour and not its text (#1709). Each preview,
-/// then each pane's age and allowance, is one entry opened by `\u{2}`, in pane order,
+/// then each pane's ages, since its last words and [`lasts`], and its allowance, is one entry opened by `\u{2}`, in pane order,
 /// so text that moves to another pane changes the gate's (#1855).
-pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
+pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>], now: u64) -> String {
     let previews = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}").to_string());
     let panes = ps.iter().map(|p| {
-        let mut e = p.since.map(fmt_age).unwrap_or_default();
+        let mut e: String = [p.since, lasts(p, now)].into_iter().flatten().map(fmt_age).collect();
         e.extend(
             p.allow
                 .iter()
@@ -1375,7 +1375,15 @@ pub const KEYS: &[Key] = &[
         grp: Grp::Move,
         acts: &[Act::Up, Act::Down],
         hint: "",
-        on: On::Both,
+        on: On::Tiles,
+    },
+    Key {
+        keys: "j k  ↑ ↓",
+        desc: "row, or scroll in all details (i)",
+        grp: Grp::Move,
+        acts: &[Act::Up, Act::Down],
+        hint: "",
+        on: On::List,
     },
     Key {
         keys: "⇥ ⇧⇥",
@@ -2120,8 +2128,9 @@ impl Nav {
         !self.filter.trim().is_empty()
     }
 
-    /// `/`: open the field on the filter there is, so a kept one is edited.
+    /// `/`: open the field on the filter there is, so a kept one is edited. The page of `i` closes, as it hides the field.
     pub fn open_find(&mut self, ps: &[Pane], room: Room) {
+        self.page = None;
         self.field = true;
         self.settle(ps, room);
     }
@@ -2135,14 +2144,13 @@ impl Nav {
         self.settle(ps, room);
     }
 
-    /// Scrolls the page of `i`, on a board of `area`, a screenful, or a `notch` of the wheel. It stops at its last row.
-    fn turn(&mut self, down: bool, notch: bool, ps: &[Pane], area: Rect, th: &Theme) {
+    /// Scrolls the page of `i`, on a board of `area`, by `rows`, or by a screenful. It stops at its last row.
+    fn turn(&mut self, down: bool, rows: Option<usize>, ps: &[Pane], area: Rect, th: &Theme) {
         let (Some(top), Some(p)) = (self.page, self.pane(ps)) else { return };
         let (_, text) = under_who(chrome::room(area).body);
         let h = usize::from(text.height);
-        let rows = top::details(p, ps, self.clock, text.width.into(), th).len();
-        let end = rows.saturating_sub(h);
-        let by = if notch { WHEEL } else { h.saturating_sub(1).max(1) };
+        let end = top::details(p, ps, self.clock, text.width.into(), th).len().saturating_sub(h);
+        let by = rows.unwrap_or(h.saturating_sub(1).max(1));
         let top = top.min(end);
         self.page = Some(if down { (top + by).min(end) } else { top.saturating_sub(by) });
     }
@@ -2805,12 +2813,12 @@ fn page_board(f: &mut Frame, area: Rect, v: &View, nav: &Nav, top: usize, p: &Pa
     let (h, w) = (usize::from(text.height), usize::from(text.width));
     let rows = top::details(p, v.panes, nav.clock, w, th);
     let top = top.min(rows.len().saturating_sub(h));
-    let count = if rows.len() > h {
-        format!("{} of {}", top + h, rows.len())
-    } else {
-        String::new()
-    };
-    let hints = chrome::pairs(&[("Enter", "open"), ("r", "changes"), ("esc", "back")]);
+    let mut hints = chrome::pairs(&[("Enter", "open"), ("r", "changes"), ("esc", "back")]);
+    let mut count = String::new();
+    if rows.len() > h {
+        hints.insert(0, (th.g.key_updown.into(), "scroll".into()));
+        count = format!("{} of {}", top + h, rows.len());
+    }
     let drawn = frame(f, area, v, hints, count);
     f.render_widget(top::title(p, nav.clock, w, th), who);
     f.render_widget(Paragraph::new(rows[top..].to_vec()), text);
@@ -5243,6 +5251,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 poll_err = s.poll_err;
                 // an agent that ends moves the tiles after it, so the selected one can move
                 let on = panes.get(sel).map(|p| p.id.clone());
+                let was_named = nav.page.and_then(|_| nav.pane(&panes)).map(|p| p.full_label().name(&th.g));
                 let was = std::mem::take(&mut panes);
                 // D18: a confirm holds the rows still, and closes if its target went
                 match confirm.as_ref().map(|c| held(c, &was, &s.panes)) {
@@ -5287,13 +5296,21 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 subs.fill(&mut panes);
                 nav.clock = crate::data::sessions::now();
+                let read = nav.page.map(|_| nav.sel.clone());
                 nav.settle(&panes, nav.list_room(&panes, here));
+                // the page of `i` never turns to another agent by itself
+                if let Some(id) = read.filter(|id| nav.pane(&panes).is_none_or(|p| p.id != *id)) {
+                    let name = was_named.unwrap_or(id);
+                    note = Some(Note::timed(format!("{name} is not in the list any more"), NOTE_TTL, Instant::now()));
+                    nav.page = None;
+                    dirty = true;
+                }
                 // by identity, as the list (D5). One that is gone leaves its place to the next
                 if let Some(id) = on.filter(|id| panes.iter().any(|p| p.id == *id)) {
                     sel = tile_of(&panes, &id);
                 }
                 (sel, top, _) = fit(here, panes.len(), sel, top);
-                let mut extra = gate_extra(&panes, &pvs);
+                let mut extra = gate_extra(&panes, &pvs, nav.clock);
                 // #1738: a message that comes or goes with the tiles the same redraws too
                 extra.push_str("\u{2}poll");
                 extra.push_str(&poll_err);
@@ -5492,7 +5509,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 dirty = true;
                 if list && nav.page.is_some() {
-                    nav.turn(down, true, &panes, here, &th);
+                    nav.turn(down, Some(WHEEL), &panes, here, &th);
                 } else if list {
                     nav.wheel(down, &panes, room);
                 } else {
@@ -5685,7 +5702,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
             // `i` on its page closes it
             (Act::Info, Some(_)) if list => nav.page = nav.page.is_none().then_some(0),
             (Act::PageUp | Act::PageDown, _) if list && nav.page.is_some() => {
-                nav.turn(a == Act::PageDown, false, &panes, here, &th);
+                nav.turn(a == Act::PageDown, None, &panes, here, &th);
+            }
+            (Act::Up | Act::Down, _) if list && nav.page.is_some() => {
+                nav.turn(a == Act::Down, Some(1), &panes, here, &th);
             }
             (Act::Layout, _) => {
                 // the selection crosses over by identity

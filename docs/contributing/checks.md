@@ -266,7 +266,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | What is used of the limits and when they reset, on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
-| calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
+| calculation | `fmt_dur` (beyond the countdown above), `ctx_text` and `fold::context` | none yet |  |
 | calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/reuse.rs |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 

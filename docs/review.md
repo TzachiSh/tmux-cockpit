@@ -17,7 +17,7 @@ the selected file together. A role that you set to a colour's name, not to `#rrg
 revdiff. A role that is empty or has a space in it leaves all nine colours of frames, list and status line to revdiff.
 
 The board lists every agent pane, on every session, blocked ones first. Each row
-says when its changes wait for a review (`◆`), and a done one with changes that are not committed says `dirty`, so
+says when its changes wait for a review (`◆`), so
 "which of my agents needs my eyes" is answered without visiting each pane.
 
 The tree a row diffs is the pane option `@cockpit_dir` when it names a
@@ -85,14 +85,11 @@ real window (`new-window -n board`) instead.
 The order is that question's answer: who waits for
 you first (see the board's own docs). A blocked pane is listed even with a clean
 tree. There is nothing to review there, only someone to unblock. The row has
-the agent's name and its session. Where agents work in one repo on different
-branches, it also says `⑂branch`, or `⑂@<short sha>` for a detached HEAD, which
-tells two worktrees of one repo apart. A done agent with uncommitted changes says
-`dirty`. `i` shows the folder.
+the agent's name, and the project where two agents share a name. The part over the list has the branch, the folder and
+the changes of the agent you are on, and `i` lists the files.
 
-The end of the row, before the age, has the review mark: `◆` a finished diff nobody has read
-yet (the `Stop` gate flagged it), `↵` a review already pasted into that pane
-and not yet sent. Without them the board keeps sending you back to a pane you
+The review mark `◆` is a finished diff nobody has read yet (the `Stop` gate flagged it), and stands in the place of the
+row's `✓`. A tile also has `↵`, a review already pasted into that pane and not yet sent. Without them the board keeps sending you back to a pane you
 have already been through.
 
 `◆` is written by cockpit-tui's hook, its review-gate plugin under `agent-state

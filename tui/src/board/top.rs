@@ -4,6 +4,7 @@
 
 use super::{dimmed, lasts, left_running, needs, pane_word, row_sign, runs};
 use crate::behind::Kind;
+use crate::data::gitsafe::Changes;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::{Pane, State, fleet, fmt_age};
 use crate::panel::view::wrap;
@@ -210,22 +211,18 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> V
         ]));
     }
     let work = p.work.as_ref().filter(|_| !shares(p, ps));
-    if let Some(c) = work
-        .and_then(|w| w.changes.as_ref())
-        .filter(|c| plan.changes && !c.files.is_empty())
-    {
-        let sum = |f: fn(&(String, u64, u64)) -> u64| c.files.iter().map(f).sum::<u64>();
+    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| plan.changes && c.files > 0) {
         let mut row = vec![
             name("Changes"),
             Span::styled(
-                format!("{} file{}  ", c.files.len(), if c.files.len() == 1 { "" } else { "s" }),
+                format!("{} file{}  ", c.files, if c.files == 1 { "" } else { "s" }),
                 Style::new().fg(th.value),
             ),
-            Span::styled(format!("+{}", sum(|f| f.1)), Style::new().fg(th.running)),
-            Span::styled(format!(" -{}  ", sum(|f| f.2)), Style::new().fg(th.needs)),
+            Span::styled(format!("+{}", c.added), Style::new().fg(th.running)),
+            Span::styled(format!(" -{}  ", c.deleted), Style::new().fg(th.needs)),
         ];
         let used: usize = row.iter().map(Span::width).sum();
-        row.push(Span::styled(names(&c.files, w.saturating_sub(used)), meta));
+        row.push(Span::styled(names(c, w.saturating_sub(used)), meta));
         out.push(Line::from(row));
     }
     if let Some((age, subject)) = commit(p, ps, now).filter(|_| plan.commit) {
@@ -237,17 +234,26 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> V
     out
 }
 
-/// The names of `files` in `w` columns, those that changed most first: as many as fit, and how many more there are.
-fn names(files: &[(String, u64, u64)], w: usize) -> String {
-    let by: Vec<String> = most_first(files)
-        .iter()
-        .map(|f| crate::pick::clean(f.0.rsplit('/').next().unwrap_or("")))
-        .collect();
-    let said = |n: usize| match by.len() - n {
-        0 => by.join(", "),
-        more => format!("{} and {more} more", by[..n].join(", ")),
-    };
-    (1..=by.len()).rev().map(said).find(|s| s.width() <= w).unwrap_or_default()
+/// The names of the files in `c` in `w` columns, those that changed most first: as many as fit, and how many more there are.
+fn names(c: &Changes, w: usize) -> String {
+    let (mut line, mut fits) = (String::new(), String::new());
+    for (n, (path, ..)) in c.most.iter().enumerate() {
+        if n > 0 {
+            line.push_str(", ");
+        }
+        line.push_str(&crate::pick::clean(path.rsplit('/').next().unwrap_or("")));
+        if line.width() > w {
+            break;
+        }
+        let said = match c.files - n - 1 {
+            0 => line.clone(),
+            more => format!("{line} and {more} more"),
+        };
+        if said.width() <= w {
+            fits = said;
+        }
+    }
+    fits
 }
 
 /// Draws the top for agent `p` in `at`, as high as `plan` says. `line` is `at` with the window's margins, for the line
@@ -467,24 +473,23 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
             Span::styled(format!(" -{d}"), Style::new().fg(th.needs)),
         ]
     };
-    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| !c.files.is_empty()) {
-        let sum = |f: fn(&(String, u64, u64)) -> u64| c.files.iter().map(f).sum::<u64>();
+    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| c.files > 0) {
         let files = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
-        let mut first = vec![Span::styled(files(c.files.len()), value)];
-        first.extend(counts(sum(|f| f.1), sum(|f| f.2)));
+        let mut first = vec![Span::styled(files(c.files), value)];
+        first.extend(counts(c.added, c.deleted));
         if c.loose > 0 {
             first.push(Span::styled(format!(", {} not committed", files(c.loose)), meta));
         }
         let mut rows = vec![Line::from(first)];
-        for (name, a, d) in most_first(&c.files).into_iter().take(FILES) {
+        for (name, a, d) in c.most.iter().take(FILES) {
             let counts = counts(*a, *d);
             let left = room.saturating_sub(counts.iter().map(Span::width).sum());
             let name = Span::styled(g.trunc_left(&crate::pick::clean(name), left), value);
             rows.push(Line::from([vec![name], counts.to_vec()].concat()));
         }
-        if c.files.len() > FILES {
+        if c.files > FILES {
             rows.push(Line::from(Span::styled(
-                format!("{} more, r shows them all", c.files.len() - FILES),
+                format!("{} more, r shows them all", c.files - FILES),
                 meta,
             )));
         }
@@ -524,10 +529,4 @@ fn helper(s: &Sub, p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
         vec![Span::styled(age, Style::new().fg(th.meta))],
         w,
     )
-}
-
-fn most_first(files: &[(String, u64, u64)]) -> Vec<&(String, u64, u64)> {
-    let mut by: Vec<_> = files.iter().collect();
-    by.sort_by_key(|f| std::cmp::Reverse(f.1 + f.2));
-    by
 }

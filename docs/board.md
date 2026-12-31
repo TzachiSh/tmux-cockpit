@@ -256,8 +256,9 @@ columns leaves it out ([accounts.md](accounts.md#auto-mode)).
 
 ## All details (`i`)
 
-`i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back, and the page keys
-and the wheel scroll it. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
+`i` opens all that the board knows of the agent you are on, in place of the list. `esc` goes back. The arrows, the page keys
+and the wheel scroll it, and the key line says so where it is longer than its room. It stays on its agent: when that one leaves the list, the
+page closes and a line says so. `⇥`, `u` and the digits go to another agent as on the list, and `/` closes the page for the find field. Top to bottom it has the agent's task, what it does or asks in full with the command behind it, one row for each of its
 subagents with what it does and for how long, its branch, its folder, its changes with the files that changed most, its
 newest commits, and the last text it wrote, up to 2000 characters. A subagent that failed says `failed:`, one that you stopped `stopped:`, and a teammate
 between turns `waits:`. The ones that are done are counted in one row.
@@ -437,12 +438,11 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On an agent: `Enter open`, then the key that fits it, `a answer` on a `!` and
-`r review` on a `◆`. On any other agent that place is empty, so no key after it moves. `a` and `r` still work there, and
-stand under `?`. Then `w show live` or `w hide live` in a window of 96 columns or more,
-`d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
-then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude the switch would not refuse. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
+shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On the list: `Enter open`, `i all details`,
+`r changes`, `w live` or `w hide live`, `? signs and keys` and `esc close`. On the tiles: `Enter open`, then the key that fits
+the agent, `a answer` on a `!` and `r review` on a `◆`. On any other agent that place is empty, so no key after it moves.
+`a` and `r` still work there, and stand under `?`. Then `f panel` and `i info`, then `x kill`, `o resume` on an ended agent
+that has a session id, `m switch` on a claude the switch would not refuse, and `R restart`. The cut drops those first. With a kept filter, `esc clear filter` stands in place of
 `esc close`. In the find field the bar is the field's:
 `Enter keep  ↑↓ move  F1 keys  esc clear`, `↑↓ move`
 left out when nothing matches. The key line,
@@ -732,7 +732,7 @@ signs
 not updated  tmux does not answer, so what you see is old
 
 move
-j k  ↑ ↓  row
+j k  ↑ ↓  row, or scroll in all details (i)
 ⇥ ⇧⇥      next / previous agent
 1-9       the agent on that row, counted from the first one in sight
 g G       first / last
@@ -986,14 +986,13 @@ the store and the exit codes.
 `@cockpit_review_window on` opens it in a window. The fzf fleet queue is gone, and
 `tmux-review --fleet` went with it. `r` on a row opens the review loop as before.
 
-**What git says.** The row says no more than `dirty` and, when agents of one repo differ in it, the branch
-([above](#the-board)). `--json` has the diff stat as `diff`: `+a -d`, the lines added and deleted in tracked files
+**What git says.** The part over the list has the branch, the folder, the changes and the newest commit of the agent you are on, and a row
+has the newest commit in a wide window ([above](#the-board)). `--json` has the diff stat as `diff`: `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only
 untracked files changed, `clean`,
-`no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
-(#2459), or blank while a folder's first scan is
-under 1 s old (#2363, below). The stat of a repo with untracked files needs git
+`no repo`, `unresolved`, `git slow` (#2363, below), `git timed out` (#2367) or `git wait failed`
+(#2459). The stat of a repo with untracked files needs git
 2.34 or later, for `add --sparse`, which in a sparse checkout adds an untracked
 file outside the cone too. In a sparse-index repo the count and the review write
 their index copy full, as `add -N` in git before 2.56 can crash on a sparse one (#2412).
@@ -1029,11 +1028,9 @@ on git. A new folder's counts reach the board one tick after they land. A
 one-shot read (`--json`, `--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the
 scans it starts, as its output is final, with no next read to fill in counts. A
 folder whose scan is still running then keeps the facts it had. One with no
-counts yet has a blank diff while its scan is under 1 s old, and reads
-`git slow` past it. Either way it shows its repo and branch, `loc` and the
+counts yet reads `git slow`. It shows its repo and branch, `loc` and the
 branch, once its rev-parse answered, and an empty `loc` and no branch
-while that has not answered either. A one-shot read waits that 1 s, so it never
-shows the blank. The read does not kill the scan: its facts land at a later
+while that has not answered either. The read does not kill the scan: its facts land at a later
 read, and no second scan of that folder starts while it runs.
 
 Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`, and a
