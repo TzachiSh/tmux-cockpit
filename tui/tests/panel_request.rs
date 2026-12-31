@@ -512,8 +512,9 @@ fn a_saved_template_is_made_reusable_beside_the_old_one() {
     };
     let press = |a: &mut App, codes: &[KeyCode]| codes.iter().for_each(|c| a.key(KeyEvent::from(*c)));
     let mut a = open();
-    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::Saved).unwrap();
-    press(&mut a, &[KeyCode::Enter]);
+    // the saved prompts are the first row of More
+    a.lit = a.buttons(&a.view).iter().position(|b| b.act == Do::More).unwrap();
+    press(&mut a, &[KeyCode::Enter, KeyCode::Enter]);
     press(&mut a, &[KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
     let lock = FORK.lock().unwrap_or_else(|e| e.into_inner());
     a.launch(&rig.call(10));

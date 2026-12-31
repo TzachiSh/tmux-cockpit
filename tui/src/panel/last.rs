@@ -43,8 +43,6 @@ pub struct Last {
     pub at: Cell<Rect>,
     /// How many rows of the pane it drew.
     shown: Cell<usize>,
-    /// The rows to start from gave their room to the open lines, so they are no buttons now.
-    pub hides: Cell<bool>,
 }
 
 impl Last {

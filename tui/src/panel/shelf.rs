@@ -25,12 +25,6 @@ pub fn list(templates: &Path, project: Option<&str>) -> Result<Vec<Saved>, Strin
     Ok(all)
 }
 
-/// How many templates [`list`] has, with none of them read.
-pub fn count(templates: &Path, project: Option<&str>) -> Result<usize, String> {
-    let own = project.map(|p| names(templates, &Owner::Only(p.into()))).transpose()?;
-    Ok(own.map_or(0, |all| all.len()) + names(templates, &Owner::Every)?.len())
-}
-
 /// The name of every template of `owner`. No folder yet is no templates.
 fn names(templates: &Path, owner: &Owner) -> Result<Vec<String>, String> {
     let Some(dir) = &owner.present(templates)? else { return Ok(vec![]) };
