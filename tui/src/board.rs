@@ -608,7 +608,7 @@ fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
 }
 
 /// The footer's hints on the agent `p` from the key table, in priority order: first `Enter`, then the key that fits the
-/// agent, `a` on a ▲ and `r` on a ◆, and only the extras `p` is offered (#301).
+/// agent, `a` on a ! and `r` on a ◆, and only the extras `p` is offered (#301).
 pub fn hints_on(g: &Glyphs, p: &Pane) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = KEYS
         .iter()
@@ -701,7 +701,7 @@ fn needs(p: &Pane) -> bool {
     p.state == State::NeedsInput && !p.ended
 }
 
-/// The row's state glyph: an ended agent has its own, never the `▲` it died on.
+/// The row's state glyph: an ended agent has its own, never the `!` it died on.
 fn glyph(th: &Theme, p: &Pane) -> (&'static str, ratatui::style::Color) {
     if p.ended {
         (th.g.ended, th.meta)
@@ -1667,7 +1667,7 @@ fn window(p: &Pane) -> &str {
     p.wher.rsplit_once(':').map_or("", |(_, w)| w)
 }
 
-/// `▲` and `✕`. An ended agent is neither, whatever it was left with (#301).
+/// `!` and `✕`. An ended agent is neither, whatever it was left with (#301).
 fn urgent(p: &Pane) -> bool {
     matches!(p.state, State::NeedsInput | State::Error) && !p.ended
 }
@@ -1948,8 +1948,8 @@ impl Overlay {
     }
 }
 
-/// What `a` does on the agent `p` (#1506): on a ▲ whose snapshot holds its open ask, the popup
-/// on that ask; on another ▲ (a tool's permission prompt, a subagent's ask, an unread
+/// What `a` does on the agent `p` (#1506): on a ! whose snapshot holds its open ask, the popup
+/// on that ask; on another ! (a tool's permission prompt, a subagent's ask, an unread
 /// transcript), the jump; on an agent not waiting, the note.
 #[derive(Debug, PartialEq)]
 pub enum AskGo<'a> {
@@ -3097,7 +3097,7 @@ pub fn opts(args: &[String]) -> Result<Opts, String> {
 }
 
 /// D5 on open, as an index into `ps`: the pane asked for, else the first
-/// `▲`, else the client's pane, else the first row.
+/// `!`, else the client's pane, else the first row.
 pub fn open_sel(ps: &[Pane], want: Option<&str>, active: &str) -> usize {
     let at = |f: &dyn Fn(&Pane) -> bool| ps.iter().position(f);
     want.and_then(|w| at(&|p| p.id == w))
@@ -3382,7 +3382,7 @@ pub static EXTRAS: &[Extra] = &[
         }),
         checks: "account",
         offered: switchable,
-        not_here: "switch needs a claude with no turn or background work running",
+        not_here: "switch needs a claude with no turn or subagent running",
         reads: Some("the accounts"),
         all: None,
     },
@@ -3397,7 +3397,7 @@ pub static EXTRAS: &[Extra] = &[
         expect: Some(|p| Ok(crate::data::claude_id(p))),
         checks: "claude",
         offered: restartable,
-        not_here: "restart needs a claude with a session and no turn or background work running",
+        not_here: "restart needs a claude with a session and no turn or subagent running",
         reads: Some("the accounts"),
         all: Some(session_restart_ask),
     },
