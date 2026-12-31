@@ -1,0 +1,10 @@
+{
+  "invalid-label.json": {
+    "keyword": "type",
+    "at": "$.picks[0][0]"
+  },
+  "invalid-extra-key.json": {
+    "keyword": "additionalProperties",
+    "at": "$"
+  }
+}

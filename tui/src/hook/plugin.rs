@@ -1,7 +1,7 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]), by
 //! #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run and
 //! keeps none of its writes and no wake. The scopes are what subagent-log, session, wake,
-//! pane-state, review-gate and writes use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin
+//! pane-state, review-gate, writes and ask use (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin
 //! ([`Switch`]): `off` does not run it, and `observe` runs it under [`Cap::Observe`], so none of
 //! its writes is kept and its wake is dropped (#2119, #2255). The trace line names either switch
 //! ([`super::trace`]).
@@ -43,6 +43,8 @@ impl Scope {
 pub enum Cap {
     /// Write in the scope.
     State(Scope),
+    /// Wait for a person's answer and print the decision it makes (#1507).
+    Decide,
     /// Write nothing: an observed plugin's grant ([`Switch::Observe`]).
     Observe,
 }
@@ -69,6 +71,11 @@ impl Grant {
     /// Whether the grant's caps hold the board's wake.
     pub fn wakes(&self) -> bool {
         self.caps.contains(&Cap::State(Scope::Board))
+    }
+
+    /// Whether the grant's caps hold a wait and its decision.
+    pub fn decides(&self) -> bool {
+        self.caps.contains(&Cap::Decide)
     }
 
     /// Whether the grant's caps hold a state write (#2112): the pane, its sums and the boards'
@@ -141,7 +148,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// reminder, made, printed and kept the same way, whose own write follows the print (#3064). `fill` is what cockpit names the pane at a Stop, written
 /// after the other writes under the same grant (#3112). `calls` counts the tmux calls the plugin made itself that
 /// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112), its
-/// take and its release (#2817).
+/// take and its release (#2817). `wait` is the ask the hook waits on, kept under [`Cap::Decide`], which
+/// the dispatcher runs after everything else and only when none of it failed (#1507).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
@@ -157,6 +165,7 @@ pub struct Effects {
     pub calls: u32,
     /// `tmux` takes an agent's name off the pane, so its window's name is looked at after (#3064)
     pub unnamed: bool,
+    pub wait: Option<crate::ask::answer::Wait>,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call and its microsecond, from

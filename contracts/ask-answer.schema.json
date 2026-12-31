@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tmux-cockpit:contracts:ask-answer",
+  "title": "ask-answer",
+  "description": "The store's ask.<session>: the board's answer to one AskUserQuestion, as option indices, no words (#1507).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "use_id": {
+      "description": "The ask's tool_use id, as Claude Code wrote it.",
+      "type": "string",
+      "pattern": "^toolu_[A-Za-z0-9_]{1,128}$"
+    },
+    "picks": {
+      "description": "One list per question, in order: the picked options' indices, ascending, one for a single-select question.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "use_id",
+    "picks"
+  ],
+  "additionalProperties": false
+}
