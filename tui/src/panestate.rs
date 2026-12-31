@@ -63,13 +63,13 @@ const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 
 // The formats, each written once per stamp into `@cockpit_fmt_<name>` (#713), with `%A%` for
 // [`AGENT`], `%Q%` for [`ASKS`], `%O%` for one whose set is its own, not lent by a claude behind it (`@cockpit_lent`,
-// #3009), and `%P%` for that one's state, `quiet` for a running turn the poller marked ([`QUIET`]). Worst state in the
-// window: needs-input, error, running, quiet, behind, done, then idle for an agent with no state.
-const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*quiet*,#{P:%P%}},quiet,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}}";
-const SHOWN: &str = "#{?%O%,#{?#{&&:#{==:#{@panestate},running},#{@cockpit_quiet}},quiet,#{@panestate}},} ";
+// #3009), and `%P%` for that one's state. Worst state in the
+// window: needs-input, error, running, behind, done, then idle for an agent with no state.
+const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:%P%}},error,#{?#{m:*running*,#{P:%P%}},running,#{?#{m:*behind*,#{P:%P%}},behind,#{?#{m:*done*,#{P:%P%}},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}}";
+const SHOWN: &str = "#{?%O%,#{@panestate},} ";
 // The known start of what still runs behind each of the window's panes in `behind`, for its tab's circle, while that is
 // the window's state. [`summed`] leaves the oldest one.
-const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+) .*$/\\1/:@cockpit_behind} ,}},}";
+const SINCE: &str = "#{?#{==:#{@cockpit_win_state},behind},#{P:#{?#{&&:#{&&:#{==:#{@panestate},behind},%O%},#{m/r:^[|]?[a-z]+ [0-9],#{@cockpit_behind}}},#{s/^[|]?[a-z]+ ([0-9]+)[+]? .*$/\\1/:@cockpit_behind} ,}},}";
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in every session.
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
@@ -880,7 +880,7 @@ fn agent_began(pane: &str, id: &str, ty: &str, now: Option<u64>) -> Vec<String> 
 fn agent_named(pane: &str, id: &str, kind: Kind, now: Option<u64>) -> Vec<String> {
     let (now, word) = (now.map_or("-".into(), |n| n.to_string()), kind.word());
     let there = format!("#{{m:* {id} *,#{{{BEHIND}}}}}");
-    let set = format!("set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])call ([0-9-]+ {id} )/\\1{word} \\2/:{BEHIND}}}'");
+    let set = format!("set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])call ([0-9+-]+ {id} )/\\1{word} \\2/:{BEHIND}}}'");
     let add = format!("if -F -t {pane} '{ROOM}' {{ set-option -pqa -t {pane} {BEHIND} '|{word} {now} {id} ' }}");
     let mut c: Vec<String> = ["if-shell", "-F", "-t", pane, &there, &set, &add, ";"].map(String::from).into();
     if kind == Kind::Teammate {
@@ -894,14 +894,14 @@ fn agent_named(pane: &str, id: &str, kind: Kind, now: Option<u64>) -> Vec<String
 /// The task `id`, a plain id, taken out of [`BEHIND`] by tmux itself, so two hooks at once lose nothing. It ends
 /// with tmux's `;`.
 fn dropped(pane: &str, id: &str) -> Vec<String> {
-    let set = format!("#{{s/(^|[|])[a-z]+ [0-9-]+ {id} [^|]*//:{BEHIND}}}");
+    let set = format!("#{{s/(^|[|])[a-z]+ [0-9+-]+ {id} [^|]*//:{BEHIND}}}");
     ["set-option", "-pqF", "-t", pane, BEHIND, &set, ";"].map(String::from).into()
 }
 
 /// The test of a pane in `behind` for the teammate `id` alone. Its end leaves nothing to wait for. A subagent's
 /// end wakes the lead, so the pane stays in `behind` until that turn.
 fn last_mate(id: &str) -> String {
-    format!("#{{&&:#{{==:#{{@panestate}},behind}},#{{m/r:^[|]?teammate [0-9-]+ {id} [^|]*$,#{{{BEHIND}}}}}}}")
+    format!("#{{&&:#{{==:#{{@panestate}},behind}},#{{m/r:^[|]?teammate [0-9+-]+ {id} [^|]*$,#{{{BEHIND}}}}}}}")
 }
 
 /// What [`ended_tasks`] reads of a pane, in its order.
@@ -930,7 +930,7 @@ pub(crate) fn ended_tasks(read: &str) -> Vec<String> {
 /// The body of a turn's end that no Stop tells of, Esc's: the turn's end, then [`BEHIND`] without the agents the
 /// turn waited for, which Esc ends, and without the tasks `ended`, then `behind` for what is left, else off's.
 fn cut_off(pane: &str, now: Option<u64>, ended: &[String]) -> String {
-    let ids: String = ended.iter().map(|i| format!("|[a-z]+ [0-9-]+ {i} ")).collect();
+    let ids: String = ended.iter().map(|i| format!("|[a-z]+ [0-9+-]+ {i} ")).collect();
     format!(
         "{} ; set-option -pqF -t {pane} {BEHIND} '#{{s/(^|[|])(call {ids})[^|]*//:{BEHIND}}}' ; \
          if -F -t {pane} '#{{{BEHIND}}}' {{ set-option -pq -t {pane} @panestate behind }} {{ {} }}",

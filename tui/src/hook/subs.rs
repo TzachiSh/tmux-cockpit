@@ -429,14 +429,14 @@ pub struct Held {
 const WATCHES: [&str; 2] = ["live updates for artifact", "presence on artifact"];
 
 /// What runs behind a Stop, by each entry's own `type`, with the starts that `was`, the pane's record of the turn,
-/// saw. Unlike [`set`] it reads every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must
+/// saw. A task whose start nobody saw counts from `now`, and later Stops keep that. Unlike [`set`] it reads every entry, past [`ARRAY_MAX`] and [`ENTRIES_MAX`], as a busy lead's Stop must
 /// still hold its pane. An entry that is no object, or of a type [`TYPES`] does not hold, counts nothing. An array
 /// the walk did not keep whole, such as one cut by the read's wait (10 s), counts none, and the Stop is done, as a
 /// read that failed is (#320).
 ///
 /// Claude Code lists a teammate for the life of its team, idle or not (#403). So one works only while `was` holds
 /// a teammate: it started and did not stop.
-pub fn held(e: &Stop, was: &str) -> Held {
+pub fn held(e: &Stop, was: &str, now: u64) -> Held {
     let entries: Vec<&RawValue> = e
         .background_tasks
         .and_then(|a| serde_json::from_str(a.get()).ok())
@@ -461,12 +461,22 @@ pub fn held(e: &Stop, was: &str) -> Held {
         }
         subs += u32::from(kind == Kind::Agent);
         let id = m.id("id").unwrap_or("-").to_string();
-        let start = was.iter().position(|b| b.id == id).and_then(|at| was.remove(at).start);
+        let was = was.iter().position(|b| b.id == id).map(|at| was.remove(at));
+        let (start, seen) = match was {
+            Some(b) if b.start.is_some() => (b.start, b.seen),
+            _ => (Some(now), true),
+        };
         let words = match behind::words(&words) {
             w if w.is_empty() => program(m.get("command")).unwrap_or_default(),
             w => w,
         };
-        all.push(Behind { kind, start, id, words });
+        all.push(Behind {
+            kind,
+            start,
+            seen,
+            id,
+            words,
+        });
     }
     all.extend(was.into_iter().filter(|b| b.kind == Kind::Teammate).take(mates));
     Held {
@@ -481,6 +491,7 @@ pub fn shell(e: &PostToolUse, now: u64) -> Option<Behind> {
     Some(Behind {
         kind: Kind::Shell,
         start: Some(now),
+        seen: false,
         id: id.to_string(),
         words: String::new(),
     })

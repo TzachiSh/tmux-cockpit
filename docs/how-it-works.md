@@ -140,8 +140,8 @@ in the same run, which end the state. A workflow was not measured.
 
 A turn that runs and writes nothing to its transcript, or to a subagent's, for 12
 minutes is quiet. The poller writes the time of the last line in `@cockpit_quiet`
-and takes it away with the next one. The state stays `running`, and the sign is
-`‖`. A command in the foreground ends after 10 minutes at most, so a turn is not
+and takes it away with the next one. The state and its sign stay
+those of a turn that runs, and the board says `quiet 14m`. A command in the foreground ends after 10 minutes at most, so a turn is not
 quiet for one long command alone.
 
 There is no running subagent counter, so there is nothing to drift, lock or

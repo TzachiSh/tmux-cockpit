@@ -48,7 +48,7 @@ opened`: the time from its start to the first frame drawn after a good read, whe
 rows, and the subagent files opened by then, 0 as their reads start after it. A board whose first read
 shows no agent writes no such line.
 
-**The glyphs shift the columns.** `▶ ● ✓ ◆` are East-Asian Ambiguous: a terminal
+**The glyphs shift the columns.** `● ◑ ✓ ◆ ←` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
 absorbs that. If it still looks wrong, `set -g @cockpit_icons ascii` swaps the
 glyphs and the borders of the screens for a tier that is byte-stable across fonts.

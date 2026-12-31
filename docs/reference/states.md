@@ -551,7 +551,11 @@ Three pane options say what the state word cannot. `tui/src/behind.rs` has their
 `-` when no hook saw it. A prompt writes a new start. The wake by a task that ended keeps the old one,
 as the work goes on. `Stop`, `StopFailure` and an interrupt write the end.
 
-`@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. The kind
+`@cockpit_opened` is the unix second when a terminal last came to the pane, from another pane, window or session or from
+the board. It is written only while the pane is `behind`. The board and the tabs stop the blinking of a circle by it.
+
+`@cockpit_behind` is what still runs, with `|` between two entries: `<kind> <start or -> <id> <words>`. A `+` after the
+start says that no hook saw it, and that it is when cockpit first saw the entry. The kind
 is `shell`, `agent`, `teammate`, `monitor`, `workflow` or, during a turn, `call`. The words are the task's description as
 Claude Code gives it, cut to 40 characters, with secrets hidden. The oldest known start comes first, and unknown ones
 last. It holds 16 entries or 1000 bytes, and then `more - - <number>` for the rest.

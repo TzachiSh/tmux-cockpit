@@ -327,6 +327,7 @@ while :; do
                 tmux switch-client -c "$CLIENT" -t "$target" 2>/dev/null || true
                 tmux select-window -t "$target" 2>/dev/null
                 tmux select-pane   -t "$target" 2>/dev/null
+                tmux run-shell -C -t "$target" '#{@cockpit_opened_mark}' 2>/dev/null
                 exit 0
             fi
             ;;

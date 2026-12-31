@@ -242,6 +242,7 @@ writes the name of its open view into the popup's border, the name bold and a fa
 first row with it (#3238).
 The board also gets `COCKPIT_BOARD_ROWS`, as `<popup>/<window>`: the popup's rows and the free rows of the window when it opened, without the status bar. A window under 30
 rows is a low one, where the live screen leaves the list three rows (#3281).
+`COCKPIT_BOARD_FROM` is the pane it was opened from, which gets the `←`.
 
 The browser keeps its state across a view and back. `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the

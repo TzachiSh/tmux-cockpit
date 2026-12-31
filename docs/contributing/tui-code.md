@@ -300,7 +300,7 @@ to it alone redraws a settled board (#1738).
 
 **`turn`, `behind`, `quiet_at`:** `@cockpit_turn`, `@cockpit_behind` and `@cockpit_quiet`, read by `tui/src/behind.rs`
 ([What still runs](../reference/states.md#what-still-runs)). A row has `behind` only in `State::Behind` and `quiet_at` only in
-`State::Running`. `Pane::sign` gives the sign and colour for all of them, and `Pane::works` whether a turn of its own runs.
+`State::Running`. `Pane::sign` gives the sign and colour, and `Pane::works` whether a turn of its own runs.
 
 ### Signatures and the transcript reader
 

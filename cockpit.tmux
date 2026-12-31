@@ -64,7 +64,7 @@ declare -F own_tmpdir >/dev/null ||
 tmux set-option -gu @cockpit_load_hint
 # Cockpit's indexes, each for one purpose, as a second set-hook at an index drops the first: [8] the
 # gauge, [9] the branch and the sweep, on hooks of their own, [10] the layout save, [11] the poller's
-# wake, [12] the open panels, [13] a new session's number. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
+# wake, [12] the open panels, [13] a new session's number, [14] the pane that is opened. client-session-changed has [9], and [10] and [11] for lh_hook and tw_hook.
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -199,6 +199,14 @@ fi
 for h in window-pane-changed session-window-changed client-session-changed \
          after-new-window after-split-window pane-shell-prompt pane-command-finished; do
     tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
+done
+# When someone opens the pane of an agent that ended its turn with something still running: its circle stops blinking
+# then (@cockpit_calls_pane, and `calls` in tui/src/board.rs). A window that no client shows is not opened. The jump of
+# scripts/cockpit-board runs the same, as no hook fires where that pane was in front already. Index 14.
+tmux set-option -g @cockpit_opened_mark "if-shell -F '#{&&:#{&&:#{pane_active},#{window_active}},#{&&:#{session_attached},#{==:#{@panestate},behind}}}' { \
+    set-option -pqF @cockpit_opened '#{T:@cockpit_now}' }"
+for h in window-pane-changed session-window-changed client-session-changed; do
+    tmux set-hook -g "${h}[14]" "run-shell -C '#{@cockpit_opened_mark}'"
 done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):
@@ -755,7 +763,7 @@ Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads i
 # popup's title has no #{session_name}: it named the client's session, not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
-        ckey "$1" "$2" run-shell "tmux new-window -n board \
+        ckey "$1" "$2" run-shell "tmux new-window -n board -e 'COCKPIT_BOARD_FROM=#{E:@cockpit_at}' \
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \

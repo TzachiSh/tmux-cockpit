@@ -1303,6 +1303,8 @@ pub enum Part {
     Running,
     /// the turn ended and something of it still runs
     Behind,
+    /// done, idle or ended, and the board was opened from its pane
+    Here,
     /// done, idle or ended
     Done,
 }
@@ -1469,6 +1471,10 @@ pub struct Pane {
     pub behind: Vec<crate::behind::Behind>,
     /// When a running turn that is quiet did something last ([`crate::behind::QUIET`])
     pub quiet_at: Option<u64>,
+    /// When a client last opened the pane while something still ran behind its turn ([`crate::behind::OPENED`])
+    pub opened: Option<u64>,
+    /// The board was opened from this pane. Set by the board
+    pub here: bool,
     /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
     /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
     pub spent: bool,
@@ -1823,6 +1829,8 @@ impl Hash for Pane {
             turn,
             behind,
             quiet_at,
+            opened,
+            here,
             spent,
             ask,
             // it goes with the id of `ask`
@@ -1836,7 +1844,7 @@ impl Hash for Pane {
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
         (state_from_transcript, spent, other, work, doing_runs).hash(h);
-        (turn, behind, quiet_at).hash(h);
+        (turn, behind, quiet_at, opened, here).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`.
@@ -1913,8 +1921,18 @@ impl Pane {
 
     /// The sign of its state and its color at `now` ([`crate::theme::Theme::sign`]).
     pub fn sign(&self, th: &crate::theme::Theme, now: u64) -> (&'static str, ratatui::style::Color) {
-        let since = self.behind.first().and_then(|b| b.start).map(|t| now.saturating_sub(t));
-        th.sign(self.state, self.quiet_at.is_some(), since)
+        th.sign(self.state, self.began().map(|(t, _)| now.saturating_sub(t)))
+    }
+
+    /// Since when what still runs behind the ended turn does, the oldest of it, and whether that is only when cockpit first
+    /// saw it. With nothing listed, as when it has ended and the next turn has not begun, it is the turn's end. None in any
+    /// state but [`State::Behind`].
+    pub fn began(&self) -> Option<(u64, bool)> {
+        if self.state != State::Behind {
+            return None;
+        }
+        let first = self.behind.first().and_then(|b| b.start.map(|t| (t, b.seen)));
+        first.or_else(|| self.turn?.1.map(|end| (end, true)))
     }
 
     pub fn label(&self) -> &str {
@@ -2994,11 +3012,12 @@ const FIELDS: &str = concat!(
     // #3281: Ask the call a permission is asked for, `<subagent>/<tool>`, which the hooks write. Last, so no
     // reader of Subs to DescAuto moves.
     concat!("\u{1f}", clean_option!("@panestate_ask")),
-    // Turn, Behind and Quiet the turn's times, what still runs behind it and since when it is quiet
+    // Turn, Behind, Quiet and Opened the turn's times, what still runs behind it, since when it is quiet and when the pane was opened
     // ([`crate::behind`]). Last, so no reader of Subs to Ask moves.
     concat!("\u{1f}", clean_option!("@cockpit_turn")),
     concat!("\u{1f}", clean_option!("@cockpit_behind")),
     concat!("\u{1f}", clean_option!("@cockpit_quiet")),
+    concat!("\u{1f}", clean_option!("@cockpit_opened")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3064,6 +3083,7 @@ pub enum Field {
     Turn,
     Behind,
     Quiet,
+    Opened,
 }
 
 impl Field {
@@ -3073,7 +3093,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Quiet.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Opened.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3372,6 +3392,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             _ => Vec::new(),
         },
         quiet_at: (state == State::Running).then(|| f[Field::Quiet.i()].parse().ok()).flatten(),
+        opened: f[Field::Opened.i()].parse().ok(),
         other,
         ..Default::default()
     };
@@ -4772,11 +4793,12 @@ pub(crate) const SPENT: &str = "@cockpit_spent";
 pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// What the hooks and the poller keep of a claude's turns ([`crate::behind`]).
-const TURN_RECORD: [&str; 4] = [
+const TURN_RECORD: [&str; 5] = [
     crate::behind::TURN,
     crate::behind::BEHIND,
     crate::behind::MATES,
     crate::behind::QUIET,
+    crate::behind::OPENED,
 ];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
