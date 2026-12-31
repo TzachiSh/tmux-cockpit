@@ -3,7 +3,7 @@
 //! place of the details.
 
 use super::top::{self, Plan};
-use super::{Nav, Room, View, commits_in_rows, screen, under_line};
+use super::{Nav, View, commits_in_rows, screen};
 use crate::chrome;
 use crate::data::Pane;
 use crate::theme::Theme;
@@ -34,6 +34,16 @@ pub struct Shot {
     pub id: String,
     pub rows: usize,
     pub cols: usize,
+}
+
+/// What stands over the list on a board whose whole screen is `area`: the parts of the details and the rows, the line under
+/// them counted. `low`: the window had no room for the details and the whole list when the board opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    area: Rect,
+    low: bool,
+    plan: Plan,
+    pub(super) rows: u16,
 }
 
 /// How the list stood when the screen came.
@@ -77,33 +87,55 @@ fn parts(at: Rect) -> (Rect, Rect) {
 }
 
 impl Nav {
-    /// The part over the list on a board of `area`, and its rows, the line under it counted. They come from the window and
-    /// from all the agents there are, not from the filter nor from the line above the list, so that the list stays where
-    /// it is.
+    /// The part over the list on a board of `area`, and its rows, the line under it counted: as [`Nav::set_place`] left it.
     pub(super) fn head(&self, ps: &[Pane], area: Rect) -> (Plan, u16) {
-        let area = under_line(screen(area), false);
+        let area = screen(area);
+        let place = self.place.clone().filter(|p| p.area == area);
+        let place = place.unwrap_or_else(|| self.place_in(ps, area, None));
+        (place.plan, place.rows)
+    }
+
+    /// Works out what stands over the list when the board opens on `area` and when its size changes. In between only `w`
+    /// and `d` do it again ([`Nav::place_again`]). An agent that comes or goes does not, so the list never moves by itself.
+    pub fn set_place(&mut self, ps: &[Pane], area: Rect) {
+        let area = screen(area);
+        let was = self.place.as_ref().filter(|_| self.placed);
+        if was.is_none_or(|p| p.area != area) {
+            let low = was.filter(|p| p.area.height == area.height).map(|p| p.low);
+            self.place = Some(self.place_in(ps, area, low));
+        }
+    }
+
+    pub(super) fn place_again(&mut self, ps: &[Pane]) {
+        self.place = self.place.as_ref().map(|p| self.place_in(ps, p.area, Some(p.low)));
+    }
+
+    /// What stands over the list of `ps` on a whole board of `area`. `low`: whether the window is, where that is known.
+    fn place_in(&self, ps: &[Pane], area: Rect, low: Option<bool>) -> Place {
         let at = chrome::room(area).body;
         let air = !chrome::roomy(area);
         let len = |done| u16::try_from(super::rows(ps, "", done).len()).unwrap_or(u16::MAX);
         let commit = !commits_in_rows(at.width);
-        let mut plan = Plan::of(at.height, len(self.open()), air, commit);
+        let of = |list| Plan::of(at.height, list, air, commit);
+        let mut plan = of(len(self.open()));
+        // the agents under the done line don't count, or the list would get shorter when they come
+        let list = len(false);
+        let closed = of(list);
+        // the popup is as high as the board needs, so one that opens without room for all of it has a low window around it
+        let low = low.unwrap_or(air && !(closed.whole() && closed.commit == commit));
+        let mut rows = plan.rows();
         let (left, side) = split(area, self.live);
-        let rows = plan.rows();
         if side.is_some() {
             // the commits leave the rows, and the agent's own takes a row that the frame leaves free, so that the list stays
             plan.commit |= plan.whole() && !commits_in_rows(chrome::room(left).body.width);
         } else if self.live {
-            // the agents under the done line don't count, or the list would get shorter when they come
-            let list = len(false);
-            let closed = Plan::of(at.height, list, air, commit);
-            let room = match closed.whole() && closed.commit == commit {
-                true if list <= LIST => closed.rows(),
-                false if air => at.height.saturating_sub(LIST_LOW),
-                _ => (ROWS + u16::from(air)).min(at.height.saturating_sub(LIST)),
-            };
-            return (plan, room.max(rows));
+            rows = rows.max(match low {
+                _ if closed.whole() && list <= LIST => closed.rows(),
+                true => at.height.saturating_sub(LIST_LOW),
+                false => (ROWS + u16::from(air)).min(at.height.saturating_sub(LIST)),
+            });
         }
-        (plan, rows)
+        Place { area, low, plan, rows }
     }
 
     /// Where the agent's screen stands on a board of `area`, with the agent's own row. None while it is hidden.
@@ -152,9 +184,11 @@ impl Nav {
         } else {
             self.back.take()
         };
-        let room: Room = self.list_room(ps, area);
+        self.set_place(ps, area);
+        self.place_again(ps);
+        let room = self.list_room(ps, area);
         if let Some(back) = back {
-            self.room = self.fit(room);
+            self.set_room(ps, self.fit(room));
             let rows = self.rows(ps);
             (self.top, self.row) = (back.top, self.find(&rows, ps).unwrap_or(self.row));
             self.held = back.held.filter(|_| back.sel == self.sel);

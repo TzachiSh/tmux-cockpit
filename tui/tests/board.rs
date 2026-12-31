@@ -342,6 +342,7 @@ fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
         let ps = &many[..n];
         let mut nav = board::Nav::new(ps[n - 1].id.clone());
         nav.done = n > 3;
+        nav.set_place(ps, area);
         let room = nav.list_room(ps, area);
         nav.settle(ps, room);
         let was = nav.clone();
@@ -358,5 +359,42 @@ fn the_live_screen_leaves_the_list_and_gives_its_rows_back() {
         }
         nav.toggle_live(ps, area);
         assert_eq!(nav, was, "{area}");
+    }
+}
+
+/// While the board is open, an agent that comes or goes moves neither the line over the list nor a row above it, with `w` on
+/// and off. A list that gets too long scrolls.
+#[test]
+fn the_list_never_moves_by_itself() {
+    let agent = |n: usize| {
+        pane(
+            &format!("%{n}"),
+            &format!("s:{n}"),
+            "",
+            if n < 3 { "needs-input" } else { "running" },
+        )
+    };
+    for (n, live) in (3..=12).flat_map(|n| [(n, true), (n, false)]) {
+        // as high as the popup is that opens for these, and as a window that is too low for it
+        for h in [12 + n as u16 + 4, 22] {
+            let area = Rect::new(0, 0, 95, h);
+            let mut num = None;
+            let ps = board::arrange(&[], (1..=n).map(agent).collect(), &mut num);
+            let mut nav = board::Nav::new("%1".into());
+            nav.set_place(&ps, area);
+            nav.settle(&ps, nav.list_room(&ps, area));
+            if live {
+                nav.toggle_live(&ps, area);
+            }
+            let (room, rows) = (nav.list_room(&ps, area), nav.rows(&ps));
+            for more in [n + 1, n + 6, n] {
+                let now = board::arrange(&ps, (1..=more).map(agent).collect(), &mut num);
+                nav.set_place(&now, area);
+                nav.settle(&now, nav.list_room(&now, area));
+                let at = format!("{n} agents, then {more}, w {live}, {h} rows");
+                assert_eq!((nav.list_room(&now, area), nav.top), (room, 0), "{at}");
+                assert_eq!(nav.rows(&now)[..rows.len()], rows, "{at}");
+            }
+        }
     }
 }

@@ -276,6 +276,10 @@ chose is kept for the next board. Where it stands comes from the board's width (
   keeps three rows and the screen gets the rest. The agent you are on stays in view, and `w` again puts the list back as it
   was.
 
+The place of the line over the list, with `w` on and off, is worked out when the board opens, on `w` and `d`, and when the
+window changes its size. The same goes for the empty rows between the parts of the list, which a filter works out again too. An
+agent that comes or goes changes neither: a list that gets too long scrolls.
+
 One empty row always stays under the top border. The first row of the screen is the agent's sign and name, with `Live` at the
 right end, or in a narrow window the branch. The worker captures as many rows as fit under it, and none while the screen is
 hidden. When the agent's pane closes, the list goes to the next agent and its screen shows.
@@ -759,7 +763,7 @@ i         all details of the agent, with each subagent
 
 view
 d         show / hide the agents that are done
-w         show / hide the agent's screen in the place of its details
+w         show / hide the agent's screen
 ?         this help
 v         tiles / list
 ^L        sort again
