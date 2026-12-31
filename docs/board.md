@@ -70,10 +70,12 @@ The list, shown here 97 columns wide, with the first agent selected:
 │───────────────────────────────────────────────────────────────────────────────────────────────│
 │▎ ! Server                    Adds a rate limit to the API                                 4m  │
 │                                                                                               │
-│  ▶ Tests                     Runs the API suite on the new limiter       Run              1m  │
-│  ▶ Docs                      Writes the page about limits                Edit            22s  │
-│  ▶ Builder · shop            Card form: labels for screen readers        Thinks           9s  │
-│  ‖ Builder · infra           Moves the DNS records                       Run    ‖ 14m    41m  │
+│  ▶ Tests                     Runs the API suite on the new limiter             Run        1m  │
+│  ▶ Docs                      Writes the page about limits                      Edit      22s  │
+│  ▶ Builder · shop            Card form: labels for screen readers              Thinks     9s  │
+│  ‖ Builder · infra           Moves the DNS records                      ‖ 14m  Run       41m  │
+│                                                                                               │
+│  ◑ Site                      Finished, still running: dev server                          1h  │
 │                                                                                               │
 │  ✓ 3 done, 1 to review                                                                  Show  │
 │                                                                                               │
@@ -120,9 +122,11 @@ A short text leaves free rows over the name, so the list never moves, whatever t
 on. In a low window the part gets smaller first: the commit goes, then the changes, then the folder, and then the frame
 shrinks to one line. Only after that does the list scroll. The popup is as high as what it lists.
 
-**A row** has the agent's sign, its name, its task, its last action and its time. The task is the description the agent
+**A row** has the agent's sign, its name, its task, its last action and its time. The time counts from the start of the
+turn, or for an agent that waits from its question. An agent that did nothing new for 12 minutes has `‖` with the time since its last
+sign of life. One whose turn ended while something of it still runs says what, with the time since that began. The task is the description the agent
 gave of its work with its name. An agent that waits for you shows its question there, but not while you are on it, as the
-question then stands in the frame. In a window of about 154 columns or more a row also has the agent's newest commit, and
+question then stands in the frame. In a window of 154 columns or more a row also has the agent's newest commit, and
 the part over the list has none. `spent`, in red, stands in place of the action for an account that ran out.
 
 What the frame says comes from the agent's own steps (`data::words`, #3281). A step that did not end well begins with
@@ -135,10 +139,10 @@ claude that still waits there stays, as `claude, stopped behind it: <question>`.
 with no room is cut at its end, with `…`.
 
 **How a pane is named.** A row has the name alone. Only where two agents have the same name does the project stand after
-it, as in `Builder · shop`. A pane with no name shows its description there, else its title, else its folder.
+it, as in `Builder · shop`, or its first words where they are enough to tell the two apart. A pane with no name shows its description there, else its title, else its folder.
 
-**Order.** The list has three parts with an empty row between them: the agents that wait for you and then the ones that
-failed, the ones that work, and the ones under the done line. Each part is sorted by session name, then by
+**Order.** The list has four parts with an empty row between them: the agents that wait for you and then the ones that
+failed, the ones that work, the ones that finished but left something running, and the ones under the done line. Each part is sorted by session name, then by
 window. The done line counts what stands under it: how many are done and how many of those wait for a
 review, and how many are idle or ended, when there are any.
 
@@ -313,7 +317,7 @@ area, not the terminal's.
 ```
  Board  1 waiting for you · 2 running
 
-┌ 1 ▲ Setup · vpn ─────────────────────────────────────────┐┏▎2 ●◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
+┌ 1 ! Setup · vpn ─────────────────────────────────────────┐┏▎2 ▶◆ Tests · cockpit ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◂ ┓
 │Ask  to run: sudo openvpn --config                      4m│┃Run  shellcheck cockpit.tmux tests/run.sh              32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log   │┃While the suite runs: shellcheck on the two scripts.      ┃
 │Bash command                                              │┃$ make check                                              ┃
@@ -321,7 +325,7 @@ area, not the terminal's.
 │Do you want to proceed?                                   │┃$ shellcheck cockpit.tmux tests/run.sh                    ┃
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
 └─────────────────────────────────────── main · opus · 46k ┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ main · opus · 84k ┛
-┌ 3 ● Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
+┌ 3 ▶ Review · work ───────────────────────────────────────┐┌ 4 ✓↵ Clicks · work ──────────────────────────────────────┐
 │Helper  Review of phase 1                               4m││Said  Pushed the branch and opened the pull request.   12m│
 │The review agent runs. I wait for its report.             ││  ✓ pushed to origin/fix/left-click                       │
 │⏺ Agent (fleet-gate-review)                               ││❯                                                         │
@@ -329,7 +333,7 @@ area, not the terminal's.
 │  Read scripts/agent-state, 412 lines                     ││                                                          │
 │                                                          ││                                                          │
 └─────────────────────────────────────── work · opus · 61k ┘└─────────────────────────────────────── work · opus · 30k ┘
-┌ 5 ○ Notes · work ────────────────────────────────────────┐
+┌ 5 · Notes · work ────────────────────────────────────────┐
 │idle                                                      │
 │❯                                                         │
 │                                                          │
@@ -368,7 +372,7 @@ Inside the board, the list (the default layout):
 | `n` `p` | the first agent of the next / previous session in the list, wrapping |
 | `1`-`9` | the agent on that row, counted from the first one in sight. Selects, does not open it |
 | `g` `G` | first / last row |
-| `u` | the next `▲` agent, wrapping |
+| `u` | the next `!` agent, wrapping |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful. The selection only moves to stay on screen |
 | `Enter` | open the selected pane, close the board |
 | `i` | [all details](#all-details-i) of the agent |
@@ -414,7 +418,7 @@ In the tiles (`v`):
 | `r` | review its diff (`tmux-review`) |
 | `f` | the panel for it (`cockpit-panel`) |
 | `i` | info for the selected pane. See [The info screen](#the-info-screen) |
-| `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `▲`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
+| `a` | answer a `!` agent, ask any other. The footer says which. On a `!` whose open AskUserQuestion the board read, it opens [the question window](#the-question-window). On another `!`, a tool's permission prompt or a subagent's ask, it opens the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). It asks first, as the new one runs outside any sandbox, unless the hooks of the claude that ended saw that it ran in none (#3043). A claude started before the update to hook ABI 12, or a Claude Code before 2.1.214, leaves no word on that, so it asks for those too. A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed and the claude that ran there, `<account>:<pid>/<session>/<claude pid>:<start>`, as `--seen`, read once after the key is pressed, before the question and off the board's keys (#2986). So a yes never reaches a claude that came after the question: a pane that runs another one by then is left alone with `✕ cockpit: not switched: <label> runs another claude than when it was read: nothing changed`, and one after `/clear` or `/resume` with `✕ cockpit: not switched: <label> is in another session than when it was read, as after /clear or /resume, so its account was not switched: nothing changed, try again`. A pane whose claude no hook named, or whose named one is not in front, is left alone with why and what to do ([accounts.md](accounts.md#a-claude-that-m-r-and-a-save-leave)). A pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes a `--yes=<word>` for each thing the question named, and each covers only what it names (#2673). Before a restart that starts a new session without the pane's conversation it asks `The new Claude would start without this conversation: <why>. Restart anyway?`, and before a resume that leaves out something that changes the session, `It resumes without <what>. Restart anyway?`, with the words above after either when they hold too (#2902). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
@@ -432,7 +436,7 @@ and not the other.
 **One key bar.** The footer row is the only place the board lists keys. No
 frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
-shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On an agent: `Enter open`, then the key that fits it, `a answer` on a `▲` and
+shrinks. `Enter`, `?` and `esc` go last (`chrome::fit`). On an agent: `Enter open`, then the key that fits it, `a answer` on a `!` and
 `r review` on a `◆`. On any other agent that place is empty, so no key after it moves. `a` and `r` still work there, and
 stand under `?`. Then `w show live` or `w hide live` in a window of 96 columns or more,
 `d show done` or `d hide done`, `f panel`, `i info`, then `/ find` in the list,
@@ -565,7 +569,7 @@ sentence alone when nothing runs. The board, the sessions and the menu ask with 
 They don't promise that the agent can be resumed.
 A pane can hold more agents than the one in front: `^Z` stops one behind
 the shell, where a second can start. `x` reads the pane's process tree, counts them and names each one that is not in front
-(#2978): `2 agents close, ● 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
+(#2978): `2 agents close, ▶ 1 is running` and `codex is stopped behind it.`, or `codex runs in the background.`,
 `claude is stopped in its shell.` with no agent in front, and `codex, claude are behind it.` It names the other programs
 too: `It also runs top.` An agent that another agent runs is not named. When the agent or the tree cannot be read, or
 which agent is in front, the question says `It may hold other agents, cockpit cannot tell.`,
@@ -678,7 +682,7 @@ The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 plain `prefix w` opens on the same pane while it exists, or on the first row when that one is under a closed done line. A `--select %N` wins over
 the file. Without either, or when
-the pane is gone, the board opens on the first `▲`, else the client's pane,
+the pane is gone, the board opens on the first `!`, else the client's pane,
 else the first tile. The file is written on every exit, created new beside it
 with `O_NOFOLLOW`, mode 0600, and renamed over it; `COCKPIT_READONLY` skips the
 write. It is read back strictly: no symlink, a regular file of at most 64 KiB,
@@ -711,6 +715,23 @@ Every screen's `?` is the same code. The list's:
 
 ```
 Keys
+signs
+!         waiting for you
+✕         failed
+▶         running
+‖         running, but nothing new for 12 minutes
+○         the turn ended and something still runs. It fills after 30m, 1h, 3h and 5h
+✓         done
+·         idle
+82%       in a tab: the agent's context is that full, from 80%
+–         ended
+◆         changes for you to review
+↵         it has your review. If it's still in its box, press Enter
+5m        for how long, such as waiting or running
+▎         the row you are on
+◂         the pane you came from
+not updated  tmux does not answer, so what you see is old
+
 move
 j k  ↑ ↓  row
 ⇥ ⇧⇥      next / previous agent
@@ -728,9 +749,9 @@ f         panel for this pane
 i         all details of the agent, with each subagent
 
 view
-?         this help
 d         show / hide the agents that are done
 w         show / hide the agent's screen in the place of its details
+?         this help
 v         tiles / list
 ^L        sort again
 q esc     close the board
@@ -738,19 +759,6 @@ q esc     close the board
 from any pane, after Ctrl+Space
 0 2 5     open window 5 of session 2
 0 2       open session 2
-
-on a row
-▲         waiting for you
-✕         failed
-●         running
-✓         done
-○         idle
-◆         changes for you to review
-↵         it has your review. If it's still in its box, press Enter
-5m        for how long, such as waiting or running
-▎         the row you are on
-◂         the pane you came from
-not updated  tmux does not answer, so what you see is old
 esc back
 ```
 
@@ -769,7 +777,7 @@ lane's `ux.md` §2.
 
 ## The question window
 
-`a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread shows that
+`a` on a `!` agent whose transcript holds an open AskUserQuestion of its main thread shows that
 question in place of the board (#1506). It is to read: the answer is given in the pane, which
 `Enter` opens. The board's transcript fold reads the question each tick, so the window reads no
 transcript and starts no process.

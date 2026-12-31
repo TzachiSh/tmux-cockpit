@@ -178,8 +178,9 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, the found word you are on in tmux's copy mode, and keys on a screen. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_needs` | `#ff5f6d` | **Waiting for you.** An agent that waits, or that failed, and any error. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_error` | `#ff9e3d` | **Warning.** A limit or a context that runs low, and a line that warns. What failed has the colour of Waiting for you. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_running` | `#5fd38d` | **Running.** An agent that works. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_behind` | `#e6c84f` | **Still runs.** Something still runs after the turn, or a turn is quiet. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_done` | `#9097a3` | **Done.** An agent that is done. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_sel` | `#2f5d8f` | **Marked text.** Behind the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer and the lit row of tmux's lists. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_faint` | `#717885` | **Lines.** Frames, lines, ignored files and names not checked yet. | #rrggbb | at the next opening of a screen |
@@ -196,8 +197,9 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_needs_light` | `#c4122f` | **Waiting for you, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_error_light` | `#9a4c00` | **Warning, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
-| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_running_light` | `#1d7439` | **Running, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_behind_light` | `#806200` | **Still runs, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
+| `@thm_done_light` | `#5c626c` | **Done, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_sel_light` | `#98b8e0` | **Marked text, light.** The same on a light terminal. | #rrggbb | at once where tmux draws it, and on a screen when it opens again |
 | `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |

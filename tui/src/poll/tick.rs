@@ -23,10 +23,10 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, 1 when that claude named the pane (#3064), its transcript,
-/// `@cockpit_transcript` (#1565), and its title. A newline left in a row splits it, and
+/// `@cockpit_claude_pid`, what still runs behind its turn, `@cockpit_behind`, 1 when that claude named the pane (#3064), its transcript,
+/// `@cockpit_transcript` (#1565), its turn's times, since when it is quiet, and its title. A newline left in a row splits it, and
 /// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
-/// the dir, the held ids and the transcript turn a newline, a tab and a `\037` into a space, in one
+/// the dir, that record and the transcript turn a newline, a tab and a `\037` into a space, in one
 /// bracket class: tmux keeps an option's value as it was set, and an agent can set the last two.
 /// tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
@@ -55,12 +55,29 @@ fn pane_fmt(slot: &str) -> String {
         "#{@cockpit_agent_cmd}",
         PANE_PID,
         "#{pid}",
-        clean_option!("@cockpit_bg_ids"),
+        clean_option!("@cockpit_behind"),
         crate::name::ITS,
         clean_option!("@cockpit_transcript"),
+        clean_option!("@cockpit_turn"),
+        "#{@cockpit_quiet}",
         "#{pane_title}",
     ]
     .join("\t")
+}
+
+/// The second of the last thing a running turn did, `turn` its times, once that is
+/// [`QUIET_AFTER`](crate::behind::QUIET_AFTER) ago at `now`: the newest write to its transcript, or to one of its
+/// subagents, whose files are looked at only while the lead's own is still. None before that, and for a pane with no
+/// transcript to go by.
+fn quiet_since(roots: &[std::path::PathBuf], transcript: &str, turn: &str, now: u64) -> Option<u64> {
+    let start = crate::behind::turn(turn)?.0;
+    let old = |t: u64| now.saturating_sub(t) >= crate::behind::QUIET_AFTER;
+    let last = start.max(crate::data::transcript::written(roots, transcript)?);
+    if !old(last) {
+        return None;
+    }
+    let agents = crate::data::subagents::written(roots, transcript).unwrap_or(0);
+    Some(last.max(agents)).filter(|t| old(*t))
 }
 
 /// One pane of this poller's dir, as the scan read it.
@@ -266,19 +283,19 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A state or an agent's name whose claude is gone with no SessionEnd, whatever
-    /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
-    /// tasks that were each killed, as its transcript says, leaves running, and a held task of
+    /// pane that runs no claude. A running turn is marked quiet, or no longer ([`quiet_since`]). A state or an agent's name whose claude is gone with no SessionEnd, whatever
+    /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A task behind an ended
+    /// turn that was killed, as its transcript says, leaves the pane's record, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
     /// not start after such an end ([`panestate::end_held`]). The accounts'
-    /// roots are read once per scan, and only for a pane with held ids.
+    /// roots are read once per scan, and only for a pane that runs a turn or has a task behind one.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(20, '\t').collect();
+            let f: Vec<&str> = l.splitn(22, '\t').collect();
             let [
                 id,
                 cmd,
@@ -296,9 +313,11 @@ impl Tick {
                 stored,
                 pane_pid,
                 server,
-                ids,
+                behind,
                 named,
                 transcript,
+                turn,
+                quiet,
                 title,
             ] = f[..]
             else {
@@ -340,10 +359,19 @@ impl Tick {
                 crate::name::window_looks(id);
                 r.pstate.clear();
             }
-            if !r.pstate.is_empty() && !ids.is_empty() {
+            if r.pstate == State::Running.word() {
+                let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
+                let since = agent
+                    .then(|| quiet_since(roots, transcript, turn, crate::data::sessions::now()))
+                    .flatten();
+                if quiet != since.map_or(String::new(), |t| t.to_string()) {
+                    panestate::quiet(id, since);
+                }
+            }
+            if r.pstate == "behind" {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
                 if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
-                    let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
+                    let (call, odd) = panestate::held_ended(id, behind, &n.tasks);
                     s.odd.extend(odd);
                     s.odd.extend(call.and_then(|c| panestate::end_held(id, &c).err()));
                     s.notes.insert(transcript.to_string(), n);

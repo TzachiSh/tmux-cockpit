@@ -112,7 +112,7 @@ impl Plugin for ReviewGate {
         });
         let fx = stop(
             pane,
-            subs::held(e).held > 0,
+            !subs::held(e, "").record.is_empty(),
             &read,
             drained,
             &|r| delta(r, cx.tmux_review, pane),

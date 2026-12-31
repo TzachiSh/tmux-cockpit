@@ -2,7 +2,8 @@
 //! that says what it does or asks, and the facts of its folder. Its height comes from the window and the list alone, never
 //! from the agent, so the list stays where it is while the agent's words change and while the selection moves.
 
-use super::{WAITS_FOR_YOU, dimmed, glyph, needs, pane_word};
+use super::{blinking, dimmed, lasts, left_running, needs, pane_word, runs};
+use crate::behind::Kind;
 use crate::data::subagents::{Sub, SubState};
 use crate::data::{Pane, State, fleet, fmt_age};
 use crate::panel::view::wrap;
@@ -89,7 +90,7 @@ struct Says {
     time: String,
 }
 
-fn says(p: &Pane, th: &Theme) -> Says {
+fn says(p: &Pane, at: u64, th: &Theme) -> Says {
     let age = |s: Option<u64>| s.map(fmt_age).unwrap_or_default();
     let now = |s: Option<u64>| s.map(|s| format!("now, {}", fmt_age(s))).unwrap_or_default();
     let of = |word: &str, color, text: &str, more: &str, time| Says {
@@ -105,12 +106,17 @@ fn says(p: &Pane, th: &Theme) -> Says {
             Some(q) => of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since)),
             None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
         },
-        State::Error if !p.ended => of("Failed", th.error, &p.msg, "", age(p.since)),
+        State::Error if !p.ended => of("Failed", th.needs, &p.msg, "", age(p.since)),
         _ if runs && p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent") => {
             of("Agent", th.running, &helpers(p), "", now(p.doing_since))
         }
         _ if runs && p.doing_runs => of(p.kind, th.running, &p.doing, "", now(p.doing_since)),
         _ if runs => of("Thinks", th.running, "", "", now(p.idle_since)),
+        State::Behind if !p.ended => {
+            let (what, more) = left_running(p).unwrap_or_default();
+            let more = if more > 0 { format!(", {more} more") } else { String::new() };
+            of("Still runs", th.behind, &format!("{what}{more}"), &p.said, age(lasts(p, at)))
+        }
         _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
         _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
     }
@@ -201,7 +207,7 @@ fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> V
                 Style::new().fg(th.value),
             ),
             Span::styled(format!("+{}", sum(|f| f.1)), Style::new().fg(th.running)),
-            Span::styled(format!(" -{}  ", sum(|f| f.2)), Style::new().fg(th.error)),
+            Span::styled(format!(" -{}  ", sum(|f| f.2)), Style::new().fg(th.needs)),
         ];
         let used: usize = row.iter().map(Span::width).sum();
         row.push(Span::styled(names(&c.files, w.saturating_sub(used)), meta));
@@ -246,14 +252,14 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
     let facts_h = if reads { room } else { rows.len() as u16 };
     f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
 
-    let s = says(p, th);
+    let s = says(p, now, th);
     let w = usize::from(inside(at).width).saturating_sub(4);
     let text = rows_of(&s, usize::from(plan.text), w, th);
     // the frame stands on the facts and grows upward
     let h = text.len() as u16 + 2;
     let frame = inside(row(end - facts_h - h, h));
     let color = Style::new().fg(s.color);
-    let time_c = if s.color == th.running { th.meta } else { s.color };
+    let time_c = if s.color == th.needs { s.color } else { th.meta };
     let mut block = Block::bordered()
         .border_set(th.g.round)
         .border_style(color)
@@ -271,15 +277,15 @@ pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, n
             ..inner
         },
     );
-    f.render_widget(first(p, usize::from(at.width), th), row(frame.y - 1, 1));
+    f.render_widget(first(p, now, usize::from(at.width), th), row(frame.y - 1, 1));
 }
 
 /// The first line: the sign, the name, whether it waits for you, and the branch at the right, which is cut first.
-pub(super) fn first(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
+pub(super) fn first(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let g = &th.g;
-    let (sign, color) = glyph(th, p);
+    let (sign, color) = blinking(th, p, now);
     let waits = if needs(p) {
-        format!(" {} {WAITS_FOR_YOU}", g.dot)
+        format!(" {} waits for you", g.dot)
     } else {
         String::new()
     };
@@ -305,6 +311,30 @@ pub(super) fn first(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
 /// The files that [`details`] lists one by one.
 const FILES: usize = 5;
 
+/// The first line of the page of `i`: the sign, the name, the project, and what the agent is, with for how long.
+pub(super) fn title(p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
+    let g = &th.g;
+    let (sign, color) = blinking(th, p, now);
+    let state = match p.state {
+        _ if p.ended => pane_word(p),
+        State::NeedsInput => "waits for you",
+        State::Running if p.quiet_at.is_some() => "quiet",
+        State::Running => "works",
+        State::Behind => "finished",
+        _ => pane_word(p),
+    };
+    let age = lasts(p, now).map(|s| format!(", {}", fmt_age(s))).unwrap_or_default();
+    let name = p.full_label().name(g);
+    let rest = format!(" {0} {1} {0} {state}{age}", g.dot, super::place_of(p).0);
+    let rest = g.trunc(&rest, w.saturating_sub(sign.width() + 1 + name.width()));
+    let meta = if needs(p) { th.needs } else { th.meta };
+    Line::from(vec![
+        Span::styled(format!("{sign} "), Style::new().fg(color)),
+        Span::styled(name, Style::new().fg(th.value).add_modifier(Modifier::BOLD)),
+        Span::styled(rest, Style::new().fg(meta)),
+    ])
+}
+
 /// All of what the board knows of agent `p`, in rows of `w` columns: the page of `i`, under the agent's first line.
 pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let g = &th.g;
@@ -329,10 +359,26 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     if !p.desc.is_empty() {
         part(&mut out, head("Task", meta), text(&p.desc, value));
     }
-    let s = says(p, th);
-    let said = s.word == "Said";
-    if !said {
-        let time = Span::styled(s.time.clone(), if s.color == th.running { meta } else { Style::new().fg(s.color) });
+    let s = says(p, now, th);
+    let rests = p.state == State::Behind && !p.ended;
+    if rests {
+        let rows = p.behind.iter().map(|b| {
+            let words = if b.kind == Kind::More {
+                format!("{} more", b.words)
+            } else {
+                runs(b)
+            };
+            let age = b.start.map(|t| fmt_age(now.saturating_sub(t))).unwrap_or_default();
+            let words = g.trunc(&words, room.saturating_sub(age.len() + 2));
+            ends(vec![Span::styled(words, value)], vec![Span::styled(age, meta)], room)
+        });
+        part(
+            &mut out,
+            head("Runs", Style::new().fg(th.behind).add_modifier(Modifier::BOLD)),
+            rows.collect(),
+        );
+    } else if s.word != "Said" {
+        let time = Span::styled(s.time.clone(), if s.color == th.needs { Style::new().fg(s.color) } else { meta });
         let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
         let first = Span::styled(rows.next().unwrap_or_default(), value);
         let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();
@@ -384,7 +430,7 @@ pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> 
     let counts = |a: u64, d: u64| {
         [
             Span::styled(format!("  +{a}"), Style::new().fg(th.running)),
-            Span::styled(format!(" -{d}"), Style::new().fg(th.error)),
+            Span::styled(format!(" -{d}"), Style::new().fg(th.needs)),
         ]
     };
     if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| !c.files.is_empty()) {
@@ -433,7 +479,7 @@ fn helper(s: &Sub, p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
     let runs = s.state == SubState::Running && !p.ended;
     let (word, color, at) = match s.state {
         _ if runs => ("", th.value, s.resumed_at.or(s.started)),
-        SubState::Failed => ("failed: ", th.error, s.finished_at),
+        SubState::Failed => ("failed: ", th.needs, s.finished_at),
         SubState::Stopped => ("stopped: ", th.meta, s.finished_at),
         _ => ("waits: ", th.meta, s.active_at),
     };

@@ -1105,7 +1105,7 @@ is "the move menu lists a session named #(touch ...) as written, and opening it 
 "$TMUX_REAL" -L "$MI" set -g window-status-format ' #I a tab of any width at all ' >/dev/null 2>&1
 for _ in 1 2 3 4; do "$TMUX_REAL" -L "$MI" new-window -d -t t: 'exec sleep 300' >/dev/null 2>&1; done
 "$TMUX_REAL" -L "$MI" select-window -t 't:^' \; set -w -t 't:$' @cockpit_win_state needs-input >/dev/null 2>&1
-until_cap "$MO" o '*▲>*'; miwait=$?
+until_cap "$MO" o '*!>*'; miwait=$?
 "$TMUX_REAL" -L "$MI" set -w -t 't:$' @cockpit_win_state error >/dev/null 2>&1
 until_cap "$MO" o '*✕>*'
 is "#3101: where tmux cuts the tab row, its sign says that an agent past it waits, or failed" "0|0" "$miwait|$?"
@@ -1168,9 +1168,9 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
 # Code pipes it. A table row is one hook: its payload, the agent-state verb that
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
-# needs-input, error and done. A Stop that lists a running shell or monitor holds the pane as one
-# with a subagent does (#1561), and the idle prompt that follows it 60 s later leaves it as it
-# is. stop-shell-of-subagent's shell is a subagent's, which no field tells apart: it holds too.
+# needs-input, error and done. A Stop that lists a shell, a monitor or a subagent leaves the pane
+# behind (#1561), and the idle prompt that follows it 60 s later leaves it as it is.
+# stop-watched-page and pre-tool-of-subagent are made after recorded ones.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
@@ -1189,7 +1189,8 @@ sxs() {                       # the pane's state, idle when it has none
     printf %s "${s:-idle}"; }
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
-# with a UserPromptSubmit. The pane reads running until the Stop after that wake (#1561).
+# with a UserPromptSubmit. Then a page that Claude Code watches is no work, and a subagent's call
+# after the turn lifts no pane to running.
 sxh session session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
@@ -1198,11 +1199,16 @@ done 3<<'EOT'
 session user-prompt running
 pre-tool pre-tool-bash-background running
 post-tool post-tool-bash-background running
-sub-reconcile stop-shell-running running
-notify notify-idle running
+sub-reconcile stop-shell-running behind
+notify notify-idle behind
 session wake-shell-finished running
 sub-reconcile stop-empty done
 notify notify-idle done
+session user-prompt running
+sub-reconcile stop-watched-page done
+session user-prompt running
+sub-reconcile stop-subagent-running behind
+pre-tool pre-tool-of-subagent behind
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
 unset -f sxh sxs
@@ -2428,7 +2434,7 @@ kc_cut() {                    # <title> <command>
     "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" "export PATH=$(printf '%q' "$KCT/b"):\$PATH FAKE_RD_DIR=$(printf '%q' "$KCT/w") \
 XDG_STATE_HOME=$(printf '%q' "$KCT/s"); $2" Enter
     case $2 in *cockpit-board*)
-        until_cap "$KC" "$KCW" '*Board  1 running*'; "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r ;;
+        until_cap "$KC" "$KCW" '*Board  1 working*'; "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" r ;;
     esac
     until_out 0 sh -c 'test -e "$1"; echo $?' sh "$KCT/w/up"
     "$TMUX_REAL" -L "$KC" send-keys -t "$KCW" C-c; sleep 0.5    # as in an editor opened from revdiff
@@ -3517,7 +3523,7 @@ COCKPIT_LOG=$(tq "$RBD/tui.log")"
 rb_open() {                   # -> RBW, the wrapper's pane, with tiles drawn
     RBW=$("$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
         "$RBENV $(tq "$RBD/p/scripts/cockpit-board") -c rb-client")
-    until_cap "$RB" "$RBW" '*Board  3 running*'
+    until_cap "$RB" "$RBW" '*Board  3 working*'
 }
 rb_gone() {                   # <pane>
     local i
@@ -3530,22 +3536,22 @@ rb_gone() {                   # <pane>
 rb_rv() { tr '\n' ';' < "$RBD/rv" 2>/dev/null; }
 
 rb_open ||
-    bad "the board opens in a window" "Board  3 running" \
+    bad "the board opens in a window" "Board  3 working" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
 is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
    "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
-until_cap "$RB" "$RBW" '*Board  3 running*' ||
-    bad "r returns to the board" "Board  3 running" \
+until_cap "$RB" "$RBW" '*Board  3 working*' ||
+    bad "r returns to the board" "Board  3 working" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
 is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
    "$(rb_rv)"
 
-until_cap "$RB" "$RBW" '*Board  3 running*'
+until_cap "$RB" "$RBW" '*Board  3 working*'
 sleep 1.5   # an Enter right after the board opens again is one still held
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
 rb_gone "$RBW" ||
@@ -3633,7 +3639,7 @@ kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
         "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
 $(tq "$COCKPIT_TUI_BIN") board --select $1")
-    until_cap "$KB" "$KBW" '*Board  [23] running*'
+    until_cap "$KB" "$KBW" '*Board  [23] working*'
 }
 kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
 kb_gone() {                   # <pane>
@@ -3645,7 +3651,7 @@ kb_gone() {                   # <pane>
     return 1
 }
 KA=$(mktmpd)
-kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 running" "$(kb_cap)"
+kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "Board  2 working" "$(kb_cap)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
 until_cap "$KB" "$KBW" "*Kill claude?*No, go back*"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
@@ -3869,7 +3875,7 @@ COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") CO
 RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
     "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
 rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
-until_cap "$RH" "$RHW" '*Board  1 running*' || bad "the board opens on four claudes" "Board  1 running" "$(rh_cap)"
+until_cap "$RH" "$RHW" '*Board  1 working*' || bad "the board opens on four claudes" "Board  1 working" "$(rh_cap)"
 "$TMUX_REAL" -L "$RH" send-keys -t "$RHW" d 3 R
 until_cap "$RH" "$RHW" '*Restart both idle agents in h*' ||
     bad "R on a row of h offers all of its session" "Restart both idle agents in h" "$(rh_cap)"

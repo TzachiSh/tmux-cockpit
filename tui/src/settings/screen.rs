@@ -1561,7 +1561,7 @@ impl Screen {
                 out.push(Line::default());
                 for l in &p.diff {
                     let st = match l.as_bytes().first() {
-                        Some(b'+') => Style::new().fg(th.done),
+                        Some(b'+') => Style::new().fg(th.running),
                         Some(b'-') => Style::new().fg(th.needs),
                         _ => meta,
                     };
@@ -2024,7 +2024,7 @@ fn fix(f: &Found) -> Option<Button<Act>> {
 /// What a button said, in the colour of a change made or of one that failed.
 fn answer(th: &Theme, said: &Result<String, String>, w: usize) -> Vec<Line<'static>> {
     match said {
-        Ok(t) => many(t, w, "", Style::new().fg(th.done)),
+        Ok(t) => many(t, w, "", Style::new().fg(th.running)),
         Err(t) => many(t, w, "", Style::new().fg(th.needs)),
     }
 }

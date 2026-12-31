@@ -155,6 +155,9 @@ impl HookEvent<'_> {
 pub struct SubagentStart<'a> {
     #[serde(borrow, deserialize_with = "id")]
     pub agent_id: Option<&'a str>,
+    /// A name that is no plain id reads as none.
+    #[serde(borrow, deserialize_with = "id")]
+    pub agent_type: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -218,6 +221,9 @@ pub struct TaskStopResponse<'a> {
     pub task_type: Option<&'a str>,
     #[serde(borrow)]
     pub command: Option<&'a RawValue>,
+    /// The shell that a Bash call left running.
+    #[serde(borrow, rename = "backgroundTaskId", deserialize_with = "id")]
+    pub background_task_id: Option<&'a str>,
 }
 
 /// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
@@ -319,8 +325,17 @@ pub struct UserPromptSubmit<'a> {
     pub cwd: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub transcript_path: Option<&'a str>,
+    #[serde(borrow)]
+    pub prompt: Option<&'a RawValue>,
     #[serde(skip)]
     pub title: Title,
+}
+
+impl UserPromptSubmit<'_> {
+    /// Whether Claude Code sent it, as a task ended or spoke, and no person.
+    pub fn woken(&self) -> bool {
+        self.prompt.is_some_and(|p| p.get().starts_with("\"<task-notification>"))
+    }
 }
 
 /// UserPromptExpansion, as `session` reads it: a command the user typed that became a prompt, a skill
