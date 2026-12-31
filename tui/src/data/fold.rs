@@ -57,6 +57,8 @@ pub(super) struct Fold {
     /// #453, #1506: the newest tool_use's id, its words and, for an AskUserQuestion, the ask read
     /// whole: the pane's open ask only while that ask is the one still open
     last_use: At<(String, words::Raw<words::Call>, Option<Question>)>,
+    /// when the call of `last_use` was made
+    used_at: Option<SystemTime>,
     /// the id of the newest tool_use that has its tool_result and how it ended, at that result's row
     over: At<(String, words::End)>,
     /// #1330 A2: the newest model call's (model, context), from its assistant row
@@ -155,6 +157,7 @@ impl Fold {
                             let q = ask.then(|| crate::ask::model::parse(&id, &b["input"])).flatten();
                             let q = q.map(|a| (a.clone(), words::Raw::asked(&a)));
                             self.last_use = Some((off, (id, call, q)));
+                            self.used_at = ts;
                             if let Some(t) = ts {
                                 self.saw_dir(off, name, &b["input"], v["cwd"].as_str().unwrap_or(""), t);
                             }
@@ -213,6 +216,8 @@ impl Fold {
         Facts {
             call: last.map(|(_, c, _)| c.shown().clone()),
             call_end,
+            call_at: last.and(self.used_at),
+            call_runs: last.is_some_and(|(u, _, _)| open.iter().any(|(_, id, _)| id == u)),
             open: open.iter().map(|(_, _, c)| c.shown().clone()).collect(),
             text,
             said,

@@ -6,7 +6,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Row};
 
-use cockpit_tui::data::{Pane, Part};
+use cockpit_tui::data::Pane;
 
 use fake::Scratch;
 
@@ -134,10 +134,10 @@ fn fleet() -> Vec<Pane> {
     ps
 }
 
-/// The list as text: a part's line, and each agent's digit and pane id.
+/// The list as text: each agent's pane id, and the names of the other rows.
 fn shown(ps: &[Pane], done: bool) -> Vec<String> {
     let say = |r| match r {
-        Row::Agent(i) => format!("{} {}", ps[i].num, ps[i].id),
+        Row::Agent(i) => ps[i].id.clone(),
         r => format!("{r:?}"),
     };
     board::rows(ps, "", done).into_iter().map(say).collect()
@@ -149,43 +149,21 @@ fn set(ps: &mut [Pane], id: &str, state: &str) {
 }
 
 /// Claim 7, #3281: who waits for you stands on top when the board opens. While it is open no row changes its
-/// place or its digit, and one under the done line that starts to wait comes in above that line.
+/// place, and one under the done line that starts to wait comes in above that line.
 #[test]
 fn who_waits_is_on_top_and_no_row_moves() {
     let mut last = None;
-    let mut ps = board::arrange(&[], fleet(), &mut last);
+    let ps = board::arrange(&[], fleet(), &mut last);
     let opened = [
-        "Part(Needs)",
-        "1 %3",
-        "2 %7",
-        "3 %11",
-        "Part(Running)",
-        "4 %4",
-        "5 %5",
-        "6 %12",
-        "7 %14",
-        "8 %8",
-        "Part(Done)",
-        "9 %6",
-        "0 %13",
-        "0 %15",
-        "0 %9",
-        "0 %10",
+        "%3", "%7", "%11", "Gap", "%4", "%5", "%12", "%14", "%8", "Gap", "Rest", "%6", "%13", "%15", "%9", "%10",
     ];
-    // the done ones are one line, with a digit only once they show
+    // the done ones are one line, until they show
     assert_eq!(shown(&ps, false), opened[..11]);
     // coming back to a done one shows them on this board, and the choice for the next one stays
     let mut nav = board::Nav::new(String::new());
-    board::number_done(&mut ps, Some(&nav), &mut last);
-    assert_eq!(shown(&ps, true)[11], "0 %6");
     nav.reveal(&ps, "%9".into());
-    nav.settle(&ps, board::Room { rows: 30, two: false });
+    nav.settle(&ps, board::Room { rows: 30 });
     assert_eq!((nav.pane(&ps).unwrap().id.as_str(), nav.open(), nav.done), ("%9", true, false));
-    // no digit while a sort is due
-    board::number_done(&mut ps, Some(&nav), &mut None);
-    assert_eq!(shown(&ps, true)[11], "0 %6");
-    board::number_done(&mut ps, Some(&nav), &mut last);
-    assert_eq!(shown(&ps, true), opened);
     // the next read: one that waited goes on, one that ran is done, a done one waits, and one is new
     let mut read = fleet();
     set(&mut read, "%3", "running");
@@ -194,32 +172,15 @@ fn who_waits_is_on_top_and_no_row_moves() {
     read.push(pane("%20", "new:0", "fresh", "running"));
     let ps = board::arrange(&ps, read.clone(), &mut last);
     let later = [
-        "Part(Needs)",
-        "1 %3",
-        "2 %7",
-        "3 %11",
-        "Part(Running)",
-        "4 %4",
-        "5 %5",
-        "6 %12",
-        "7 %14",
-        "8 %8",
-        "9 %6",
-        "0 %20",
-        "Part(Done)",
-        "0 %13",
-        "0 %15",
-        "0 %9",
-        "0 %10",
+        "%3", "%7", "%11", "Gap", "%4", "%5", "%12", "%14", "%8", "%6", "%20", "Gap", "Rest", "%13", "%15", "%9", "%10",
     ];
     assert_eq!(shown(&ps, true), later);
     assert_eq!(shown(&ps, false), later[..13]);
-    // a wheel shows the last row and then the first one again, however little of the list fits, with the agents on
-    // one line or on two
-    for (done, two) in [(true, false), (false, false), (true, true), (false, true)] {
-        let all = board::Room { rows: 99, two };
+    // a wheel shows the last row and then the first one again, however little of the list fits
+    for done in [true, false] {
+        let all = board::Room { rows: 99 };
         for rows in 4..=30 {
-            let room = board::Room { rows, two };
+            let room = board::Room { rows };
             let mut nav = board::Nav::new(ps[0].id.clone());
             nav.done = done;
             nav.settle(&ps, all);
@@ -249,19 +210,19 @@ fn who_waits_is_on_top_and_no_row_moves() {
         }
     }
     // `d` in a low window shows the first of the done ones and leaves the selection, and a key goes back to it
-    let room = board::Room { rows: 16, two: true };
+    let room = board::Room { rows: 12 };
     let mut nav = board::Nav::new(ps[0].id.clone());
     nav.settle(&ps, room);
     nav.toggle_done(&ps, room);
     nav.settle(&ps, room);
     let all = nav.rows(&ps);
-    let first = all.iter().position(|r| matches!(r, Row::Part(Part::Done))).unwrap() + 1;
+    let first = all.iter().position(|r| matches!(r, Row::Rest)).unwrap() + 1;
     let at = nav.view(&all, Some(1), room.rows);
     assert!(at.top > 1 && (at.top..at.last).contains(&first), "{at:?}");
     assert_eq!(nav.sel, ps[0].id);
     // scrolled into the done ones, a new agent above moves no row in sight, and when the selected one goes, the first in
     // sight is selected
-    let low = board::Room { rows: 5, two: true };
+    let low = board::Room { rows: 5 };
     let seen = |nav: &board::Nav, ps: &[Pane]| {
         let rows = nav.rows(ps);
         let at = nav.view(&rows, nav.find(&rows, ps), low.rows);
@@ -291,18 +252,14 @@ fn who_waits_is_on_top_and_no_row_moves() {
     assert_eq!(Some(&held.sel), was[0].as_ref());
     nav.act(board::Act::Down, &ps, room);
     assert_eq!((nav.sel.as_str(), nav.top), (ps[1].id.as_str(), 0));
-    // a tap on either line of an agent is a tap on the agent
-    let room = board::Room { rows: 30, two: true };
-    let mut nav = board::Nav::new(ps[0].id.clone());
-    nav.settle(&ps, room);
-    assert_eq!(nav.rows(&ps)[3..5], [Row::Agent(1), Row::Text(1)]);
-    assert!(!nav.tap(4, &ps, room));
-    assert!(nav.tap(3, &ps, room));
-    assert_eq!(nav.sel, ps[1].id);
-    // ^L sorts again, and only then a digit goes to another agent
+    // a digit picks the row that stands there, counted from the first one in sight
+    let room = board::Room { rows: 30 };
+    nav.act(board::Act::Tile(4), &ps, room);
+    assert_eq!(nav.sel, ps[3].id);
+    // ^L sorts again
     last = None;
     let ps = board::arrange(&ps, read, &mut last);
-    assert_eq!(shown(&ps, true)[..3], ["Part(Needs)", "1 %6", "2 %7"]);
+    assert_eq!(shown(&ps, true)[..3], ["%6", "%7", "%11"]);
     let one = board::arrange(
         &[],
         vec![pane("%1", "a:0", "one", "running"), pane("%2", "a:1", "two", "running")],
@@ -313,7 +270,7 @@ fn who_waits_is_on_top_and_no_row_moves() {
         vec![pane("%1", "a:0", "one", "running"), pane("%3", "a:2", "new", "running")],
         &mut Some(2),
     );
-    assert_eq!(shown(&two, true), ["Part(Running)", "1 %1", "3 %3"]);
+    assert_eq!(shown(&two, true), ["%1", "%3"]);
     // #3369: the last agents under the done line hide with the chosen one on a lower row, or a word finds none: no agent is
     // left for a key, until one is listed again
     let mut read = vec![

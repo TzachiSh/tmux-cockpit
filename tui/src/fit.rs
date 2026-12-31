@@ -1,7 +1,8 @@
 //! The one size rule of cockpit's popups (#3238): `cockpit-tui fit SCREEN W H WIDTH HEIGHT [ROWS]` prints
 //! the columns and the rows of SCREEN's popup, its border counted, on a client with W by H free, the
 //! status bar left out. WIDTH and HEIGHT are `@cockpit_popup_width` and `_height` as they are, empty when
-//! unset, and ROWS the sessions that the sessions screen lists, or the rows a kill's question takes. A popup keeps its size from the opening, so
+//! unset, and ROWS the sessions that the sessions screen lists, or the rows a kill's question takes. The rows of the board's list are
+//! counted here. A popup keeps its size from the opening, so
 //! this is asked once before it, by `popup_fit` in scripts/lib/tui.sh.
 
 use crate::{board, info, out, pick};
@@ -42,7 +43,7 @@ fn asked(screen: &str, w: u32, h: u32, most: u32, rows: u32) -> Option<(u32, u32
     let (part_w, part_h) = (w * 70 / 100, (h * 70 / 100).max(20));
     let list = pick::LEAST;
     Some(match screen {
-        "board" => (w.saturating_sub(8), part_h, board::LEAST),
+        "board" => (w.saturating_sub(8), board::height(rows, w), board::LEAST),
         // a diff, and the viewer that opens in the files' popup, are wider than a list
         "review" => (part_w.max(WIDTH), part_h, (1, 1)),
         "files" => (part_w.max(WIDTH), 26, list),
@@ -102,7 +103,9 @@ pub fn main(args: &[String]) -> i32 {
         ));
         return 1;
     };
-    match fit(screen, (w, h), most, rows) {
+    // the board is as high as what it lists, which no launcher knows
+    let rows = if screen == "board" { board::listed() } else { Ok(rows) };
+    match rows.and_then(|rows| fit(screen, (w, h), most, rows)) {
         Ok((w, h)) => {
             out::line(format_args!("{w} {h}"));
             0

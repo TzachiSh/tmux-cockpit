@@ -431,6 +431,11 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
     Ok(rows)
 }
 
+/// [`pane_listing`] with a space between the fields, or why there is none, in words for the user.
+pub(crate) fn panes_said(label: &str, fields: &str) -> Result<Vec<String>, String> {
+    pane_listing(label, fields, ' ').map_err(listing_why)
+}
+
 /// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane and
 /// session its window is in, as a layout save and the sessions list need it: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
@@ -1303,12 +1308,19 @@ pub struct Pane {
     /// The newest tool call: its kind, a short word such as `Run`, and what it works on (`data::words`)
     pub kind: &'static str,
     pub doing: String,
+    /// What a second line may add to `doing`, such as the command behind its description
+    pub doing_more: String,
+    /// Whether that call still runs, and the seconds since it was made
+    pub doing_runs: bool,
+    pub doing_since: Option<u64>,
     /// The first line of the newest thing it said, and all of it
     pub said: String,
     pub said_all: String,
     pub asked: String,
     pub loc: String,
     pub pm: String,
+    /// what the board shows of the work in its folder, none until git has read it
+    pub work: Option<Arc<fleet::Work>>,
     /// seconds since the newest assistant row; not Duration, so the type can Hash
     pub since: Option<u64>,
     pub asked_since: Option<u64>,
@@ -1352,6 +1364,8 @@ pub struct Pane {
     /// #1409: the pane's own name, `@cockpit_role` (Field::Role), cleaned; `""` when it has
     /// none. Shown before the title, never in its place: [`role_title`]
     pub role: String,
+    /// `@cockpit_desc`: what the agent does, as it said itself or as cockpit took it from the session
+    pub desc: String,
     /// #1600: the 5-hour and weekly allowance the status line shim read, `@panestate_rl`
     /// (Field::Allowance), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
@@ -1706,11 +1720,15 @@ impl Hash for Pane {
             panel,
             kind,
             doing,
+            doing_more,
+            doing_runs,
+            doing_since: _,
             said,
             said_all,
             asked,
             loc,
             pm,
+            work,
             since: _,
             asked_since: _,
             idle_since: _,
@@ -1727,6 +1745,7 @@ impl Hash for Pane {
             model,
             ctx,
             role,
+            desc,
             allow: _,
             account,
             state_from_transcript,
@@ -1738,12 +1757,12 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, said_all, asked, loc,
-            pm, win, job, agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, doing_more, said, said_all,
+            asked, loc, pm, win, job, agent_name, model, role, desc,
         ]
         .hash(h);
         (state, subs_n, ended, part, num, ctx, account, kind).hash(h);
-        (state_from_transcript, bg, spent, other).hash(h);
+        (state_from_transcript, bg, spent, other, work, doing_runs).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1952,6 +1971,9 @@ struct Facts {
     /// the newest tool call, and how it stands
     call: Option<words::Call>,
     call_end: words::End,
+    /// when it was made, and whether it still has no result
+    call_at: Option<SystemTime>,
+    call_runs: bool,
     /// the API's error that ended the turn, `""` for none
     failed: String,
     /// the calls that have no result yet
@@ -2115,6 +2137,8 @@ fn read_transcript(p: &mut Pane, opt: &str, asks: &str, roots: &[std::path::Path
     (p.ask, p.question) = (fa.ask, fa.question);
     if let Some(c) = &fa.call {
         (p.kind, p.doing, p.doing_to) = (c.kind, c.text(fa.call_end), c.to.clone());
+        (p.doing_more, p.doing_runs) = (c.more.clone(), fa.call_runs);
+        p.doing_since = fa.call_at.and_then(age);
     }
     p.model = fa.model;
     p.ctx = fa.ctx;
@@ -2427,13 +2451,18 @@ struct GitScan {
 }
 
 /// [`GitScan`]'s `count`: a repo's diff scan, given its root and git dir.
-type CountFn = dyn Fn(&str, &str) -> String + Send + Sync;
+type CountFn = dyn Fn(&str, &str) -> fleet::Counted + Send + Sync;
 
 impl GitScan {
-    fn real() -> Self {
+    /// `work`: with the [`fleet::Work`] that only the board draws, so only a read that waits for no scan asks for it.
+    fn real(work: bool) -> Self {
+        let count = move |root: &str, gitdir: &str| {
+            let read = work.then(|| Arc::new(fleet::work_of(root, gitdir)));
+            (fleet::stat_of(root, gitdir), read)
+        };
         GitScan {
             locate: Arc::new(fleet::probe),
-            count: Arc::new(fleet::stat_of),
+            count: Arc::new(count),
         }
     }
 }
@@ -2454,6 +2483,7 @@ struct GitEntry {
     /// dir is in flight
     counted: bool,
     facts: fleet::Facts,
+    work: Option<Arc<fleet::Work>>,
 }
 
 #[derive(Default)]
@@ -2503,7 +2533,7 @@ fn git_life(took: Duration) -> Duration {
 fn fill_git(ps: &mut [Pane], dirs: &[Candidates], wait: Duration) {
     // the tree each pane works in (#253, #452, #1343)
     let dirs: Vec<String> = dirs.iter().map(|c| workdir::choose(c).dir).collect();
-    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), wait, &GitScan::real()));
+    GIT.with(|c| fill_git_at(&mut c.borrow_mut(), ps, &dirs, Instant::now(), wait, &GitScan::real(wait.is_zero())));
 }
 
 /// [`fill_git`] at time `now`, asking `scan` for the dirs that need facts. An
@@ -2581,8 +2611,8 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
         found
     };
     for (d, got) in found {
-        let (facts, took) = match got {
-            fleet::Landing::Done(facts, took) => (facts, took),
+        let (facts, work, took) = match got {
+            fleet::Landing::Done(facts, work, took) => (facts, work, took),
             // only its loc so far: the dir stays in flight, and one with counts
             // keeps them while this refresh runs
             fleet::Landing::Loc(facts) => {
@@ -2593,6 +2623,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
                         flip: false,
                         counted: false,
                         facts,
+                        work: None,
                     };
                     c.facts.insert(d, e);
                 }
@@ -2615,6 +2646,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
                 flip: false,
                 counted: true,
                 facts,
+                work,
             },
         );
     }
@@ -2629,6 +2661,7 @@ fn fill_git_at(c: &mut GitCache, ps: &mut [Pane], dirs: &[String], now: Instant,
                 (loc, no_counts(c, d).into(), root)
             }
         };
+        p.work = c.facts.get(d).and_then(|e| e.work.clone());
         p.dir = d.clone();
     }
 }
@@ -3238,6 +3271,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             name_of(f[Field::AgentName.i()])
         },
         role: role_of(f),
+        desc: crate::pick::clean(f[Field::Desc.i()]).trim().to_string(),
         bg: if other { Count::Unset } else { bg_of(f[Field::Bg.i()]) },
         other,
         ..Default::default()

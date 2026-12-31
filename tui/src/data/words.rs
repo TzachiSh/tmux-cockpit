@@ -139,6 +139,8 @@ pub(super) struct Call {
     name: String,
     pub(super) kind: &'static str,
     what: String,
+    /// What a second line may add: all of a command that has a description, a file's path, the folder of a search
+    pub(super) more: String,
     /// The process of the claude a message goes to, when its address says only that
     pub(super) to: String,
 }
@@ -154,7 +156,8 @@ impl Call {
                 d => ("Run", d),
             },
             "Read" => ("Read", file("file_path")),
-            "Edit" | "Write" => ("Edit", file("file_path")),
+            "Edit" => ("Edit", file("file_path")),
+            "Write" => ("Write", file("file_path")),
             "NotebookEdit" => ("Edit", file("notebook_path")),
             "Grep" | "Glob" => ("Search", field("pattern")),
             "WebSearch" => ("Web", field("query")),
@@ -164,11 +167,19 @@ impl Call {
                 let says = input["message"].as_str().map(flat).unwrap_or_default();
                 ("Message", format!("to {who}{}{says}", if says.is_empty() { "" } else { ": " }))
             }
-            "Agent" | "Task" => ("Helper", field("description")),
+            "Agent" | "Task" => ("Agent", field("description")),
             ASK => ("Ask", input["questions"][0]["question"].as_str().map(first).unwrap_or_default()),
             "Skill" => ("Skill", field("skill")),
             PLAN => ("Plan", field("plan").trim_start_matches(['#', ' ']).to_string()),
+            _ if name.starts_with("mcp__") => ("MCP", tool(name)),
             _ => ("Tool", tool(name)),
+        };
+        let more = match name {
+            "Bash" if !field("description").is_empty() => input["command"].as_str().map(whole).unwrap_or_default(),
+            "Read" | "Edit" | "Write" => field("file_path"),
+            "NotebookEdit" => field("notebook_path"),
+            "Grep" | "Glob" => field("path"),
+            _ => String::new(),
         };
         // a call whose field is missing is named by its tool
         let what = if what.is_empty() { tool(name) } else { what };
@@ -176,6 +187,7 @@ impl Call {
             name: name.into(),
             kind,
             what: cut(what),
+            more,
             to,
         }
     }
@@ -216,11 +228,12 @@ pub(super) fn asked(open: &[Call], ask: &str) -> Option<String> {
         "Plan" => return Some("a yes to its plan".into()),
         "Run" => "run:",
         "Edit" => "edit",
+        "Write" => "write the file",
         "Read" => "read",
         "Search" => "search for",
         "Web" => "look on the web:",
         "Message" => "write",
-        "Helper" => "start a helper:",
+        "Agent" => "start a helper:",
         "Skill" => "use the skill",
         _ => "use",
     };

@@ -1,0 +1,453 @@
+//! The part over the board's list (#3281): the agent the selection is on, with its sign, its name and its branch, a frame
+//! that says what it does or asks, and the facts of its folder. Its height comes from the window and the list alone, never
+//! from the agent, so the list stays where it is while the agent's words change and while the selection moves.
+
+use super::{WAITS_FOR_YOU, dimmed, glyph, needs, pane_word};
+use crate::data::subagents::{Sub, SubState};
+use crate::data::{Pane, State, fleet, fmt_age};
+use crate::panel::view::wrap;
+use crate::theme::Theme;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph};
+use unicode_width::UnicodeWidthStr;
+
+/// The most rows of text in the frame.
+const TEXT: u16 = 4;
+/// The rows it always has: the first line, the frame's two borders and the line over the list.
+const FIXED: u16 = 4;
+/// The most rows of all of it.
+pub const MOST: u16 = FIXED + TEXT + 3;
+/// The columns before the frame and the facts: the sign and a space.
+const IN: u16 = 2;
+/// The column of the facts' names, `Changes` and two of air.
+const NAMES: usize = 9;
+
+/// The rows of each part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// the most rows of text in the frame
+    pub text: u16,
+    pub folder: bool,
+    pub changes: bool,
+    pub commit: bool,
+}
+
+impl Plan {
+    /// What a body of `rows` has room for over a list that asks for `list` rows. In a low one the commit goes first, then
+    /// the changes, then the folder, and then the frame down to one row of text. The list gives way only after that.
+    /// `commit`: whether the rows of the list don't show it.
+    pub fn of(rows: u16, list: u16, commit: bool) -> Plan {
+        let mut plan = Plan {
+            text: TEXT,
+            folder: true,
+            changes: true,
+            commit,
+        };
+        let over = |p: &Plan| p.rows().saturating_add(list) > rows;
+        for part in 0..3 {
+            if over(&plan) {
+                *[&mut plan.commit, &mut plan.changes, &mut plan.folder][part] = false;
+            }
+        }
+        while over(&plan) && plan.text > 1 {
+            plan.text -= 1;
+        }
+        plan
+    }
+
+    pub fn rows(&self) -> u16 {
+        FIXED + self.text + [self.folder, self.changes, self.commit].map(u16::from).iter().sum::<u16>()
+    }
+}
+
+/// Whether agent `p` shares its folder or its branch with another of `ps`: then nothing tells whose a change or a commit is.
+pub(super) fn shares(p: &Pane, ps: &[Pane]) -> bool {
+    let branch = |p: &Pane| (fleet::repo(&p.loc).to_string(), fleet::branch(&p.loc).to_string());
+    let own = branch(p);
+    ps.iter()
+        .filter(|o| o.id != p.id && !o.ended)
+        .any(|o| !p.root.is_empty() && o.root == p.root || !own.1.is_empty() && branch(o) == own)
+}
+
+/// The newest commit of agent `p`: its age and its subject, none where it can't be tied to it.
+pub(super) fn commit(p: &Pane, ps: &[Pane], now: u64) -> Option<(u64, String)> {
+    let (at, subject) = p.work.as_ref().filter(|_| !shares(p, ps))?.commits.first()?;
+    Some((now.saturating_sub(*at), crate::pick::clean(subject)))
+}
+
+/// What the frame says.
+struct Says {
+    word: String,
+    color: Color,
+    /// the text and, dimmer, what adds to it
+    text: String,
+    more: String,
+    /// the time at the right of its border
+    time: String,
+}
+
+fn says(p: &Pane, th: &Theme) -> Says {
+    let age = |s: Option<u64>| s.map(fmt_age).unwrap_or_default();
+    let now = |s: Option<u64>| s.map(|s| format!("now, {}", fmt_age(s))).unwrap_or_default();
+    let of = |word: &str, color, text: &str, more: &str, time| Says {
+        word: word.into(),
+        color,
+        text: text.into(),
+        more: more.into(),
+        time,
+    };
+    let runs = p.state == State::Running && !p.ended;
+    match p.state {
+        _ if needs(p) => match &p.question {
+            Some(q) => of("Asks", th.needs, &q.text, &q.choices.join(&format!(" {} ", th.g.dot)), age(p.since)),
+            None => of("Allow?", th.needs, &p.msg, "", age(p.since)),
+        },
+        State::Error if !p.ended => of("Failed", th.error, &p.msg, "", age(p.since)),
+        _ if runs && p.subs_running() > 0 && (!p.doing_runs || p.kind == "Agent") => {
+            of("Agent", th.running, &helpers(p), "", now(p.doing_since))
+        }
+        _ if runs && p.doing_runs => of(p.kind, th.running, &p.doing, "", now(p.doing_since)),
+        _ if runs => of("Thinks", th.running, "", "", now(p.idle_since)),
+        _ if p.said_all.is_empty() => of(pane_word(p), th.meta, "", "", age(p.since)),
+        _ => of("Said", th.meta, &p.said_all, "", age(p.since)),
+    }
+}
+
+/// How many subagents of `p` work, and on what.
+fn helpers(p: &Pane) -> String {
+    let n = p.subs_running();
+    let on: Vec<&str> = p
+        .subs
+        .iter()
+        .filter(|s| s.state == SubState::Running)
+        .map(|s| s.desc.as_str())
+        .collect();
+    let many = format!("{n} subagent{}", if n == 1 { "" } else { "s" });
+    if on.is_empty() {
+        many
+    } else {
+        format!("{many}: {}", on.join(", "))
+    }
+}
+
+/// The rows of the frame, at most `most` of `w` columns: the text, then what adds to it in the rows that are left.
+fn rows_of(s: &Says, most: usize, w: usize, th: &Theme) -> Vec<Line<'static>> {
+    let mut out: Vec<Line> = vec![];
+    for (text, color) in [(&s.text, th.value), (&s.more, th.meta)] {
+        let room = most - out.len();
+        if text.is_empty() || room == 0 {
+            continue;
+        }
+        let mut rows = wrap(text, w);
+        if rows.len() > room {
+            let rest = rows.split_off(room - 1).join(" ");
+            rows.push(th.g.trunc(&rest, w));
+        }
+        out.extend(rows.into_iter().map(|r| Line::styled(r, Style::new().fg(color))));
+    }
+    if out.is_empty() {
+        out.push(Line::default());
+    }
+    out
+}
+
+/// `path` with `~` for the home folder.
+fn short(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = match path.strip_prefix(&home).filter(|r| !home.is_empty() && r.starts_with('/')) {
+        Some(rest) => format!("~{rest}"),
+        None => path.into(),
+    };
+    crate::pick::clean(&path)
+}
+
+/// `left` with `right` at the end of `w` columns.
+fn ends(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, w: usize) -> Line<'static> {
+    let width = |s: &[Span]| s.iter().map(Span::width).sum::<usize>();
+    left.push(Span::raw(" ".repeat(w.saturating_sub(width(&left) + width(&right)))));
+    left.extend(right);
+    Line::from(left)
+}
+
+/// The facts of its folder that `plan` has room for, each a row of `w` columns.
+fn facts(p: &Pane, ps: &[Pane], plan: Plan, now: u64, w: usize, th: &Theme) -> Vec<Line<'static>> {
+    let meta = Style::new().fg(th.meta);
+    let name = |n: &str| Span::styled(format!("{n:<NAMES$}"), meta);
+    let room = w.saturating_sub(NAMES);
+    let mut out = vec![];
+    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
+    if plan.folder && !dir.is_empty() {
+        let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
+        let dir = th.g.trunc_left(&short(dir), room.saturating_sub(tree.len()));
+        out.push(Line::from(vec![
+            name("Folder"),
+            Span::styled(dir, Style::new().fg(th.value)),
+            Span::styled(tree, meta),
+        ]));
+    }
+    let work = p.work.as_ref().filter(|_| !shares(p, ps));
+    if let Some(c) = work
+        .and_then(|w| w.changes.as_ref())
+        .filter(|c| plan.changes && !c.files.is_empty())
+    {
+        let sum = |f: fn(&(String, u64, u64)) -> u64| c.files.iter().map(f).sum::<u64>();
+        let mut row = vec![
+            name("Changes"),
+            Span::styled(
+                format!("{} file{}  ", c.files.len(), if c.files.len() == 1 { "" } else { "s" }),
+                Style::new().fg(th.value),
+            ),
+            Span::styled(format!("+{}", sum(|f| f.1)), Style::new().fg(th.running)),
+            Span::styled(format!(" -{}  ", sum(|f| f.2)), Style::new().fg(th.error)),
+        ];
+        let used: usize = row.iter().map(Span::width).sum();
+        row.push(Span::styled(names(&c.files, w.saturating_sub(used)), meta));
+        out.push(Line::from(row));
+    }
+    if let Some((age, subject)) = commit(p, ps, now).filter(|_| plan.commit) {
+        let age = fmt_age(age);
+        let subject = th.g.trunc(&subject, room.saturating_sub(age.len() + 2));
+        let subject = Span::styled(subject, Style::new().fg(th.value));
+        out.push(ends(vec![name("Commit"), subject], vec![Span::styled(age, meta)], w));
+    }
+    out
+}
+
+/// The names of `files` in `w` columns, those that changed most first: as many as fit, and how many more there are.
+fn names(files: &[(String, u64, u64)], w: usize) -> String {
+    let by: Vec<String> = most_first(files)
+        .iter()
+        .map(|f| crate::pick::clean(f.0.rsplit('/').next().unwrap_or("")))
+        .collect();
+    let said = |n: usize| match by.len() - n {
+        0 => by.join(", "),
+        more => format!("{} and {more} more", by[..n].join(", ")),
+    };
+    (1..=by.len()).rev().map(said).find(|s| s.width() <= w).unwrap_or_default()
+}
+
+/// Draws the top for agent `p` in `at`, as high as `plan` says. `line` is `at` with the window's margins, for the line
+/// under it, and `now` is the clock in epoch seconds.
+pub(super) fn draw(f: &mut Frame, at: Rect, p: &Pane, ps: &[Pane], plan: Plan, now: u64, th: &Theme) {
+    let row = |y: u16, h: u16| Rect { y, height: h, ..at };
+    let end = at.bottom();
+    let inside = |r: Rect| Rect {
+        x: r.x + IN,
+        width: r.width.saturating_sub(IN),
+        ..r
+    };
+    let room = plan.rows() - FIXED - plan.text;
+    let rows = facts(p, ps, plan, now, usize::from(inside(at).width), th);
+    // git is read after the first rows are drawn: its rows are kept until then, so that nothing moves when it answers
+    let reads = p.work.is_none() && !p.root.is_empty();
+    let facts_h = if reads { room } else { rows.len() as u16 };
+    f.render_widget(Paragraph::new(rows), inside(row(end - facts_h, facts_h)));
+
+    let s = says(p, th);
+    let w = usize::from(inside(at).width).saturating_sub(4);
+    let text = rows_of(&s, usize::from(plan.text), w, th);
+    // the frame stands on the facts and grows upward
+    let h = text.len() as u16 + 2;
+    let frame = inside(row(end - facts_h - h, h));
+    let color = Style::new().fg(s.color);
+    let time_c = if s.color == th.running { th.meta } else { s.color };
+    let mut block = Block::bordered()
+        .border_set(th.g.round)
+        .border_style(color)
+        .title(Line::styled(format!(" {} ", s.word), color.add_modifier(Modifier::BOLD)));
+    if !s.time.is_empty() {
+        block = block.title(Line::styled(format!(" {} ", s.time), Style::new().fg(time_c)).right_aligned());
+    }
+    let inner = block.inner(frame);
+    f.render_widget(block, frame);
+    f.render_widget(
+        Paragraph::new(text),
+        Rect {
+            x: inner.x + 1,
+            width: inner.width.saturating_sub(2),
+            ..inner
+        },
+    );
+    f.render_widget(first(p, usize::from(at.width), th), row(frame.y - 1, 1));
+}
+
+/// The first line: the sign, the name, whether it waits for you, and the branch at the right, which is cut first.
+pub(super) fn first(p: &Pane, w: usize, th: &Theme) -> Line<'static> {
+    let g = &th.g;
+    let (sign, color) = glyph(th, p);
+    let waits = if needs(p) {
+        format!(" {} {WAITS_FOR_YOU}", g.dot)
+    } else {
+        String::new()
+    };
+    let name = g.trunc(&p.full_label().name(g), w.saturating_sub(sign.width() + 1 + waits.width()));
+    let left = w.saturating_sub(sign.width() + 1 + name.width() + waits.width() + 2);
+    let branch = if left < super::BRANCH_MIN {
+        String::new()
+    } else {
+        g.trunc_middle(fleet::branch(&p.loc), left)
+    };
+    let name_c = if dimmed(p) { th.meta } else { th.value };
+    ends(
+        vec![
+            Span::styled(format!("{sign} "), Style::new().fg(color)),
+            Span::styled(name, Style::new().fg(name_c).add_modifier(Modifier::BOLD)),
+            Span::styled(waits, Style::new().fg(th.needs)),
+        ],
+        vec![Span::styled(branch, Style::new().fg(th.meta))],
+        w,
+    )
+}
+
+/// The files that [`details`] lists one by one.
+const FILES: usize = 5;
+
+/// All of what the board knows of agent `p`, in rows of `w` columns: the page of `i`, under the agent's first line.
+pub(super) fn details(p: &Pane, ps: &[Pane], now: u64, w: usize, th: &Theme) -> Vec<Line<'static>> {
+    let g = &th.g;
+    let (meta, value) = (Style::new().fg(th.meta), Style::new().fg(th.value));
+    let head = |n: &str, style: Style| Span::styled(format!("{n:<NAMES$}"), style);
+    let room = w.saturating_sub(NAMES);
+    let mut out = vec![];
+    // `name`, then the rows, the first beside it
+    let part = |out: &mut Vec<Line<'static>>, name: Span<'static>, rows: Vec<Line<'static>>| {
+        let mut name = Some(name);
+        for row in rows {
+            let first = name.take().unwrap_or_else(|| Span::raw(" ".repeat(NAMES)));
+            out.push(Line::from([vec![first], row.spans].concat()));
+        }
+    };
+    let text = |t: &str, style: Style| {
+        wrap(t, room)
+            .into_iter()
+            .map(|r| Line::from(Span::styled(r, style)))
+            .collect::<Vec<_>>()
+    };
+    if !p.desc.is_empty() {
+        part(&mut out, head("Task", meta), text(&p.desc, value));
+    }
+    let s = says(p, th);
+    let said = s.word == "Said";
+    if !said {
+        let time = Span::styled(s.time.clone(), if s.color == th.running { meta } else { Style::new().fg(s.color) });
+        let mut rows = wrap(&s.text, room.saturating_sub(time.width() + 2)).into_iter();
+        let first = Span::styled(rows.next().unwrap_or_default(), value);
+        let mut rows: Vec<Line> = rows.map(|r| Line::from(Span::styled(r, value))).collect();
+        rows.insert(0, ends(vec![first], vec![time], room));
+        // of a permission the command stands in what it asks for; else it is the one behind the agent's words
+        let more = if p.doing_runs { &p.doing_more } else { &s.more };
+        if !more.is_empty() {
+            rows.extend(text(more, meta));
+        }
+        part(&mut out, head(&s.word, Style::new().fg(s.color).add_modifier(Modifier::BOLD)), rows);
+    }
+    let (old, subs): (Vec<&Sub>, Vec<&Sub>) = p
+        .subs
+        .iter()
+        .partition(|s| matches!(s.state, SubState::Done | SubState::EndUnknown));
+    let mut rows: Vec<Line> = subs.iter().map(|s| helper(s, p, now, room, th)).collect();
+    if !old.is_empty() {
+        rows.push(Line::from(Span::styled(format!("{} done", old.len()), meta)));
+    }
+    if !rows.is_empty() {
+        part(&mut out, head("Agents", meta), rows);
+    }
+    out.push(Line::default());
+    let branch = crate::pick::clean(fleet::branch(&p.loc));
+    if !branch.is_empty() {
+        part(&mut out, head("Branch", meta), text(&branch, value));
+    }
+    let dir = if p.root.is_empty() { &p.dir } else { &p.root };
+    if !dir.is_empty() {
+        let tree = if fleet::worktree(&p.loc).is_empty() { "" } else { "  worktree" };
+        let dir = Span::styled(g.trunc_left(&short(dir), room.saturating_sub(tree.len())), value);
+        part(
+            &mut out,
+            head("Folder", meta),
+            vec![Line::from(vec![dir, Span::styled(tree, meta)])],
+        );
+    }
+    let work = p.work.as_ref().filter(|_| !shares(p, ps));
+    if shares(p, ps) {
+        part(
+            &mut out,
+            head("Changes", meta),
+            text(
+                "Another agent works in the same folder or on the same branch, so nothing tells whose they are.",
+                meta,
+            ),
+        );
+    }
+    let counts = |a: u64, d: u64| {
+        [
+            Span::styled(format!("  +{a}"), Style::new().fg(th.running)),
+            Span::styled(format!(" -{d}"), Style::new().fg(th.error)),
+        ]
+    };
+    if let Some(c) = work.and_then(|w| w.changes.as_ref()).filter(|c| !c.files.is_empty()) {
+        let sum = |f: fn(&(String, u64, u64)) -> u64| c.files.iter().map(f).sum::<u64>();
+        let files = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
+        let mut first = vec![Span::styled(files(c.files.len()), value)];
+        first.extend(counts(sum(|f| f.1), sum(|f| f.2)));
+        if c.loose > 0 {
+            first.push(Span::styled(format!(", {} not committed", files(c.loose)), meta));
+        }
+        let mut rows = vec![Line::from(first)];
+        for (name, a, d) in most_first(&c.files).into_iter().take(FILES) {
+            let counts = counts(*a, *d);
+            let left = room.saturating_sub(counts.iter().map(Span::width).sum());
+            let name = Span::styled(g.trunc_left(&crate::pick::clean(name), left), value);
+            rows.push(Line::from([vec![name], counts.to_vec()].concat()));
+        }
+        if c.files.len() > FILES {
+            rows.push(Line::from(Span::styled(
+                format!("{} more, r shows them all", c.files.len() - FILES),
+                meta,
+            )));
+        }
+        part(&mut out, head("Changes", meta), rows);
+    }
+    let commits = work.map(|w| w.commits.as_slice()).unwrap_or_default();
+    let rows = commits.iter().map(|(at, subject)| {
+        let age = fmt_age(now.saturating_sub(*at));
+        let subject = g.trunc(&crate::pick::clean(subject), room.saturating_sub(age.len() + 2));
+        ends(vec![Span::styled(subject, value)], vec![Span::styled(age, meta)], room)
+    });
+    part(
+        &mut out,
+        head(if commits.len() == 1 { "Commit" } else { "Commits" }, meta),
+        rows.collect(),
+    );
+    if !p.said_all.is_empty() {
+        out.push(Line::default());
+        part(&mut out, head("Said", meta), text(&p.said_all, value));
+    }
+    out
+}
+
+/// The row of subagent `s` in `w` columns: its state where it doesn't work, what it does, and for how long.
+fn helper(s: &Sub, p: &Pane, now: u64, w: usize, th: &Theme) -> Line<'static> {
+    let runs = s.state == SubState::Running && !p.ended;
+    let (word, color, at) = match s.state {
+        _ if runs => ("", th.value, s.resumed_at.or(s.started)),
+        SubState::Failed => ("failed: ", th.error, s.finished_at),
+        SubState::Stopped => ("stopped: ", th.meta, s.finished_at),
+        _ => ("waits: ", th.meta, s.active_at),
+    };
+    let age = at.map(|t| fmt_age(now.saturating_sub(t))).unwrap_or_default();
+    let text = th.g.trunc(&format!("{word}{}", s.desc), w.saturating_sub(age.len() + 2));
+    ends(
+        vec![Span::styled(text, Style::new().fg(color))],
+        vec![Span::styled(age, Style::new().fg(th.meta))],
+        w,
+    )
+}
+
+fn most_first(files: &[(String, u64, u64)]) -> Vec<&(String, u64, u64)> {
+    let mut by: Vec<_> = files.iter().collect();
+    by.sort_by_key(|f| std::cmp::Reverse(f.1 + f.2));
+    by
+}
