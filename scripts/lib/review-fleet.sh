@@ -24,24 +24,23 @@ $(shq "$3"); then $(shq "$SELF") --done $(shq "$store"); fi; } >/dev/null 2>&1 &
         said=$(tmux run-shell "$(fesc "$job")" 2>/dev/null); rc=$?
         [ "$said" != started ] || return 0
         [ "$rc" -eq 0 ] || {
-            say_to "$REVIEW_CLIENT" "cockpit: tmux failed as it started the delivery, so the \
-review may already be in the pane: look there before sending it again$(keep_hint "$pane" "$store")"
+            say_to -e "$REVIEW_CLIENT" "cockpit: $(review_maybe "$pane")$(keep_hint "$pane" "$store")"
             return 0; }
     done
-    say_to "$REVIEW_CLIENT" \
-        "cockpit: the review was not sent: tmux did not start it$(keep_hint "$pane" "$store")"
+    review_unsent "$REVIEW_CLIENT" "$pane" "$store" "tmux didn't start it"
 }
 
 # The loop is re-exec'd, not called: it ends in `exit`.
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
-    review_name --open "$pane" "$dir" || { say_to "$REVIEW_CLIENT" "cockpit: $REPLY"; return 1; }
+    review_name --open "$pane" "$dir" || { say_to -e "$REVIEW_CLIENT" "cockpit: no review: $REPLY"; return 1; }
     sess=$REPLY store="$REPLY/comments.md"
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
-        say_to "$REVIEW_CLIENT" "cockpit: could not create $sess"
+        home_path "$sess"
+        say_to -e "$REVIEW_CLIENT" "cockpit: no review, can't write to $REPLY. Is the disk full?"
         return 1
     }
     REVIEW_PANE_ID=$pane REVIEW_CLIENT=$REVIEW_CLIENT "$SELF" --loop "$dir" "$store"
@@ -74,7 +73,7 @@ request() {                   # <pane>
     is_pane "$pane" || { usage; exit 2; }
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
-    case $rc in 4|5) printf 'tmux-review: %s\n' "$(pane_no_dir "$rc" "$pane")" >&2; exit 1 ;; esac
+    case $rc in 4|5) printf 'tmux-review: %s\n' "$(pane_no_dir "$rc")" >&2; exit 1 ;; esac
     [ -n "$dir" ] || { printf 'tmux-review: the pane is gone\n' >&2; exit 1; }
     root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
         printf 'tmux-review: git could not read the repo at %s\n' "$dir" >&2; exit 1; }
@@ -108,7 +107,7 @@ request() {                   # <pane>
     # so a fish default-shell runs the loop and gets its status too (#1441, #1456). The loop gets
     # the popup's client, so its lines are said there (say_to, #2630). popup_open judges the popup
     # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
-    t=${root/#"$HOME/"/\~/}
+    home_path "$root"; t=$REPLY
     client_fit review "$client" "$pane" &&
         popup_open "$client" "$pane" "$w" "$h" Review "$(fesc "requested · $t")" \
         -e "REVIEW_FACT=requested · $t" -- /bin/sh -c \
@@ -164,13 +163,12 @@ main_entry() {
     local pane=$REVIEW_PANE_ID dir rc root
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
-    case $rc in 4|5) say_to "$REVIEW_CLIENT" "cockpit: $(pane_no_dir "$rc" "$pane")"; return 0 ;; esac
     if [ -z "$dir" ]; then
-        say_to "$REVIEW_CLIENT" "cockpit: the pane is gone"
+        say_to -e "$REVIEW_CLIENT" "cockpit: $(pane_no_dir "$rc")"
         return 0
     fi
     root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
-        say_to "$REVIEW_CLIENT" "cockpit: git could not read the repo at $dir"
+        home_word "$dir"; say_to -e "$REVIEW_CLIENT" "cockpit: no review, git failed in $REPLY. Run git status there to see why"
         return 0
     }
     review_pane "$pane" "$root"

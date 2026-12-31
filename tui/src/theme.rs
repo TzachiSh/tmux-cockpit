@@ -16,6 +16,8 @@ pub struct Theme {
     pub needs: Color,
     pub error: Color,
     pub running: Color,
+    /// A turn that is quiet, and what still runs behind one.
+    pub behind: Color,
     pub done: Color,
     /// the review mark: ◆ must not share "working" yellow with ●
     pub sky: Color,
@@ -42,7 +44,7 @@ pub struct Code {
 /// The @thm option of each field: the plugin's palette, shared with the status line. The light set is
 /// `<option>_light`, and [`crate::settings`] has both defaults. Must-read text is fg or dim, and dim
 /// holds 4.5:1 on bg; faint (3:1) is for what [`Theme::faint`] lists.
-const ROLES: [&str; 17] = [
+const ROLES: [&str; 18] = [
     "@thm_dim",     // label
     "@thm_fg",      // value
     "@thm_fg",      // quote
@@ -60,7 +62,12 @@ const ROLES: [&str; 17] = [
     "@thm_code_string",
     "@thm_code_number",
     "@thm_code_comment",
+    "@thm_behind", // behind
 ];
+
+/// The seconds after which the circle of what still runs fills a step: 30 minutes, 1, 3 and 5 hours.
+/// scripts/lib/statusbar.conf has the same for the tabs and borders.
+pub const SINCE: [u64; 4] = [30 * 60, 3600, 3 * 3600, 5 * 3600];
 
 /// The line of a client that draws the light set. `@cockpit_light` (statusbar.conf) says it, as tmux picks the set.
 const LIGHT: &str = "light=#{E:@cockpit_light}";
@@ -182,6 +189,7 @@ impl Theme {
             needs: c[5],
             error: c[6],
             running: c[7],
+            behind: c[17],
             done: c[8],
             sky: c[9],
             faint: c[10],
@@ -232,13 +240,24 @@ impl Theme {
         match (used, low) {
             (100.., _) => self.needs,
             (_, true) => self.error,
-            _ => self.done,
+            _ => self.running,
         }
     }
 
-    /// Per-state glyph and colour, on an urgency ramp.
+    /// [`Theme::sign`] where nothing but the state is known.
     pub fn glyph(&self, state: State) -> (&'static str, Color) {
+        self.sign(state, false, None)
+    }
+
+    /// The sign of an agent's state and its color, the same in every list. A running turn may be `quiet`, and what
+    /// still runs behind one fills its circle with `since`, the seconds since the oldest known start: empty for none.
+    pub fn sign(&self, state: State, quiet: bool, since: Option<u64>) -> (&'static str, Color) {
         match state {
+            State::Running if quiet => (self.g.quiet, self.behind),
+            State::Behind => (
+                self.g.since[SINCE.iter().filter(|s| since.is_some_and(|n| n >= **s)).count()],
+                self.behind,
+            ),
             State::NeedsInput => (self.g.needs, self.needs),
             State::Error => (self.g.error, self.needs),
             State::Running => (self.g.running, self.running),
@@ -249,7 +268,7 @@ impl Theme {
 
     pub fn review_mark(&self, review: &str) -> (&'static str, Color) {
         match review {
-            "pending" => (self.g.review_pending, self.sky),
+            "pending" => (self.g.review_pending, self.accent),
             "sent" | "pasted" => (self.g.review_sent, self.meta),
             _ => (" ", self.meta),
         }
@@ -265,6 +284,9 @@ pub struct Glyphs {
     pub needs: &'static str,
     pub error: &'static str,
     pub running: &'static str,
+    pub quiet: &'static str,
+    /// What still runs behind a turn, by its age ([`SINCE`]).
+    pub since: [&'static str; 5],
     pub done: &'static str,
     pub idle: &'static str,
     /// #301: an agent whose process is gone; the board's, never a hook state
@@ -386,12 +408,14 @@ impl Glyphs {
     pub const fn unicode() -> Self {
         Self {
             ascii: false,
-            needs: "▲",
+            needs: "!",
             error: "✕",
-            running: "●",
+            running: "▶",
+            quiet: "‖",
+            since: ["○", "◔", "◑", "◕", "●"],
             done: "✓",
-            idle: "○",
-            ended: "◌",
+            idle: "·",
+            ended: "–",
             review_pending: "◆",
             review_sent: "↵",
             panel: "▣",
@@ -458,11 +482,13 @@ impl Glyphs {
             ascii: true,
             needs: "!",
             error: "x",
-            running: "*",
+            running: ">",
+            quiet: "=",
+            since: [".", ":", "o", "O", "@"],
             done: "+",
-            idle: ".",
+            idle: "-",
             ended: "~",
-            review_pending: "#",
+            review_pending: "*",
             review_sent: "<",
             panel: "P",
             sub: "&",

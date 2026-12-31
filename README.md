@@ -8,9 +8,9 @@ status bar (a tap on a phone), or Ctrl+double-click a line of output to open
 the file it names, at that line.
 
 ```text
-── ≡ ─ cockpit  ▲ elsewhere ───~/src/api ⎇ feat/jwt   [z]  ┬── ▲ Allow Bash: rm -rf .next? ───
+── ≡ ─ cockpit  ! elsewhere ───~/src/api ⎇ feat/jwt   [z]  ┬── ! Allow Bash: rm -rf .next? ───
 ⋮
- 1 Rotate the JWT signing key ●  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
+ 1 Rotate the JWT signing key ▶  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
 ```
 
 Each tab and each item on the top and active borders is a click, or a tap on a
@@ -18,12 +18,14 @@ phone.
 
 | state | marker | colour | means |
 |-------|--------|--------|-------|
-| blocked | `▲` | red | waiting on **you**: a permission prompt |
+| blocked | `!` | red | waiting on **you**: a permission prompt |
 | failed | `✕` | red | a turn failed (an API error) |
-| running | `●` | yellow | working |
-| done | `✓` | green | finished, you have not picked it back up |
-| idle | `○` | grey | an agent with nothing happening |
-| unread review | `◆` | cyan | finished work nobody has read yet |
+| running | `▶` | green | its turn runs |
+| quiet | `‖` | yellow | its turn runs, with nothing new for 12 minutes |
+| still runs | `○ ◔ ◑ ◕ ●` | yellow | its turn ended, and something it started still runs. The circle fills with the time |
+| done | `✓` | grey | finished, and nothing runs any more |
+| idle | `·` | grey | an agent with nothing happening |
+| unread review | `◆` | blue | finished work nobody has read yet |
 
 Shape carries the state as well as colour, so it survives a greyscale
 screenshot and a red/green colourblind reader.

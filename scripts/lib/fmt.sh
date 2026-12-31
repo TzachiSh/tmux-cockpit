@@ -51,6 +51,33 @@ shq() {
   printf '%s' "$out$s'"
 }
 
+# home_path <path>: the path as a message shows it, in REPLY: HOME, or HOME at its start, is ~, so the
+# end is not cut on a narrow terminal. A folder whose name only starts as HOME does stays whole.
+# store::home_path in tui/src/store.rs is the same rule.
+home_path() {                 # <path>
+  local h=${HOME:-}
+  while [ "$h" != "${h%/}" ]; do h=${h%/}; done
+  REPLY=$1
+  [ -n "$h" ] || return 0
+  # shellcheck disable=SC2088  # a ~ for the user to read
+  case $1 in "$h") REPLY='~' ;; "$h"/*) REPLY="~${1#"$h"}" ;; esac
+}
+
+# home_word <path>: home_path's, as a word of a command that is there to be pasted. A path that a shell would
+# split or expand is quoted, but for its ~/, which a shell expands only outside the quotes.
+home_word() {                 # <path>
+  local lead=''
+  home_path "$1"
+  case $REPLY in '~') return 0 ;; '~/'*) lead='~/' REPLY=${REPLY#'~/'} ;; esac
+  case $REPLY in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./+,:@%-]*) REPLY=$(shq "$REPLY") ;; esac
+  REPLY=$lead$REPLY
+}
+
+# plugin_word [</path>]: cockpit's own folder, and what is at the path in it, as home_word's.
+plugin_word() {
+  home_word "$(cd -P "${BASH_SOURCE[0]%/*}/../.." && pwd)${1:-}"
+}
+
 # source-file reads its path as a glob(7) pattern, where \ * ? [ are special: a
 # folder named a\x was looked up as ax, and a* also loaded its siblings (#1050).
 # Each of them goes in behind a \, which glob reads as "this character itself".
@@ -77,15 +104,20 @@ gesc() {
 # text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 # --bound <secs> first runs the call under lib/bound.sh's bound, as hook_fault does (#2395).
 # A KILL follows the TERM 1 s on, for a caller whose children ignore TERM (#2875).
-dmsg() {                      # [--bound <secs>] [display-message flags...] <text>
-  local b='' t
+# -e says that <text> is an error, what kept cockpit from doing what was asked: ERR_MARK goes before it.
+dmsg() {                      # [-e] [--bound <secs>] [display-message flags...] <text>
+  local b='' t e=''
+  case ${1:-} in -e) e=$ERR_MARK; shift ;; esac
   case ${1:-} in --bound) b=$2; shift 2 ;; esac
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
   t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
-  case $t in -*) set -- "$@" -- ;; esac
-  ${b:+bound} ${b:+-k} ${b:+1} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
+  case $e$t in -*) set -- "$@" -- ;; esac
+  ${b:+bound} ${b:+-k} ${b:+1} ${b:+"$b"} tmux display-message "$@" "$e${t//#/##}"
 }
+# What a message starts with that is an error of cockpit's: a style that draws nothing. The message line's
+# look in lib/statusbar.conf, @cockpit_look_error, is red for it. pick::ERR_MARK is the same for cockpit-tui.
+ERR_MARK='#[nodim]'
 
 # A script's outcome line, said to the client whose key ran it: on that client's status line,
 # by name, since a bare display-message picks the most recently active client, which may be
@@ -94,21 +126,20 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 # (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
 # failure, such as a server that is gone, puts the line on stderr, without tmux's error. -d N holds
 # the line N ms on the status line, 0 until a key (display-message -d); on stderr it has no effect.
-say_to() {                    # [-d <ms>] [-b <secs>] <client> <text>
-  local ms='' b=''
+say_to() {                    # [-e] [-d <ms>] [-b <secs>] <client> <text>
+  local ms='' b='' e=''
+  [ "$1" != -e ] || { e=$1; shift; }      # an error, as dmsg's
   [ "$1" != -d ] || { ms=$2; shift 2; }
   [ "$1" != -b ] || { b=$2; shift 2; }
-  if [ -z "$1" ] || ! dmsg ${b:+--bound "$b"} ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
+  if [ -z "$1" ] || ! dmsg $e ${b:+--bound "$b"} ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
     printf '%s\n' "$2" >&2
   fi
   return 0
 }
 
-# A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, among them the review-gate plugin's line for a ◆ it cannot
-# update or a queued review it cannot hand over (#2053, #2112), load_fault's for a lib that cannot
-# load, agent-state account-auto's for a missing state folder (#1604) or
-# a board it cannot use (#2087).
+# A hook's fault on the hook's client, held until a key, as "cockpit: <text>": hook_broke's below, and
+# what agent-state's account-auto says of an account that did not change. A queued review that was not
+# handed over and a ◆ that cannot be updated are cockpit-tui's own to say (tui/src/hook/dispatch.rs).
 # Its output is dropped, so nothing reaches Claude Code.
 # A hook with no TMUX runs outside tmux, and says nothing (#2069): a fault matters only to a pane
 # cockpit tracks, and there is none, nor a client, while a bare tmux would show it on the default
@@ -119,8 +150,27 @@ say_to() {                    # [-d <ms>] [-b <secs>] <client> <text>
 # hook's fault is one more call to it, after cockpit-tui's own calls gave up there.
 hook_fault() {                # <text>
   [ -n "${TMUX:-}" ] || return 0
-  dmsg --bound "$FAULT_BOUND" -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
+  dmsg -e --bound "$FAULT_BOUND" -d 0 "cockpit: $1" >/dev/null 2>&1
 }
+
+# fault_log <detail>: what a fault's message leaves out, as a line of cockpit-tui's log, whose path is in
+# REPLY. 1 with no log to write, by lib/hook.sh's hook_log.
+fault_log() {
+  # shellcheck source=hook.sh
+  . "${BASH_SOURCE[0]%/*}/hook.sh" 2>/dev/null && hook_log || return 1
+  log_dir "$REPLY"
+  { log_line "$REPLY" "$1"; } 2>/dev/null
+}
+
+# hook_broke <detail> [<what>]: the fault of a hook that nobody but cockpit can cause: the client is told
+# <what> it may see, and where the detail is, or the detail itself when no log takes it.
+hook_broke() {
+  local what=${2:-"an agent's state may be old"}
+  if fault_log "$1"; then home_path "$REPLY"; hook_fault "$what. Why: $REPLY"; else hook_fault "$what: $1"; fi
+}
+
+# state_old <detail>: hook_broke's for a state that a reload reads again.
+state_old() { hook_broke "$1" "agents may show an old state. Press prefix R"; }
 
 # hook_fault's bound in seconds: cockpit-tui's TMUX_WAIT (data::TMUX_WAIT in tui/src/data.rs,
 # #2364), so a stuck server costs a hook's fault no more than it costs the hook's own calls. With
@@ -128,10 +178,20 @@ hook_fault() {                # <text>
 # the missing timeout (#2154).
 FAULT_BOUND=2
 
-# A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
+# A lib that cannot load, through hook_broke: "<who> could not load scripts/lib/<file>, so <what>".
 # agent-state's verbs say it (#2046, #2053), and so does agent-context (#2055).
-load_fault() {                # <who> <file> <what was not done>
-  hook_fault "$1 could not load scripts/lib/$2, so $3"
+load_fault() {                # <who> <file> <what was not done> [<hook_broke's what>]
+  hook_broke "$1 could not load scripts/lib/$2, so $3" "${4-}"
+}
+
+# rename_no <name> <tmux's words>: why tmux gave a session or a window no new name, in REPLY.
+rename_no() {
+  err_line "$2"
+  case $REPLY in
+    'duplicate session'*) REPLY="a session is called $1 already. Choose another name" ;;
+    "can't find"*) REPLY="not renamed to $1, it is closed already" ;;
+    *) REPLY="not renamed to $1: ${REPLY:-tmux gave no reason}. Try again" ;;
+  esac
 }
 
 # err_line <text>: its first line, each control character a space, in REPLY: one line for a tmux
@@ -235,8 +295,7 @@ popup_cmd() {                 # <word>... -> the command
 # client, which tmux gives no popup anyway (cmd-display-menu.c:594).
 popup_client_size() {         # <client width> <client height>
   [[ $1 =~ ^[0123456789]+$ && $2 =~ ^[0123456789]+$ ]] && return 0
-  if [ -z "$2" ]; then REPLY="has no client height: a control-mode client gets no popup"
-  else REPLY="needs the client's width and height"; fi
+  REPLY="the window didn't open: tmux gave no size for it. Try again"
   return 1
 }
 
@@ -366,7 +425,7 @@ client_look() {               # <client> <option>
 # so the \; that fesc makes of a ; at the end of its text goes back to ;.
 # tmux reads a ; at the end of an argument as the end of its command, so each option word goes as it is, and is
 # escaped here unless fesc did it.
-# 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
+# 0 for silence. 1 for a refusal, with the line that says so in REPLY.
 popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popup option]... -- <word>...
   local name=${5/%'\;'/;} fact=${6/%'\;'/;} said
   local -a frame=()
@@ -383,7 +442,8 @@ popup_open() {  # <client> <target> <width> <height> <name> <fact> [display-popu
   shift
   said=$(tmux display-popup "${args[@]}" -E "$(popup_cmd "$@")" 2>&1)
   [ -z "$said" ] && return 0
-  REPLY="tmux opened no popup: $said"
+  err_line "$said"
+  REPLY="the window didn't open: $REPLY. Try again"
   return 1
 }
 

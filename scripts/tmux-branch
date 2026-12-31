@@ -89,11 +89,11 @@ if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
     if [ -z "$origin_pane" ]; then
         if ! origin_pane=$(tmux display-message -p '#{pane_id}' 2>/dev/null) ||
             [ -z "$origin_pane" ]; then
-            fail "cockpit: tmux could not name the pane the popup came from"
+            fail "cockpit: tmux didn't answer. Try again"
         fi
     fi
     DIR=$(pane_workdir "$origin_pane"); rc=$?
-    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$origin_pane")"; fi
+    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc")"; fi
     [ -n "$PANE_CMD" ] ||
         PANE_CMD=$(tmux display-message -p -t "$origin_pane" '#{pane_current_command}' 2>/dev/null)
 fi
@@ -108,7 +108,7 @@ cd "$DIR" 2>/dev/null || fail "cockpit: no such directory: $DIR · go to a folde
 # below would then read as "not a git repository" (#330). One line, before any git read.
 # A read past its bound, or no timeout to bound it, is said as such, not as either answer (#2572).
 git_refused .; rc=$?
-[ "$rc" != 0 ] || fail "$GIT_REFUSAL"
+[ "$rc" != 0 ] || fail "cockpit: no branches here: $GIT_REFUSAL"
 ! git_why "$rc" config || fail "cockpit: $REPLY, reading the repo's config in $DIR"
 
 # git's 128 with a .git on the walk up is a repo git refuses, as one another user owns
@@ -139,8 +139,7 @@ err=''
 err_rm() { rm -f -- "$err"; }
 cleanup_traps err_rm
 own_tmpfile err 2>/dev/null \
-    || say_to "$CLIENT" \
-        "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
+    || { tmp_refused; say_to -e "$CLIENT" "cockpit: $REPLY"; }
 
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's pair passes it.
 tui_glyphs

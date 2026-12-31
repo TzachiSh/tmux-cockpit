@@ -83,7 +83,7 @@ Narrower than that, the title shows the selected account's email, or `no email`,
 email, or none left once its control and bidi characters are
 dropped, shows a dash. One whose global config cannot be read, or is not JSON, shows `email unknown`
 in its place, in the column or the title, and the reason is logged in `tmux-cockpit/tui.log` as
-`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_done` while it has room, `@thm_error` when it is low, which is at its
+`accounts pick: <name>: email unknown: <reason>`. A window takes `@thm_running` while it has room, `@thm_error` when it is low, which is at its
 warning line ([Allowance warnings](#allowance-warnings)) or ahead of its pace, and `@thm_needs` when it is used up. The
 toolbar under Claude Code's text box goes by the same rules. A reading 5 minutes old or
 more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
@@ -191,7 +191,7 @@ three reads), the start copies nothing. Nor does it when
 file, or the write fails. The popup shows why until `Esc`, `q` or a tap. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
 When that folder is gone by then, or can't be entered, claude does not start, the window closes,
-and tmux shows `cockpit: claude for <name> did not start: <dir> is gone or can't be entered` until
+and tmux shows `cockpit: Claude for <name> didn't start, this folder is gone: <dir>` until
 a key is pressed.
 
 With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
@@ -323,9 +323,9 @@ a restart would lose a turn still running and end those subagents, and through t
 one turn's requests go out on one account. Its hooks' `done` is between turns, and so is their
 `error`, which is how a turn that hits its limit ends. Auto mode moves nothing
 else, and after an `error` it restarts nothing ([Auto mode](#auto-mode)). For the switch by hand and the board's `m`, a claude whose hooks set no state, or `error`,
-may still run a background command: Esc fires no `Stop` to count them in `@cockpit_bg`, nor
+may still run a background command: Esc fires no `Stop` to list it, nor
 does a claude that has had no prompt yet, and a turn that ends in an error fires `StopFailure`,
-which counts none either (#2671). Such a claude moves through the account mod, which ends nothing,
+which lists none either (#2671). Such a claude moves through the account mod, which ends nothing,
 at once. Before a restart the board's `m` asks "A background command may still be running.
 Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh claude that has
 had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
@@ -355,15 +355,9 @@ A claude without the account mod has no mark, so `m` asks before every restart o
 `--yes=text` restart whatever the mark reads. [Auto mode](#auto-mode) lists the other gaps.
 A restart ends the processes in claude's own process group; a command started in a
 group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
-last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
-included, and no yes moves it: that work is known to run, so the switch refuses with
-`%N has background tasks that hold its turn: switch it once they are done`. When the last of
-those tasks is a background shell or a monitor that was stopped, the poller ends the hold once the
-pane's transcript has been quiet for 5 s and writes `done` (#1565). Until then the switch still
-refuses, and after it the pane moves as any `done` one. The poller ends no hold with
-`@cockpit_bg_poll off`, past 16 held tasks or beside a task of another kind
-([Background work](how-it-works.md#background-work)): such a pane stays refused
-until its next prompt. Otherwise it moves
+turn ended while something it started still runs (`behind`,
+[Background work](how-it-works.md#background-work)) is moved by hand only after the same question about a
+background command, or with `--yes=background`. One whose subagents still run stays, and no yes moves it. Otherwise it moves
 nothing and says why, and what to do next. The reasons include no pool, the pane's account left
 out of it, no other account open or logged in, a login check with no answer, a reading it cannot
 read, a pane that is busy, still runs background subagents or has subagent files it cannot read,

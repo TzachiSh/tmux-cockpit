@@ -10,12 +10,14 @@
 //! - TeammateIdle: an idle teammate's message wakes its lead with no hook of its own, so the lead's
 //!   pane goes from done, or no state, to running ([`Req::Wake`]), and a pane that waits on a
 //!   prompt, failed, or holds a review mark keeps it.
-//! - UserPromptSubmit: a turn starts, running, after the held count is unset ([`Req::Prompt`]).
-//! - SubagentStart: running, but an ask with a key waits for the agent that asked
-//!   ([`Req::SubagentStart`], #1403).
-//! - PreToolUse under `pre-tool` and PostToolUse under `post-tool`: running, and an ask with a key
-//!   ends only on the asking agent's call, of the asked tool for PostToolUse ([`Req::PreTool`],
-//!   [`Req::PostTool`], #1403, #1487, #1489).
+//! - UserPromptSubmit: a turn starts, running, with its start ([`Req::Prompt`]).
+//! - SubagentStart and SubagentStop: the agent goes into the record of what runs beside the turn, or leaves it
+//!   ([`crate::behind`]). A start also gives the pane its state again, but an ask with a key waits for the agent that
+//!   asked ([`Req::SubagentStart`], [`Req::AgentEnded`], #1403).
+//! - PreToolUse under `pre-tool` and PostToolUse under `post-tool`: running for the main thread, and an ask with a
+//!   key ends only on the asking agent's call, of the asked tool for PostToolUse ([`Req::PreTool`],
+//!   [`Req::PostTool`], #1403, #1487, #1489). The record gets the shell a call left running, and loses the task a
+//!   TaskStop ended.
 //! - PermissionRequest under `needs-input`: needs-input after the ask ([`Req::Asked`]), which names
 //!   the tool, for Bash its program alone ([`program`], #1330, #1334), and keys it by the asking
 //!   agent and tool (#1403, #1487, #1489).
@@ -24,11 +26,9 @@
 //! - StopFailure under `error`: the turn's error with auto mode's account-auto ([`Req::Failed`],
 //!   #1604), and nothing for a subagent's failed call, which fires it on the parent session and
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
-//! - Stop under `sub-reconcile`: the turn's end. With a task in flight that holds the pane, a
-//!   subagent, a shell, a monitor or a workflow, the turn ends and not the work, so only the two
-//!   counts are written, with the ids of its shells and monitors when nothing else that may run
-//!   is listed ([`Req::Held`], #310, #313, #1561, #1565). With none, done with auto mode's
-//!   account-auto ([`Req::Stopped`], #1604). The count and the ids are [`subs::held`]'s.
+//! - Stop under `sub-reconcile`: the turn's end. With something it started still running, behind with the record of
+//!   it ([`Req::Behind`], #310, #313, #1561), by [`subs::held`]. With nothing, done with auto mode's account-auto
+//!   ([`Req::Stopped`], #1604).
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
 //!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
@@ -46,12 +46,11 @@
 //!   pane as the view's, unless `@cockpit_bg_poll` is off, and agent_needs_input writes needs-input
 //!   with its text, with no own part ([`Req::Relayed`], #174). The dispatcher then starts the
 //!   poller for the pane's config dir.
-use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest};
+use crate::hook::event::{Body, Event, HookEvent, Notification, PermissionRequest, PostToolUse};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
-use crate::hook::subs::{self, plain_tool};
-use crate::panestate::{Ask, Caller, End, Msg, Req, ask_text};
-use serde_json::value::RawValue;
+use crate::hook::subs::{self, plain_tool, program};
+use crate::panestate::{Ask, Caller, End, Msg, Req, Task, ask_text};
 
 const STATE: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)];
 
@@ -60,6 +59,7 @@ static GRANTS: &[Grant] = &[
     Grant { event: Event::TeammateIdle, matcher: None, caps: STATE },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: STATE },
     Grant { event: Event::SubagentStart, matcher: None, caps: STATE },
+    Grant { event: Event::SubagentStop, matcher: None, caps: STATE },
     Grant { event: Event::PreToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PostToolUse, matcher: None, caps: STATE },
     Grant { event: Event::PermissionRequest, matcher: None, caps: STATE },
@@ -75,14 +75,20 @@ static GRANTS: &[Grant] = &[
 /// record a SessionEnd puts back (#323).
 const READ: &str = "#{pane_id}\u{1f}#{@cockpit_dir_before}";
 
+/// A Stop's pane read: the pane's id, then its record of the turn, whose words hold no control character.
+const STOP_READ: &str = "#{pane_id}\u{1f}#{@cockpit_behind}";
+
 /// A SessionStart's and a SessionEnd's pane read: [`READ`]'s, with the buffer a review queued for
 /// the pane waits in after the pane's id, which off deletes (#2112).
 const OFF_READ: &str = "#{pane_id}\u{1f}#{@cockpit_review_queued}\u{1f}#{@cockpit_dir_before}";
 
 /// A Notification's pane read: the pane's id, then 1 when the pane waits on needs-input with a
 /// text, as agent-state's one read for a permission_prompt asked it (#1330), then
-/// `@cockpit_bg_poll`, whose off marks no agent view (#174).
-const NOTICE: &str = "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}";
+/// `@cockpit_bg_poll`, whose off marks no agent view (#174), then what [`crate::panestate::ended_tasks`] reads.
+const NOTICE: &str = concat!(
+    "#{pane_id}\u{1f}#{?#{&&:#{==:#{@panestate},needs-input},#{@panestate_msg}},1,0}\u{1f}#{@cockpit_bg_poll}\u{1f}",
+    crate::panestate::tasks_read!()
+);
 
 /// The plugin, with no state of its own.
 pub struct PaneState;
@@ -99,6 +105,7 @@ impl Plugin for PaneState {
     fn reads(&self, event: Event) -> Option<&'static str> {
         Some(match event {
             Event::Notification => NOTICE,
+            Event::Stop => STOP_READ,
             Event::SessionStart | Event::SessionEnd => OFF_READ,
             _ => READ,
         })
@@ -112,17 +119,29 @@ impl Plugin for PaneState {
         let (buffer, record) = rest.split_once('\u{1f}').unwrap_or(("", rest.as_str()));
         let queued = || crate::hook::review::queued_named(pane, buffer);
         let r = match &ev.body {
-            Body::TeammateIdle(_) => Req::Wake,
-            Body::UserPromptSubmit(_) => Req::Prompt,
-            Body::SubagentStart(_) => Req::SubagentStart,
+            Body::TeammateIdle(e) => Req::Wake(e.agent_id.map(String::from)),
+            Body::UserPromptSubmit(e) => Req::Prompt(e.woken()),
+            Body::SubagentStart(e) => {
+                let word = |w: Option<&str>| w.unwrap_or_default().to_string();
+                Req::SubagentStart(word(e.agent_id), word(e.agent_type))
+            }
+            Body::SubagentStop(e) => match e.agent_id {
+                Some(id) => Req::AgentEnded(id.to_string()),
+                None => return Ok(Effects::default()),
+            },
             Body::PreToolUse(e) => Req::PreTool(e.caller.clone()),
-            Body::PostToolUse(e) => post_tool(&e.caller, e.tool_name),
+            Body::PostToolUse(e) => post_tool(&e.caller, e.tool_name, task(e, cx.now)),
             Body::PermissionRequest(e) => Req::Asked(ask(e)),
-            Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name),
+            Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name, Task::Same),
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
-            Body::Stop(e) => match subs::held(e) {
-                h if h.held > 0 => Req::Held(h.subs, h.held, h.ids),
-                _ => Req::Stopped,
+            // its turn is over, and no SubagentStop may follow
+            Body::StopFailure(e) => match &e.caller {
+                Caller::Agent(id) => Req::AgentEnded(id.clone()),
+                _ => return Ok(Effects::default()),
+            },
+            Body::Stop(e) => match subs::held(e, &rest) {
+                h if h.record.is_empty() => Req::Stopped,
+                h => Req::Behind(h.subs, h.record),
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
             Body::SessionStart(_) => Req::Own,
@@ -169,9 +188,11 @@ fn end(reason: Option<&str>, record: &str) -> End {
 /// empty one unsets the old text. A permission_prompt keeps the text when the keep field of
 /// `rest`, the [`NOTICE`] read after the id, is 1. The relayed types plan [`Req::Relayed`], which
 /// marks the pane unless the read's last field is off: agent_needs_input with its text, and
-/// agent_completed with none, which plans nothing when it marks nothing.
+/// agent_completed with none, which plans nothing when it marks nothing. An idle takes the tasks that ended
+/// ([`crate::panestate::ended_tasks`]).
 fn notice(e: &Notification, rest: &str) -> Option<Req> {
-    let (keep, every) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
+    let mut f = rest.splitn(3, '\u{1f}');
+    let (keep, every, tasks) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
     let has = |t: &[u8]| e.text.windows(t.len()).any(|w| w == t);
     let view = every != "off";
     let asks = match e.notification_type.filter(|t| !t.is_empty()) {
@@ -190,7 +211,7 @@ fn notice(e: &Notification, rest: &str) -> Option<Req> {
         None => return None,
     };
     if !asks {
-        return Some(Req::Idle);
+        return Some(Req::Idle(crate::panestate::ended_tasks(tasks)));
     }
     if e.notification_type == Some("permission_prompt") && keep == "1" {
         return Some(Req::Notice(Msg::Kept));
@@ -209,8 +230,24 @@ fn msg_of(e: &Notification) -> Msg {
 /// A tool call's end, a PostToolUse's or a failed tool's PostToolUseFailure: running, which ends a
 /// waiting ask with a key only for `caller`'s call of the asked tool, named by [`plain_tool`] and
 /// empty for a name it refuses (#1331, #1403, #1489).
-fn post_tool(caller: &Caller, tool: Option<&str>) -> Req {
-    Req::PostTool(caller.clone(), tool.and_then(plain_tool).unwrap_or_default().to_string())
+fn post_tool(caller: &Caller, tool: Option<&str>, task: Task) -> Req {
+    Req::PostTool(caller.clone(), tool.and_then(plain_tool).unwrap_or_default().to_string(), task)
+}
+
+/// What the call of `e` did to the tasks beside the turn.
+fn task(e: &PostToolUse, now: u64) -> Task {
+    if let Some(b) = subs::shell(e, now) {
+        return Task::Began(b);
+    }
+    if let Some((id, kind)) = subs::agent(e) {
+        return Task::Named(id, kind);
+    }
+    let ended = e
+        .tool_name
+        .filter(|t| *t == "TaskStop")
+        .and(e.tool_response.as_ref())
+        .and_then(|r| r.task_id);
+    ended.map_or(Task::Same, |id| Task::Ended(id.to_string()))
 }
 
 /// The ask of a PermissionRequest: its tool by [`plain_tool`], none for a name it refuses, and the
@@ -227,35 +264,6 @@ fn ask(e: &PermissionRequest) -> Option<Ask> {
         tool: tool.to_string(),
         text: prog.map_or_else(|| tool.to_string(), |p| format!("Bash: {p}")),
     })
-}
-
-/// The longest program name an ask's text keeps.
-const PROGRAM_MAX: usize = 32;
-
-/// The program a Bash call's command runs (#1330, #1334): its first word, path dropped, cut to
-/// [`PROGRAM_MAX`] bytes, and only when that whole word is ASCII letters, digits and `._/+-`. A
-/// word with `=`, a quote, `(`, `;` or `$` may carry a value, an argument or a path, which the
-/// board shows to anyone at the screen, so it names none, and `FOO=1 git` names none either
-/// (#1334). The command is read as written in the JSON, up to its first quote: an escaped newline,
-/// tab or return is a blank, and any other escape leaves a backslash, which names no program.
-fn program(command: Option<&RawValue>) -> Option<String> {
-    let s = command?.get().strip_prefix('"')?;
-    let s = &s[..s.find('"').unwrap_or(s.len())];
-    let mut t = String::with_capacity(s.len());
-    let mut cs = s.chars().peekable();
-    while let Some(c) = cs.next() {
-        if c == '\\' && cs.next_if(|n| matches!(n, 'n' | 't' | 'r')).is_some() {
-            t.push(' ');
-        } else {
-            t.push(c);
-        }
-    }
-    let w = t.trim_start_matches([' ', '\t']).split([' ', '\t']).next()?;
-    if !w.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/+-".contains(&b)) {
-        return None;
-    }
-    let w = w.rsplit('/').next()?;
-    (!w.is_empty()).then(|| w[..w.len().min(PROGRAM_MAX)].to_string())
 }
 
 #[cfg(test)]

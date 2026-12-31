@@ -543,11 +543,9 @@ pub fn poke_main(args: &[String]) -> i32 {
         Ok(_) => 0,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui poke: {e}"));
-            // tmux's hooks drop its output, so in tmux the first fault goes to the client as well.
+            // tmux's hooks drop its output, so in tmux the client is told as well.
             if std::env::var_os("TMUX").is_some() {
-                let first = e.lines().next().unwrap_or_default();
-                let shown = crate::pick::shown_text(&format!("tmux-cockpit: cockpit-tui poke: {first}"));
-                crate::data::tmux_set(&["display-message", "-d", "0", "-l", shown.as_str()]);
+                crate::data::say_state_old(&format!("cockpit-tui poke: {e}"), true);
             }
             1
         }

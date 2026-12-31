@@ -222,7 +222,7 @@ keys and clicks work while it is open:
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
   panel stays and says `Closed` in its title. Nothing can be sent then, and what you typed goes to a
   tmux buffer as the panel closes.
-- The tab shows the pane's name, its state and its `◔NN%`. A new name or a new gauge shows there within
+- The tab shows the pane's name, its state and its `NN%`. A new name or a new gauge shows there within
   30 s.
 - When the window's size changes, the panel takes its own size and place in it again.
 
@@ -821,8 +821,8 @@ folder, then writing`.
 
   `explain.txt`'s "You cannot run commands or change anything yourself" stays
   true for a local Explain: reading runs no command and changes nothing.
-- **The files read.** An exploring write's or a local Explain's answer opens its
-  view with a note, `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
+- **The files read.** A line stands under a local Explain's or an ask's answer, and
+  opens an exploring write's view as a note: `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
   shown relative to it and with every control, bidi, line separator and
   paragraph separator character dropped (`pick::clean`), three named and the
   rest counted; `read no files` when it read none. The
@@ -830,7 +830,7 @@ folder, then writing`.
   a refused read is left out and a budget stop still says what it read. A failed
   call that read nothing adds nothing to its error. claude's API error, marked
   `is_error` under a `success` subtype, is an error in claude's words. After a
-  warning on that view (a reply cut off) the note is added to it, never in its
+  warning on a write's view (a reply cut off) the note is added to it, never in its
   place. A text call has no events and gets no note.
 - **The events** (#1881). A reading call runs with `--output-format stream-json
   --verbose`, so claude prints one json event a line as the call goes, and
@@ -1175,7 +1175,7 @@ Explain shows it (`panel::look`):
   most until the collect's own limit: its git and gh budgets and 1 s more
   from when it started, 7 s in the panel. Busy shows meanwhile, and the
   envelope is built once the list is in or the limit is past.
-- **Shown and sent.** The panel draws the list atop the Explain's answer,
+- **Shown and sent.** The panel draws the list under the Explain's first answer,
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
@@ -1192,15 +1192,19 @@ Explain shows it (`panel::look`):
   The secrets the collector hid in what the part carries (the kept items and
   the folder names the line shows, not the commit past the cap or the names
   past six) count in Busy's `Sent:` line as `N in what changed`.
-- **Answer first.** The first answer of an Explain whose list is not yet seen
-  opens at its top. A list that lands after the answer, which only a call past
+- **Answer first.** The first answer of an Explain opens at its top, and the
+  list stands under it. A later answer stands under the list and opens at its
+  end. A list that lands after the answer, which only a call past
   the limit allows, is drawn there when it lands: the panel's loop wakes every
   100 ms while a collect is under way, so it appears with no key pressed.
-- **Seen.** Last-seen is written once a frame has drawn the answer at its top
-  with the list on it, never earlier: not under the "too small" card or the
-  help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
-  as it was, and a second question shows the same list with no new git or gh
-  call. It takes the head and the time the collect started. With commits left
+- **Seen.** Last-seen is written once each line of the list was on screen, in
+  one frame or over several, never earlier: a jump from one end to the other
+  leaves the middle unseen. The "too small" card and the help overlay, which
+  are drawn in its place, show none of it. The next question in the same panel
+  collects again once an answer had the list, seen or not, and a list that was not seen
+  comes again in it with what is new. A failed or cancelled Explain leaves
+  last-seen as it was, and the question after it shows the same list with no
+  new git or gh call. It takes the head and the time the collect started. With commits left
   out (git took too long or failed) nothing is written. After a passing GitHub failure (a
   timeout, gh failing, the floor, the search limit) the head moves and the
   time stays, so the next look searches GitHub from where the user last saw it.
@@ -1593,7 +1597,7 @@ end, and what you selected there is no longer selected. A review pasted into a p
 With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
 
 When the last send went through and an earlier text was not sent, the closing note leads with
-that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+that, as `cockpit: sent. An earlier text wasn't: pick it with prefix =`.
 
 ### While Claude asks something
 

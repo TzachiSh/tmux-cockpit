@@ -92,7 +92,7 @@ pub fn doing(th: &Theme, p: &data::Pane) -> String {
     let does = Some(pick::clean(&crate::board::does(p))).filter(|d| !d.is_empty());
     format!(
         "{} {}",
-        th.glyph(p.state).0,
+        p.sign(th, crate::data::sessions::now()).0,
         does.unwrap_or_else(|| crate::board::pane_word(p).into())
     )
 }
@@ -173,7 +173,7 @@ pub fn pane(id: &str) -> Result<Option<(Ask, bool)>, String> {
     let lives = agent.filter(|p| !p.ended && pid != data::DEAD);
     let front = b.front.is_some() || lives.is_some() && b.others.is_empty();
     let agents = b.others.len() + usize::from(front);
-    let running = usize::from(front && lives.is_some_and(|p| p.state == State::Running));
+    let running = usize::from(front && lives.is_some_and(data::Pane::works));
     match lives {
         Some(p) if agents == 1 && front => {
             a.does = doing(&th, p);
