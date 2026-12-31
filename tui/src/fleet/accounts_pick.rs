@@ -81,14 +81,15 @@ const LABELS: [&str; 2] = ["5h", "7d"];
 /// The blank between the name and the email.
 const GAP: &str = "  ";
 
-/// The cells before a window, in which the mark of a low one stands, and those before what comes next for one.
+/// The cells before a window, in which the mark of a low one stands.
 const MARK_W: usize = 3;
 
-/// The cells of the longest text of what comes next, "runs out in 2h10m".
-const NEXT_W: usize = 17;
+/// The room behind the two shares for the time to each reset, 5 cells at most, under "resets". The first has two
+/// more, so that its time is not read with the week's window after it.
+const TIMES: [usize; 2] = [9, 7];
 
 /// What a row has room for: the email's cells, none when the email is in the title, and the cells of each bar,
-/// none for no bar. `times` is the room behind each window's share for the time to the reset of a low one.
+/// none for no bar. `times` is the room behind each window's share for the time to its reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fit {
     pub email: usize,
@@ -115,43 +116,28 @@ impl Fit {
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
 /// `email_w`: the email's column, cut at its end to fit but [`EMAIL_MIN`] wide at least, beside
-/// bars of 10 cells and what comes next for a low window. Then, the email in the title, bars of 10, of 5, and
-/// none, the floor, whatever `w` is. [`View::layout`] adds the times.
+/// bars of 10 cells and the times. Then, the email in the title, the times beside bars of 10 or of 5, the bars
+/// alone, and none, the floor, whatever `w` is. It never asks which window is low, so no column moves when one
+/// turns low.
 pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
-    let of = |bar| Fit {
-        email: 0,
-        bar,
-        times: [0; 2],
-    };
-    let wide = of(10);
-    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len() + MARK_W + NEXT_W));
+    let of = |bar, times| Fit { email: 0, bar, times };
+    let (wide, none) = (of(10, TIMES), [0; 2]);
+    let email = email_w.min(w.saturating_sub(wide.cells(name_w) + GAP.len()));
     if email > 0 && email >= email_w.min(EMAIL_MIN) {
         return Fit { email, ..wide };
     }
-    let bar = [10, 5].into_iter().find(|&bar| of(bar).cells(name_w) <= w);
-    of(bar.unwrap_or(0))
+    let all = [wide, of(5, TIMES), of(10, none), of(5, none)];
+    all.into_iter().find(|f| f.cells(name_w) <= w).unwrap_or(of(0, none))
 }
 
-/// What comes next for the low window `w`.
-fn next(w: Window) -> String {
-    match w.runs_out() {
-        Some(s) => format!("runs out in {}", fmt_dur(s)),
-        None => format!("resets in {}", fmt_dur(w.left)),
-    }
-}
-
-/// What comes next for each low window of `open`. With both low each text says which window it is of.
-fn coming(open: &Allowance) -> Vec<(String, Window)> {
-    let low = LABELS.into_iter().zip([open.five, open.week]);
-    let low: Vec<_> = low.filter_map(|(label, w)| Some((label, w.filter(Window::low)?))).collect();
-    let one = low.len() == 1;
-    let text = |(label, w)| (if one { next(w) } else { format!("{label} {}", next(w)) }, w);
-    low.into_iter().map(text).collect()
-}
-
-/// The cells of `texts` behind a row, a dot between two.
-fn cells(texts: &[(String, Window)]) -> usize {
-    texts.iter().map(|(t, _)| t.width()).sum::<usize>() + 3 * texts.len().saturating_sub(1)
+/// When each window of `open` that runs ahead of its pace is used up, with the share used of the first one:
+/// "5h runs out in 45m, 7d in 1d".
+fn runs_out(open: &Allowance) -> Option<(String, u8)> {
+    let out = LABELS.into_iter().zip([open.five, open.week]);
+    let mut out = out.filter_map(|(label, w)| Some((label, w?.runs_out()?, w?.used)));
+    let (label, left, used) = out.next()?;
+    let more = out.map(|(label, left, _)| format!(", {label} in {}", fmt_dur(left)));
+    Some((format!("{label} runs out in {}{}", fmt_dur(left), more.collect::<String>()), used))
 }
 
 /// The time to the reset of `w` alone, 5 cells at most.
@@ -205,8 +191,9 @@ impl View {
             lines,
             g,
         };
-        // the header's row decides where the list starts
+        // the header's row decides where the list starts, and this one where it ends, whichever account is chosen
         v.pick.header = v.header(0);
+        v.pick.below = u16::from(v.accounts.iter().any(|a| v.runs_out(a).is_some()));
         v
     }
 
@@ -214,33 +201,23 @@ impl View {
         self.accounts.iter().map(|a| a.name.width()).max().unwrap_or(0).min(NAME_MAX)
     }
 
-    /// The names' cells and what else a row of `w` cells has room for. Where the words of what comes next have no
-    /// room behind a row, each low window has its time behind its share. Bars get shorter for that but stay, and
-    /// with no room for both the time stands in place of the bar. Without bars, names that leave no room are cut.
+    /// The names' cells and what else a row of `w` cells has room for. Without bars a low window has its time behind
+    /// its share, and names that leave no room are cut.
     fn layout(&self, w: usize) -> (usize, Fit) {
         let nw = self.name_w();
-        let f = fit(w, nw, self.email_w());
-        let (mut times, mut short) = ([0; 2], false);
+        let mut f = fit(w, nw, self.email_w());
+        if f.bar > 0 {
+            return (nw, f);
+        }
         for a in &self.accounts {
             if let Said::Open(Some(open), _) = said(a.reading.clone(), a.limit, self.now, self.lines) {
-                short |= cells(&coming(&open)) > w.saturating_sub(f.cells(nw) + MARK_W);
-                for (room, w) in times.iter_mut().zip([open.five, open.week]) {
+                for (room, w) in f.times.iter_mut().zip([open.five, open.week]) {
                     let time = w.filter(Window::low).map_or(0, |w| 1 + resets(w).width());
                     *room = time.max(*room);
                 }
             }
         }
-        if f.bar == 0 {
-            let f = Fit { times, ..f };
-            return (nw.min(w.saturating_sub(f.cells(0)).max(NAME_LEAST)), f);
-        }
-        if times[0] > 0 {
-            // two more, so that the time is not read with the week's window after it
-            times[0] += 2;
-        }
-        let timed = [f.bar, 5].map(|bar| Fit { bar, times, ..f });
-        let timed = timed.into_iter().find(|t| short && t.cells(nw) <= w);
-        (nw, timed.unwrap_or(f))
+        (nw.min(w.saturating_sub(f.cells(0)).max(NAME_LEAST)), f)
     }
 
     fn email_w(&self) -> usize {
@@ -292,6 +269,15 @@ impl View {
             .collect();
         for i in due {
             self.logged(i, Err("the check ended with no answer".into()));
+        }
+    }
+
+    /// When the windows of `a` that run ahead of their pace are used up, a share used, and whether the reading is
+    /// [`AGED`] old.
+    fn runs_out(&self, a: &Account) -> Option<(String, u8, bool)> {
+        match said(a.reading.clone(), a.limit, self.now, self.lines) {
+            Said::Open(Some(open), _) if a.login != Some(Ok(false)) => runs_out(&open).map(|(text, used)| (text, used, open.age >= AGED)),
+            _ => None,
         }
     }
 
@@ -349,7 +335,13 @@ impl View {
             line += &format!("{GAP}{:<w$}", "email", w = f.email);
         }
         let mark = " ".repeat(MARK_W);
-        line + &format!("{mark}{:<w$}{mark}7d used", "5h used", w = f.window(0))
+        let of = |i: usize, used: &str| {
+            let share = f.window(i) - f.times[i];
+            // the times are named where every window has its own
+            let named = f.bar > 0 && f.times[i] > 0;
+            format!("{mark}{used:<share$}{:<w$}", if named { " resets" } else { "" }, w = f.times[i])
+        };
+        (line + &of(0, "5h used") + &of(1, "7d used")).trim_end().to_string()
     }
 
     /// The title's fact in `w` cells of rows: the email of the account chosen, where it has no column.
@@ -409,16 +401,8 @@ impl View {
             Said::Open(Some(open), _) => {
                 let dim = open.age >= AGED;
                 let windows = [open.five, open.week];
-                let room = w.saturating_sub(f.cells(nw) + MARK_W);
-                let whole = Some(coming(&open)).filter(|t| cells(t) <= room);
-                let timed = whole.is_none();
                 for (i, w) in windows.into_iter().enumerate() {
-                    spans.extend(self.window(i, w, dim, timed, f, th));
-                }
-                for (i, (text, w)) in whole.into_iter().flatten().enumerate() {
-                    let gap = if i == 0 { mark.clone() } else { format!(" {} ", self.g.dot) };
-                    spans.push(Span::styled(gap, Style::new().fg(th.meta)));
-                    spans.push(Span::styled(text, faded(Style::new().fg(th.limit(w.used, true)), dim)));
+                    spans.extend(self.window(i, w, dim, f, th));
                 }
             }
             s => {
@@ -433,17 +417,17 @@ impl View {
         Line::from(spans)
     }
 
-    /// The cells of window `i`: the mark of a low one, its label, the bar of what is used and the share. A window the
-    /// reading lacks is a track and a dash. `dim`: the reading is [`AGED`] old. `timed`: a low one says the time to
-    /// its reset, behind its share where the layout has room for it, and else in place of the bar.
-    fn window(&self, i: usize, w: Option<Window>, dim: bool, timed: bool, f: Fit, th: &Theme) -> Vec<Span<'static>> {
+    /// The cells of window `i`: the mark of a low one, its label, the bar of what is used, the share and the time to its
+    /// reset. A window the reading lacks is a track and a dash. `dim`: the reading is [`AGED`] old. Where the layout has
+    /// no room for times, a low one says its own in place of the bar.
+    fn window(&self, i: usize, w: Option<Window>, dim: bool, f: Fit, th: &Theme) -> Vec<Span<'static>> {
         let label = LABELS[i];
         let meta = Style::new().fg(th.meta);
         let (used, low) = w.map_or((0, false), |w| (w.used, w.low()));
         let c = faded(Style::new().fg(th.limit(used, low)), dim);
         let words = if low { c } else { faded(meta, dim) };
         let mark = if low { format!(" {} ", self.g.warn) } else { " ".repeat(MARK_W) };
-        let time = w.filter(|_| timed && low).map(resets);
+        let time = w.filter(|_| low || f.bar > 0 && f.times[i] > 0).map(resets);
         if let (Some(w), Some(time), true) = (w, &time, f.bar == 0 || f.times[i] == 0) {
             let text = padded(format!("{label} {}% {time}", w.used), f.window(i));
             return vec![Span::styled(mark, c), Span::styled(text, c)];
@@ -457,7 +441,8 @@ impl View {
             Span::styled(format!("{label} "), words),
             Span::styled(full, c),
             Span::styled(free, faded(Style::new().fg(th.faint), dim)),
-            Span::styled(format!("{}{share:>4}{time}", if f.bar > 0 { " " } else { "" }), number),
+            Span::styled(format!("{}{share:>4}", if f.bar > 0 { " " } else { "" }), number),
+            Span::styled(time, words),
         ]
     }
 }
@@ -518,7 +503,17 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) -> chrome::Draw
         empty: None,
         ..Default::default()
     };
-    pick::render_with(f, area, &v.pick, th, &look)
+    let drawn = pick::render_with(f, area, &v.pick, th, &look);
+    // under the list, a row between them where there is one: why the chosen account has a mark
+    let out = v.selected().filter(|_| v.pick.help.is_none() && !pick::too_small(area));
+    if let Some((text, used, dim)) = out.and_then(|a| v.runs_out(a)) {
+        let g = pick::geo(area, &v.pick);
+        let y = (g.list.y + v.pick.shown.len() as u16 + 1).min(g.part.y);
+        let text = v.g.trunc(&format!("{} {text}", v.g.warn), usize::from(g.part.width));
+        let st = faded(Style::new().fg(th.limit(used, true)), dim);
+        f.render_widget(Line::styled(text, st), Rect { y, height: 1, ..g.part });
+    }
+    drawn
 }
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to

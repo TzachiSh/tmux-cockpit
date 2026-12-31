@@ -828,7 +828,8 @@ fn hints(s: &Screen, g: &Glyphs) -> Vec<(String, String)> {
     if s.sel.is_some() {
         let (a, b) = s.ask_range();
         let n = b - a + 1;
-        h.push((format!("{a}-{b}"), format!("{} {n} line{}", g.dot, if n == 1 { "" } else { "s" })));
+        // no key, so it has not the look of one
+        h.push(kv("", &format!("{a}-{b} {} {n} line{}", g.dot, if n == 1 { "" } else { "s" })));
     } else {
         h.push(kv(g.key_updown, "scroll"));
     }

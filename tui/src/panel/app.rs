@@ -3865,7 +3865,7 @@ impl App {
                 now = if self.tablet { "on" } else { "off" }.into();
                 ("Big buttons for touch", "Until this panel closes.".into())
             }
-            Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
+            Do::Settings => ("Settings…", "Opens over this panel, which stays as it is.".into()),
             Do::Saved => ("Saved prompts", "Your templates and earlier prompts.".into()),
             Do::Reopen => (
                 "Last answer",
@@ -4174,7 +4174,7 @@ impl App {
                 (name, format!("Goes back to {}. Nothing is sent.", super::view::named(back)))
             }
             Do::More => {
-                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('.')).collect();
+                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('…')).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };

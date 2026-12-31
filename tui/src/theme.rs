@@ -513,6 +513,11 @@ impl Glyphs {
         }
     }
 
+    /// `s`, worded with the unicode dot and ellipsis, in this tier's signs.
+    pub fn words(&self, s: &str) -> String {
+        s.replace('·', self.dot).replace('…', self.ellipsis)
+    }
+
     /// Right truncation: the head identifies a title. Budgets subtract the
     /// ellipsis's own width, three cells in the ascii tier.
     pub fn trunc(&self, s: &str, w: usize) -> String {
