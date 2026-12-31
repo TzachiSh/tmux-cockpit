@@ -10,11 +10,11 @@ amends this page in its own PR and says so in the PR body.
 1. An agent's main thread calls AskUserQuestion. Claude Code fires `PreToolUse`, then
    `PermissionRequest`, about 40 ms apart.
 2. Two `PermissionRequest` hooks run in parallel, since hooks on one event do:
-   - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`, in cockpit-tui's
+   - `agent-state needs-input` sets `!` and the ask's key `/AskUserQuestion`, in cockpit-tui's
      hook (the pane-state plugin, #2112). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
-4. On the board, `a` on that ▲ row opens the question window (D1), on the ask the board's transcript
+4. On the board, `a` on that `!` row opens the question window (D1), on the ask the board's transcript
    fold carries for that pane (R5). Until #1507 it is read-only, and `Enter` opens the pane. It offers submit
    only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started
@@ -22,7 +22,7 @@ amends this page in its own PR and says so in the PR body.
 5. The user answers in one of two places:
    - **The popup.** The answer goes to the hook through the store (see
      [contributing/ask.md](contributing/ask.md#the-answer-channel)).
-     The hook prints its decision, the dialog closes, and `PostToolUse` clears ▲ through
+     The hook prints its decision, the dialog closes, and `PostToolUse` clears `!` through
      the keyed guard of its running (`panestate::ask_test`), as after a pane answer.
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
      `tool_result`. The popup closes with "the question is no longer open", and the hook
@@ -32,7 +32,7 @@ amends this page in its own PR and says so in the PR body.
 A subagent's ask has no popup. The board's transcript reader skips subagent rows
 (tui/src/data/fold.rs:74-77), and the hook passes at once on a payload that names an agent.
 Tool permission prompts such as Bash and Edit approvals are out of scope (R13), and `a` on
-their ▲ still opens the pane.
+their `!` still opens the pane.
 
 ## Tags
 
@@ -232,7 +232,7 @@ number as `bar`.
 
 As the owner approved them in #1500:
 
-- D1. `a` on a ▲ row opens the popup. Enter still opens the pane.
+- D1. `a` on a `!` row opens the popup. Enter still opens the pane.
 - D2. The tags above.
 - D3. The rules file is `$XDG_CONFIG_HOME/tmux-cockpit/ask-rules.json`, mode 0600, and the
   accepted copy is under `$XDG_STATE_HOME/tmux-cockpit/`.

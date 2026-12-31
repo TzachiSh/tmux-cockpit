@@ -428,7 +428,7 @@ tmux's own `menu-selected-style` is not changed, and your other menus keep their
 
 The question says what closes, what still runs there and what is lost, the ones stopped with `^Z` or
 running in the background too: `Kill server?` with what it does now, or `Kill session api?` with
-`3 agents close, ▲ 1 waiting for you, ● 1 is running, 1 is stopped`
+`3 agents close, ! 1 waiting for you, ▶ 1 is running, 1 is stopped`
 ([What a kill ends](board.md#keys)). A popup asks it, with a row for each answer:
 `No, go back`, which is lit, and `Kill server`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on
 the first row change nothing. A tap lights a row, and a second tap on it answers. A client too low for

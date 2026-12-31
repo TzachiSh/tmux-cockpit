@@ -997,8 +997,8 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
 /// Whether the hook's state for `r` carries the pane's own part: a prompt's, a SubagentStart's, a
 /// tool call's, a failed tool's, a PermissionRequest's, a failed turn's, a Stop's done, a
 /// SessionStart's, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
-/// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
-/// whose line wrote the counts alone, nor the agent view's relay, which writes the view part
+/// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), nor does
+/// the agent view's relay, which writes the view part
 /// instead ([`own_call`]). A request writes none whatever it is ([`request()`]).
 fn owns(r: &Req) -> bool {
     matches!(
@@ -1238,6 +1238,11 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
             let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
             buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
         }
+        // others may still run, and the tab shows the oldest start
+        Req::AgentEnded(_) => {
+            let rest = guard(pane, "#{==:#{@panestate},behind}", &quoted(&win_sums(pane)[" ; ".len()..]));
+            ahead.into_iter().chain(call).chain([";".into()]).chain(rest).collect()
+        }
         _ => ahead.into_iter().chain(call).collect(),
     }
 }
@@ -1445,7 +1450,7 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
 /// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
-/// no mark (off, interrupted, input-ended, idle, a held Stop, a relayed agent_completed with no
+/// no mark (off, interrupted, input-ended, idle, a relayed agent_completed with no
 /// text) writes nothing and usually says
 /// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
 /// pane tmux can still say "no such pane" there. Nothing to send
@@ -1506,9 +1511,9 @@ pub fn send_with(
 }
 
 /// The state word `r`'s guarded call sets on `@panestate`, which its mark is read against (#2719):
-/// running, error, done or needs-input. None for the states that unset it (off, a session's end,
+/// running, error, done, behind or needs-input. None for the states that unset it (off, a session's end,
 /// idle, interrupted, input-ended, gone and left, whose `-pu` with no `-q` fails the call on a cut) and
-/// for those that set no state (the own part alone, a recount, a held Stop's counts, a relay with no text).
+/// for those that set no state (the own part alone, a recount, a relay with no text).
 fn sets(r: &Req) -> Option<&'static [&'static str]> {
     match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => Some(&["needs-input"]),

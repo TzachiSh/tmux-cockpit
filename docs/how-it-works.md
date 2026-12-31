@@ -22,9 +22,10 @@ pane, so there is no stale state and nothing to garbage collect.
 
 ### State ranking
 
-`needs-input` > `error` > `running` > `done`
+`needs-input` > `error` > `running` > `behind` > `done`
 
-A lower state may not overwrite a higher one. Only work actually resuming
+`behind` is a turn that ended while something it started still runs
+([Background work](#background-work)). A lower state may not overwrite a higher one. Only work actually resuming
 (`running`) or an explicit `off` clears them. This exists because `Stop` fires
 when a *blocked* turn ends, with the permission prompt still on screen, and
 letting that write `done` turned a red "answer me" into a green "finished" on a
@@ -68,92 +69,77 @@ wait while the older one still waits.
 ## Background work
 
 A main turn can end while background work still runs ("Waiting for 3
-background agents to finish"). That `Stop` is a pause: Claude Code wakes the
-session when a subagent reports back, a background shell ends or a monitor
-prints an event, each with a `UserPromptSubmit` that carries a
-`<task-notification>` (measured for the shell and the monitor on Claude Code
-2.1.332, #1562), and the `Stop` of the turn after the last of them writes
-`done`. Claude Code puts the in-flight work in the `Stop` payload's
-`background_tasks`, so the pane-state plugin under `sub-reconcile` reads it and leaves the pane as
-it is while any entry has type `subagent`, `shell`, `monitor` or `workflow`
-(#1561). A `workflow` holds by the same rule, though no payload of one is
-recorded yet. `needs-input` and `error` stay sticky, since nothing is written.
-Its review-gate plugin reads the same count and leaves the `◆` as it is on that `Stop`: the
-`Stop` that ends the last report-back turn sets or clears it (#315, #2112). It still hands over a
-queued review on such a `Stop`. The hook needs no
-`timeout` on PATH.
+background agents to finish"). Claude Code wakes the session when a subagent
+reports back, a background shell ends or a monitor prints an event, each with a
+`UserPromptSubmit` that carries a `<task-notification>` (measured for the shell
+and the monitor on Claude Code 2.1.332, #1562). It lists the in-flight work in
+the `Stop` payload's `background_tasks`, so the pane-state plugin under
+`sub-reconcile` reads that and writes `behind` in place of `done` while an entry
+is a `subagent`, `shell`, `monitor` or `workflow` (#1561), or a teammate whose
+own turn still runs. `needs-input` and `error` stay. The `Stop` after the last of
+them writes `done`.
 
-The hook reads every entry, each by its own `type`, with no cap on their number (Q3 of #2112's
-S3f). It reads a `Stop`'s whole payload, with no byte bound, within 10 s (#743), as the shell read
-its whole line: the list comes after the final message, which can be any size (#310). A payload
-cut by the wait before the list ends counts nothing, and the `Stop` writes `done`, as a read that
-failed did (#320). Before #2112 the shell counted a type's text anywhere in the list, even inside
-an entry's own object. The hook counts each entry's own type alone.
+These do not count:
 
-A teammate does not hold the pane: an idle one stays `running` in Claude
-Code's task registry for the life of the team, so holding on it would leave a
-pane "working" that nothing will wake. A `cloud session` or `MCP task` does
-not hold it either, nor does a type the list does not name: no recorded payload
-shows them waking the session, and their type strings are not recorded. They
-stay out until the owner rules on them (D2 on #1560). The list is
-`TYPES` in `tui/src/hook/subs.rs`, the one copy since #2112's S4 moved the `◆` into the hook.
+- A page that Claude published. Claude Code watches it for as long as the session
+  lives and lists that as a `monitor`, whose description starts with
+  `live updates for artifact` or `presence on artifact`. `WATCHES` in
+  `tui/src/hook/subs.rs` has the words.
+- A teammate that is idle: it stays in the list for the life of the team. A
+  teammate counts from its `SubagentStart` to its `SubagentStop` or `TeammateIdle`.
+- A `cloud session`, an `MCP task`, and any type the list does not name.
 
-The cost of holding: a task that never ends, such as a dev server, holds the
-pane `running` until the session ends, and `SessionEnd` clears it.
+The pane keeps what still runs in `@cockpit_behind`, with the start of each
+([states.md](reference/states.md#what-still-runs)). A start is the moment a hook saw the
+task begin, in this turn or an earlier one. One that no hook saw has no start: the
+sign is then the empty circle and no time is shown.
+
+A task that never ends, such as a dev server, keeps the pane in `behind` until
+the session ends. The circle and the time say how long it has run.
+
+What a subagent or a teammate does after the lead's turn ended moves the lead to
+`behind`, never to `running`: its tool calls fire the lead's hooks too, with an
+`agent_id`.
+
+The hook reads every entry, each by its own `type`, with no cap on their number. It reads a
+`Stop`'s whole payload, with no byte bound, within 10 s (#743): the list comes after the final
+message, which can be any size (#310). A payload cut by the wait before the list ends lists nothing,
+and the `Stop` writes `done` (#320). The hook needs no `timeout` on PATH.
+
+The review-gate plugin reads the same list and leaves the `◆` as it is on such a `Stop`: the
+`Stop` that ends the last report-back turn sets or clears it (#315). It still hands over a
+queued review.
 
 A task stopped from the tasks dialog fires no hook (measured, #1565). For a
-background shell and a monitor the poller ends the hold instead. A held `Stop`
-whose tasks are all shells and monitors records their ids in `@cockpit_bg_ids`.
-At each tick the poller reads the end of the pane's transcript,
-`@cockpit_transcript`, for a `queue-operation` line that enqueues a
-`<task-notification>` with `<status>killed</status>` and the task's id, both in
-the notification's header, before its summary: a monitor event's output after it
-may hold any tag. The status says the task was killed, not who killed it: a kill
-of Claude Code's own, as on low memory, ends the task the same way. The poller
+background shell and a monitor the poller ends the state instead. At each tick it
+reads the end of the pane's transcript, `@cockpit_transcript`, for a
+`queue-operation` line that enqueues a `<task-notification>` with
+`<status>killed</status>` and the task's id, both in the notification's header,
+before its summary: a monitor event's output after it may hold any tag. It
 reads the transcript only once it has stood unwritten for 5 s, and not again
-while its time and size stay the same. In the measured run Claude Code took the
-queued notifications into a turn of its own about 3 s after a stop, and that
-turn's prompt and `Stop` set the pane themselves. Once every recorded id has a
-killed line, the poller writes what a `Stop` with nothing held writes: `done`,
-the count and the ids unset, and then it starts auto mode's `account-auto`. The write runs only
-while the pane still holds those ids and is not `done`, `needs-input` or
-`error`, so a prompt or a `Stop` that came since keeps the pane as it is. A write
-that did not run starts nothing. A turn
-that starts with no prompt, at a tool call, a teammate's wake, a main turn's
-start with the mod (#2799) or a review the held `Stop` hands over, unsets the
-ids too (see [Subagent
-count](reference/states.md#subagent-count)). A held id with a line of another
-status leaves the pane `running`, and the poller logs it in `tui.log` once.
-
-The poller's `done` runs no review check: the held `Stop` skipped
-`tmux-review --delta` (see the `Stop` row in
-[states.md](reference/states.md#hooks)), and the poller has no hook payload to
-run it with, so a finished diff gets its `◆` at the next `Stop`.
+while its time and size stay the same. Once every task of the pane has a killed
+line, the poller takes them out, writes `done` and starts auto mode's
+`account-auto`. The write runs only while the pane is still in `behind`. A task
+with a line of another status leaves the pane as it is, and the poller logs it in
+`tui.log` once. That `done` runs no review check, as the poller has no hook payload
+to run it with, so a finished diff gets its `◆` at the next `Stop`.
 
 Claude Code calls its transcript format internal: it "can break on any
 release" (https://code.claude.com/docs/en/sessions). It documents no such line,
 and the line was
 measured once, on 2.1.358, for a background Bash command and a Monitor
-(#1565). A line of another shape names no task, so the pane stays held until
-the next prompt, as before. With `@cockpit_bg_poll off` no poller runs, and
-such a pane stays held the same way. After an update, a start replaces a poller
-whose board binary was replaced, and the new poller ends such holds
-([states.md](reference/states.md#agent-view-and-background-jobs), #2844).
-A stopped background agent fires a `UserPromptSubmit` and a `Stop` in the same
-run, which clear the pane. A
-workflow was not measured. A `Stop` that lists a subagent, a workflow, a task
-of a type cockpit does not know or a task with no type records no ids, as that
-task may still run once the shells are killed, so such a pane stays held until
-the next prompt, as before.
+(#1565). A line of another shape names no task, so the pane stays in `behind`
+until the next prompt. With `@cockpit_bg_poll off` no poller runs, and such a pane
+stays the same way. A stopped background agent fires a `UserPromptSubmit` and a `Stop`
+in the same run, which end the state. A workflow was not measured.
 
-The board softens a `done` that comes while a subagent or teammate still works
-in what it draws, not in the state (#454): a lead whose @panestate is `done`
-while one of its subagents or teammates is running draws `●` and undimmed,
-since its work goes on. The row goes by the
-count the badge shows (#1999): the files in the session's `subagents/` folder
-that say one runs, or, with no files to read, the hook's `@cockpit_subs`.
-@panestate stays `done`, the status bar and `--json` say `done`, and the row's
-doing line and age stay the lead's.
+## A quiet turn
+
+A turn that runs and writes nothing to its transcript, or to a subagent's, for 12
+minutes is quiet. The poller writes the time of the last line in `@cockpit_quiet`
+and takes it away with the next one. The state stays `running`, and the sign is
+`‖`. A command in the foreground ends after 10 minutes at most, so a turn is not
+quiet for one long command alone.
 
 There is no running subagent counter, so there is nothing to drift, lock or
 reset. Counting `SubagentStart` against `SubagentStop` would drift:
