@@ -892,8 +892,8 @@ fn asked(g: &Glyphs, say: &str, lost: &str, body: Rect) -> Vec<(usize, String)> 
 }
 
 /// The marks of an agent's state.
-fn marks(g: &Glyphs) -> [&'static str; 5] {
-    [g.needs, g.error, g.running, g.done, g.idle]
+fn marks(g: &Glyphs) -> [&'static str; 6] {
+    [g.needs, g.error, g.running, g.since[0], g.done, g.idle]
 }
 
 /// `l` in `style`, a state's mark in it in the state's own colour.
@@ -905,8 +905,17 @@ fn marked(th: &Theme, l: &str, style: Style) -> Vec<Span<'static>> {
         }
         let state = marks(&th.g).iter().position(|m| *m == word);
         let c = state.map(|i| {
-            th.glyph([State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown][i])
-                .1
+            th.glyph(
+                [
+                    State::NeedsInput,
+                    State::Error,
+                    State::Running,
+                    State::Behind,
+                    State::Done,
+                    State::Unknown,
+                ][i],
+            )
+            .1
         });
         out.push(Span::styled(word.to_string(), c.map_or(style, |c| style.fg(c))));
     }

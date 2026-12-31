@@ -79,7 +79,7 @@ pub fn rows_text(ps: &[Pane], th: &Theme) -> String {
         .map(|p| {
             format!(
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                th.glyph(p.state).0,
+                p.sign(th, crate::data::sessions::now()).0,
                 p.id,
                 p.wher,
                 p.label(),
@@ -1324,10 +1324,7 @@ pub(crate) fn busy_line(pane: &str, busy: Busy, verb: &str) -> String {
         Busy::Subagents => format!("{pane} has background subagents still running: {verb} it once they are done"),
         Busy::NoState => format!("{pane} has no state from its hooks yet, so a turn may be running: {verb} it once it is done"),
         Busy::Job => format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to {verb}"),
-        Busy::BgHeld => format!("{pane} has background tasks that hold its turn: {verb} it once they are done"),
-        Busy::BgBad(v) => format!(
-            "send {pane} a prompt, which clears @cockpit_bg, then {verb} it once its turn is done: @cockpit_bg reads {v:?}, not a count of tasks"
-        ),
+        Busy::Behind => format!("{pane} ended its turn, but something it started still runs: {verb} it once that is done"),
     }
 }
 
@@ -1335,6 +1332,7 @@ pub(crate) fn busy_line(pane: &str, busy: Busy, verb: &str) -> String {
 /// `doubt`, as the switch's refusal says it.
 fn doubt_why(doubt: Doubt) -> String {
     let why = match doubt {
+        Doubt::Behind => return "something it started still runs, and claude would lose track of it".into(),
         Doubt::NoState => "has no state from its hooks, as before its first prompt or after Esc",
         Doubt::Error => "ended its turn in an error",
     };
@@ -2814,7 +2812,10 @@ fn profiles_none() -> Result<std::path::PathBuf, String> {
 /// gone from one it can't enter, so it says both.
 fn start_line(name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<String, String> {
     let run = crate::data::accounts::run_under(dir, claude, Some(none))?;
-    let why = format!("cockpit: claude for {name} did not start: {path} is gone or can't be entered");
+    let why = format!(
+        "cockpit: Claude for {name} didn't start, this folder is gone: {}",
+        crate::store::home_path(path)
+    );
     Ok(crate::resume::in_folder(path, &why, &run))
 }
 

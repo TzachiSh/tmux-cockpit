@@ -9,22 +9,24 @@ happening.
 ## What is where
 
 ```
-── ≡ ─ cockpit  ▲ elsewhere ─────~/src/api ⎇ feat/jwt   [z]  ┬── ▲ Allow Bash: rm -rf .next? ───
+── ≡ ─ cockpit  ! elsewhere ─────~/src/api ⎇ feat/jwt   [z]  ┬── ! Allow Bash: rm -rf .next? ───
 ⋮
- 1 Rotate the JWT signing key ▲  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
+ 1 Rotate the JWT signing key !  2 docs  3 Terraform plan ✕  4 Weekly notes ✓ ◆  5 logs
 ```
 
 - **The bottom line holds only the window tabs.** Each tab shows the
-  window's worst agent state: `▲` waiting for you, `✕` failed, `●` running, `✓` done,
-  `○` idle. A tab with an unread review also shows `◆`. The current tab's
+  window's worst agent state: `!` waiting for you, `✕` failed, `▶` running, `‖` running with nothing
+  new for 12 minutes, a yellow circle when the turn ended and something it started still runs, `✓` done, `·` idle.
+  The circle fills with the time since that work began: `○`, `◔` from 30 minutes, `◑` from 1 hour, `◕` from 3, `●` from 5.
+  It is `○` too when the start is not known. A tab with an unread review also shows `◆`. The current tab's
   number is in the accent colour.
-- **`◔NN%` on a tab** once the window's agent has filled 80% of its context
+- **`NN%` on a tab, in orange,** once the window's agent has filled 80% of its context
   (`@panestate_ctx`, written by `scripts/agent-context` as Claude Code's
   `statusLine`). It goes on top of the label, and the tab budget takes every
-  gauge's cells off the room the tabs share. A compact tab shows the bare `◔`. With a panel in
+  gauge's cells off the room the tabs share. A compact tab shows it too. With a panel in
   front, the tab has the gauge of the pane under it, up to 30 s late.
   A cut label never leaves a space before its `…`.
-- **`<` or `>` at an end of the row** where it is wider than the screen. A red `▲` beside it says that an
+- **`<` or `>` at an end of the row** where it is wider than the screen. A red `!` beside it says that an
   agent in a window on that side is waiting for you, and if none does, `✕` says that one has failed (#3101). On
   touch the mark stands beside `‹` or `›`. It can stand beside a tab that shows the same mark.
 - **The top border, at the top-left pane (or the zoomed pane), shows the
@@ -32,7 +34,7 @@ happening.
   - `≡`, which opens the menu. While the tmux prefix is held it turns into a
     reversed accent block of the same width, so you can see the prefix is on;
   - the session's [number](#session-numbers) and its name, which opens the sessions screen;
-  - `▲ elsewhere` while an agent in another session is waiting for you. If none does
+  - `! elsewhere` while an agent in another session is waiting for you. If none does
     but one has failed, it shows `✕ elsewhere`.
 - **The active pane's border shows, on the right:**
   - the path;
@@ -45,7 +47,7 @@ happening.
   first, as the menu's [Kill pane](pickers-and-menus.md#prefix--a-the-menu) does. On a narrow pane
   the `[z]`, then the words and then the state's mark make room for it. A pane under 6 columns has
   none.
-- **A pane that waits shows `▲ <question>`.** The question comes first: the
+- **A pane that waits shows `! <question>`.** The question comes first: the
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
   name when it has one.
@@ -93,7 +95,7 @@ reads the icons when it opens.
 |---|---|
 | `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone. After a change, a reload puts back what each option held before cockpit set it, but for one you set since (#3114). When an older cockpit drew the bar, or a first load was killed midway, there is no record of the old values, and `off` needs a tmux restart |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
-| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. It sets the signs and borders of the board, the panel and the popups too. The state glyphs on the bar are the same in every tier: the shape carries the state |
+| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. It sets the signs and borders of the board, the panel and the popups too. The state signs have letters and marks of their own under `ascii`: `!` `x` `>` `=` `.` `:` `o` `O` `@` `+` `-`, and `*` for a review |
 | `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
 
 ## Colours
@@ -108,12 +110,13 @@ light value. Set any of them before the `run-shell` line to override it.
 | `@thm_surface` | `#2a2f3a` | `#e1e5ec` | the current tab, tmux's messages and prompts, and the bottom line of a review. The windows take this colour too, until you give them one of their own |
 | `@thm_window` | unset | unset | menus, popups, the panel. Unset, they have your own `@thm_surface`, or `#16181d` when you set none. In light it is the same with your own `@thm_surface_light`, or `#f7f7f5`. A raised colour set to exactly its default counts as not set |
 | `@thm_dim` | `#9097a3` | `#5c626c` | other tabs, the path, idle |
-| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
-| `@thm_needs` | `#ff5f6d` | `#c4122f` | `▲` and `✕`: who waits for you, and what failed |
-| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, and a line that warns |
-| `@thm_running` | `#e6c84f` | `#806200` | `●` |
-| `@thm_done` | `#5fd38d` | `#1d7439` | `✓` |
-| `@thm_review` | `#5fd3d3` | `#00737a` | `◆` |
+| `@thm_accent` | `#6cb6ff` | `#0a5fc2` | the session name, the branch, the active border, `◆`, the held-prefix ≡, and in tmux's copy mode the found word you are on and the mark |
+| `@thm_needs` | `#ff5f6d` | `#c4122f` | `!` and `✕`: who waits for you, and what failed |
+| `@thm_error` | `#ff9e3d` | `#9a4c00` | `⚠`: a limit or a context that runs low, on the screens and the Claude toolbar, a tab's `NN%`, and a line that warns |
+| `@thm_running` | `#5fd38d` | `#1d7439` | `▶`, the used part of a limit's bar, and what was added or went well |
+| `@thm_behind` | `#e6c84f` | `#806200` | `‖` and the circles |
+| `@thm_done` | `#9097a3` | `#5c626c` | `✓` |
+| `@thm_review` | `#5fd3d3` | `#00737a` | tmux's marked pane, and code inside a line of an answer in the panel |
 | `@thm_sel` | `#2f5d8f` | `#98b8e0` | the text you mark in the panel and in tmux's copy mode, the words a search finds there, the lines you select in the viewer, the lit row of tmux's lists |
 | `@thm_faint` | `#717885` | `#7c828c` | cockpit-tui's frames and separators. Of text only the file names git ignores, and an account's name until its login is checked: 4.0 / 3.6 on bg, the same on window |
 | `@thm_code_text` | `#cad3f5` | `#4c4f69` | what is none of the others, in code that the viewer and the panel show |
@@ -128,13 +131,14 @@ the background than cockpit's other text does. A comment on a light terminal is 
 review, where it is too weak to read well. All text in the lines
 you mark is in `@thm_fg`, as no other colour can be read on `@thm_sel`.
 
-tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of a running agent. With
+tmux's own messages, prompts and copy mode are yellow as tmux ships them, which is the colour of an agent that left something running. With
 cockpit's bar on they have cockpit's colours (#3238): a message and a prompt are text on
 `@thm_surface`, an error of cockpit's is `@thm_needs` there (what kept it from doing what you asked), marked text and what a search finds are on `@thm_sel`, and the match you are on and the mark are
 `@thm_accent`. Without colours all of them are reversed, and the match you are on is underlined too. The options are
 `message-style`, `message-command-style`, `mode-style` and four of copy mode, `copy-mode-match-style`,
-`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each is set only while
-it holds tmux's own value, so one that you set stays, before or after cockpit loads. To have tmux's yellow, set it after
+`copy-mode-current-match-style`, `copy-mode-mark-style` and `copy-mode-current-line-number-style`. Each
+is set only while it holds tmux's own value or the one that cockpit set last, so one that you set
+stays, before or after cockpit loads. To have tmux's yellow, set it after
 the plugin's `run-shell` line. tmux does not say which client a prompt or copy mode is drawn for, so with a light and a dark
 terminal on one server both have the light pair there.
 
@@ -159,7 +163,7 @@ own light or dark set:
 - With `@cockpit_statusbar off` the plugin leaves the slots alone, so tmux's
   own (or yours) stay.
 - On a 16-colour client the slots fall back to ANSI: a warning is magenta, so it
-  never shares yellow with running.
+  never shares yellow with `‖` and the circles.
 - The board and the pickers run in popups, which cannot ask the
   terminal. They take the set from the most recently active client (the one
   whose key or click opened the popup): the light one when tmux draws that
@@ -181,7 +185,7 @@ With `@cockpit_statusbar off`, the plugin still publishes these options:
 |---|---|
 | `#{E:@cockpit_where_path}` | the pane's path with `~` for home, or the ssh destination |
 | `#{E:@cockpit_where_branch}` | the pane's branch, blank in an ssh pane |
-| `#{E:@cockpit_fleet}` | `▲N ✕N ◆N ✦N`: agents waiting, failed, and unreviewed, and background subagents running (hidden in touch mode), across every session. It is empty when none |
+| `#{E:@cockpit_fleet}` | `!N ✕N ◆N ✦N`: agents waiting, failed, and unreviewed, and background subagents running (hidden in touch mode), across every session. It is empty when none |
 
 A format that tmux expands without time, such as `list-panes -F`, shows a HOME that holds `%` as its full path.
 
@@ -245,7 +249,7 @@ If you used the plugin's catppuccin setup, delete all of it:
 ## Tab labels
 
 A pane with a name of its own (`@cockpit_role`), from its Claude or from the menu's Name this pane, shows that
-name alone on its window's tab, a shell's pane too: `2 PanelBuilder ●`. What it does now is always on
+name alone on its window's tab, a shell's pane too: `2 PanelBuilder ▶`. What it does now is always on
 the board, and on its border, at the top, when that is not hidden and has room. With the panel in front, the tab
 keeps the name of the pane under it. The rest of this part is about a pane with no name.
 
@@ -256,7 +260,7 @@ So with several agents running you see what each is working on instead of three
 tabs all reading `claude`:
 
 ```text
- Color scheme for code … ●     Openvpn setup with voi… ○     build ○
+ Color scheme for code … ▶     Openvpn setup with voi… ·     build
 ```
 
 A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
@@ -280,7 +284,7 @@ shows its window name on the tab and its agent name on the board.
 With another agent in front than the claude whose hooks wrote the pane's state, as a codex started
 after ^Z, the bar and the session picker show none of that state, its title or its
 gauge (`@cockpit_lent`, #3009). A claude that waits for an answer still shows, as
-`▲ claude: <its ask>`, also behind a shell or a pager (#3036). A tab's glyph and the counts follow at the next hook write or window event, as
+`! claude: <its ask>`, also behind a shell or a pager (#3036). A tab's glyph and the counts follow at the next hook write or window event, as
 tmux tells no hook that a pane's command changed. Behind a shell the bar shows nothing else of a claude.
 
 A pane that runs no agent shows its window name on the tab and its command on

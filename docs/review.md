@@ -6,7 +6,7 @@
 [revdiff](https://github.com/umputun/revdiff), inside the board's popup. You
 comment on lines there, and nothing reaches the agent until you press `d` at the
 prompt that follows. revdiff is required: without it `r` says
-`cockpit: revdiff not found: install it, see #233` and opens nothing
+`cockpit: a review needs revdiff. Install it: github.com/umputun/revdiff` and opens nothing
 ([install](install.md) has the steps).
 
 revdiff's frames, file list and status line take cockpit's [colours](status-bar.md), the light set
@@ -26,10 +26,9 @@ directory, else the session transcript's newest `cwd`, else the pane's cwd.
 for every pane and takes its answer (#2467): for a pane that is no agent's, its
 `@cockpit_dir` when that is a folder, else its cwd. When the call runs past its
 bound, exits with any status but 0, 3 and 4 (an older board's exit 1 among them),
-or prints anything but an absolute path, tmux-review reviews nothing and
-says `cockpit-tui workdir took over 3 s for the pane %N` or `cockpit-tui workdir
-did not answer as the plugin needs for the pane %N: cockpit-tui is older than the
-plugin: run make tui`: in a message on the board's client for `r`, on stderr with exit 1 for
+or prints anything but an absolute path, tmux-review reviews nothing and says `the pane's folder
+took too long to read. Is its drive slow? Try again` or `cockpit-tui is too old. Run make tui in
+<folder>`: in a message on the board's client for `r`, on stderr with exit 1 for
 `--request` and with exit 4 for `--dir` (#2640). A binary that is missing, will
 not run, does not answer
 `--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:
@@ -149,8 +148,8 @@ you delete every comment it showed and press `q` and on `Q`, and it cannot say
 which, so when it showed any the popup asks whether to keep them.
 `Keep` is lit, `y` deletes them, and both go on to the question below. When it
 showed none, exit 0 asks nothing. `x` at the question below discards every comment. Any other exit ends the
-review with `cockpit: revdiff exited N: <its first stderr line>`, and the
-comments you had stay.
+review with `cockpit: the review closed with an error: <its first stderr line>. Your comments are
+kept`, and the comments you had stay.
 
 Only your own answer or a delivery removes a comment (#3363). revdiff leaves out a
 kept comment whose file or line has no changes any more, for example since the
@@ -168,7 +167,7 @@ stays until it has, for 10 s at most, and takes them in as after `q`. So the nex
 review shows them, and what you deleted in the round that was cut stays deleted, unless
 you deleted all of them. A history file that could not be taken in is kept as an unsaved
 file, and the next review says
-`cockpit: a review ended early. What you wrote is in <path>`. Two things are lost: words
+`cockpit: your comments are kept in another file: <path>`. Two things are lost: words
 you had not ended with `Enter`, or not saved in an editor, and that round's comments when
 revdiff itself is killed, by `kill -9` or `Ctrl-\` in an editor opened from it, or the
 machine goes down. A cut at one of the questions changes nothing.
@@ -203,18 +202,14 @@ lists the keys. Leaving keeps the comments on disk:
 differ from its base never starts revdiff. With no comments it ends with
 `cockpit: no uncommitted changes in <dir>`. With comments it asks the question
 above at once, with the line `There are no changes now.` A diff that cannot be read at all (no private temp dir, or a blob git
-cannot read) is not a clean tree: the review ends with
-`cockpit: could not read the diff in <dir>`, keeps the comments, and an
-agent's `tmux-review --request` gets `no review opened` and that reason, status
-1. A git read that fails ends the same way, never read as an answer: a review
-base it cannot read with `could not read the review base in <dir>` (in
-`revdiff.err`), a big-file list with `cockpit: no review: git could not list the
-big files`, and a repo git cannot read with
-`tmux-review: git could not read the repo at <dir>` for `--request` or
-`cockpit: git could not read the repo at <dir>` for the board's `r`. A removed
+cannot read) is not a clean tree: the review ends with `cockpit: no review, git failed in <dir>. Run
+git status there to see why`, keeps the comments, and an agent's `tmux-review --request` gets `no
+review opened` and `could not read the diff in <dir>`, status 1. A git read that fails ends the same way, never read as an answer: a
+review base it cannot read, a big-file list and a repo it cannot read give you the same line, and
+`--request` the read that failed. A removed
 line git cannot read is quoted as `[cockpit: git could not read this line]`, and
-on `a` a HEAD git cannot read gives `cockpit: could not mark the branch
-reviewed`. The Stop hook's ◆ then stays as it was: such a failure neither sets
+on `a` a HEAD git cannot read gives `cockpit: not approved, git couldn't save it. Run git status,
+then approve again`. The Stop hook's ◆ then stays as it was: such a failure neither sets
 nor clears it. The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
 than 4 or with a library that fails (status 3), with no state folder, or under
@@ -251,7 +246,7 @@ whose name begins or ends with whitespace. If that file is untracked, the review
 shows no untracked files at all. If it is tracked or committed on the branch,
 revdiff may diff it in full (at startup if it is first, or when selected), so
 revdiff is not started: the popup says
-`cockpit: no review: a big tracked file's name starts or ends with whitespace`
+`cockpit: no review: a large file's name starts or ends with a space. Rename it`
 and closes with any comments kept. An agent's `--request`
 then exits 1 with that reason on stderr, not the 0 of a finished review. Put
 core dumps in `.gitignore`, as git's own templates do, and the review never
@@ -280,8 +275,7 @@ show.
 
 The review and `a` need git 2.34 or later, in every repo, sparse or not: both
 add with `--sparse`, as the board's count does. An older git refuses the
-option, so the review says `cockpit: could not read the diff in <dir>` and `a`
-says `cockpit: could not mark the branch reviewed`.
+option, so the review and `a` say that git failed, as above.
 
 The review runs nothing a repo's config names, revdiff's git included: no fsmonitor, hooks,
 filters, textconv or external diff, and no git inside a submodule or an embedded repo, whose own
@@ -358,8 +352,8 @@ takes meanwhile is neither said lost nor deleted. The release deletes that copy,
 option while it still names the copy, so a review queued since keeps its option. The text is handed
 over only when tmux answered the release. A take tmux does not answer within 2 s leaves the review
 for the next Stop, even when tmux runs it late. A release tmux does not answer hands nothing over,
-and the line names `delivered.md`, as tmux may still run it and delete the copy. When another Stop
-or a session's end took the copy first, the Stop says so and hands nothing over.
+and the line says that your review may be missing, as tmux may still run it and delete the copy. It
+says the same when another Stop or a session's end took the copy first.
 [Troubleshooting](troubleshooting.md) lists each line.
 
 With another agent in front than the claude whose state the pane holds, as a codex started after
@@ -388,8 +382,8 @@ the pane deletes its queued review. `agent-state request off` unsets the option
 and leaves the buffer.
 
 tmux can also fail to start the delivery on a stalled machine. Cockpit sees that and asks again, up
-to three times in all. After the third the client shows `the review was not sent: tmux did not start
-it`, with where the comments are and how to send them, and the next review of the pane picks them up
+to three times in all. After the third the client shows `cockpit: review not sent, comments kept.
+Review again to send it. tmux didn't start it`, with where the comments are and how to send them, and the next review of the pane picks them up
 too. When tmux itself fails, the message says to look in the pane before sending it again (#2954).
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
@@ -397,8 +391,8 @@ pane id at all, or tmux neither pasted nor queued it, as when the queue stops
 before the review is in place, or when tmux cuts its choice between the two each
 of the three times the delivery asks (#2948). A busy one is not a refusal, it is
 the queue above. When tmux does not answer whether the pane runs an agent, or
-cuts that answer at each of three reads, the delivery is refused too, and the
-message says which of the two it was (#2945). When tmux does not answer whether
+cuts that answer at each of three reads, the delivery is refused too, and the message says that tmux
+didn't answer (#2945). When tmux does not answer whether
 it pasted or queued the review, or cuts that answer at each of three reads, the
 delivery cannot tell: the paste may have landed, so the message says the review
 may already be in the pane or queued for it and to look there before sending it

@@ -82,7 +82,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A hostile session id is never run by the resume command | `the_command_resumes_a_session_id_and_nothing_else` | tui/src/resume.rs (inline) |
 | 4 | The review popup title shows a # as written | `tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)` | tests/run.sh, the #289 format block |
 | 4 | A name in the delivery notice runs nothing | `tmux-review --deliver: the notice shows a hostile agent name as written, and nothing in it runs` | tests/run.sh, the concurrent deliveries block |
-| 4 | A name typed into Rename window or Name this pane, and its message, runs nothing | `a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)` | tests/run.sh, the #289 format block |
+| 4 | A name typed into Rename window or Name this pane, and its message, runs nothing | `a name typed into Rename window or Name this pane shows as written, and neither it nor its message runs anything (#1096)` | tests/run.sh, the #289 format block |
 | 4 | A name typed into tm's new or rename runs nothing | `a name typed into tm's new or rename is kept as it is and runs nothing` | tests/run.sh, the tm re-checks block |
 | 4 | A session name in the move menu is data | `the move menu lists a session named #(touch ...) as written, and opening it runs nothing` | tests/run.sh, the menu block |
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
@@ -164,7 +164,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves the agent waiting for you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
-| 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
+| 7 | A pane reads running only while its own turn runs, `behind` while something still runs after it, and done with only a watched page left. A subagent's late call changes nothing, one that ended is never taken for an idle teammate at work, a teammate whose turn failed no longer counts, and after Esc a shell that lives on still counts | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
+| 7 | After Esc, a task whose end the transcript holds does not count as running | `the_tasks_that_ended_since_a_turn_began_are_read_back` | tui/src/data/transcript.rs |
+| 7 | The circle in a drawn tab fills with the age of what still runs, by the oldest agent of the window | `a tab's circle fills after 30 minutes, 1, 3 and 5 hours` | tests/run.sh |
+| 7 | A job in front of a claude that ended is not judged quiet by that claude's transcript | `a job in front of an ended claude is not quiet by the old transcript` | tests/run.sh |
+| 7 | A turn with nothing new for 12 minutes reads quiet, also while Claude Code writes rows of its own to the transcript | `a_turn_stays_quiet_while_only_records_are_written` | tui/src/poll/tick.rs |
+| 7 | A pane does not stay in `behind` after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |
 | 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310)` | tests/run.sh |
@@ -267,7 +272,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 
 | Flow | Check | Where |
 |---|---|---|
-| states | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |

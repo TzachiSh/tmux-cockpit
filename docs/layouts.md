@@ -24,9 +24,9 @@ tm --save     save the layout now
 tm --saves    the saves, newest first
 ```
 
-Each row reads `1 ▲ api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
-worst agent state in the session (`▲` waiting for you, `✕` failed, `●` running, `✓`
-done, `○` idle, blank for no agent), the name, counts, `◉` when another client
+Each row reads `1 ! api-gateway  2 agents  2 windows  ◉  5m`: the session's number, the
+worst agent state in the session (`!` waiting for you, `✕` failed, `▶` running, a circle
+when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name, counts, `◉` when another client
 is on it, and when you last used it. Sessions waiting for you come first, the
 rest by last use, and your own session last with `(here)`, so `prefix + s Enter`
 opens the session you just left. The order holds still while the
@@ -176,15 +176,12 @@ on a session then, and otherwise it is the next server's start. The automatic sa
 the decision: until it is made, each one writes no save and records `skipped: the restore is
 not decided yet` ([Layout saves](#layout-saves) below).
 
-A refused `layout pinned` shows the binary's line in its place, such as `tmux-cockpit:
-cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a save 0.8.0 wrote
-in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
-line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
-`tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
-characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`. A `layout
-pinned` that gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `tmux-cockpit: no
-answer from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload
-skips it` ([Installing](install.md) says more, #2666).
+A refused `layout pinned` shows `cockpit: the last layout can't be read. Choose another one with tm
+-r` in its place, as for a save 0.8.0 wrote in schema 1, which `tm -r` would refuse too. An answer
+with exit 0 that is not a save line, one line of `layout list`'s four tab-separated fields with none
+empty, is refused the same way (#1827). `tm` prints why after `cockpit:`. A `layout pinned` that
+gives no answer within its bound, `TUI_LOCK_BOUND` (4 s), shows `cockpit: layouts aren't saved now,
+their folder doesn't answer. Later: tm -r restores` ([Installing](install.md) says more, #2666).
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
@@ -222,8 +219,7 @@ function holds the list: `claude_unset_session` in `scripts/lib/claudeenv.sh`. Y
 variables, such as `CLAUDE_CONFIG_DIR`, still reach each of them.
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
-screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"
-and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
+screen sessions` (#276). `tm` then says "cockpit-tui is too old" and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
 verb, and tui-fetch keeps one that meets it (#1987). Exit 2 without that line
 keeps the plain "exited 2".
 
@@ -240,17 +236,17 @@ list at the start, as tmux failed it or cut it at each read, the picker exits 2 
 
 ```
  Find: ▏
- 5 sessions · ▲1 ✕1 ●1
-▎1 ▲ api                   1 agent    45s │ api · 2 windows
- 2 ✕ ops                   1 agent     5s │  0 ▲ claude (current) waiting for you
- 3 ● web                   1 agent  ◉  1m │       Run rm -rf build/ before the
+ 5 sessions · !1 ✕1 ▶1
+▎1 ! api                   1 agent    45s │ api · 2 windows
+ 2 ✕ ops                   1 agent     5s │  0 ! claude (current) waiting for you
+ 3 ▶ web                   1 agent  ◉  1m │       Run rm -rf build/ before the
  4   docs                  —           4m │       tests?
  5 ✓ cockpit (here)        1 agent        │  1   shell no agent
  Enter open  ^X kill  F2 rename  ↑↓ move  F1 keys  esc close            1 of 5
 ```
 
-Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`▲` waiting for
-you, `✕` failed, `●` running, `✓` done, `○` idle, blank for no agent), the name,
+Each row is the session's number ([status-bar.md](status-bar.md#session-numbers)), the worst agent state over the session's panes (`!` waiting for
+you, `✕` failed, `▶` running, a circle when something still runs after the turn, `✓` done, `·` idle, blank for no agent), the name,
 agent and window counts, `◉` when another client is attached, and the time since
 the session was last used, in its largest unit (`45s`, `4m`, `1h`, `2d`). Each column after the name is as wide as its longest text, and the names have the rest.
 The windows stand only where they cut no name, and the agents where a name has 10 cells. A pane is an agent when its command's basename is in `@cockpit_agents_glob`
@@ -276,7 +272,7 @@ preview.
 | `1`-`9` | open the session with that number, only while the filter is empty. A number that no session in the list has moves nothing, and the picker says so |
 | `Enter` | open the selected session. With nothing matching, create the typed name |
 | `alt-Enter` | create the typed name even when a row matches |
-| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ▲ 1 waiting for you, ● 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
+| `^X` | ask before a kill, in the list's place. The title asks, `Kill session api?  2 windows`, and under it stands what closes: `4 agents close, ! 1 waiting for you, ▶ 1 is running`, then what is lost, in the warning colour. `It is open on another terminal.` when it is. It counts the agents stopped or in the background behind another program too: `2 agents close, 1 is stopped`. A window that another session has too, by a session group or a link, stays open there, so neither it nor its agents are counted: `No agent closes.` and `2 windows stay open in another session.` (#3050). When a pane's processes cannot be read, or tmux gives no list, it says `It may hold other agents, cockpit cannot tell.` Under it are two rows, `No, go back`, which is lit, and `Kill api`. `y` kills, as `↓` and `Enter` do. `n`, `esc` and `Enter` on the first row go back. `q` closes the picker, `?` shows the keys, and every other key does nothing. The yes reads again, and asks once more if the agents changed, or a window opened, closed or came to be shared. Otherwise it kills. To a question that could not tell, it is a yes only when the second read cannot tell either. When one read can tell and the other cannot, whichever came first, it asks again. While it reads, it says `Checking what runs in it ...` and takes no yes. Where the question does not fit, it says so and takes no yes. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the search line becomes `New name: ` with the old name; `Enter` confirms, `esc` goes back |
 | click | select. Click the selected row again to open it (two taps, so a stray one never does) |
 | `F1`, `esc` `^C` | the keys, close |
@@ -302,10 +298,9 @@ cancel (nothing written), 2 for a bad argument, no terminal or tmux, 3 when the
 action could not be written.
 
 `scripts/tm` re-checks all of it before it acts: the id against the pattern, the
-name against `tmux display-message -p -t $N '#{session_name}'`, and refuses with a
-`✕` note (on stderr, and on the client's status line when in a popup) if the
-session is gone, was renamed between the print and the act
-(`session $3 is now called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
+name against `tmux display-message -p -t $N '#{session_name}'`, and refuses with a note (on stderr
+after a `✕`, and on the client's status line when in a popup) if the session is closed, was renamed
+between the print and the act (`that session has another name now: x. Open the list again`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_icons
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there, its one glyph of its own being the board's subagent badge.
@@ -1202,8 +1197,8 @@ refuses a session that runs in another pane too. See the
   '<claude>' --resume '<id>'`, each value quoted by `msg::sh_quote`, `<none>` the state folder's
   empty `tmux-cockpit/anthropic-none` (#2612).
   `/bin/sh` enters the folder first. When it
-  can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
-  is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
+  can't, claude does not start, and each attached client shows `cockpit: not resumed, its folder is
+  gone: <folder>. Make it again, then resume` until a key is pressed. That needs `tmux` on the pane's PATH.
   The line then exits 1, and the board's `o` keeps its pane until a key closes it (#1737).
   The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
@@ -1249,7 +1244,7 @@ The split runs the line that `command` prints for that folder, so the new pane e
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
 that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
 pane there whatever `-c` says. Then claude does not start, and the line's message shows:
-`cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no note of its own
+`cockpit: not resumed, its folder is gone: <folder>. Make it again, then resume`. `o` writes no note of its own
 for it.
 
 The split keeps a pane whose program fails (#1737): claude's exit, or the line's own when it
@@ -1282,8 +1277,8 @@ split's exit for each of the last three.
 
 `scripts/cockpit-board`'s `resume)` reads the pane's session and start folder first, again when
 tmux cuts the answer. After three cuts the note is `✕ cockpit: nothing resumed: tmux cut its answer
-about the pane three times, try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
-pane` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
+about the pane three times. Try again`, and `✕ cockpit: nothing resumed: tmux failed to read the
+pane. Try again` when the call fails (#2933). It asks `running` at the key, so a stale board cannot skip
 it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
 already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When

@@ -206,8 +206,6 @@ const E_ASK: &str = "tmux did not give the poller a pane's ask";
 const E_IVAL: &str = "tmux did not give the poller its interval";
 /// The read errors a tick takes on and takes back ([`tick`]).
 const READ_ERRS: [&str; 8] = [E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK, E_IVAL];
-/// The words before each one in its message.
-const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";
 /// A dir refused a poller, as its key's slot holds another dir (#194): `<KEY_CLASH> <key>`.
 const KEY_CLASH: &str = "config dirs share a poller key:";
 /// 1 while @cockpit_poll_err holds nothing, so a write under it
@@ -427,11 +425,6 @@ pub(crate) fn err_write(why: &str) -> String {
     format!("set-option -gq @cockpit_poll_err '{why}'")
 }
 
-/// Says `why` once in a message, after E_SAY.
-fn err_say(why: &str) {
-    tmux_set(&["display-message", "-l", &crate::pick::shown_error(&format!("{E_SAY} {why}"))]);
-}
-
 /// @cockpit_poll_err's one rule for the poller's own texts: `why`, or "" for none, where `held` is
 /// the text of this poller's it holds, the one it took on at its start or wrote last. Why the
 /// poller does not start (E_CLAIM, E_WAKE, E_PID, E_HELD): a poller with no slot or no wake would
@@ -450,7 +443,7 @@ fn err(why: &str, held: &str) {
         take_back(held, None);
     } else {
         tmux_set(&["set-option", "-g", "@cockpit_poll_err", why]);
-        err_say(why);
+        crate::data::say_state_old(why, false);
     }
 }
 

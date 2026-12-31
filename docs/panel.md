@@ -223,7 +223,7 @@ keys and clicks work while it is open:
 - When the pane it is for closes, an empty panel closes too. With a draft, an answer or a call the
   panel stays and says `Closed` in its title. Nothing can be sent then, and what you typed goes to a
   tmux buffer as the panel closes.
-- The tab shows the pane's name, its state and its `◔NN%`. A new name or a new gauge shows there within
+- The tab shows the pane's name, its state and its `NN%`. A new name or a new gauge shows there within
   30 s.
 - When the window's size changes, the panel takes its own size and place in it again.
 
@@ -1598,7 +1598,7 @@ end, and what you selected there is no longer selected. A review pasted into a p
 With `synchronize-panes` on, the text and the Enter of "Send now" still go to that pane alone (#3236).
 
 When the last send went through and an earlier text was not sent, the closing note leads with
-that, as `cockpit: sent; an earlier text in tmux buffer ...`.
+that, as `cockpit: sent. An earlier text wasn't: pick it with prefix =`.
 
 ### While Claude asks something
 

@@ -56,7 +56,7 @@ history_comments() {          # <file>
 name_history() {              # <store>
     local f
     while IFS= read -r -d '' f; do
-        keep_answer "$f" "$1" "a review ended early"
+        keep_answer "$f" "$1"
     done < <(find "${1%/*}/history" -type f -name '*.md' -print0 2>/dev/null)
     find "${1%/*}/history" -depth -type d -empty -delete 2>/dev/null
     return 0
@@ -152,7 +152,7 @@ ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
     STORE=(); STORE_N=0
     parse_store_revdiff "$out"
     if [ -n "$STORE_BAK" ]; then
-        keep_answer "$STORE_BAK" "$store" "revdiff wrote something unreadable"
+        keep_answer "$STORE_BAK" "$store"
         return 1
     fi
     for ((i = 0; i < STORE_N; i++)); do
@@ -175,21 +175,22 @@ ingest_revdiff() {            # <dir> <store> <revdiff-output> <base-rev>
         STORE_N=$((STORE_N+1)); HID_N=$((HID_N+1))
     done
     if [ -L "$store" ]; then
-        keep_answer "$out" "$store" "${store##*/} is a symlink, refusing to write"; return 1
+        keep_answer "$out" "$store"; return 1
     fi
     format_store "$store" || {
-        keep_answer "$out" "$store" "could not save the comments"; return 1; }
+        keep_answer "$out" "$store"; return 1; }
 }
 
 # revdiff's output that did not get into the store, which may be the only copy of what was typed:
 # out of the scratch's name, which the next revdiff takes, and named to the client.
-keep_answer() {               # <file> <store> <why>
+keep_answer() {               # <file> <store>
     local i=1 to
     [ -s "$1" ] || return 0
     while to="$2.unsaved.$i"; [ -e "$to" ] || [ -L "$to" ]; do i=$((i+1)); done
     mv -- "$1" "$to" 2>/dev/null || to=$1
     UNSAVED=$to
-    say_to -e "$REVIEW_CLIENT" "cockpit: $3. What you wrote is in $to"
+    home_path "$to"
+    say_to -e "$REVIEW_CLIENT" "cockpit: your comments are kept in another file: $REPLY"
 }
 
 # The store as revdiff's --annotations wants it: the same records, no quote
@@ -213,7 +214,7 @@ ask_key() {                   # <title> <kind> <fact> <question> <lost> <word fo
     k=$("$COCKPIT_TUI_BIN" choose "$@") || rc=$?
     if [ "$rc" -ne 0 ]; then
         k=$7
-        say_to -e "$REVIEW_CLIENT" "cockpit: cockpit-tui could not ask what is next (exit $rc), so nothing changed · review again to go on"
+        say_to -e "$REVIEW_CLIENT" "cockpit: the review is kept, but the next question didn't open. Review again to go on"
     fi
     printf '%s' "$k"
 }
@@ -226,7 +227,7 @@ review_loop() {
         # exits at once reaches nobody.
         # With no client say_to would print on stderr too, beside the line below: once is enough.
         [ -z "$REVIEW_CLIENT" ] ||
-            say_to -e "$REVIEW_CLIENT" "cockpit: revdiff not found: install it, see #233"
+            say_to -e "$REVIEW_CLIENT" "cockpit: a review needs revdiff. Install it: github.com/umputun/revdiff"
         printf 'revdiff not found: install it, see #233\n' >&2
         exit 127
     }
@@ -236,19 +237,21 @@ review_loop() {
     # 125: refused, so --request can tell it from "reviewed, no comments" (0). The comments kept stay.
     # A filter read past its bound, or none run for want of timeout, is no review opened (124),
     # said as that (#2572). Each review, r and b too, reads the drivers again (#2887).
+    # what git said goes to revdiff.err, for --request
+    git_failed() { home_word "$dir"; say_to -e "$REVIEW_CLIENT" "cockpit: no review, git failed in $REPLY. Run git status there to see why"; }
     check_drivers() {
         local frc=0
         git_refused "$dir" || frc=$?
         if [ "$frc" -eq 0 ]; then
-            [ -z "$REVIEW_CLIENT" ] || say_to -e "$REVIEW_CLIENT" "$GIT_REFUSAL"   # stderr has it below
-            printf '%s\n' "$GIT_REFUSAL" >&2
-            printf '%s\n' "$GIT_REFUSAL" > "${store%/*}/revdiff.err"   # --request prints it
+            [ -z "$REVIEW_CLIENT" ] || say_to -e "$REVIEW_CLIENT" "cockpit: no review here: $GIT_REFUSAL"   # stderr has it below
+            printf 'cockpit: no review here: %s\n' "$GIT_REFUSAL" >&2
+            printf 'cockpit: no review here: %s\n' "$GIT_REFUSAL" > "${store%/*}/revdiff.err"   # --request prints it
             [ -s "$store" ] || drop_store "$store"
             exit 125
         fi
         if git_why "$frc" config; then
-            say_to -e "$REVIEW_CLIENT" "cockpit: $REPLY, reading the repo's config in $dir"
             printf "%s, reading the repo's config in %s\\n" "$REPLY" "$dir" > "${store%/*}/revdiff.err"
+            git_failed
             [ -s "$store" ] || drop_store "$store"
             exit 124
         fi
@@ -283,7 +286,7 @@ review_loop() {
                 return 0
             fi
         fi
-        say_to -e "$REVIEW_CLIENT" "cockpit: could not read the review base in $dir"
+        git_failed
         printf 'could not read the review base in %s\n' "$dir" > "${store%/*}/revdiff.err"
         exit 124
     }
@@ -295,7 +298,7 @@ review_loop() {
     # as a failure: the agent must not read it as a review with no comments.
     local tdo
     if ! tdo=$(tree_diff "$dir" --numstat); then
-        say_to -e "$REVIEW_CLIENT" "cockpit: could not read the diff in $dir"
+        git_failed
         printf 'could not read the diff in %s\n' "$dir" > "${store%/*}/revdiff.err"
         exit 124
     fi
@@ -313,7 +316,9 @@ review_loop() {
     read_again() {
         UNSAVED=""
         if ! tdo=$(tree_diff "$dir" --numstat); then
-            tdo=unread; say_to -e "$REVIEW_CLIENT" "cockpit: could not read the diff against $label"
+            tdo=unread
+            if [ "$mode" = uncommitted ]; then git_failed
+            else say_to -e "$REVIEW_CLIENT" "cockpit: can't compare with $label. Is it still there? Pick another one with b"; fi
         elif [ -z "$tdo" ]; then
             say_to "$REVIEW_CLIENT" "cockpit: nothing to review against $label"
         fi
@@ -332,7 +337,8 @@ review_loop() {
     # Without its git first on PATH, revdiff would take the plain git: refuse instead.
     if [ ! -x "$rgit" ] || [ -z "$realgit" ]; then
         msg="no review: revdiff's guarded git ($rgit) is not executable, or no git is on PATH"
-        say_to -e "$REVIEW_CLIENT" "cockpit: $msg"
+        plugin_word /install.sh
+        say_to -e "$REVIEW_CLIENT" "cockpit: no review, git isn't found. To see why: $REPLY --check"
         printf 'cockpit: %s\n' "$msg" > "$errf"
         [ -s "$store" ] || drop_store "$store"
         exit 124                  # no review opened, the reason in revdiff.err
@@ -354,12 +360,12 @@ review_loop() {
             [ "$mode" = uncommitted ] || rrev=$rev
             revdiff_files "$dir" "$rrev" || rfc=$?
             case $rfc in
-                1) why="untracked files hidden: a big file's name starts or ends with whitespace" ;;
+                1) why="new files are hidden: a large file's name starts or ends with a space. Rename it" ;;
                 2|3) case $rfc in
-                       2) why="no review: a big tracked file's name starts or ends with whitespace" ;;
+                       2) why="no review: a large file's name starts or ends with a space. Rename it" ;;
                        3) why="no review: git could not list the big files" ;;   # #2572
                    esac
-                   say_to -e "$REVIEW_CLIENT" "cockpit: $why"
+                   if [ "$rfc" = 3 ]; then git_failed; else say_to -e "$REVIEW_CLIENT" "cockpit: $why"; fi
                    printf 'cockpit: %s\n' "$why" > "$errf"
                    if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
                    exit 124 ;;
@@ -425,10 +431,14 @@ review_loop() {
                         [ -s "$store" ] || rm -f -- "$store"
                     fi ;;
                 *)  # Kept, for --request to print once the popup is gone.
-                    [ -z "$REVIEW_CLIENT" ] ||   # stderr has it below
-                        say_to -e "$REVIEW_CLIENT" "cockpit: revdiff exited $rc: $(head -n 1 -- "$errf" 2>/dev/null)"
+                    [ -z "$REVIEW_CLIENT" ] || {   # stderr has it below
+                        err_line "$(head -n 1 -- "$errf" 2>/dev/null)"
+                        why="the review closed with an error: ${REPLY:-revdiff exited $rc}"
+                        [ ! -s "$store" ] || why="$why. Your comments are kept"
+                        say_to -e "$REVIEW_CLIENT" "cockpit: $why"
+                    }
                     printf 'revdiff exited %s\n' "$rc" >&2; cat -- "$errf" >&2 2>/dev/null
-                    keep_answer "$store.rdout" "$store" "revdiff exited $rc"
+                    keep_answer "$store.rdout" "$store"
                     rm -f -- "$store.cut"; drop_scratch "$store"; exit 126 ;;
             esac
             rm -f -- "$errf"
@@ -483,7 +493,7 @@ review_loop() {
                    fi
                    if [ "$hrc" -eq 0 ] && approve "$dir"; then drop_store "$store"; exit 21; fi
                    say_to -e "$REVIEW_CLIENT" \
-                       "cockpit: could not mark the branch reviewed"
+                       "cockpit: not approved, git couldn't save it. Run git status, then approve again"
                    continue ;;
                 r) check_drivers; read_again; break ;;
                 b) [ -n "$nxt" ] || continue

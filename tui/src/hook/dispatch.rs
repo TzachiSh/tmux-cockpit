@@ -305,7 +305,7 @@ pub fn sub(
     // a turn's edge, about two a turn, and not the tool calls between (#2711)
     let edge = r.state.iter().any(|s| {
         use crate::panestate::Req;
-        matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
+        matches!(s, Req::Prompt(_) | Req::Stopped | Req::Behind(..) | Req::Off(_))
     });
     // auto mode at the end of the main thread's turn, with whether it failed on its rate limit (#1604)
     let ended = s.auto.zip(r.state.iter().find_map(|s| match s {
@@ -338,18 +338,25 @@ pub fn sub(
         wake = r.wake.then(|| root.join("wake"));
     }
     // a state write that may not have landed (#2719) is said after the put back and the start
+    let mut unstarted = Ok(());
     let sent = cx.pane.map_or(Ok(()), |pane| {
         use crate::data::WriteError;
-        use crate::panestate::{auto_start, both, send_with};
+        use crate::panestate::{auto_start, send_with};
         let start = || ended.map_or(Ok(()), |(cmd, limit)| auto_start(&cmd, pane, limit));
         match send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now))) {
             Ok(report) => back
                 .as_deref()
                 .map_or(Ok(()), |d| put_back(pane, d))
                 .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
-                .and_then(|()| both(report, start())),
+                .and_then(|()| {
+                    unstarted = start();
+                    report.map_or(Ok(()), Err)
+                }),
             // the write may still land, and then the turn is over
-            Err(e @ WriteError::Late(_)) => both(Some(e.to_string()), start()),
+            Err(e @ WriteError::Late(_)) => {
+                unstarted = start();
+                Err(e.to_string())
+            }
             Err(e) => Err(e.to_string()),
         }
     });
@@ -413,19 +420,32 @@ pub fn sub(
         (Some(pane), Some(fill)) if sent.is_ok() => fill.write(pane),
         _ => Ok(()),
     };
-    let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
     // a /clear's link no later event makes (#2676), said after the pane writes that save the new id
     let made = if unmade.is_empty() { Ok(()) } else { Err(unmade.join("; ")) };
-    sent.and(made)
+    let done = sent
+        .and(made)
         .and(poked.map_or(Ok(()), |p| p.map(|_| ())))
         .and(healed)
-        .and(noted)
         .and(printed)
         .and(told)
         .and(titled)
-        .and(filled)
-        .and(said)
-        .map_err(crate::data::Fault::from)
+        .and(filled);
+    // What the person must know in words of its own, one at most, as a message takes the place of the one
+    // before: a review not handed over first. A fault beside it is in the log alone, or hook_run's general
+    // line would hide it.
+    if let Some(line) = r.said.first() {
+        crate::data::say(line, true);
+    } else if unstarted.is_err() {
+        crate::data::say("auto mode may not have started. Look at the agent's account on the board", true);
+    } else if let Err(why) = std::mem::replace(&mut noted, Ok(())) {
+        crate::data::say_why("an agent may have missed a note from cockpit", &why);
+    } else {
+        return done.map_err(crate::data::Fault::from);
+    }
+    for why in [done, unstarted, noted].into_iter().filter_map(Result::err) {
+        crate::data::log(&why);
+    }
+    Ok(())
 }
 
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the

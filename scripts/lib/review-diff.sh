@@ -512,7 +512,7 @@ delta_mode() {                # <pane>
     # keeps the mark (#1286, #2572).
     root=$(git_root "$dir") || return "$?"
     # no name for its folder: the base it chose is not known, so it cannot tell (#3357)
-    review_name "$pane" "$root" || { printf 'cockpit: %s\n' "$REPLY" >&2; return 2; }
+    review_name "$pane" "$root" || { printf 'cockpit: no review: %s\n' "$REPLY" >&2; return 2; }
     sess=$REPLY
     mode=$(cat -- "$sess/comments.md.base" 2>/dev/null)
     export COCKPIT_REVIEW_BASE=${mode:-auto}
