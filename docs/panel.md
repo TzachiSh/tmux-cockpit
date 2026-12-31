@@ -561,7 +561,7 @@ On a phone the panel opens in tablet mode: big tiles, and a row of tap buttons
 in place of the keys. `auto` takes it where the bar shows [its touch buttons](status-bar.md), which is on a terminal
 under 100 columns or as `@cockpit_touch` says, and under Termux. So a phone over ssh has it, and a narrow window
 on a computer too, unless you set `pc`. The terminal that opens the panel decides, and the panel keeps that until it closes.
-While the window has under 12 rows, as on a phone with its keyboard up, the panel has its small form. Taps are clicks, which the panel takes in every mode. One in the first
+While the panel has under 12 rows, as on a phone with its keyboard up, the panel has its small form. Taps are clicks, which the panel takes in every mode. One in the first
 300 ms of a new screen is dropped, so a double tap answers no question. The wheel or a swipe only
 scrolls, it never picks anything. Keys keep working.
 
@@ -1312,7 +1312,7 @@ At 40x12 (a phone in portrait), Steps:
 One state machine and one set of views, shown two ways. `@cockpit_panel_form` in `scripts/lib/statusbar.conf` is the
 rule for which one: `cockpit-panel --open` asks it for the client that opens the panel, and the menu's "Settings…" for the
 one that opened the menu. The settings over a panel have the panel's. A step resume opens a new
-process, so it comes back in the `@cockpit_panel_mode` mode.
+process, which has the mode that the panel was opened with.
 
 Why two modes and not one layout: a touch screen needs tall tiles, and
 they cost rows a keyboard user has no use for.

@@ -193,7 +193,7 @@ pub static ALL: [Setting; 88] = [
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
-    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
+    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and the panel's big buttons. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
     row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 

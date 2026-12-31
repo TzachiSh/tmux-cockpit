@@ -61,6 +61,8 @@ The layout is the same on every device. A touch client
 - tabs at least 5 cells wide;
 - a padded corner on a pane at least 40 columns wide.
 
+The panel opens with its big buttons there too ([On a tablet](panel.md#on-a-tablet)).
+
 ## Session numbers
 
 Each session has a number from 1 to 9 (#3287). It stands before the session's name on the border and in the

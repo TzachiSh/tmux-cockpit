@@ -92,7 +92,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
-| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders. Auto is on a terminal under 100 columns. | on, off or auto | at once |
+| `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and the panel's big buttons. Auto is on a terminal under 100 columns. | on, off or auto | at once |
 | `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. The Claude toolbar takes them with its next line. | unicode, ascii or nerd | at once where tmux draws it, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
