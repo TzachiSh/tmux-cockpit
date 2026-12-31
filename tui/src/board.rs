@@ -2580,7 +2580,8 @@ fn task(p: &Pane, sel: bool) -> String {
         State::Behind if !p.ended => match left_running(p) {
             Some((what, 0)) => format!("Finished, still running: {what}"),
             Some((what, more)) => format!("Finished, still running: {what} and {more} more"),
-            None => "Finished, something is still running".into(),
+            // what ran has ended, and the turn that takes its result has not begun
+            None => "Finished".into(),
         },
         _ => p.desc.clone(),
     }
