@@ -356,7 +356,7 @@ impl Message {
         (self.file_had, self.unsaved) = (now, false);
         let was = std::mem::replace(&mut self.kept, kept);
         let text = &self.kept.text;
-        self.cur = if self.cur >= was.text.len() { text.len() } else { text.floor_char_boundary(self.cur) };
+        self.cur = if self.cur >= was.text.len() { text.len() } else { (0..=self.cur).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0) };
         self.went = if self.kept.at > 0 {
             if self.kept.at == was.at { self.went.clone() } else { Went::Sending }
         } else if was.at > 0 {

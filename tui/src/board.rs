@@ -2310,7 +2310,11 @@ impl Nav {
     }
 
     /// The most rows of a failure note. A list cut to [`live::LIST_LOW`] rows gives it one at most, and never the selection's.
+    /// While a person writes in the box it has the key line's row alone.
     fn note_rows(&self, ps: &[Pane]) -> usize {
+        if self.msg.writes().is_some() {
+            return 1;
+        }
         let rows = self.rows(ps);
         // a popup is only as high as a short list, which is no low window
         if self.page.is_some() || self.room > usize::from(live::LIST_LOW) || rows.len() <= self.room {
