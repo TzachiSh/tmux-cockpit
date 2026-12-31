@@ -348,9 +348,9 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         let mut args = vec!["set-option", "-pu", "-t", pane, ROLE, ";"];
         args.extend(data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]));
-        return data::tmux_write_said(&args).map(|_| window_looks(pane)).map_err(|e| {
-            format!("the name stays: {e}. Try again")
-        });
+        return data::tmux_write_said(&args)
+            .map(|_| window_looks(pane))
+            .map_err(|e| format!("the name stays: {e}. Try again"));
     }
     if refused(name).is_some() {
         return Err(format!(

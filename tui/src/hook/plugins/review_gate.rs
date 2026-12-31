@@ -398,7 +398,12 @@ fn stop(
         }
     };
     // the review's folder, which `prefix + i` prints, keeps each batch delivered in delivered.md (#2817)
-    let missing = || format!("{} didn't get your review. Send it yourself: prefix i there shows its folder", label());
+    let missing = || {
+        format!(
+            "{} didn't get your review. Send it yourself: prefix i there shows its folder",
+            label()
+        )
+    };
     let unsure = || format!("look into {}: your review may be missing. prefix i there shows its folder", label());
     let lost = match drained {
         Drain::Handed(text) => {

@@ -1125,7 +1125,10 @@ pub(crate) fn say_why(said: &str, why: &str) {
 
 fn say_logged(said: &str, why: &str, log: &std::path::Path, held: bool) {
     log_to(log, why);
-    say(&format!("{said}. Why: {}", crate::store::home_path(&log.display().to_string())), held);
+    say(
+        &format!("{said}. Why: {}", crate::store::home_path(&log.display().to_string())),
+        held,
+    );
 }
 
 /// Tells the client that the agents' states may be old, with `why` in the log: COCKPIT_LOG, or the one that

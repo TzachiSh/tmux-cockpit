@@ -138,10 +138,7 @@ fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
     use std::os::unix::ffi::OsStrExt;
     for (key, why) in [
         (&b"filter.a=b.smudge"[..], "filter"),
-        (
-            &b"filter.\xff.smudge"[..],
-            "filter",
-        ),
+        (&b"filter.\xff.smudge"[..], "filter"),
         (&b"hook.a=b.command"[..], "hook"),
         (&b"hook.\xff.command"[..], "hook"),
     ] {
